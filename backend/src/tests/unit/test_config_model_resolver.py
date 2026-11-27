@@ -124,3 +124,38 @@ async def test_global_resolver_singleton_and_rebuild() -> None:
     second = get_model_resolver()
     assert first is second
     assert second.resolve("chat").name == "global-a"
+
+
+async def test_configure_route_state_clears_stale_builtin_alias_on_disable() -> None:
+    """齐全→关闭：删除旧内置别名（身份匹配）；显式登记别名保留。"""
+    from pydantic import SecretStr
+
+    from packages.harness.llm.intimate_models import IntimateChannelConfig
+    from packages.harness.llm.route_policy_models import INTIMATE_TARGET_ROLE
+
+    resolver = ModelResolver([_entry("chat-model", ["chat"])])
+    custom_entry = _entry("custom-model", ["duty"])
+    resolver.register_route_target("custom-target", custom_entry)
+
+    resolver.configure_route_state(
+        (),
+        IntimateChannelConfig(
+            enabled=True,
+            base_url="http://i/v1",
+            api_key=SecretStr("k"),
+            model="im",
+        ),
+    )
+    assert resolver.resolve_route_target(INTIMATE_TARGET_ROLE) is not None
+    assert resolver.builtin_route_entries != {}
+
+    resolver.configure_route_state(
+        (),
+        IntimateChannelConfig(
+            enabled=False, base_url="", api_key=SecretStr(""), model=""
+        ),
+    )
+
+    assert resolver.resolve_route_target(INTIMATE_TARGET_ROLE) is None
+    assert resolver.builtin_route_entries == {}
+    assert resolver.resolve_route_target("custom-target") is custom_entry

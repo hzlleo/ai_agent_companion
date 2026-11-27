@@ -3,8 +3,8 @@
 定位：长期陪伴对话里的亲密表达需要一个**可选的独立模型端点**——主对话
 模型可能挂着偏保守的输出策略，运营可以另起一个按亲密语气调过的端点承接
 「关系已经走到那一步」的回合，其余回合仍走既有 chat 角色通道。本模块只
-承载配置面；内置策略转译与条目构建在网关 /
-:mod:`packages.harness.llm.intimate_router`（模型与逻辑分文件）。
+承载配置面；内置策略转译与条目构建在
+``config/model_resolver._assemble_route_state``（模型与逻辑分文件）。
 
 配置面（``LLM_INTIMATE_`` 前缀的独立 ``BaseSettings`` 子类——不经
 config 域 ``Settings`` 聚合，与 ``COMPLIANCE_`` / ``INJECTION_`` 同形态）：
@@ -12,8 +12,9 @@ config 域 ``Settings`` 聚合，与 ``COMPLIANCE_`` / ``INJECTION_`` 同形态�
     - 通道**默认关闭**：``LLM_INTIMATE_ENABLED=false``，且通道只在本类
       三个必填项（base_url / api_key / model）全部非空时才算配置齐全；
     - 半配置策略（锁定）：全局开关为真但必填项缺任一项时，**整通道视为
-      未启用**并回退默认通道；网关在构造期记一条 warning，指出缺失的
-      环境变量名——不因半配置抛错阻断回复；
+      未启用**并回退默认通道；半配置 warning 每进程一次
+      （``config/model_resolver._log_incomplete_once``），指出缺失的环境
+      变量名——不因半配置抛错阻断回复；
     - 通道标识 ``roles:intimate`` 只在本模块的环境面存在，**不进入**
       config 域 ``ModelRole`` 注册表（注册表角色面维持五角色不变，亲密
       通道不是可被角色绑定引用的注册表条目）。

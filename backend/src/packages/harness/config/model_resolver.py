@@ -275,7 +275,8 @@ class ModelResolver:
 
         网关构造显式传入策略 / 通道配置时经本方法写入注入的解析器；生产
         装配不调用（策略随 loader 热重建写入）。内置通道别名只补空缺，
-        已显式登记的别名（``register_route_target``）不被覆盖。
+        已显式登记的别名（``register_route_target``）不被覆盖；关闭时按
+        对象身份删除旧内置通道别名，用户显式登记的别名保留。
 
         Args:
             route_policies: 用户条件路由策略（可为空）。
@@ -285,6 +286,9 @@ class ModelResolver:
             route_policies, intimate_config
         )
         by_role = dict(self._by_role)
+        for role, old_entry in self._builtin_route_entries.items():
+            if by_role.get(role) is old_entry:
+                del by_role[role]
         for role, entry in builtin_entries.items():
             by_role.setdefault(role, entry)
         self._by_role = by_role

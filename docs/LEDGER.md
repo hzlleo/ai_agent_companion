@@ -3184,7 +3184,102 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
   涉及解析器改动的 `test_config_model_resolver.py` 替代执行；
   `test_models_api.py` 的 `flaky_rebuild` monkeypatch 补 `**kwargs` 以匹配
   扩展后的 `rebuild_model_resolver` 签名；前端新增 1 条守卫用例（既有
-  realtime 用例零改动通过）。未跑 tests-all / coverage-gates / verify-slice /
+  realtime 用例零改动通过）。子 Agent 曾原位替换空文件守卫
+  （`test_load_config_yaml_empty_file_treated_as_empty`），复审后按原
+  4 行恢复。未跑 tests-all / coverage-gates / verify-slice /
+  任何 git 命令（按纪律由主 Agent 执行）。
+
+**跟进批复审修复（Oracle 深审 1×P1 + 8×P2 的逐条根修；只记事实，不复审结论）**：
+- **P1-1 空文件守卫恢复**：`test_config_loader.py` 在
+  `test_load_config_yaml_writes_route_state_and_clears_on_disable` 之后
+  恢复 `test_load_config_yaml_empty_file_treated_as_empty`（原 4 行：
+  `_write_config(..., yaml_text="")` → `load_config_yaml(config_dir=tmp_path)`
+  → `config.models == []`；docstring 按工作区可见形态补回「空文件按空配置
+  处理（不抛异常）」）。恢复后 `assertion_freeze.py --update` 为
+  240 文件 / asserts=10190 / raises=786（基线 10173→10190：P1-1 加 1 条，
+  其余 P2 守卫新增 16 条断言 / 2 条 raises）。
+- **P2-1 关闭后残留内置别名**：`model_resolver.configure_route_state` 在
+  换入前按对象身份删除指向旧 `_builtin_route_entries` 的别名
+  （`if by_role.get(role) is old_entry: del by_role[role]`），用户经
+  `register_route_target` 显式登记的别名保留；
+  `test_config_model_resolver.py::test_configure_route_state_clears_stale_builtin_alias_on_disable`
+  锁定“齐全→关闭”后 `resolve_route_target("intimate") is None`、
+  `builtin_route_entries == {}`、显式 `custom-target` 仍在。
+- **P2-2 复位路由状态零守卫**：`test_config_loader.py::test_reset_config_runtime_state_full_reset`
+  改为先经 `load_config_yaml(..., intimate_config=齐全)` 写入一条用户策略
+  与内置通道，再 `reset_config_runtime_state()`，断言 `route_policies == ()`、
+  `builtin_route_entries == {}`、`intimate_config is None`（原
+  `_write_register_full_state` helper 随旧起点移除）。
+- **P2-3 值级矛盾 / registry TypeError 臂**：
+  `extension_tools._verify_enum_members` 逐成员校验 `enum`，全部
+  `ValidationError` 且至少一个成员因值约束（非类型错误）失败即装配期
+  `BusinessException`；`_reject_inverted_ranges` 静态拒绝
+  `minimum > maximum` / `minLength > maxLength` / `minItems > maxItems`。
+  `test_extension_tools.py::test_value_contradictory_schema_rejected_at_assembly`
+  覆盖 2 条 enum 无满足成员与 3 条范围倒置；
+  `test_enum_constraint_with_satisfying_member_accepted` 覆盖“有成员满足即
+  通过”。`test_tools_registry.py::test_execute_mixed_literal_constraint_type_error_isolated`
+  用 `create_model` + `Annotated[Literal[1,"a"], Field(pattern="^a$")]` 直测
+  `execute` 的 `except TypeError` 臂（`ok=False`、不上抛）。`tools.md`
+  执行面清单同步三类值级矛盾。
+- **P2-4 `{ENV:` 大小写变体**：`config/models.py` 的 URL `{env:}` 检测与
+  header 占位检测改为大小写不敏感（`value.lower()` / `header_value.lower()`
+  / 残余字面 `literal.lower()`）；`test_extension_models.py` 的 URL 守卫
+  追加 `{ENV:SECRET}` / `{Env:API_TOKEN}`，header 守卫追加
+  `{ENV:CALENDAR_API_TOKEN}` 拒绝。
+- **P2-5 MSW WS URL 硬编码**：`frontend/src/test/server.ts` 的
+  `realtimeVoiceWs` 改为
+  `ws.link(`${toWebSocketOrigin(API_BASE_URL)}${REALTIME_VOICE_WS_PATH}`)`，
+  常量 / 转换函数从 `@/api/realtimeVoice` 导入；既有“无 `[MSW] Error`”
+  守卫继续通过。
+- **P2-6 MSW 守卫时序依赖**：`RealtimeVoicePage.test.tsx` 的既有守卫用例
+  追加正向证据——`server.use(realtimeVoiceWs.addEventListener('connection',
+  onConnection))` 后 `waitFor(onConnection 调用 1 次)`，原负向断言保留。
+- **P2-7 未改文件 docstring 矛盾**：`intimate_router.py` /
+  `intimate_models.py` 改为“内置策略转译与条目构建在
+  `config/model_resolver._assemble_route_state`；半配置 warning 每进程一次
+  （`_log_incomplete_once`）”，逐处按上下文改写，未做机械替换。
+- **P2-8 “无需重启”触发点**：`docs/backend/llm.md` 与 `config.md` 补
+  “于下次 config.yaml 加载（启动或注册表写）时生效；无文件 watcher 与
+  reload 端点；手改 `route_policies` 后需一次注册表写或重启”。
+- 命令 + 退出码（本分支工作区）：后端 `pixi run pytest
+  src/tests/unit/test_config_loader.py
+  src/tests/unit/test_config_model_resolver.py
+  src/tests/unit/test_extension_tools.py
+  src/tests/unit/test_extension_models.py
+  src/tests/unit/test_tools_registry.py
+  src/tests/unit/test_llm_route_policy.py
+  src/tests/unit/test_llm_intimate_channel.py --asyncio-mode=auto` → 0
+  （171 passed）；改动源文件 `pixi run mypy <5 源文件>` → 0；
+  改动源 / 测试文件 `pixi run ruff check <10 文件>` → 0；
+  前端 `pixi run test -- --run src/pages/realtime` → 0（24 passed / 2
+  files；stderr `[MSW] Error` 0 次）；`pixi run lint` → 0；
+  `prose_pin_check.py --gate` → 0（prose 75 <= 基线 75）；
+  `red-probe --gate` → 0（41 探针 / 227 源文件；190 <= 冻结基线 190）；
+  `assertion_freeze.py --update` → 0（240 文件 / asserts=10190 /
+  raises=786）/ `--enforce` → 0。
+- 变异实证（临时改动后还原，`cmp` 确认源文件复原）：loader 空文件分支
+  改为抛异常 → 空文件守卫 failed；去掉旧内置别名删除循环 → P2-1 用例
+  failed；reset 去掉 `route_policies=()` → P2-2 用例 failed；去掉 enum
+  逐成员检查 → enum 两条拒绝 failed（3 条范围 + 1 条通过仍 passed）；
+  去掉范围静态检查 → 3 条范围倒置 failed（2 条 enum + 1 条通过仍
+  passed）；registry 去掉 `TypeError` 捕获 → 直测用例以裸 `TypeError`
+  failed；`{env:` 检测还原大小写敏感 → URL / header 大写守卫 failed；
+  前端移除 connection handler → 该守卫 1 failed / 23 passed。P2-5 为
+  常量派生重构，无独立变异，既有 MSW 守卫通过；P2-7 / P2-8 为文档口径，
+  以 prose / red-probe 门禁通过为准。
+- 既有测试改动清单：恢复 `test_load_config_yaml_empty_file_treated_as_empty`；
+  重写 `test_reset_config_runtime_state_full_reset`（并移除
+  `_write_register_full_state`）；在
+  `test_url_env_placeholder_rejected_at_assembly` 追加 2 条大写变体；在
+  `test_header_env_placeholder_accepted` 追加 1 条大写拒绝；在
+  `RealtimeVoicePage.test.tsx` 既有 MSW 守卫用例追加正向 handler 断言。
+- 偏离：任务书 P2-3 的拒绝例写 `enum:["ab","x"]` + `minLength:2`，但
+  `"ab"` 长度 2 已满足该约束，无法构成“无成员满足”；守卫改用
+  `minLength:3` 落实同一语义（通过例 `enum:["ab","c"]` + `minLength:2`
+  保持原样）。P1-1 的 docstring 原句不在当前工作区，按原 4 行语句逐字
+  恢复并补该中文说明。assertion 总数 10173→10190 而非 10174，差额来自
+  其余 P2 新增守卫。未跑 tests-all / coverage-gates / verify-slice /
   任何 git 命令（按纪律由主 Agent 执行）。
 
 ## 6. 遗留与部署台账（非阻塞）
