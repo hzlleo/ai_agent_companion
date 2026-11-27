@@ -4,9 +4,10 @@
 
     - 本模块只消费 :class:`~packages.harness.llm.intimate_models.
       IntimateChannelConfig`，**不读数据库、不读系统时钟、不发请求**；
-      条目构建保持无 I/O，warning 文案由网关在构造期调用一次；
-    - 半配置（开关开启但必填项缺失）视为整通道未启用，网关在构造期
-      记录一条 warning（本模块的构建函数保持纯函数，不产生日志副作用）；
+      条目构建保持无 I/O；内置策略转译与条目构建在
+      ``config/model_resolver._assemble_route_state``；
+    - 半配置（开关开启但必填项缺失）视为整通道未启用，半配置 warning
+      每进程一次（``config/model_resolver._log_incomplete_once``）；
     - 已配置且被选中的通道不做静默换道：端点调用失败按网关既有错误
       语义上抛，调用方可见（见 :mod:`packages.harness.llm.gateway`）。
 
@@ -67,7 +68,8 @@ def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
 def log_incomplete_intimate_config(config: IntimateChannelConfig) -> None:
     """记录半配置 warning（开关开启但必填项缺失——整通道视为未启用）。
 
-    网关在构造期调用一次（策略装配阶段），避免每回合刷屏。
+    由 ``config/model_resolver._log_incomplete_once`` 保证每进程一次
+    （避免每回合刷屏）。
 
     Args:
         config: 亲密通道配置（缺失项来自 :attr:`missing_env_keys`）。

@@ -2118,7 +2118,7 @@ class HttpToolTargetModel(BaseModel):
             raise ValueError(
                 "扩展工具 url 不支持 userinfo（密钥请改用 header 的 {env:} 占位）"
             )
-        if "{env:" in value:
+        if "{env:" in value.lower():
             raise ValueError(
                 "扩展工具 url 不支持 {env:} 占位（运行期不会替换，会按字面发送）；"
                 "密钥请改用 header 的 {env:VAR_NAME}，或把值作为调用参数经 {参数名} 传入"
@@ -2171,9 +2171,9 @@ class HttpToolTargetModel(BaseModel):
         for name, header_value in value.items():
             if _HEADER_NAME_RE.fullmatch(name) is None:
                 raise ValueError(f"扩展工具请求头名称非法: {name!r}")
-            if "{env:" in header_value:
+            if "{env:" in header_value.lower():
                 literal = _ENV_PLACEHOLDER_RE.sub("", header_value)
-                if "{env:" in literal:
+                if "{env:" in literal.lower():
                     raise ValueError(
                         f"扩展工具请求头 {name} 的 {{env:}} 占位语法非法: {header_value!r}"
                     )

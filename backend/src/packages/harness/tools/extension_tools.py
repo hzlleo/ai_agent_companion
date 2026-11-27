@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
@@ -180,6 +180,110 @@ def _field_constraints(sub_schema: Mapping[str, Any]) -> dict[str, Any]:
     return constraints
 
 
+#: pydantic 约束失败错误码（区别于 Literal / 类型不匹配）。
+_CONSTRAINT_ERROR_TYPES: frozenset[str] = frozenset(
+    {
+        "string_pattern_mismatch",
+        "string_too_short",
+        "string_too_long",
+        "greater_than_equal",
+        "less_than_equal",
+        "too_short",
+        "too_long",
+    }
+)
+
+
+def _reject_inverted_ranges(
+    sub_schema: Mapping[str, Any], prop_name: str, tool_name: str
+) -> None:
+    """静态拒绝倒置范围（装配期 schema 自相矛盾）。
+
+    Args:
+        sub_schema: 属性子模式（含 ``items`` 时递归）。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: ``minimum > maximum`` / ``minLength > maxLength`` /
+            ``minItems > maxItems``。
+    """
+    for lower_key, upper_key in (
+        ("minimum", "maximum"),
+        ("minLength", "maxLength"),
+        ("minItems", "maxItems"),
+    ):
+        lower = sub_schema.get(lower_key)
+        upper = sub_schema.get(upper_key)
+        if (
+            isinstance(lower, (int, float))
+            and not isinstance(lower, bool)
+            and isinstance(upper, (int, float))
+            and not isinstance(upper, bool)
+            and lower > upper
+        ):
+            raise _extension_error(
+                tool_name,
+                f"参数 {prop_name} 的 schema 约束倒置: "
+                f"{lower_key}={lower} > {upper_key}={upper}",
+            )
+    items = sub_schema.get("items")
+    if isinstance(items, Mapping):
+        _reject_inverted_ranges(items, prop_name, tool_name)
+
+
+def _verify_enum_members(
+    args_model: type[BaseModel],
+    baseline: Mapping[str, Any],
+    prop_name: str,
+    members: Sequence[Any],
+    tool_name: str,
+) -> None:
+    """逐成员校验 enum；无一成员通过约束即装配期拒绝。
+
+    ``enum`` 与 ``pattern`` / ``minimum`` / ``maxLength`` 等值约束互斥：
+    至少一个成员满足全部约束才是可用 schema。
+
+    Args:
+        args_model: 已编译的参数校验 Model Class。
+        baseline: 其余属性的典型探针值（构造完整 payload）。
+        prop_name: 枚举属性名。
+        members: 枚举成员。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: 全部成员失败且至少一个成员因约束（非类型错误）
+            失败；或成员校验触发裸 ``TypeError``。
+    """
+    constraint_failure = False
+    for member in members:
+        payload = {**baseline, prop_name: member}
+        try:
+            args_model.model_validate(payload)
+        except TypeError as exc:
+            raise _extension_error(
+                tool_name,
+                f"参数 {prop_name} 的 schema 约束与声明类型不相容: {exc}",
+            ) from exc
+        except ValidationError as exc:
+            if any(
+                error["loc"]
+                and error["loc"][0] == prop_name
+                and error["type"] in _CONSTRAINT_ERROR_TYPES
+                for error in exc.errors()
+            ):
+                constraint_failure = True
+            continue
+        else:
+            return
+    if constraint_failure:
+        raise _extension_error(
+            tool_name,
+            f"参数 {prop_name} 的 enum 成员均不满足 schema 约束"
+            "（enum 与 pattern / minimum / maxLength 等互斥）",
+        )
+
+
 def _probe_values(sub_schema: Mapping[str, Any]) -> list[Any]:
     """构造单个属性子模式的典型探针值（装配期 schema 相容性自检）。
 
@@ -232,18 +336,29 @@ def _verify_args_model(
         tool_name: 工具名（错误文本定位面）。
 
     Raises:
-        BusinessException: 探针校验触发裸 ``TypeError``（约束与类型不相容）。
+        BusinessException: 探针校验触发裸 ``TypeError``（约束与类型不相容）；
+            范围倒置（``minimum > maximum`` 等）；``enum`` 成员无一满足附加
+            值约束。
     """
     probe_map: dict[str, list[Any]] = {}
     baseline: dict[str, Any] = {}
+    enum_props: dict[str, list[Any]] = {}
     for prop_name, raw_schema in schema.properties.items():
         sub_schema: Mapping[str, Any] = raw_schema if isinstance(raw_schema, Mapping) else {}
+        _reject_inverted_ranges(sub_schema, prop_name, tool_name)
+        enum_values = sub_schema.get("enum")
+        if isinstance(enum_values, list) and enum_values:
+            enum_props[prop_name] = list(enum_values)
         probes = _probe_values(sub_schema)
         if not probes:
             continue
         probe_map[prop_name] = probes
         baseline[prop_name] = probes[0]
+    for prop_name, members in enum_props.items():
+        _verify_enum_members(args_model, baseline, prop_name, members, tool_name)
     for prop_name, probes in probe_map.items():
+        if prop_name in enum_props:
+            continue
         for probe in probes:
             payload = {**baseline, prop_name: probe}
             try:

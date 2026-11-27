@@ -168,8 +168,10 @@ evaluate_route(role, policies, intimacy_level, now_ms, has_summary, purpose, res
 `route_policies` 与内置亲密策略随配置解析器（`ModelResolver`）热重建
 生效；网关无装配期策略 / 条目快照，每次裁决实时读取解析器。运行中重载
 config.yaml 会刷新条目、`intimate` 别名绑定、策略增删改与内置通道启停
-——策略变更无需重启进程。关闭或半配置内置通道时，热重建即清空其策略与
-条目（半配置 warning 每进程只记一次）。
+——策略变更无需重启进程，于下次 config.yaml 加载（启动或注册表写）时
+生效；无文件 watcher 与 reload 端点，手改 `route_policies` 后需一次注册表
+写或重启。关闭或半配置内置通道时，热重建即清空其策略与条目（半配置
+warning 每进程只记一次）。
 
 ## 内置亲密策略（roles:intimate）
 

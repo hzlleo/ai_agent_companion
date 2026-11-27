@@ -63,9 +63,12 @@
 - 不支持：嵌套 `object` 内部属性的约束（`object` 只校验为映射）、`format`、
   `oneOf` / `anyOf` / `allOf`、`const`、`$ref`。
 - **矛盾 schema 装配期拒绝**：编译后的参数模型用典型探针值自检（枚举逐
-  成员 / 基础类型典型值 / 数组空与元素探针），pydantic 抛裸 `TypeError`
-  （如混合类型 `enum` 叠加字符串 `pattern`）即构造期受控失败——该工具
-  跳过并记录 reason，不进入注册表；执行期 `TypeError` 捕获保留为纵深防御。
+  成员 / 基础类型典型值 / 数组空与元素探针）。三类值级矛盾在装配期受控
+  失败（该工具跳过并记录 reason，不进入注册表）：pydantic 抛裸 `TypeError`
+  （如混合类型 `enum` 叠加字符串 `pattern`）；`enum` 与 `pattern` /
+  `minimum` / `maxLength` 等值约束互斥且无任何成员满足约束；范围约束
+  倒置（`minimum > maximum` / `minLength > maxLength` / `minItems >
+  maxItems`）。执行期 `TypeError` 捕获保留为纵深防御。
 
 ## 密钥规则
 

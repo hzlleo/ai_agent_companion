@@ -66,6 +66,10 @@ async def test_header_env_placeholder_accepted() -> None:
     assert target.headers["Authorization"] == "{env:CALENDAR_API_TOKEN}"
     with pytest.raises(ValidationError):
         HttpToolTargetModel(url="http://h/x", headers={"Authorization": "{env:1BAD}"})
+    with pytest.raises(ValidationError):
+        HttpToolTargetModel(
+            url="http://h/x", headers={"Authorization": "{ENV:CALENDAR_API_TOKEN}"}
+        )
 
 
 async def test_header_secret_rejected_after_env_placeholder_removal() -> None:
@@ -109,6 +113,8 @@ async def test_url_env_placeholder_rejected_at_assembly() -> None:
         "https://h/x?token={env:SECRET}",
         "https://h/x?access_token={env:API_TOKEN}",
         "https://h/{env:BASE}/x",
+        "https://h/x?token={ENV:SECRET}",
+        "https://h/x?access_token={Env:API_TOKEN}",
     ):
         with pytest.raises(ValidationError):
             HttpToolTargetModel(url=bad)
