@@ -3282,6 +3282,19 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
   其余 P2 新增守卫。未跑 tests-all / coverage-gates / verify-slice /
   任何 git 命令（按纪律由主 Agent 执行）。
 
+**Oracle 再审结论（提交 `ff19869`；不判 PASS——1×P2 + 4 条非阻塞观察；仅记录未修，暂停待下周）**
+回归面全绿（verify-slice 10/10：tests-all 3678 / coverage 24 组 / typecheck 228 / seekdb 15 / 前端 717+96.11；根 gates exit 0；`814200df` 变异前后复算一致）。8 项中 7 项闭合（P1-1 空文件守卫、P2-1 残留别名、P2-2 复位守卫、P2-3 值级矛盾、P2-4 `{ENV:`、P2-5 WS URL、P2-6 正向守卫、P2-7 docstring 主体），P2-8 文档口径写反。
+
+**F-1 · P2（P2-8 文档与注册表写路径相反）**：`docs/backend/config.md:189`、`llm.md:171-173` 新增句写「手改 `route_policies` 后需一次注册表写或重启」。实际注册表写以内存 `runtime_llm_config` 为基底整体回写 `llm` 段（`registry_admin.py:334/355/415/475` → `section_admin.py:220-221`），之后才在 `registry_admin.py:213` 重读磁盘——手改内容在重读前已被覆盖。Oracle 实测：手改追加策略 `p2` 与一条显式绑定 → `create_entry` → 落盘与内存策略均回退 `['p1']`、绑定被清，手改仅存于 `config.yaml.bak-<epoch-ms>`。**最小修复**：两处改为「手改 `route_policies` 后须重启生效；注册表写按内存态整体回写 `llm` 段（含 `route_policies` / `role_bindings`），会覆盖尚未加载的手改内容（仅留 `.bak`）；手改后、重启前不要做注册表写」；并核对「无需重启」只对 `.env` 文件形态的内置通道启停成立，进程环境变量形态仍需重启；策略增删改无管理 API，只能手改加重启。
+
+**非阻塞观察（下周视情况一并收）**：
+1. P2-7 残留矛盾：`intimate_router.py:7-8`、`intimate_models.py:6-7` 写「条目构建在 `config/model_resolver._assemble_route_state`」，但 `build_intimate_entry` 在 `intimate_router.py:35`，与 `intimate_router.py:1` 标题及 `intimate_models.py:27`「注册表条目构建在 router 模块完成」矛盾。改为「策略转译在 `_assemble_route_state`，其调用本模块 `build_intimate_entry`」。
+2. P2-6 默认 handler 失去守卫：测试自带的 runtime handler 接管连接，删默认 `realtimeVoiceWsHandler`（`server.ts:2043/2061`）realtime 目录仍 24/24 绿；LEDGER 记的「移除 handler → 1 failed」实为移除测试自己的 `server.use`。可选加固：默认 handler 回调导出为可 spy 函数，断言被调用 1 次。
+3. P2-1 守卫未锁「按对象身份」：`model_resolver.py:290` 改无条件删除守卫仍绿（行为正确——显式登记 `intimate` 指向别条目时关闭后保留，已实测）。可选：用例补该段断言。
+4. P2-3 结果与成员顺序相关：顶层混合类型 enum + 字符串约束时 `["a",1]` 通过、`[1,"a"]` 拒绝（items 级两种顺序均拒）。通过侧运行期对成员 `1` 走 registry `except TypeError` 臂受控失败，安全但口径不一。
+
+**暂停点**：`feat/r4-7-followups` 本地两提交（`59fc157` + `ff19869`）未推送；下周按 F-1 修复 → 可选收观察 1-4 → Oracle 三审至 PASS → 推 PR（PR#47 合并后 rebase 到 main）→ 测试提速甲+乙 → 丙。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 缓解台账（非根修，已排期）
