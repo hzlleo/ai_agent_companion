@@ -9,7 +9,7 @@
  */
 
 import { setupServer } from 'msw/node'
-import { http, HttpResponse } from 'msw'
+import { http, HttpResponse, ws } from 'msw'
 import { API_BASE_URL, API_PREFIX } from '@/api/client'
 import type { ResultDTO } from '@/types/common'
 import type {
@@ -2027,6 +2027,20 @@ export const canvasHandlers = [
   }),
 ]
 
+/**
+ * 实时语音上行 WebSocket 链接：默认工厂（真实 `WebSocket`）连接的落点。
+ * 只保持连接、不主动回 ready——相关用例仅断言「连接中」状态。
+ */
+export const realtimeVoiceWs = ws.link(
+  'ws://127.0.0.1:8000/api/v1/realtime/voice/ws',
+)
+
+/** 实时语音连接 handler（空监听 = 握手成功、后续帧由会话关闭处理）。 */
+export const realtimeVoiceWsHandler = realtimeVoiceWs.addEventListener(
+  'connection',
+  () => {},
+)
+
 /** 共享 msw 服务器（setup.ts 管理生命周期）。 */
 export const server = setupServer(
   ...personaHandlers,
@@ -2040,4 +2054,5 @@ export const server = setupServer(
   ...coreMemoryHandlers,
   ...stickerHandlers,
   ...canvasHandlers,
+  realtimeVoiceWsHandler,
 )

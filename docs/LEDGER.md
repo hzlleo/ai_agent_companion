@@ -3130,6 +3130,63 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
   schema 用例以裸 `TypeError` failed；`route_policy.py:256` 的 `max=` 改
   `上限` → 上下沿区分用例 failed。
 
+**跟进修复（R4-7b 热重载语义 / 装配期拒绝 / 前端 MSW 卫生；只记事实，不复审结论）**：
+- **F1 策略集挪到解析器（热重载语义与条目对齐）**：删除网关三处装配期
+  状态（`_builtin_intimate_entry` / `_policies` 实例字段 / `_route_api_keys`）
+  与 `_assemble_policies` / `_ensure_builtin_route_target`；`ModelResolver`
+  新增 `route_policies` / `builtin_route_entries` / `intimate_config` 只读
+  属性与 `resolve_route_target` / `configure_route_state`，
+  `rebuild(route_policies=..., intimate_config=...)` 与
+  `rebuild_model_resolver` 一并转译用户策略 + 内置通道（关闭 / 半配置清空；
+  半配置 warning 进程级一次）。loader 的 `load_config_yaml` /
+  `load_all_config` / `apply_llm_config_to_runtime` 均传入；网关
+  `route_policies` / `_evaluate_route` / `_route_wire_api_key` 实时读解析器，
+  构造签名 `route_policies` / `intimate_config` 仅显式注入面（生产经
+  loader，`app/main.py` 不再传）。转译落在 `config/model_resolver.py` 的
+  理由：生产 loader 与网关测试注入共用同一解析器入口，避免 llm→loader
+  反向依赖与双份转译；`_policies` 保留为读解析器的兼容属性（既有测试
+  读取面零改动）。既有 `test_gateway_registers_builtin_target_after_resolver_rebuild`
+  经 `resolve_route_target` 的内置条目兜底保持通过。
+- **F2 URL `{env:}` 装配期拒绝**：`config/models.py::_validate_url_scheme`
+  与 userinfo 同位拒绝 `{env:`，错误文本指向 header / 参数占位；
+  `test_extension_models` 补拒 / 过守卫。
+- **F3 矛盾 schema 装配期拒绝**：`tools/extension_tools.py::_build_args_model`
+  编译后用典型探针值自检（enum 逐成员 / integer 0 / string "x" / boolean
+  True / number 0.0 / array 空与元素探针），裸 `TypeError` 转
+  `BusinessException`；`registry.py:254` 的 `(ValidationError, TypeError)`
+  保留为纵深防御；`test_mixed_literal...` 改为断言构造期失败并补 registry
+  跳过隔离用例。
+- **F4 MSW WebSocket handler 卫生**：`frontend/src/test/server.ts` 增
+  `ws.link('ws://127.0.0.1:8000/api/v1/realtime/voice/ws')` + 空
+  `connection` 监听并纳入 `setupServer`；`RealtimeVoicePage.test.tsx` 增
+  守卫用例（spy `console.error`，单独跑无 `[MSW] Error`）。
+- 命令 + 退出码（本分支工作区）：`cd backend && pixi run pytest
+  src/tests/unit/test_llm_route_policy.py src/tests/unit/test_llm_intimate_channel.py
+  src/tests/unit/test_llm_gateway.py src/tests/unit/test_config_loader.py
+  src/tests/unit/test_config_model_resolver.py src/tests/unit/test_extension_tools.py
+  src/tests/unit/test_extension_models.py src/tests/unit/test_models_api.py
+  --asyncio-mode=auto` → 0（196 passed）；改动源文件 `pixi run mypy` → 0（7
+  source files）；改动源 / 测试文件 `pixi run ruff check` → 0；
+  `cd frontend && pixi run test -- --run src/pages/realtime` → 0（24 passed /
+  2 files；stderr `[MSW] Error` 计数 0）；`pixi run lint` → 0；
+  `prose_pin_check.py --gate` → 0（prose 75 <= 基线 75）；
+  `red-probe --gate` → 0（41 探针 / 227 源文件 <= 冻结基线 190）；
+  `assertion_freeze.py --update` → 0（240 文件 / asserts=10173 /
+  raises=784）/ `--enforce` → 0。loader 写入 / 关闭清空由
+  `test_config_loader.py::test_load_config_yaml_writes_route_state_and_clears_on_disable`
+  锁定。
+- 变异实证（临时改动后还原，`cmp` 确认源文件复原）：网关构造期快照
+  `route_policies`（属性与 `_evaluate_route` 读实例字段）→ 新增两条热重建
+  用例 failed；去掉 URL `{env:` 检查 → URL 守卫 failed；去掉
+  `_verify_args_model` 调用 → 矛盾 schema 两条用例 failed；从
+  `setupServer` 移除 WS handler → 前端守卫 failed（stderr `[MSW] Error` 2 次）。
+- 偏离：任务清单中的 `test_config_models_api.py` 在树内不存在，以直接
+  涉及解析器改动的 `test_config_model_resolver.py` 替代执行；
+  `test_models_api.py` 的 `flaky_rebuild` monkeypatch 补 `**kwargs` 以匹配
+  扩展后的 `rebuild_model_resolver` 签名；前端新增 1 条守卫用例（既有
+  realtime 用例零改动通过）。未跑 tests-all / coverage-gates / verify-slice /
+  任何 git 命令（按纪律由主 Agent 执行）。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 缓解台账（非根修，已排期）

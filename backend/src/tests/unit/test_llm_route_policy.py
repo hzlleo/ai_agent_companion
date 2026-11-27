@@ -1057,3 +1057,59 @@ async def test_gateway_registers_builtin_target_after_resolver_rebuild() -> None
     finally:
         await manager.stop()
     assert len(handler.target_requests) == 1
+
+
+async def test_hot_rebuild_route_policy_effective_without_gateway_snapshot() -> None:
+    """热重建新增 chat→X 策略：网关即时生效（无装配期策略快照）。"""
+    handler = DualEndpointHandler()
+    manager = await _make_pool_manager(handler)
+    resolver = ModelResolver([_chat_entry()])
+    target = parse_model_entry(
+        {
+            "name": "hot-target",
+            "base_url": _TARGET_BASE_URL,
+            "api_key_env": "",
+            "model": "hot-model",
+            "roles": [],
+        }
+    )
+    try:
+        gateway = _gateway(manager, resolver=resolver)
+        assert gateway.route_policies == ()
+        resolver.rebuild(
+            [_chat_entry(), target],
+            route_policies=[
+                _policy(condition=RouteConditionModel(), target_role="hot_target")
+            ],
+        )
+        resolver.register_route_target("hot_target", target)
+        await gateway.chat_by_role("chat", _messages())
+    finally:
+        await manager.stop()
+    assert len(handler.target_requests) == 1
+    assert handler.default_requests == []
+    assert _json_body(handler.target_requests[0])["model"] == "hot-model"
+
+
+async def test_hot_rebuild_disables_builtin_intimate_channel() -> None:
+    """热重建关闭内置通道：策略与条目即时清空，下次调用直连原角色。"""
+    handler = DualEndpointHandler()
+    manager = await _make_pool_manager(handler)
+    resolver = ModelResolver([_chat_entry()])
+    try:
+        gateway = _gateway(
+            manager,
+            resolver=resolver,
+            intimate_config=_complete_intimate_config(),
+        )
+        resolver.rebuild(
+            [_chat_entry()],
+            route_policies=[],
+            intimate_config=_complete_intimate_config(enabled=False),
+        )
+        assert gateway.route_policies == ()
+        await gateway.chat_by_role("chat", _messages(), intimacy_level=3)
+    finally:
+        await manager.stop()
+    assert handler.target_requests == []
+    assert len(handler.default_requests) == 1

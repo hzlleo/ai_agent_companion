@@ -62,13 +62,18 @@
   `minItems` / `maxItems`、`additionalProperties`（`false` = 拒绝额外键）。
 - 不支持：嵌套 `object` 内部属性的约束（`object` 只校验为映射）、`format`、
   `oneOf` / `anyOf` / `allOf`、`const`、`$ref`。
+- **矛盾 schema 装配期拒绝**：编译后的参数模型用典型探针值自检（枚举逐
+  成员 / 基础类型典型值 / 数组空与元素探针），pydantic 抛裸 `TypeError`
+  （如混合类型 `enum` 叠加字符串 `pattern`）即构造期受控失败——该工具
+  跳过并记录 reason，不进入注册表；执行期 `TypeError` 捕获保留为纵深防御。
 
 ## 密钥规则
 
 - header 值以 `{env:VAR_NAME}` 引用进程环境变量；构造期缺失即装配失败。
 - 占位剔除后的剩余字面仍按密钥形态检查（大小写不敏感）：`Bearer ` /
   `Basic ` / `sk-` 前缀（后跟非空字面）或剩余字面长度 > 32 → 拒绝。
-- URL **不支持** `{env:}`；URL 禁止 userinfo（`http://user:pass@host`）。
+- URL **不支持** `{env:}`（装配期拒绝——运行期不会替换，会按字面发送）；
+  URL 禁止 userinfo（`http://user:pass@host`）。
   查询串中的常见密钥参数名（`key` / `token` / `apikey` / `api_key` /
   `api-key` / `secret` / `access_token` / `auth_token`）先剔除 `{...}`
   参数占位，剩余字面 ≥16 字符 → 拒绝，密钥必须改走 header 的 `{env:}`
