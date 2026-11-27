@@ -178,7 +178,7 @@ def _decide_target(
             （``MODEL_NOT_FOUND``）。
     """
     try:
-        target_entry = resolver.resolve_optional(policy.target_role)
+        target_entry = resolver.resolve_route_target(policy.target_role)
     except BusinessException:
         if policy.fallback_to_source:
             return RouteDecisionModel(

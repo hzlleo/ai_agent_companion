@@ -47,6 +47,7 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     StrictStr,
+    ValidationError,
     create_model,
 )
 
@@ -179,15 +180,98 @@ def _field_constraints(sub_schema: Mapping[str, Any]) -> dict[str, Any]:
     return constraints
 
 
-def _build_args_model(schema: JsonSchema) -> type[BaseModel]:
+def _probe_values(sub_schema: Mapping[str, Any]) -> list[Any]:
+    """构造单个属性子模式的典型探针值（装配期 schema 相容性自检）。
+
+    枚举逐成员、基础类型取典型值、数组取空数组与各元素探针的单元数组；
+    未知 / 无类型模式不产生探针。
+
+    Args:
+        sub_schema: 属性子模式。
+
+    Returns:
+        待校验的探针值列表（可为空）。
+    """
+    enum_values = sub_schema.get("enum")
+    if isinstance(enum_values, list) and enum_values:
+        return list(enum_values)
+    raw_type = sub_schema.get("type")
+    if raw_type == "integer":
+        return [0]
+    if raw_type == "string":
+        return ["x"]
+    if raw_type == "boolean":
+        return [True]
+    if raw_type == "number":
+        return [0.0]
+    if raw_type == "array":
+        items = sub_schema.get("items")
+        item_schema: Mapping[str, Any] = items if isinstance(items, Mapping) else {}
+        probes: list[Any] = [[]]
+        probes.extend([probe] for probe in _probe_values(item_schema))
+        return probes
+    if raw_type == "object":
+        return [{}]
+    return []
+
+
+def _verify_args_model(
+    args_model: type[BaseModel],
+    schema: JsonSchema,
+    tool_name: str,
+) -> None:
+    """用典型探针值试校验编译结果（矛盾 schema 装配期受控失败）。
+
+    pydantic 对混合类型 ``Literal`` 叠加字符串约束（如
+    ``enum=[1, "a"]`` + ``pattern``）会抛裸 ``TypeError``——装配期在此
+    转为业务异常，registry 构造期隔离将该工具跳过并记录 reason。
+
+    Args:
+        args_model: 已编译的参数校验 Model Class。
+        schema: 工具参数 JSON Schema。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: 探针校验触发裸 ``TypeError``（约束与类型不相容）。
+    """
+    probe_map: dict[str, list[Any]] = {}
+    baseline: dict[str, Any] = {}
+    for prop_name, raw_schema in schema.properties.items():
+        sub_schema: Mapping[str, Any] = raw_schema if isinstance(raw_schema, Mapping) else {}
+        probes = _probe_values(sub_schema)
+        if not probes:
+            continue
+        probe_map[prop_name] = probes
+        baseline[prop_name] = probes[0]
+    for prop_name, probes in probe_map.items():
+        for probe in probes:
+            payload = {**baseline, prop_name: probe}
+            try:
+                args_model.model_validate(payload)
+            except TypeError as exc:
+                raise _extension_error(
+                    tool_name,
+                    f"参数 {prop_name} 的 schema 约束与声明类型不相容: {exc}",
+                ) from exc
+            except ValidationError:
+                # 探针值可合法地不满足业务约束（如 minimum=5 遇典型值 0）；
+                # 只有裸 TypeError 才代表 schema 自相矛盾。
+                continue
+
+
+def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
     """把工具 ``parameters`` JSON Schema 编译为参数校验 Model Class。
 
     Args:
         schema: 工具参数 JSON Schema。
+        tool_name: 工具名（装配期 schema 自检的错误文本定位面）。
 
     Returns:
         动态 pydantic Model Class（registry 执行前经 ``model_validate``
         校验并物化默认值）。
+
+    Raises:
+        BusinessException: 编译结果无法接受典型探针值（矛盾 schema）。
     """
     field_definitions: dict[str, Any] = {}
     required = set(schema.required)
@@ -206,11 +290,13 @@ def _build_args_model(schema: JsonSchema) -> type[BaseModel]:
     extra: Literal["allow", "forbid"] = (
         "forbid" if schema.additional_properties is False else "allow"
     )
-    return create_model(
+    args_model: type[BaseModel] = create_model(
         "ExtensionToolArgsModel",
         __config__=ConfigDict(extra=extra),
         **field_definitions,
     )
+    _verify_args_model(args_model, schema, tool_name)
+    return args_model
 
 
 def _declared_placeholders(template: str) -> set[str]:
@@ -510,14 +596,15 @@ def build_extension_tool(
         ``(spec, executor)`` 二元组（经 registry 注册）。
 
     Raises:
-        BusinessException: 占位未声明 / 环境变量缺失 / header 换行。
+        BusinessException: 占位未声明 / 环境变量缺失 / header 换行 /
+            参数 schema 自相矛盾（探针校验触发裸 ``TypeError``）。
     """
     declared = set(spec.parameters.properties)
     _ensure_declared(target.url, declared, spec.name, "url")
     for header_name, header_value in target.headers.items():
         _ensure_declared(header_value, declared, spec.name, f"请求头 {header_name}")
     resolved_headers = _resolve_env_headers(target.headers, spec.name)
-    args_model = _build_args_model(spec.parameters)
+    args_model = _build_args_model(spec.parameters, tool_name=spec.name)
     tool_spec = ToolSpecModel(
         name=spec.name,
         description=spec.description,

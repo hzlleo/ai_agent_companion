@@ -489,11 +489,12 @@ async def test_rebuild_failure_rolls_back_in_memory_registry(
     def flaky_rebuild(
         models: Sequence[LlmModelEntry],
         role_bindings: Mapping[str, str] | None = None,
+        **kwargs: object,
     ) -> object:
         if not calls:
             calls.append(1)
             raise RuntimeError("forced resolver rebuild failure")
-        return real_rebuild(models, role_bindings)
+        return real_rebuild(models, role_bindings, **kwargs)
 
     monkeypatch.setattr(config_loader, "rebuild_model_resolver", flaky_rebuild)
 

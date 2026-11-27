@@ -11,11 +11,12 @@ import pytest
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.service import ChatService
-from packages.harness.config.models import ExtensionTool
+from packages.harness.config.models import ExtensionsConfig, ExtensionTool
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatResponseModel, ToolCallModel
 from packages.harness.memory.models import MemoryProvenance
 from packages.harness.persona.chara_card import CharaCardModel
+from packages.harness.tools.extension_registry import register_extension_tools
 from packages.harness.tools.extension_tools import build_extension_tool
 from packages.harness.tools.registry import ToolRegistry
 from packages.harness.tools.tool_models import ToolExecutor, ToolSpecModel
@@ -450,7 +451,7 @@ async def test_json_schema_items_constraints_accept_valid_elements() -> None:
 
 
 async def test_mixed_literal_with_incompatible_constraint_fails_controlled() -> None:
-    """混合类型 enum + 字符串约束：不兼容值走受控失败，registry.execute 不抛。"""
+    """混合类型 enum + 字符串约束：装配期即受控失败（不再等到执行期）。"""
     tool = _extension(
         parameters={
             "type": "object",
@@ -467,11 +468,42 @@ async def test_mixed_literal_with_incompatible_constraint_fails_controlled() -> 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
     ) as client:
-        registry, _, _ = _register(tool, lambda: client)
-        result = await registry.execute(tool.name, {"tags": [1]})
+        with pytest.raises(BusinessException) as exc_info:
+            _register(tool, lambda: client)
 
-    assert result.ok is False
-    assert "参数校验失败" in (result.error or "")
+    assert exc_info.value.code == ErrorCode.INTERNAL_ERROR
+    assert "tags" in (exc_info.value.message or "")
+
+
+async def test_incompatible_schema_skipped_at_registration() -> None:
+    """矛盾 schema：装配期失败被隔离——该工具 skipped + reason，不注册。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": [1, "a"], "pattern": "^a$"},
+                },
+            },
+            "required": ["tags"],
+        }
+    )
+    config = ExtensionsConfig(enabled=True, allow_override_builtin=False, tools=[tool])
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry = ToolRegistry()
+        report = register_extension_tools(
+            registry, config, http_client_factory=lambda: client
+        )
+
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert report.skipped[0].name == tool.name
+    assert "tags" in report.skipped[0].reason
+    assert registry.tool_names == []
 
 
 async def test_non_json_response_fails_controlled() -> None:

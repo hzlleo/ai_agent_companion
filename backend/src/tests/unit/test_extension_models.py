@@ -103,6 +103,19 @@ async def test_url_userinfo_and_secret_query_rejected() -> None:
     assert HttpToolTargetModel(url="https://h/x?token={token}").url.endswith("token={token}")
 
 
+async def test_url_env_placeholder_rejected_at_assembly() -> None:
+    """url 含 {env:} 占位：装配期拒绝（运行期不替换，会按字面发送）。"""
+    for bad in (
+        "https://h/x?token={env:SECRET}",
+        "https://h/x?access_token={env:API_TOKEN}",
+        "https://h/{env:BASE}/x",
+    ):
+        with pytest.raises(ValidationError):
+            HttpToolTargetModel(url=bad)
+    accepted = HttpToolTargetModel(url="https://h/x?token={user_access_token}")
+    assert accepted.url.endswith("token={user_access_token}")
+
+
 async def test_url_secret_query_placeholder_value_not_rejected() -> None:
     """查询串密钥参数的值是合法参数名占位：剔除后不按字面长度拒绝。"""
     accepted = HttpToolTargetModel(
