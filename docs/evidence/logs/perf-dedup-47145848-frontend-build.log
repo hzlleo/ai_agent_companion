@@ -39,4 +39,4 @@ computing gzip size...
 [2mdist/[22m[2massets/[22m[36mclient-BktjHM10.js                       [39m[1m[2m 62.80 kB[22m[1m[22m[2m │ gzip:  23.89 kB[22m
 [2mdist/[22m[2massets/[22m[36mMemoriesPage-ClR7FwCF.js                 [39m[1m[2m 68.10 kB[22m[1m[22m[2m │ gzip:  16.41 kB[22m
 [2mdist/[22m[2massets/[22m[36mindex-Br1dh93D.js                        [39m[1m[2m389.80 kB[22m[1m[22m[2m │ gzip: 123.62 kB[22m
-[32m✓ built in 2.96s[39m
+[32m✓ built in 3.12s[39m

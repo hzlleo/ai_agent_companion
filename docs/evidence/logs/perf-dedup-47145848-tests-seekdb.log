@@ -48,4 +48,4 @@ src/tests/integration_seekdb/test_concurrency_invariants.py::test_with_for_updat
     await self._query(query)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 15 passed, 10 warnings in 18.02s =======================
+======================= 15 passed, 10 warnings in 18.43s =======================

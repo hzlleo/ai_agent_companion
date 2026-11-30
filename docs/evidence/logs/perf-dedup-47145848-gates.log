@@ -3,7 +3,7 @@
  WARN Using local manifest /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/backend/pixi.toml rather than /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/pixi.toml from environment variable `PIXI_WORKSPACE_MANIFEST`
 ✨ Pixi task (comment-gates in default): python ../scripts/check_chinese_comments.py: (中文注释门禁（docstring 存在性 + 中文；Google 段落缺口以 hints 报告）)
 
-[check_chinese_comments] files=399 modules=288 classes=772 functions=1253 violations=0 hints=24 skips=139
+[check_chinese_comments] files=399 modules=288 classes=772 functions=1259 violations=0 hints=24 skips=142
 [check_chinese_comments] skips（启发式未强制，不计违规）:
   backend/src/app/main.py: `lifespan` 生成器函数，Returns 检查跳过（应记 Yields）
   backend/src/packages/harness/channels/channel_service.py: `active_channels` property/overload 装饰器，段落检查跳过
@@ -65,6 +65,9 @@
   backend/src/packages/harness/chat/service.py: `stream_reply` 生成器函数，Returns 检查跳过（应记 Yields）
   backend/src/packages/harness/config/model_resolver.py: `models` property/overload 装饰器，段落检查跳过
   backend/src/packages/harness/config/model_resolver.py: `bound_roles` property/overload 装饰器，段落检查跳过
+  backend/src/packages/harness/config/model_resolver.py: `route_policies` property/overload 装饰器，段落检查跳过
+  backend/src/packages/harness/config/model_resolver.py: `builtin_route_entries` property/overload 装饰器，段落检查跳过
+  backend/src/packages/harness/config/model_resolver.py: `intimate_config` property/overload 装饰器，段落检查跳过
   backend/src/packages/harness/config/models.py: `async_sqlalchemy_url` property/overload 装饰器，段落检查跳过
   backend/src/packages/harness/config/wizard_fields.py: `is_sensitive` property/overload 装饰器，段落检查跳过
   backend/src/packages/harness/config/wizard_fields.py: `field_type` property/overload 装饰器，段落检查跳过
@@ -209,14 +212,14 @@ ok   frontend-eslint-disable: 0 ≤ 基线 0
 [todo_freeze_check] 棘轮通过（无回升）
  WARN Using local manifest /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/backend/pixi.toml rather than /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/pixi.toml from environment variable `PIXI_WORKSPACE_MANIFEST`
 ✨ Pixi task (doc-counts in default): python ../scripts/check_doc_counts.py: (文档数字真相门（规则 / 红队 / 配置分节计数对照文档字面）)
-2026-11-30 10:58:22.734 | DEBUG    | packages.harness.database.units.engine_holder:__setattr__:69 - EngineHolder 写入: async_engine=None
-2026-11-30 10:58:22.734 | DEBUG    | packages.harness.database.units.engine_holder:__setattr__:69 - EngineHolder 写入: session_factory=None
-2026-11-30 10:58:22.734 | DEBUG    | packages.harness.database.units.engine_holder:__setattr__:69 - EngineHolder 写入: owner_token=None
-2026-11-30 10:58:22.857 | INFO     | packages.harness.config.model_resolver:rebuild:121 - 模型解析器索引已重建: models=0, roles=[]
+2026-11-30 11:48:27.584 | DEBUG    | packages.harness.database.units.engine_holder:__setattr__:69 - EngineHolder 写入: async_engine=None
+2026-11-30 11:48:27.585 | DEBUG    | packages.harness.database.units.engine_holder:__setattr__:69 - EngineHolder 写入: session_factory=None
+2026-11-30 11:48:27.585 | DEBUG    | packages.harness.database.units.engine_holder:__setattr__:69 - EngineHolder 写入: owner_token=None
+2026-11-30 11:48:27.708 | INFO     | packages.harness.config.model_resolver:rebuild:170 - 模型解析器索引已重建: models=0, roles=[], route_policies=0
 [check_doc_counts] 文档数字与措辞一致：13 项（规则 29 条 / 红队 55 条 / 配置分节 32 项 / 措辞扫描 879 文件）
  WARN Using local manifest /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/backend/pixi.toml rather than /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/pixi.toml from environment variable `PIXI_WORKSPACE_MANIFEST`
 ✨ Pixi task (assertion-freeze in default): python ../scripts/assertion_freeze.py --enforce: (单元测试断言侵蚀棘轮（计数下降即红）)
-[assertion_freeze] 文件 240 份；asserts=10155；raises=782
+[assertion_freeze] 文件 240 份；asserts=10192；raises=786
 [assertion_freeze] 棘轮通过（无计数下降、无基线内外文件缺口）
  WARN Using local manifest /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/backend/pixi.toml rather than /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/pixi.toml from environment variable `PIXI_WORKSPACE_MANIFEST`
 ✨ Pixi task (surface-check in default): python ../scripts/surface_check.py --enforce: (HTTP wire 模型导出面完整性门（含豁免规模棘轮与 .env.example 键面复核）)
@@ -232,12 +235,12 @@ ok   frontend-eslint-disable: 0 ≤ 基线 0
 [bench_core] 本机实测（同机复跑为准，跨机绝对耗时不可比）
 用例                                                      median µs       p95 µs     基线 median µs       比值
 --------------------------------------------------------------------------------------------------------
-flow_gate.evaluate_flow_gate                                0.887        1.082            1.659     0.53
-persona.build_relationship_summary.200_facts              243.531      247.431          356.228     0.68
-persona.build_relationship_summary.empty_facts              2.024        2.098            2.943     0.69
-voice.split_assistant_sentences.long_text                 148.298      149.991          221.407     0.67
-voice.energy_vad.feed_60_frames                           491.009      514.696          720.510     0.68
-chat.render_relationship_block.synthetic                    2.338        2.348            3.482     0.67
+flow_gate.evaluate_flow_gate                                0.927        1.170            1.659     0.56
+persona.build_relationship_summary.200_facts              250.187      257.691          356.228     0.70
+persona.build_relationship_summary.empty_facts              2.086        2.177            2.943     0.71
+voice.split_assistant_sentences.long_text                 153.903      161.070          221.407     0.70
+voice.energy_vad.feed_60_frames                           518.536      557.592          720.510     0.72
+chat.render_relationship_block.synthetic                    2.545        2.555            3.482     0.73
 [bench_core] 门禁通过（6 项均在 median × 10 内）
 [bench_core] 完成模式=gate 用例=6 结果=PASS
  WARN Using local manifest /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/backend/pixi.toml rather than /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/pixi.toml from environment variable `PIXI_WORKSPACE_MANIFEST`
@@ -246,8 +249,8 @@ chat.render_relationship_block.synthetic                    2.338        2.348  
 [api_smoke] 冒烟完成 端点=4 模式=self-check
  WARN Using local manifest /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/backend/pixi.toml rather than /home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion/pixi.toml from environment variable `PIXI_WORKSPACE_MANIFEST`
 ✨ Pixi task (prose-pin in default): python ../scripts/prose_pin_check.py --gate: (prose-pin 报告 + prose 计数棘轮门禁（只降不升）)
-[prose_pin_check] 测试文件 245 份；含断言用例 3127 个；命中实现源字面量 574 个
-[prose_pin_check] 疑似 prose pin（prose 桶）75 个；分桶 prose=75, field_or_code=499
+[prose_pin_check] 测试文件 245 份；含断言用例 3136 个；命中实现源字面量 575 个
+[prose_pin_check] 疑似 prose pin（prose 桶）75 个；分桶 prose=75, field_or_code=500
 [prose_pin_check] 纯结构断言用例 220 个（占比 7.0%——越高越不依赖文案）
   - [prose] x8 '以后都用简体中文' @ backend/src/tests/unit/test_directives_api.py:88
   - [prose] x7 '不是合法 JSON' @ backend/src/tests/unit/test_dream_api.py:233
