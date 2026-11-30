@@ -4,8 +4,9 @@
 
     - 本模块只消费 :class:`~packages.harness.llm.intimate_models.
       IntimateChannelConfig`，**不读数据库、不读系统时钟、不发请求**；
-      条目构建保持无 I/O；内置策略转译与条目构建在
-      ``config/model_resolver._assemble_route_state``；
+      条目构建保持无 I/O；内置策略的转译入口（配置 → 策略 + 条目）在
+      ``config/model_resolver._assemble_route_state``，其调用本模块的
+      :func:`build_intimate_entry` 构建条目；
     - 半配置（开关开启但必填项缺失）视为整通道未启用，半配置 warning
       每进程一次（``config/model_resolver._log_incomplete_once``）；
     - 已配置且被选中的通道不做静默换道：端点调用失败按网关既有错误

@@ -3295,6 +3295,14 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **暂停点**：`feat/r4-7-followups` 本地两提交（`59fc157` + `ff19869`）未推送；下周按 F-1 修复 → 可选收观察 1-4 → Oracle 三审至 PASS → 推 PR（PR#47 合并后 rebase 到 main）→ 测试提速甲+乙 → 丙。
 
+**跟进批三审修复（PR#47 合入 `2e2dc5c` 后分支 rebase 到 main；F-1 + 观察 1-3 收口，观察 4 为设计边界未动）**
+- F-1：`docs/backend/llm.md` 热重载节与 `docs/backend/config.md` 改为「手改 `route_policies` 后须重启生效；注册表写以内存 `llm` 段整体回写（含 `route_policies` / `role_bindings`）再重读，尚未加载的手改会被覆盖、只留 `.bak`；手改后、重启前不要做注册表写；内置通道 `.env` 文件形态下次加载生效、进程环境变量形态仍需重启；无 watcher 与 reload 端点」。
+- 观察 1：`intimate_router.py` / `intimate_models.py` 模块 docstring 改为「转译入口在 `config/model_resolver._assemble_route_state`，其调用 `intimate_router.build_intimate_entry` 构建条目」，与 `intimate_router.py:1` 标题及 `intimate_models.py` 末段「条目构建在 router 模块」一致。
+- 观察 2：`server.ts` 默认 WS handler 回调导出为 `onRealtimeVoiceConnection = vi.fn(() => {})`；守卫改为 `mockClear` + `toHaveBeenCalledTimes(1)`，不再 `server.use` 另挂 handler。变异：从 `setupServer` 移除 `realtimeVoiceWsHandler` → 守卫 1 failed（旧守卫此变异下 24/24 绿）。
+- 观察 3：`test_configure_route_state_clears_stale_builtin_alias_on_disable` 追加「齐全 → 显式覆盖 `intimate` 到另一条目 → 关闭」段（覆盖别名须与旧内置条目在同一次 configure 前就位——首版断言把覆盖放在第二次关闭之后，删除循环遍历的内置条目表已空，变异不红；已重设计）。变异：`model_resolver.py:290` 身份比较改 `role in by_role` → 1 failed / 13 passed。
+- 观察 4 未动：顶层混合类型 enum + 字符串约束的成员顺序依赖（`["a",1]` 过 / `[1,"a"]` 拒）。通过侧运行期走 registry `except TypeError` 臂受控失败，安全；统一口径需在装配期对「混合类型 Literal 叠字符串约束」整体拒绝，会连带拒绝当前可用的 `["a",1]` 形态——待拍板。
+- 门禁：`verify-slice --with-seekdb --with-frontend` PASS（tests-all 3678 / coverage 24 组 / typecheck 228 / seekdb 15 / 前端 717 @ 96.11）；证据 `r4-7-followups-b4ddd012.json`（rebase 到 main 后的 canonical；旧 `86002167` / `814200df` 对应 rebase 前的树，保留为历史）。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 缓解台账（非根修，已排期）

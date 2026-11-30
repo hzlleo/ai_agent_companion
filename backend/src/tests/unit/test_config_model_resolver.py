@@ -159,3 +159,26 @@ async def test_configure_route_state_clears_stale_builtin_alias_on_disable() -> 
     assert resolver.resolve_route_target(INTIMATE_TARGET_ROLE) is None
     assert resolver.builtin_route_entries == {}
     assert resolver.resolve_route_target("custom-target") is custom_entry
+
+    # 显式把 intimate 别名覆盖到另一条目后关闭：按对象身份判定，显式别名保留
+    # （变异：把身份比较改成「角色在别名表里即删」须红——覆盖别名与旧内置
+    # 条目须在同一次 configure 前就位，删除循环遍历的是关闭前的内置条目表）。
+    override_entry = _entry("override-model", ["duty"])
+    resolver.configure_route_state(
+        (),
+        IntimateChannelConfig(
+            enabled=True,
+            base_url="http://i/v1",
+            api_key=SecretStr("k"),
+            model="im",
+        ),
+    )
+    resolver.register_route_target(INTIMATE_TARGET_ROLE, override_entry)
+    resolver.configure_route_state(
+        (),
+        IntimateChannelConfig(
+            enabled=False, base_url="", api_key=SecretStr(""), model=""
+        ),
+    )
+    assert resolver.resolve_route_target(INTIMATE_TARGET_ROLE) is override_entry
+    assert resolver.builtin_route_entries == {}

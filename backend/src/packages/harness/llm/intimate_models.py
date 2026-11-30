@@ -3,8 +3,10 @@
 定位：长期陪伴对话里的亲密表达需要一个**可选的独立模型端点**——主对话
 模型可能挂着偏保守的输出策略，运营可以另起一个按亲密语气调过的端点承接
 「关系已经走到那一步」的回合，其余回合仍走既有 chat 角色通道。本模块只
-承载配置面；内置策略转译与条目构建在
-``config/model_resolver._assemble_route_state``（模型与逻辑分文件）。
+承载配置面；内置策略的转译入口在
+``config/model_resolver._assemble_route_state``，条目由
+:mod:`packages.harness.llm.intimate_router` 的 ``build_intimate_entry``
+构建（模型与逻辑分文件）。
 
 配置面（``LLM_INTIMATE_`` 前缀的独立 ``BaseSettings`` 子类——不经
 config 域 ``Settings`` 聚合，与 ``COMPLIANCE_`` / ``INJECTION_`` 同形态）：
