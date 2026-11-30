@@ -62,8 +62,9 @@ frontend/test-results/
 artifacts/
 **/tests-logs.log
 
-# === 验收证据（docs/evidence/ 的 JSON 与全量日志必须入库；覆盖上方 logs 忽略规则） ===
-# 仅 canonical slice 证据入库；--only 调试 / 手工探针产生的临时证据不必提交
-# （口径见 docs/evidence/README.md）。
-!docs/evidence/logs/
-!docs/evidence/logs/*.log
+# === 验收证据：本地产物，不入仓 ===
+# verify-slice / PoC 脚本生成的 JSON 与全量日志只落本地。复核以对应提交上
+# 重跑 verify-slice 并比对 --hash-only 为准（口径见 docs/ACCEPTANCE_SOP.md）。
+# 历史上曾误把 docs/evidence/ 强制入库（2026-11-19 起），2026-11-30 已从全部
+# 历史中移除。
+docs/evidence/

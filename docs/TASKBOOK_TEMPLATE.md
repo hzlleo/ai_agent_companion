@@ -94,8 +94,9 @@
 
 - 证据包：`docs/evidence/<slice>-<sha8>.json`（sha8 由源码树哈希计算，不用 git；
   哈希剔除 `.egg-info` / 缓存 / 依赖目录，干净副本应复算出同一标识）；
-- 证据入库：只有 canonical 切片证据入库；`--only` 调试或手工探针产生的
-  临时证据不必提交；
+- 证据不入仓：`docs/evidence/` 是本地产物（`.gitignore` 整目录忽略）。任务书
+  只记 slice 名与 sha8；复核者在对应提交上重跑 canonical 命令、比对
+  `--hash-only`，不看仓库里有没有文件；
 - 红探针输出：`pixi run red-probe --all` 的逐条 `RED` 行；
 - 既有测试改动清单：第 5 节表格 + `assertion_freeze` 报告；
 - 复核流程：按 [ACCEPTANCE_SOP.md](ACCEPTANCE_SOP.md) 三步固定动作执行。
