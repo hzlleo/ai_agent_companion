@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import random
 import re
 import sys
 from collections.abc import Callable
@@ -435,3 +436,14 @@ async def test_ensure_seekdb_memory_refuses_rebuild_before_drop(
     assert pool.closed is True
     assert len(cursor.executions) == 1
     assert "DROP" not in cursor.executions[0][0]
+
+
+async def test_memory_entry_carries_bench_signature() -> None:
+    """合成记忆条目的 content 必带 bench 签名前缀——重建守卫的 fail-closed 判据。
+
+    ``_assert_bench_only_index`` 以「不带前缀即真实数据」拒绝重建；若本函数
+    不再加前缀，崩溃遗留的孤儿 bench 行会被永久判为真实数据（exit 2）。
+    """
+    entry = BENCH_SCALE._memory_entry(0, 7, random.Random(BENCH_SCALE._SEED), 0)
+
+    assert entry.content.startswith(BENCH_SCALE._BENCH_CONTENT_PREFIX)

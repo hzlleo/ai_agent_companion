@@ -3388,12 +3388,14 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - **F3** 本验证块（Oracle 划主 Agent）；**F4** 模块 docstring Exit 2 成因补「索引表含非 bench 数据（拒绝重建）」。
 - 观察项（非本次引入，报不修）：`_purge_persona_by_name` 对 10k 回合会话单条 DELETE 20k 行，重负载时 7.28 s 同一超时；`--gate` 负载敏感（重载下 embedder 3.13×、SQLite 100k 2.82×）与文档「不入链」一致。
 
+**Oracle 三审（对 `f57b5de`）：F1-F4 全部闭合、无回归；2×P2（签名前缀不变量无用例钉住 → 已加 `test_memory_entry_carries_bench_signature`；台账 72→74）**。真引擎：带前缀孤儿 bench 行 → gate 放行 17/17 PASS（不死锁）；逐块 A/B 同进程对照（load 24）5000/块峰值 5.145 s vs 1000/块 0.855 s；collation `utf8mb4_general_ci` 下前缀匹配 7 种变体正确；`content` NOT NULL（插 NULL 被 1048 拒）。
+
 **验证（最终树）**：
-- `cd backend && VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice r4-8-scale` → **exit 0**，8/8 PASS：coverage-gates 24 组 / tests **3693**、typecheck 228、gates PASS、tests-seekdb 15、前端 717 @ 96.11%、build 2.77；`--hash-only`=`b2c95f89`（790）。证据按硬约束 16 只落本地。
-- 根 `pixi run gates` → PASS（含新加入的 `bench-scale --self-check`）；assertion 240 文件 / **10227** / 793；prose-pin 75 ≤ 75。
+- `cd backend && VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice r4-8-scale` → **exit 0**，8/8 PASS：coverage-gates 24 组 / tests **3694**、typecheck 228、gates PASS、tests-seekdb 15、前端 717 @ 96.11%、build 3.19；`--hash-only`=`30ba3345`（790）。证据按硬约束 16 只落本地。
+- 根 `pixi run gates` → PASS（含新加入的 `bench-scale --self-check`）；assertion 240 文件 / **10228** / 793；prose-pin 75 ≤ 75；sync 测试棘轮 0。
 - `pixi run bench-scale -- --self-check` → exit 0（17 项一致）；`--gate` → exit 0，17/17 在 3× 内；跑完不重跑直接查库：`ff_memory_index`=0、`scale-bench` 人格=0、孤儿行=0。
-- 定向 `pytest test_perf_scripts.py test_chat_persistence.py test_memory_service.py test_memories_api.py --asyncio-mode=auto` → 72 passed（复审轮）；`mypy ../scripts/bench_scale.py` / `ruff check` 改动文件 → 0。
-- **变异矩阵**（改坏 → 红 → 还原）：① 恢复 blanket `except Exception: return` → 3 failed；② 移除 `_ensure_seekdb_memory` 守卫调用 → 1 failed；③ 移除 `variant_of_id.in_(...)` → 1 failed；④ 守卫退回字面 `NOT IN (name = bench)` → 2 failed；⑤ 块宽超常量 1（`end = start + _DELETE_CHUNK_ROWS`）→ 1 failed（`[1,1001] != [1,1000]`）；⑥ `content NOT LIKE` → `LIKE` → 3 failed；⑦ B2 回退 `len(detail.messages)` → 1 failed。
+- 定向 `pytest test_perf_scripts.py test_chat_persistence.py test_memory_service.py test_memories_api.py --asyncio-mode=auto` → 74 passed；`mypy ../scripts/bench_scale.py` / `ruff check` 改动文件 → 0。
+- **变异矩阵**（改坏 → 红 → 还原）：① 恢复 blanket `except Exception: return` → 3 failed；② 移除 `_ensure_seekdb_memory` 守卫调用 → 1 failed；③ 移除 `variant_of_id.in_(...)` → 1 failed；④ 守卫退回字面 `NOT IN (name = bench)` → 2 failed；⑤ 块宽超常量 1（`end = start + _DELETE_CHUNK_ROWS`）→ 1 failed（`[1,1001] != [1,1000]`）；⑥ `content NOT LIKE` → `LIKE` → 3 failed；⑦ B2 回退 `len(detail.messages)` → 1 failed；⑧ 去 `_memory_entry` 的签名前缀 → 1 failed（三审补钉——fail-closed 守卫依赖「每条 bench 行带前缀」不变量，此前无用例钉住）。
 - 真引擎守卫：临时非 bench 人格 + 探针行 → exit 2，探针原样，`AUTO_INCREMENT` 未归 1（Oracle 复审）；孤儿真实探针 → exit 2，探针原样（复审修复子 Agent）。
 
 **工具链旁注**：Ollama `ollama pull` 在 fake-ip 代理下失败（`redirect target not allowed: ... resolves to non-public 198.18.x.x`——Ollama 对重定向目标做公网检查，无开关）。绕法：`curl` 直接拉 registry blob（curl 不做 SSRF 检查）放入 `~/.ollama/models/blobs/` 并手写 manifest；bge-m3 1024 维，热调用 ~58 ms。
