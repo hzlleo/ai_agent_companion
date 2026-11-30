@@ -22,7 +22,7 @@ Python 标准库，经 backend pixi 环境的 python 执行；基线与允许清
 | 入口 | 作用 | 命令 |
 |---|---|---|
 | `scripts/red_probe.py` + `backend/red_manifest.toml` | 红探针：临时副本 AST 源码体替换后跑登记的 node id，要求至少一红；门禁模式要求新源文件被 probe 覆盖或在冻结基线，且冻结条目数不高于 manifest `[metadata].grandfathered_baseline`（只降不升）；清单外符号可用 `--tests` 走一次性探针（不写清单，`errors>0 且 failed==0` 会标注「疑似导入期假红」） | `cd backend && pixi run red-probe --symbol <module:attr>`（追加 `--tests <nodeid>`）/ `pixi run red-probe-gate` |
-| `scripts/verify_slice.py` | 切片验收证据包：tests-all / coverage-gates / lint / typecheck / gates 逐步校验退出码与尾部摘要，日志与 JSON 落 `docs/evidence/`；哈希剔除 `.egg-info` / 缓存 / 依赖目录，干净副本可复算同一 sha8 | `cd backend && pixi run verify-slice -- --slice <slice>` |
+| `scripts/verify_slice.py` | 切片验收证据包：coverage-gates（含全量 pytest）/ lint / typecheck / gates 逐步校验退出码与尾部摘要，用例计数从覆盖率步骤的 pytest / vitest 摘要解析，日志与 JSON 落 `docs/evidence/`；哈希剔除 `.egg-info` / 缓存 / 依赖目录，干净副本可复算同一 sha8 | `cd backend && pixi run verify-slice -- --slice <slice>` |
 | `scripts/generate_examples_env.py` | `.env.example` 生成 + `docs/backend/config.md` env 分节表同步 / 漂移校验 | `--sync-docs` / `--check-docs`（经 `pixi run docs-truth`） |
 | `scripts/todo_freeze_check.py` | docs 未完成标记（TODO / 待办 / 待定 / 暂未）只降不升棘轮 | `cd backend && pixi run docs-truth` |
 | `scripts/check_doc_counts.py` | 文档数字真相：从注入规则表 / 红队模板表 / 生成器登记表派生计数，校验 `defense.md` / `chat.md` / `config.md` 内数字字面；解析失败或数字不一致即红 | `cd backend && pixi run doc-counts` |

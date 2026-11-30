@@ -16,8 +16,10 @@
    复算应得同一 sha8；自己装过 editable 包也不会改变标识。
 3. 检查 `result=pass`、`failed_steps=[]`，且每个步骤 `summary_matched=true`
    （退出码 0 但摘要缺失在 `verify_slice` 里已判失败；手工复核同样口径）。
-4. 抽查 `docs/evidence/logs/` 中 tests-all / gates 两份日志的尾部摘要与
-   JSON 记录一致（防手写 JSON）。
+4. 抽查 `docs/evidence/logs/` 中 coverage-gates / gates 两份日志的尾部摘要与
+   JSON 记录一致（防手写 JSON；coverage-gates 日志第 ~72 行的 pytest 摘要
+   须与 JSON `parsed_counts` 里的用例数一致——同一套测试只跑一次，用例
+   计数从覆盖率步骤的 pytest 摘要解析）。
 
 ### 步骤二：随机 2 个新符号红探针
 
