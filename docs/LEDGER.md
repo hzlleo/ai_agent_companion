@@ -3315,13 +3315,13 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 证据 JSON 新增 `count_regex` / `parsed_counts` 字段；`parsed_count` 现为门禁主计数（后端=组数，前端=statements%），`parsed_counts` 含 `tests=N`（用例数）。终端摘要形如 `coverage-gates=24/tests=3665, frontend-coverage=96.15/tests=716`。
 - `--with-frontend` help、模块 docstring、`docs/ACCEPTANCE_SOP.md:19`（抽查对象改 coverage-gates）、`docs/README.md:25`、`docs/TASKBOOK_TEMPLATE.md:42`（`tests-all` 行保留为 CI/本地单跑命令，证据来源不再写「同上」）同步。
 
-**验证**：`--only coverage-gates,frontend-coverage` 探针两步 PASS（3665/24、716/96.15）；全量 `verify-slice --with-seekdb --with-frontend` 见本切片证据。CI 不走 verify-slice（`ci.yml` 直接调 `tests-all` / `coverage-gates` / `pixi run test`），不受影响。
+**验证**：rebase 到 PR#48 合并点（`128d532`）后全量 `verify-slice --with-seekdb --with-frontend` 8/8 PASS，墙钟 319s：后端 3678 / 24 组、前端 717 / 96.11%、typecheck 228、seekdb 15；证据 `perf-dedup-47145848.json`。CI 不走 verify-slice（`ci.yml` 直接调 `tests-all` / `coverage-gates` / `pixi run test`），不受影响。
 
-**预期收益**：每次 verify-slice 省 ~150s（约 510s → ~360s）。
+**收益**：预期省 ~150s（组件和：单跑 pytest 94s + 单跑 vitest 54s）；**实测墙钟 320s / 293s 两次（原 ~510s，省 190-217s / -37%~-43%）**，见 `perf-dedup-47145848.json` 的 `started_at_ms` / `finished_at_ms`（rebase 到 PR#48 合并点后复跑）；Oracle 复跑热缓存 252s。
 
-**乙（pytest-xdist）实测结论**：
+**乙（pytest-xdist）实测结论**（在 PR#48 合并前的基线 3665 用例上测得，数字保留原貌）：
 - `tests-all`（无覆盖率）**正收益**：热身后单进程 85.6/84.1s vs `-n 1` 94.7s vs `-n 4` 40.0s vs `-n auto`（20）34.3s，**-60%**，3665 用例完整。首轮测得的 258s/161s 是**冷缓存**（首次 xdist 编译 `.pyc` + 预热 import），当时误判为「并行不如单进程」——一次性计时不可信，须热身后对照。
-- `coverage-gates` + xdist **不可用（已知限制，见 §6）**：pytest-cov 以 `Path.cwd()` 判定 controller/worker 是否同机（`engine.py DistWorker.start` 的 `is_collocated`），而 `src/conftest.py` 为隔离真实 `backend/.env` 让每个进程各 `mkdtemp` 一个 scratch 目录并 `chdir`——worker 从 controller 继承临时 cwd 后再自建新目录，`topdir` 永不等 → 判为远程节点 → 数据写到随机后缀文件且被 `atexit rmtree` 删除 → `coverage.json` 仅剩 35 文件/2419 行（串行 478/58696），`check_coverage_per_module.py` 却仍 PASS（按组判定，组内文件恰好够）——**门禁绿灯、数据全错**。
+- `coverage-gates` + xdist **不可用（已知限制，见 §6）**：pytest-cov 以 `Path.cwd()` 判定 controller/worker 是否同机（`engine.py DistWorker.start` 的 `is_collocated`），而 `src/conftest.py` 为隔离真实 `backend/.env` 让每个进程各 `mkdtemp` 一个 scratch 目录并 `chdir`——worker 从 controller 继承临时 cwd 后再自建新目录，`topdir` 永不等 → 判为远程节点 → worker 数据经 channel 送达 master，但 master 侧 `DistMaster.testnodedown`（无 `_ensure_topdir`）按构造时 cwd 把 `CoverageData(suffix=…)` 写到 controller cwd（scratch）下的随机后缀文件，`finish → combine()` 却在 `_ensure_topdir` 下于 topdir（`backend/`）查找 → 合并不到；scratch 随 `atexit` 清理是连带而非原因 → `coverage.json` 仅剩 35 文件/2419 行（串行 478/58696），`check_coverage_per_module.py` 却仍 PASS（按组判定，组内文件恰好够）——**门禁绿灯、数据全错**。
 - 三次修法均失败且**每次伴随 worker 静默丢测试**（3665 → 3514/3510/3537，无 failed/error）：`COVERAGE_FILE` 绝对路径；chdir 移至 `pytest_sessionstart`；worker 经 `workerinput` 复用 controller 目录 + chdir 移至 `pytest_configure`。conftest 已恢复 origin/main 原状。丢测试是停止信号，不再在提速范围内硬解。
 - 附带：`src/conftest.py` 的 import 期 `os.chdir` 使 xdist 下**相对路径**收集得 `0 items`（controller 加载 conftest 后 cwd 变、相对参数失效）；`tests-all`/`coverage-gates` 任务用 `$PIXI_PROJECT_ROOT` 绝对路径不受影响，开发者直接 `pytest src/tests -n N` 会踩坑。
 - 乙的 `tests-all` 切法（加 `pytest-xdist` 依赖、CI `tests-all` job 与本地任务加 `-n auto`、`coverage-gates` 保持单进程）**待用户拍板**，未实施。
