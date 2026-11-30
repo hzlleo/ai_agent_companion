@@ -10,6 +10,7 @@
 
 import { setupServer } from 'msw/node'
 import { http, HttpResponse, ws } from 'msw'
+import { vi } from 'vitest'
 import { API_BASE_URL, API_PREFIX } from '@/api/client'
 import {
   REALTIME_VOICE_WS_PATH,
@@ -2039,10 +2040,15 @@ export const realtimeVoiceWs = ws.link(
   `${toWebSocketOrigin(API_BASE_URL)}${REALTIME_VOICE_WS_PATH}`,
 )
 
-/** 实时语音连接 handler（空监听 = 握手成功、后续帧由会话关闭处理）。 */
+/**
+ * 实时语音连接回调：空监听 = 握手成功、后续帧由会话关闭处理。
+ * 以 ``vi.fn`` 形态导出，供用例断言「默认工厂的连接确实被 MSW 拦截」——
+ * 若只在用例内 ``server.use`` 另挂 handler，默认 handler 被接管后删掉也不会红。
+ */
+export const onRealtimeVoiceConnection = vi.fn(() => {})
 export const realtimeVoiceWsHandler = realtimeVoiceWs.addEventListener(
   'connection',
-  () => {},
+  onRealtimeVoiceConnection,
 )
 
 /** 共享 msw 服务器（setup.ts 管理生命周期）。 */

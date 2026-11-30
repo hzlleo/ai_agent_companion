@@ -166,12 +166,18 @@ evaluate_route(role, policies, intimacy_level, now_ms, has_summary, purpose, res
 ### 热重载边界
 
 `route_policies` 与内置亲密策略随配置解析器（`ModelResolver`）热重建
-生效；网关无装配期策略 / 条目快照，每次裁决实时读取解析器。运行中重载
-config.yaml 会刷新条目、`intimate` 别名绑定、策略增删改与内置通道启停
-——策略变更无需重启进程，于下次 config.yaml 加载（启动或注册表写）时
-生效；无文件 watcher 与 reload 端点，手改 `route_policies` 后需一次注册表
-写或重启。关闭或半配置内置通道时，热重建即清空其策略与条目（半配置
-warning 每进程只记一次）。
+生效；网关无装配期策略 / 条目快照，每次裁决实时读取解析器。config.yaml
+的加载点只有两个：进程启动，以及注册表写（`RegistryAdminService` 落盘后
+重读）。加载会刷新条目、`intimate` 别名绑定、策略增删改与内置通道启停。
+关闭或半配置内置通道时，热重建即清空其策略与条目（半配置 warning 每进程
+只记一次）。
+
+**手改 `route_policies` 后须重启生效。** 策略增删改没有管理 API，只能手改
+文件；而注册表写（条目增删改）以内存中的 `llm` 段为基底整体回写——含
+`route_policies` 与 `role_bindings`——再重读磁盘，尚未加载的手改内容会在
+重读前被覆盖（只留在 `config.yaml.bak-<epoch-ms>`）。手改后、重启前不要
+做注册表写。内置通道的启停走 `.env` 文件形态时，下次加载即生效；走进程
+环境变量形态时仍需重启。无文件 watcher 与 reload 端点。
 
 ## 内置亲密策略（roles:intimate）
 
