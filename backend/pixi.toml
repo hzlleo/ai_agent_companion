@@ -77,18 +77,38 @@ PYTHONPATH = "$PIXI_PROJECT_ROOT/src"
 tests-unit = { cmd = "pytest src/tests/unit/ -v --asyncio-mode=auto --cov=src/packages/harness --cov-report=term-missing", description = "运行单元测试（src/tests/unit/；asyncio auto + 覆盖率报告）" }
 # 集成测试：src/tests/integration/ 下的组件协作 / 全链路测试。
 tests-integration = { cmd = "pytest src/tests/integration/ -v --asyncio-mode=auto --cov=src/packages/harness --cov-report=term-missing", description = "运行集成测试（src/tests/integration/；前置先跑单元测试）", depends-on = ["tests-unit"] }
-# 完整测试（tests-all）：单 session 运行全部 backend 树测试（单元 + 集成 +
-# harness 域包内嵌测试——域包自带测试时自动并入收集）。
+# 完整测试（tests-all）：运行全部 backend 树测试（单元 + 集成 + harness 域
+# 包内嵌测试——域包自带测试时自动并入收集）；xdist 下每个 worker 一个 session，
+# session 级 fixture 每 worker 各跑一次。
 # ⚠️ 严禁用于定向运行：追加的 CLI 参数会拼在硬编码路径【之后】——仍是全量
 # 收集。定向运行一律用：pixi run pytest <文件...> -q --asyncio-mode=auto。
 # 仅旗标类参数（-x / -q / --no-cov）可安全追加。
 # 路径必须用 $PIXI_PROJECT_ROOT 绝对形态：src/conftest.py 在收集期即 chdir
-# 至 scratch 目录（CWD 隔离），相对路径在该时点之后不可靠。
-# 无 xdist（dev 依赖清单未含 pytest-xdist——锁定决策，后续按需评审追加）。
+# 至 scratch 目录（CWD 隔离），相对路径在该时点之后不可靠——xdist 下
+# controller 加载 conftest 后 CWD 已变，相对参数会收集到 0 项。
+# pytest-xdist 并行：-n auto 按可用 CPU 数取 worker（未装 psutil 时取逻辑核数），
+# --maxprocesses=8 封顶。空载实测 3678 用例：串行 75s → 8 worker 34-37s（约
+# -55%）；-n 1 与串行持平，进程开销可忽略。
+# 带 --cov 的任务一律保持单进程，不加 xdist：
+#   - tests-unit / tests-integration：带 --cov=src/packages/harness，与下方
+#     coverage-gates 同根因；并行会让 worker 覆盖率数据静默丢失。
+#   - coverage-gates：pytest-cov 7.1 的 xdist 集成与本仓 conftest 的
+#     per-process scratch 目录冲突——它以 CWD 判定 controller/worker 同机、
+#     非同机时把 --cov 路径里的 master topdir 改写为 worker topdir（相对
+#     路径与绝对路径同样失效）、master 的 testnodedown 按当时 CWD 落盘而
+#     combine 按 topdir 查找；三处叠加后覆盖率数据近乎全丢而逐模块门禁仍
+#     PASS。根修方向见 LEDGER §6「已知限制」。
+#   - coverage-gates：pytest-cov 7.1 的 xdist 集成与本仓 conftest 的
+#     per-process scratch 目录冲突——它以 CWD 判定 controller/worker 同机、
+#     以相对 --cov 路径在各自 CWD 下解析、master 的 testnodedown 按当时
+#     CWD 落盘而 combine 按 topdir 查找；三次独立偏差叠加后覆盖率数据
+#     近乎全丢而逐模块门禁仍 PASS。根修方向见 LEDGER §6「已知限制」。
+#   - tests-seekdb：15 个迁移链 / 并发不变式用例共享同一 SeekDB 库，
+#     并行会互踩（实测 1 failed / 11 errors）。
 # 不含 SeekDB 真引擎套件（src/tests/integration_seekdb/ 经 pyproject
 # norecursedirs 排除出扫集——无容器本地快速回路保持可跑；该套件见下方
 # tests-seekdb 任务与 CI 专用步骤）。
-tests-all = { cmd = "pytest $PIXI_PROJECT_ROOT/src/tests/ $PIXI_PROJECT_ROOT/src/packages/harness/ --asyncio-mode=auto", description = "运行全部后端测试（单元 + 集成 + harness 内嵌；单进程；严禁定向使用——定向用 pixi run pytest <文件> -q --asyncio-mode=auto）" }
+tests-all = { cmd = "pytest $PIXI_PROJECT_ROOT/src/tests/ $PIXI_PROJECT_ROOT/src/packages/harness/ --asyncio-mode=auto -n auto --maxprocesses=8", description = "运行全部后端测试（单元 + 集成 + harness 内嵌；xdist 并行 -n auto 封顶 8；严禁定向使用——定向用 pixi run pytest <文件> -q --asyncio-mode=auto）" }
 # SeekDB 真引擎强制套件（src/tests/integration_seekdb/——迁移链 round-trip
 # （含 MySQL 错误 5320 降级序回归）/ 并发不变式 / 混合检索往返；缺
 # SEEKDB_TEST_URL 即 pytest.fail 不跳过）。backend 本地任务（非跨树契约

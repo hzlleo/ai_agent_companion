@@ -3326,6 +3326,34 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 附带：`src/conftest.py` 的 import 期 `os.chdir` 使 xdist 下**相对路径**收集得 `0 items`（controller 加载 conftest 后 cwd 变、相对参数失效）；`tests-all`/`coverage-gates` 任务用 `$PIXI_PROJECT_ROOT` 绝对路径不受影响，开发者直接 `pytest src/tests -n N` 会踩坑。
 - 乙的 `tests-all` 切法（加 `pytest-xdist` 依赖、CI `tests-all` job 与本地任务加 `-n auto`、`coverage-gates` 保持单进程）**待用户拍板**，未实施。
 
+### 已完成切片：测试提速乙——tests-all 接入 pytest-xdist（本分支工作区 `perf/xdist`）
+
+**拍板**：用户选「全部多线程 + 自动线程数 + 最大 8 线程」（`-n auto --maxprocesses=8`）。
+
+**实施**：
+- `backend/pyproject.toml` dev extras 加 `pytest-xdist>=3.5`；`pixi.lock` +26 行（仅 `pytest-xdist` 与 `execnet`）。
+- `backend/pixi.toml` `tests-all` 加 `-n auto --maxprocesses=8`；CI `tests-all` job 经 `pixi run tests-all` 自动继承，无需改 `ci.yml`。
+- `pixi.toml:80-99` 注释块重写：原「无 xdist——锁定决策」改为并行参数说明 + 带 `--cov` 任务保持单进程的理由（含 `tests-unit` / `tests-integration`——Oracle 复审补入）。
+
+**实测**（本树 3678 用例，Oracle 空载复测）：`tests-all` 串行 **75.0s** → 8 worker **33.8-37.4s**（**约 -55%**），4 次全量 + `-n 8` 显式各一次均 `8 workers [3678 items]` / `3678 passed`；`-n 1` 74.0s，与串行持平（进程开销可忽略）。主 Agent 自测的「170s → 68s / `-n 1` +10s」未复现：170s 与 `coverage-gates` 带 `--cov` 的 172s 吻合，疑为口径混用；方向结论不受影响。首轮冷缓存 258s / 161s 的误判已在甲切片记录。
+
+**「全部」的例外（带 `--cov` 的任务与共库套件保持单进程）**：
+- `tests-unit` / `tests-integration`：带 `--cov=src/packages/harness`，与 `coverage-gates` 同根因；并行会让 worker 覆盖率数据静默丢失（`docs/backend/*.md` 引用的覆盖率数字来自 `tests-unit`）。Oracle 复审补入，主 Agent 实施时保持单进程但未记录。
+- `tests-seekdb`（19s）：15 个迁移链 / 并发不变式用例共享同一 SeekDB 库，`-n auto` 实测 `1 failed / 3 passed / 11 errors`（SQLAlchemy）——测试自身的串行约束。
+- `coverage-gates`（~170-200s）：见 §6 已知限制。本切片内又做了 **5 次修复尝试**（`COVERAGE_FILE` 绝对路径 / chdir 移至 `sessionstart` / worker 经 `workerinput` 共享 scratch + chdir 移至 `configure` / 同前 + 仅 controller 注册 atexit + `testnodedown` tryfirst 切回 rootdir / 同前 + `--cov` 绝对路径），失败模式逐次不同：数据全丢（35 文件）→ 丢测试（3514/3510/3537）→ 数据仍丢（37 文件）→ 丢测试 + 报告不写（3556）。**每次修好一个症状就冒出下一个**，停止在提速范围内硬解。
+
+**本切片查明的三个独立根因**（补充 Oracle 在甲切片确认的那条）：
+1. **同机判定**：pytest-cov 以 `Path.cwd()` 判定 controller/worker 是否同机（`engine.py DistWorker.start` 的 `is_collocated`）；master 的 topdir 在 `pytest_load_initial_conftests`（tryfirst，早于 conftest 加载）固化为 `backend/`，worker 的 topdir 在 `pytest_sessionstart` 取——此时 conftest 已 chdir 到 scratch → 永不等 → 判为远程节点。
+2. **`--cov` 路径在 worker 下失效**：pytest-cov 不做相对→绝对转换（`engine.py:57` 原样传 `options.cov_source`）；master 在 `_ensure_topdir`（`backend/`）下解析正确；worker 在 `_ensure_topdir`（scratch）下解析为不存在的 `scratch/src` → **worker 的 coverage 什么都不追踪**（`COVERAGE_DEBUG=trace` 零输出、`No data was collected` 每 worker 一次）。**绝对路径同样失效**（Oracle 源码核验 + 实测）：`engine.py:382-387` 对非同机 worker 执行 `source.replace(master_topdir, worker_topdir)`，`backend/` 下的任何绝对 `--cov` 都被改写为 `<worker scratch>/src`；实测相对与绝对 `--cov` 的合并数据逐文件相同（34 文件、仅 master 导入的模块）。
+3. **落盘与合并目录不一致**（Oracle 源码确认）：worker 数据经 channel 送达 master，`DistMaster.testnodedown` 无 `_ensure_topdir`、按当时 CWD 落盘到 scratch；`finish → combine()` 却在 `_ensure_topdir` 下于 `backend/` 查找 → 合并不到。
+- 根因 3 已用 conftest `pytest_testnodedown(tryfirst)` 切回 rootdir 修通（探针确认 cwd 切换生效、`has_data=True`）；根因 1 因 master/worker 取 topdir 的时机不同无法在 conftest 层对齐；根因 2 的「绝对 `--cov` 后 worker 开始追踪」**未经数据验证且被 Oracle 推翻**（见上，worker 仍零追踪）——第 5 次尝试的丢测试另有原因，**未查明**（xdist 吞 worker stderr），是继续硬解前必须先搞清的事。
+
+**丢测试的一个已查明根因**（第 3-5 次尝试共性）：worker 经 `workerinput` 共享 controller 的 scratch 目录后，若每个 worker 都注册 `atexit rmtree`，先退出的 worker 会删掉其他 worker 的 CWD → 静默崩溃 → 丢该 worker 的份额（约 120-150 用例，无 failed/error）。修法：仅 controller 注册清理。此修法生效（第 4 次尝试 3678 完整），但第 5 次（`--cov` 绝对路径）又丢——另有原因。
+
+**对 verify-slice 的收益**：零。甲已去掉 `tests-all` 步骤，`coverage-gates` 是唯一后端测试步骤且不能并行；加回 xdist 的 `tests-all` 作快速失败步骤净效果更慢（34 + 75 > 75）。乙的收益在 CI `tests-all` job 与开发者本地 `pixi run tests-all`。
+
+**证据链影响**：零。verify-slice 不跑 `tests-all`；`tests-seekdb` 保持单进程，`== (\d+) passed` 正则不变；`red_probe.py` 直接调 pytest 不经任务，`(\d+) passed` 在 xdist 输出下仍匹配。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 缓解台账（非根修，已排期）
@@ -3351,9 +3379,9 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 ### 已知限制：coverage-gates 与 pytest-xdist 不兼容（非阻塞，需单独立项）
 
 - **现象**：`coverage-gates` 加 `-n auto` 后 `coverage.json` 仅 35 文件/2419 行（串行 478/58696），`check_coverage_per_module.py` 仍 PASS。
-- **根因**：pytest-cov 7.1 以 `Path.cwd()` 判定 controller/worker 同机；`src/conftest.py` 的 per-process `mkdtemp` + `chdir`（隔离真实 `backend/.env`，必要）使两者永不同目录。
+- **根因**（三条独立偏差叠加，详见 §5 乙切片）：(1) pytest-cov 7.1 以 `Path.cwd()` 判定 controller/worker 同机，master 在 conftest 加载前取 topdir、worker 在 conftest chdir 后取 → 永不等；(2) `--cov` 路径在 worker 下失效——相对路径在 worker 的 scratch CWD 下解析为不存在目录，绝对路径被 `engine.py:382-387` 的 `replace(master_topdir, worker_topdir)` 改写，两者都让 worker 的 coverage 什么都不追踪；(3) master 的 `testnodedown` 按当时 CWD（scratch）落盘 worker 数据，`combine()` 却在 topdir（`backend/`）查找。`src/conftest.py` 的 per-process `mkdtemp` + `chdir`（隔离真实 `backend/.env`，必要）是三者共同的触发条件。
 - **影响**：verify-slice 的 `coverage-gates` 步骤（~170-200s）无法并行；其余步骤已尽。
-- **根修方向**（任选其一，均超出测试提速范围）：(a) conftest 改为经 `workerinput` 共享 scratch 目录且 chdir 不早于 pytest-cov 取 topdir——已试三次均丢测试，需先查 worker 静默退出原因；(b) pytest-cov 换 `coverage[toml]` 的 `COVERAGE_CORE=sysmon` + 手动 `coverage combine`，绕开其 xdist 集成；(c) 以 `.env` 隔离改为 `env_file=None` 注入，取消 chdir。
+- **根修方向**（均超出测试提速范围）：(a) **绕开 pytest-cov 的 xdist 集成**——用 `coverage` 的进程启动钩子（`COVERAGE_PROCESS_START` + `coverage process_startup()` 经 `sitecustomize`/`.pth`）让每个 worker 独立写 `.<host>.<pid>` 后缀文件，controller 测试结束后手动 `coverage combine`。此路不依赖 pytest-cov 的同机判定、相对路径解析与 `testnodedown` 落盘，一次绕开三条根因；代价是新增 `.coveragerc` + 启动钩子文件 + `coverage-gates` 命令改为三段；且 `.coveragerc` 的 `source` / `data_file` 须用绝对路径或包名（worker 解释器继承 master 的 scratch 为 CWD，相对路径会重演根因 2 同类问题）。(b) 取消 conftest 的 chdir：`.env` 隔离改为 `env_file=None` 注入——但 pydantic-settings 的 `env_file` 是模型级配置（`models.py:209/256/320`），且 `config.yaml` 的 CWD 发现也要另处理，改动面大。(c) 继续在 conftest 层修补——**不推荐**：5 次尝试 5 种失败，且第 5 次的丢测试原因未查明。
 - **不做**：给 `coverage.json` 加「文件数 ≥ 阈值」守卫只能让错误更早暴露，不是根修；若上 (a)/(b)/(c) 任一，应同时加该守卫锁住数据完整性。
 
 ## 7. 恢复指引（新会话首读）
