@@ -8,6 +8,12 @@
        计数 / ruff 全绿 / mypy 成功摘要 / 根门禁链尾标记）。摘要缺失一律
        判失败——退出码 0 但没有真实执行摘要，视为「空跑」而非通过。
 
+同一套测试只跑一次：后端 ``coverage-gates`` 已含全量 pytest，前端
+``coverage`` 已含全量 vitest，所以本链不再单列 ``tests-all`` /
+``frontend-test``——用例计数从覆盖率步骤的 pytest / vitest 摘要解析，组数
+与覆盖率百分比作为附加计数一并落证据。按 3678 用例实测，去掉这两步省约
+150 秒（单跑 pytest 94 秒 + 单跑 vitest 54 秒）。
+
 证据产物（幂等覆盖，同一源码状态重复运行内容一致）：
 
     - ``docs/evidence/logs/<slice>-<sha8>-<step>.log``：该步全量输出；
@@ -103,6 +109,10 @@ class SliceStep:
         argv: 命令参数列表。
         summary_regex: 输出尾部必须匹配的摘要正则（第 1 组为解析计数）。
         description: 步骤说明。
+        count_regex: 附加计数正则（每个独立匹配**全量输出**；第 1 组为
+            计数），键为正则串本身；只记录不判定——用例摘要（pytest /
+            vitest 的 ``N passed``）常在覆盖率表之前打印、落在 tail 窗口
+            之外，所以计数搜全文、判据搜 tail。
         env: 额外环境变量。
     """
 
@@ -111,6 +121,7 @@ class SliceStep:
     argv: tuple[str, ...]
     summary_regex: str
     description: str
+    count_regex: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict)
 
 
@@ -124,6 +135,7 @@ class StepResult:
         exit_code: 进程退出码（未执行为 None）。
         summary_matched: 摘要正则是否命中。
         parsed_count: 摘要中解析出的计数（无捕获组为 None）。
+        parsed_counts: 附加计数（键为 ``count_regex`` 正则串；未命中为 None）。
         duration_ms: 执行耗时毫秒。
         log_path: 全量日志相对路径。
         failure: 失败说明。
@@ -134,6 +146,7 @@ class StepResult:
     exit_code: int | None = None
     summary_matched: bool = False
     parsed_count: float | None = None
+    parsed_counts: dict[str, float | None] = field(default_factory=dict)
     duration_ms: int = 0
     log_path: str = ""
     failure: str = ""
@@ -143,18 +156,12 @@ def _base_steps() -> list[SliceStep]:
     """返回固定基线段（顺序即执行顺序）。"""
     return [
         SliceStep(
-            name="tests-all",
-            cwd="backend",
-            argv=("pixi", "run", "tests-all"),
-            summary_regex=r"== (\d+) passed",
-            description="后端全量测试（单元 + 集成 + harness 内嵌）",
-        ),
-        SliceStep(
             name="coverage-gates",
             cwd="backend",
             argv=("pixi", "run", "coverage-gates"),
             summary_regex=r"\[check_coverage_per_module\] 全部 (\d+) 组 ≥",
-            description="全量测试 + 按模块覆盖率门禁（≥80% enforce）",
+            description="后端全量测试（单元 + 集成 + harness 内嵌）+ 按模块覆盖率门禁（≥80% enforce）；用例计数取自 pytest 摘要（全文匹配）",
+            count_regex=(r"(\d+) passed",),
         ),
         SliceStep(
             name="lint",
@@ -198,18 +205,12 @@ def _optional_steps(*, with_seekdb: bool, with_frontend: bool) -> list[SliceStep
         steps.extend(
             [
                 SliceStep(
-                    name="frontend-test",
-                    cwd="frontend",
-                    argv=("pixi", "run", "test"),
-                    summary_regex=r"Tests\s+(\d+) passed",
-                    description="前端全量测试（vitest）",
-                ),
-                SliceStep(
                     name="frontend-coverage",
                     cwd="frontend",
                     argv=("pixi", "run", "coverage"),
                     summary_regex=r"Statements\s*:\s*([\d.]+)%",
-                    description="前端覆盖率门禁（perFile ≥80% enforce）",
+                    description="前端全量测试（vitest）+ 覆盖率门禁（perFile ≥80% enforce）；用例计数取自 vitest 摘要（全文匹配）",
+                    count_regex=(r"Tests\s+(\d+) passed",),
                 ),
                 SliceStep(
                     name="frontend-lint",
@@ -337,8 +338,33 @@ def _run_step(step: SliceStep, *, slice_name: str, sha8: str) -> StepResult:
             result.parsed_count = float(raw)
         except ValueError:
             result.parsed_count = None
+    result.parsed_counts = _parse_counts(output, step.count_regex)
     result.status = "passed"
     return result
+
+
+def _parse_counts(output: str, patterns: tuple[str, ...]) -> dict[str, float | None]:
+    """在全量输出内逐条匹配附加计数正则（取最后一次命中）。
+
+    Args:
+        output: 步骤全量输出。
+        patterns: 附加计数正则（每条第 1 组为计数）。
+
+    Returns:
+        键为正则串、值为解析计数（未命中或非数值为 None）的字典。
+    """
+    counts: dict[str, float | None] = {}
+    for pattern in patterns:
+        hits = list(re.finditer(pattern, output, re.MULTILINE))
+        extra = hits[-1] if hits else None
+        if extra is None or not extra.groups():
+            counts[pattern] = None
+            continue
+        try:
+            counts[pattern] = float(extra.group(1))
+        except ValueError:
+            counts[pattern] = None
+    return counts
 
 
 def _write_evidence(
@@ -397,6 +423,8 @@ def _write_evidence(
                 "summary_regex": item.step.summary_regex,
                 "summary_matched": item.summary_matched,
                 "parsed_count": item.parsed_count,
+                "count_regex": list(item.step.count_regex),
+                "parsed_counts": item.parsed_counts,
                 "duration_ms": item.duration_ms,
                 "log_path": item.log_path,
                 "failure": item.failure,
@@ -426,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="切片验收证据包生成器（全链逐步校验）")
     parser.add_argument("--slice", default="slice", help="切片名（证据文件名前缀）")
     parser.add_argument("--with-seekdb", action="store_true", help="追加 SeekDB 真引擎套件")
-    parser.add_argument("--with-frontend", action="store_true", help="追加前端 test / coverage / lint / build")
+    parser.add_argument("--with-frontend", action="store_true", help="追加前端 coverage（含全量 vitest）/ lint / build")
     parser.add_argument("--only", default="", help="只执行指定步骤（逗号分隔，调试用）")
     parser.add_argument("--hash-only", action="store_true", help="只打印源码树 sha8 与文件数")
     args = parser.parse_args(argv)
@@ -459,7 +487,12 @@ def main(argv: list[str] | None = None) -> int:
         results.append(result)
         if result.status == "passed":
             count = "" if result.parsed_count is None else f" count={result.parsed_count:g}"
-            print(f"[verify_slice]   PASS {step.name} ({result.duration_ms} ms){count}")
+            extras = "".join(
+                f" {name}={value:g}"
+                for name, value in _extra_count_labels(result).items()
+                if value is not None
+            )
+            print(f"[verify_slice]   PASS {step.name} ({result.duration_ms} ms){count}{extras}")
         else:
             print(f"[verify_slice]   FAIL {step.name}: {result.failure}")
             stop = True
@@ -487,11 +520,38 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     counts = ", ".join(
         f"{item.step.name}={item.parsed_count:g}"
+        + "".join(
+            f"/{name}={value:g}"
+            for name, value in _extra_count_labels(item).items()
+            if value is not None
+        )
         for item in results
         if item.parsed_count is not None
     )
     print(f"[verify_slice] 结果 PASS（{counts or '无计数步骤'}）")
     return 0
+
+
+def _extra_count_labels(result: StepResult) -> dict[str, float | None]:
+    """把附加计数映射为短标签（供终端摘要行）。
+
+    Args:
+        result: 步骤结果。
+
+    Returns:
+        标签到计数的字典；无附加计数时为空。
+    """
+    labels: dict[str, float | None] = {}
+    for pattern, value in result.parsed_counts.items():
+        if "passed" in pattern:
+            labels["tests"] = value
+        elif "check_coverage_per_module" in pattern:
+            labels["groups"] = value
+        elif "Statements" in pattern:
+            labels["statements%"] = value
+        else:
+            labels[pattern] = value
+    return labels
 
 
 if __name__ == "__main__":

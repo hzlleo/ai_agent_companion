@@ -39,7 +39,7 @@
 | `cd backend && pixi run verify-slice -- --slice <slice>` | exit 0；`result=pass`；每步 `summary_matched=true` | `docs/evidence/<slice>-<sha8>.json` + `docs/evidence/logs/` |
 | `cd backend && pixi run red-probe --symbol <module:attr>` | exit 0 且输出 `RED`（至少 1 条用例失败；清单外新符号追加 `--tests <nodeid>` 走一次性探针，不写清单） | 终端输出抄入任务书第 7 节 |
 | `pixi run gates` | exit 0；尾部 `[prose_pin_check] 报告完成` | `verify-slice` 的 `gates` 步骤日志 |
-| `cd backend && pixi run tests-all` | exit 0；`== N passed` | 同上 |
+| `cd backend && pixi run tests-all` | exit 0；`== N passed` | 不经 `verify-slice`（同一套测试已含于 coverage-gates，证据链不重复跑）；CI `tests-all` job 或本地单跑的终端输出 |
 | `cd backend && pixi run coverage-gates` | exit 0；24 组 ≥80% | 同上 |
 | `cd backend && pixi run lint` / `pixi run typecheck` | exit 0；`All checks passed` / `Success: no issues found` | 同上 |
 | `cd backend && pixi run docs-truth` | exit 0（env 分节表一致 + TODO 类标记不回升） | 同上 |

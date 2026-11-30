@@ -3304,6 +3304,28 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 门禁：`verify-slice --with-seekdb --with-frontend` PASS（tests-all 3678 / coverage 24 组 / typecheck 228 / seekdb 15 / 前端 717 @ 96.11）；证据 `r4-7-followups-b4ddd012.json`（rebase 到 main 后的 canonical；旧 `86002167` / `814200df` 对应 rebase 前的树，保留为历史）。
 - 三审收尾（Oracle 三审 PASS，附 1 非阻塞 P2 + 观察 4 文档偏差）：`scripts/.assertion_baseline.json` 刷新 10190→10192（`401aefb` 加的 2 条身份守卫断言此前未受棘轮保护；gate 报「摘要变化」不拦截）；`tools.md` 矛盾 schema 条目对「混合类型 enum 叠字符串 pattern」加限定（逐成员探测到首个满足成员即停：顶层 `["a",1]` 装配放行、运行期经 registry `TypeError` 捕获受控失败；`[1,"a"]` 与 items 级均拒绝）——观察 4 维持现行为，统一拒绝需另行拍板。canonical 随 `tools.md` 入哈希根变为 `f45638a5`（788），证据 `r4-7-followups-f45638a5.json`。
 
+### 已完成切片：测试提速甲——verify-slice 去重（本分支工作区 `perf/test-speedup`）
+
+**背景**：verify-slice 10 步实测 ~510s，瓶颈是同一套测试跑两遍——后端 `tests-all`（94s）与 `coverage-gates`（199s）命令只差 `--cov`，前端 `test`（54s）与 `coverage`（66s）同理；SeekDB 仅 20s（4%）不是瓶颈。
+
+**改动**（`scripts/verify_slice.py`）：
+- 删除 `tests-all` / `frontend-test` 两步；10 步 → 8 步。
+- `SliceStep` 新增 `count_regex`（附加计数，**搜全文**取最后一次命中，只记录不判定）；`summary_regex` 保持搜 tail 窗口作**通过判据**，且判据回到门禁自身的末尾标记（`check_coverage_per_module 全部 N 组` / `Statements: X%`），不再借用 pytest 摘要。
+- 分工原因：vitest 的 `Tests N passed` 在覆盖率表**之前**打印（89 文件表把它挤出 4000 字符 tail 窗口），首版把判据设为 `Tests N passed` 导致 `frontend-coverage` 假失败；判据搜 tail、计数搜全文后各归其位。
+- 证据 JSON 新增 `count_regex` / `parsed_counts` 字段；`parsed_count` 现为门禁主计数（后端=组数，前端=statements%），`parsed_counts` 含 `tests=N`（用例数）。终端摘要形如 `coverage-gates=24/tests=3665, frontend-coverage=96.15/tests=716`。
+- `--with-frontend` help、模块 docstring、`docs/ACCEPTANCE_SOP.md:19`（抽查对象改 coverage-gates）、`docs/README.md:25`、`docs/TASKBOOK_TEMPLATE.md:42`（`tests-all` 行保留为 CI/本地单跑命令，证据来源不再写「同上」）同步。
+
+**验证**：rebase 到 PR#48 合并点（`128d532`）后全量 `verify-slice --with-seekdb --with-frontend` 8/8 PASS，墙钟 319s：后端 3678 / 24 组、前端 717 / 96.11%、typecheck 228、seekdb 15；证据 `perf-dedup-47145848.json`。CI 不走 verify-slice（`ci.yml` 直接调 `tests-all` / `coverage-gates` / `pixi run test`），不受影响。
+
+**收益**：预期省 ~150s（组件和：单跑 pytest 94s + 单跑 vitest 54s）；**实测墙钟 320s / 293s 两次（原 ~510s，省 190-217s / -37%~-43%）**，见 `perf-dedup-47145848.json` 的 `started_at_ms` / `finished_at_ms`（rebase 到 PR#48 合并点后复跑）；Oracle 复跑热缓存 252s。
+
+**乙（pytest-xdist）实测结论**（在 PR#48 合并前的基线 3665 用例上测得，数字保留原貌）：
+- `tests-all`（无覆盖率）**正收益**：热身后单进程 85.6/84.1s vs `-n 1` 94.7s vs `-n 4` 40.0s vs `-n auto`（20）34.3s，**-60%**，3665 用例完整。首轮测得的 258s/161s 是**冷缓存**（首次 xdist 编译 `.pyc` + 预热 import），当时误判为「并行不如单进程」——一次性计时不可信，须热身后对照。
+- `coverage-gates` + xdist **不可用（已知限制，见 §6）**：pytest-cov 以 `Path.cwd()` 判定 controller/worker 是否同机（`engine.py DistWorker.start` 的 `is_collocated`），而 `src/conftest.py` 为隔离真实 `backend/.env` 让每个进程各 `mkdtemp` 一个 scratch 目录并 `chdir`——worker 从 controller 继承临时 cwd 后再自建新目录，`topdir` 永不等 → 判为远程节点 → worker 数据经 channel 送达 master，但 master 侧 `DistMaster.testnodedown`（无 `_ensure_topdir`）按构造时 cwd 把 `CoverageData(suffix=…)` 写到 controller cwd（scratch）下的随机后缀文件，`finish → combine()` 却在 `_ensure_topdir` 下于 topdir（`backend/`）查找 → 合并不到；scratch 随 `atexit` 清理是连带而非原因 → `coverage.json` 仅剩 35 文件/2419 行（串行 478/58696），`check_coverage_per_module.py` 却仍 PASS（按组判定，组内文件恰好够）——**门禁绿灯、数据全错**。
+- 三次修法均失败且**每次伴随 worker 静默丢测试**（3665 → 3514/3510/3537，无 failed/error）：`COVERAGE_FILE` 绝对路径；chdir 移至 `pytest_sessionstart`；worker 经 `workerinput` 复用 controller 目录 + chdir 移至 `pytest_configure`。conftest 已恢复 origin/main 原状。丢测试是停止信号，不再在提速范围内硬解。
+- 附带：`src/conftest.py` 的 import 期 `os.chdir` 使 xdist 下**相对路径**收集得 `0 items`（controller 加载 conftest 后 cwd 变、相对参数失效）；`tests-all`/`coverage-gates` 任务用 `$PIXI_PROJECT_ROOT` 绝对路径不受影响，开发者直接 `pytest src/tests -n N` 会踩坑。
+- 乙的 `tests-all` 切法（加 `pytest-xdist` 依赖、CI `tests-all` job 与本地任务加 `-n auto`、`coverage-gates` 保持单进程）**待用户拍板**，未实施。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 缓解台账（非根修，已排期）
@@ -3325,6 +3347,14 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 预算边界（R3-2 → R4-2 已分面）：LLM 日预算只计 LLM 用途行；ASR / TTS / voiceprint 各自独立预算（按 purpose 计数，见 [usage.md](backend/usage.md#分面日预算asr--tts--voiceprint)）。
 - 实时语音（R2f）遗留：AEC/移动端已由 R4-3 前置（浏览器 AEC/Worklet），残余：真实设备验证、真流式供应商连通验证（双轨默认关闭；步骤见 docs/backend/realtime-voice.md「部署侧一次性真机验证」）；实时语音轮次不注入工具面（需要搜索/沙盒走文字通道）。
 - 已知部署机注意：开发机无 NVIDIA GPU（Iris Xe）；GPU/模型项一律在 Clevo 机执行。
+
+### 已知限制：coverage-gates 与 pytest-xdist 不兼容（非阻塞，需单独立项）
+
+- **现象**：`coverage-gates` 加 `-n auto` 后 `coverage.json` 仅 35 文件/2419 行（串行 478/58696），`check_coverage_per_module.py` 仍 PASS。
+- **根因**：pytest-cov 7.1 以 `Path.cwd()` 判定 controller/worker 同机；`src/conftest.py` 的 per-process `mkdtemp` + `chdir`（隔离真实 `backend/.env`，必要）使两者永不同目录。
+- **影响**：verify-slice 的 `coverage-gates` 步骤（~170-200s）无法并行；其余步骤已尽。
+- **根修方向**（任选其一，均超出测试提速范围）：(a) conftest 改为经 `workerinput` 共享 scratch 目录且 chdir 不早于 pytest-cov 取 topdir——已试三次均丢测试，需先查 worker 静默退出原因；(b) pytest-cov 换 `coverage[toml]` 的 `COVERAGE_CORE=sysmon` + 手动 `coverage combine`，绕开其 xdist 集成；(c) 以 `.env` 隔离改为 `env_file=None` 注入，取消 chdir。
+- **不做**：给 `coverage.json` 加「文件数 ≥ 阈值」守卫只能让错误更早暴露，不是根修；若上 (a)/(b)/(c) 任一，应同时加该守卫锁住数据完整性。
 
 ## 7. 恢复指引（新会话首读）
 
