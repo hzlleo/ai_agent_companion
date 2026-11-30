@@ -17,7 +17,7 @@
 #   pixi run typecheck        # 后端 mypy
 #   pixi run coverage-gates   # 后端按模块覆盖率门禁（≥80%）
 #   pixi run coverage-frontend # 前端覆盖率门禁（perFile ≥80%）
-#   pixi run gates            # 工程门禁集（注释/同步测试棘轮/noqa 冻结/沙盒漂移/红探针（含冻结数量棘轮）/文档真相/文档数字真相/断言棘轮/导出面/性能基线（bench self-check/gate + api-smoke self-check）/prose-pin 棘轮）
+#   pixi run gates            # 工程门禁集（注释/同步测试棘轮/noqa 冻结/沙盒漂移/红探针（含冻结数量棘轮）/文档真相/文档数字真相/断言棘轮/导出面/性能基线（bench self-check/gate + api-smoke self-check + bench-scale self-check）/prose-pin 棘轮）
 #
 # 子项目命令（在子项目目录执行）：
 #   cd backend && pixi run tests-all     # 后端全量测试
@@ -53,17 +53,21 @@ lint-all = { cmd = "cd backend && pixi run lint", description = "全量 lint（�
 typecheck = { cmd = "cd backend && pixi run typecheck", description = "后端 mypy 类型检查" }
 # 按模块覆盖率门禁：harness 子包包级 + app 层分组 ≥80%（enforce 模式）
 coverage-gates = { cmd = "cd backend && pixi run coverage-gates", description = "按模块覆盖率门禁（≥80% enforce）" }
+# 规模基准：委托 backend pixi 环境执行（真 SeekDB + 真 SQLite）。前置：本地
+# seekdb 容器在跑（docker start seekdb-smoke）；参数透传（如 -- --self-check）。
+bench-scale = { cmd = "cd backend && pixi run bench-scale", description = "规模基准（委托 backend pixi 环境；前置本地 seekdb 容器）" }
 # 工程门禁集：中文注释门（backend + 沙盒树）+ 同步测试棘轮（双树）+ noqa/type:ignore
 # 冻结（双树）+ conftest env 硬覆盖完整性 + 沙盒契约漂移门 + 红探针 / 文档真相 /
 # 断言棘轮 / 导出面 / 性能基线自检与门禁 / prose-pin（脚本在根 scripts/，经 backend
 # pixi 环境执行）。
 # 性能基线两步：bench-core --self-check 只校验注册表与基线键集（不跑计时），
 # bench-core --gate 实测 median 并对照基线 × max_ratio；api-smoke --self-check
-# 只校验端点与基线键集（不建库）。api-smoke --gate 需建临时库取样，负载敏感，
+# 只校验端点与基线键集（不建库）；bench-scale --self-check 只校验注册表与基线
+# 键集（不连 SeekDB）。api-smoke / bench-scale 的 --gate 需建库取样，负载敏感，
 # 不入链——部署机 / 负载可控环境手动执行。
 # prose-pin 必须保持在链尾：scripts/verify_slice.py 以它的完成标记作为 gates 步骤的尾摘要。
 # doc-counts 紧随 docs-truth（两者都校验文档与代码一致性，数字门后置）。
-gates = { cmd = "cd backend && pixi run comment-gates && pixi run sync-test-ratchet && pixi run noqa-freeze && pixi run conftest-env && pixi run sandbox-drift && pixi run red-probe-gate && pixi run docs-truth && pixi run doc-counts && pixi run assertion-freeze && pixi run surface-check && pixi run bench-core --self-check && pixi run bench-core --gate && pixi run api-smoke --self-check && pixi run prose-pin", description = "工程门禁集（注释门 / 同步测试棘轮 / noqa 冻结 / conftest env 硬覆盖 / 沙盒契约漂移 / 红探针（含冻结数量棘轮） / 文档真相 / 文档数字真相 / 断言棘轮 / 导出面 / 性能基线自检与门禁 / prose-pin 棘轮）" }
+gates = { cmd = "cd backend && pixi run comment-gates && pixi run sync-test-ratchet && pixi run noqa-freeze && pixi run conftest-env && pixi run sandbox-drift && pixi run red-probe-gate && pixi run docs-truth && pixi run doc-counts && pixi run assertion-freeze && pixi run surface-check && pixi run bench-core --self-check && pixi run bench-core --gate && pixi run api-smoke --self-check && pixi run bench-scale --self-check && pixi run prose-pin", description = "工程门禁集（注释门 / 同步测试棘轮 / noqa 冻结 / conftest env 硬覆盖 / 沙盒契约漂移 / 红探针（含冻结数量棘轮） / 文档真相 / 文档数字真相 / 断言棘轮 / 导出面 / 性能基线自检与门禁 / prose-pin 棘轮）" }
 # ── 前端委托任务（frontend 独立 pixi 工程） ──────────────────────────────────
 # 前端全量测试（vitest run，msw 全模拟零真实网络）
 test-frontend = { cmd = "cd frontend && pixi run test", description = "前端全量测试（vitest）" }

@@ -1269,20 +1269,34 @@ class ChatSessionService:
         )
 
     async def get_session(
-        self, session: AsyncSession, session_id: int, *, include_variants: bool = False
+        self,
+        session: AsyncSession,
+        session_id: int,
+        *,
+        include_variants: bool = False,
+        tail_limit: int | None = None,
     ) -> ChatSessionDetailDTO:
-        """读取会话详情（正典链摘要 + 全量消息 seq 升序；可选嵌套变体）。
+        """读取会话详情（正典链摘要 + 消息 seq 升序；可选尾部窗口与变体嵌套）。
 
         消息列表**恒只含正典对话链行**（``variant_of_id IS NULL``）——
         变体不进入 seq 链（与父回合同 seq），默认不返回；``include_variants``
         为真时按父回合主键分组把变体摘要嵌套进对应正典 assistant 回合
         （``variants`` 字段，序号升序）。
 
+        ``tail_limit`` 控制取回的消息范围：缺省 None 读取全部正典链行
+        （既有语义不变）；给定时在 SQL 层先按 seq 降序取最近 N 条，再按
+        seq 升序返回——库内历史保持 append-only 完整，读取面只取回放窗口。
+        变体嵌套随窗口收窄：``include_variants`` 与 ``tail_limit`` 同时
+        给定时，只嵌套窗口内父回合的变体。
+
         Args:
             session: 注入的异步 Session。
             session_id: 会话主键。
             include_variants: 是否嵌套变体列表（默认 False——既有读侧
                 零变更；前端会话详情打开时置真）。
+            tail_limit: 尾部窗口大小（None = 全量；正整数 = 仅取最近 N 条
+                正典消息）。会话行计数列 ``message_count`` 独立于本参数，
+                始终反映完整正典回合数。
 
         Returns:
             会话详情 DTO。
@@ -1291,31 +1305,46 @@ class ChatSessionService:
             BusinessException: 会话不存在或不在当前人格作用域（``NOT_FOUND``）。
         """
         row = await self._require_session(session, session_id)
-        message_rows = list(
-            (
-                await session.execute(
-                    select(ChatMessageRow)
-                    .where(
-                        ChatMessageRow.session_id == session_id,
-                        ChatMessageRow.variant_of_id.is_(None),
-                    )
-                    .order_by(ChatMessageRow.seq.asc())
-                )
-            )
-            .scalars()
-            .all()
+        canonical_conditions = (
+            ChatMessageRow.session_id == session_id,
+            ChatMessageRow.variant_of_id.is_(None),
         )
+        if tail_limit is None:
+            message_stmt = (
+                select(ChatMessageRow)
+                .where(*canonical_conditions)
+                .order_by(ChatMessageRow.seq.asc())
+            )
+        else:
+            tail_ids = (
+                select(ChatMessageRow.id)
+                .where(*canonical_conditions)
+                .order_by(ChatMessageRow.seq.desc())
+                .limit(tail_limit)
+                .subquery()
+            )
+            message_stmt = (
+                select(ChatMessageRow)
+                .where(ChatMessageRow.id.in_(select(tail_ids.c.id)))
+                .order_by(ChatMessageRow.seq.asc())
+            )
+        message_rows = list((await session.execute(message_stmt)).scalars().all())
         variants_by_parent: dict[int, list[ChatMessageMiniDTO]] = {}
         if include_variants and message_rows:
+            variant_stmt = select(ChatMessageRow).where(
+                ChatMessageRow.session_id == session_id,
+                ChatMessageRow.variant_of_id.is_not(None),
+            )
+            if tail_limit is not None:
+                variant_stmt = variant_stmt.where(
+                    ChatMessageRow.variant_of_id.in_(
+                        [message.id for message in message_rows]
+                    )
+                )
             variant_rows = list(
                 (
                     await session.execute(
-                        select(ChatMessageRow)
-                        .where(
-                            ChatMessageRow.session_id == session_id,
-                            ChatMessageRow.variant_of_id.is_not(None),
-                        )
-                        .order_by(
+                        variant_stmt.order_by(
                             ChatMessageRow.variant_of_id.asc(),
                             ChatMessageRow.variant_index.asc(),
                         )

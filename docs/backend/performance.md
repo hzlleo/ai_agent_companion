@@ -1,13 +1,15 @@
 # performance — 性能基线（纯本地微基准 + ASGI 进程内冒烟）
 
-本页记录两条**无新依赖、可回归、失败可解释**的性能基线面：
+本页记录三条**无新依赖、可回归、失败可解释**的性能基线面：
 
 - `scripts/bench_core.py`：核心纯函数的本地微基准（聊天门控 / 关系摘要 /
   语音句切 / VAD / 关系块渲染）；
 - `scripts/api_smoke.py`：FastAPI 应用栈的进程内只读端点冒烟（health /
-  模型注册表 / 人格列表 / 画布列表）。
+  模型注册表 / 人格列表 / 画布列表）；
+- `scripts/bench_scale.py`：真 SeekDB + 临时 SQLite 上的规模基准（长会话
+  恢复、万级记忆三模式检索、单条嵌入延迟）。
 
-两条基线都只用于**同机复跑对照**：绝对耗时随 CPU 型号、频率、容器配额、
+三条基线都只用于**同机复跑对照**：绝对耗时随 CPU 型号、频率、容器配额、
 同机负载漂移，跨机比较没有意义。基线文件随仓库提交，但任何结论都必须以
 同一台机器上重新测量的结果为准。
 
@@ -147,10 +149,114 @@ ASR / TTS / voiceprint 的日预算闸在每次出站前执行一次 usage 查�
 不进入 `bench_core`（纯函数面），需在部署负载下观测时看 `api_smoke` 或
 服务端慢日志。
 
+## 规模基准（R4-8）
+
+`scripts/bench_scale.py` 是**真引擎**规模基准：长会话恢复（`resume_session`）
+与万级记忆检索（keyword / dense / hybrid）在真实 SeekDB 与临时 SQLite 上取样。
+它与 `bench_core` 的口径差异是测量边界的一部分，必须先读：
+
+| 面 | 覆盖 | 明确不覆盖 |
+|---|---|---|
+| `bench_scale.py` | 真 SeekDB 容器（权威库 MySQL 线协议 + 检索索引表）与临时 SQLite 上的会话读取、三模式检索、单条嵌入 | LLM 生成链路、提示词、前端、容量规划、真实召回质量 |
+| 合成向量 | 固定种子高斯噪声归一化（维度取自 `SeekDBStoreConfig.vector_dim`），让向量索引与 IO 路径真实执行 | 语义相关性——**分数与排序不反映召回质量** |
+| 合成会话 / 记忆 | 固定词表按种子生成，按规模点批量灌入；灌库耗时不计入样本 | 真实用户文本分布、真实长度分布 |
+
+### 测量边界
+
+- 绝对耗时**跨机无意义**：同一份源码在共享 CI、容器 CPU 限流、笔记本省电
+  模式下的中位数可相差数倍；结论只以同机复跑为准。
+- 门禁容忍倍率 `max_ratio = 3.0`（比 `bench_core` 的 10.0 严——数据库路径
+  噪声小于纯函数但仍存在），只判定数量级回归，不是性能承诺。
+- SeekDB 面**不静默跳过**：容器不可达时 exit 2 并打印 `docker start
+  seekdb-smoke` 与首次创建命令；SQLite 面使用进程内临时库，不需要容器。
+- `--self-check` 只校验注册表与基线键集，**不连库、不跑计时**；默认报告 /
+  `--gate` / `--update` 需要真 SeekDB。
+- 长会话用例测量的是**窗口读取**：`resume_session` 只从库里取最近
+  `max_history_turns` 条（SQL 层 `ORDER BY seq DESC LIMIT n` 子查询再升序），
+  库内历史仍为 append-only 完整记录，`message_count` 取会话行计数列。1k /
+  10k 回合的数据规模指会话总行数，不是读取量。
+- 记忆用例在灌库后对 SeekDB 索引表执行 `ANALYZE`（不计时）：缺统计时优化器
+  回退全表扫描，会让 dense 延迟出现一个数量级的虚假抖动。
+- 每轮开始整体重建检索索引表（`DROP TABLE IF EXISTS ff_memory_index`，目标
+  是本地容器 `test` 库）：跨轮大批量删除会在全文索引（keyword / hybrid 路径）
+  留下墓碑，使这两类检索抖动 3–5 倍；dense 不受墓碑影响。重建前有数据归属
+  守卫——先按合成行签名 fail-closed：bench 行的 `content` 统一以 `记忆片段：`
+  为前缀，任何不带该前缀的索引行都视为真实数据并拒绝；再做人格归属复核（索引
+  表含非 bench 现存人格的行同样拒绝），两道任一命中即 exit 2。签名判据不依赖
+  `ff_personas` 与索引表是否同库，孤儿 bench 行仍可识别，真实行在任何拓扑下都
+  拒绝，避免基准指向真实库时丢掉真实索引。
+- 证据文件写入 `docs/evidence/scale/<UTC 时间戳>.json` 与同名 `.md`，是本地
+  产物、不入仓；只有基线 `scripts/.scale_baseline.json` 随仓库提交。
+
+### 基线表（本次建库实测，同一台机器）
+
+门禁判定：median > 基线 median × `max_ratio`（3.0）即红；p95 与峰值内存仅
+报告。峰值内存为采样期 `tracemalloc` 追踪值，不是进程 RSS。
+
+| 用例 | 基线 median ms | 基线 p95 ms | 峰值 MiB |
+|---|---:|---:|---:|
+| `resume_session.sqlite.1k` | 14.045 | 14.642 | 0.239 |
+| `resume_session.seekdb.1k` | 21.120 | 28.353 | 0.415 |
+| `memory_search.keyword.seekdb.1k` | 3.892 | 4.374 | 0.255 |
+| `memory_search.dense.seekdb.1k` | 7.059 | 9.226 | 0.317 |
+| `memory_search.hybrid.seekdb.1k` | 12.200 | 13.567 | 0.638 |
+| `memory_search.keyword.sqlite.1k` | 21.073 | 26.601 | 0.493 |
+| `resume_session.sqlite.10k` | 15.313 | 19.728 | 0.234 |
+| `resume_session.seekdb.10k` | 19.765 | 19.888 | 0.413 |
+| `memory_search.keyword.seekdb.10k` | 17.936 | 36.962 | 0.255 |
+| `memory_search.dense.seekdb.10k` | 23.136 | 49.411 | 0.317 |
+| `memory_search.hybrid.seekdb.10k` | 32.162 | 33.032 | 0.638 |
+| `memory_search.keyword.sqlite.10k` | 109.052 | 112.318 | 6.272 |
+| `memory_search.keyword.seekdb.100k` | 190.492 | 211.609 | 0.255 |
+| `memory_search.dense.seekdb.100k` | 5.782 | 6.107 | 0.317 |
+| `memory_search.hybrid.seekdb.100k` | 238.419 | 257.023 | 0.639 |
+| `memory_search.keyword.sqlite.100k` | 1251.969 | 1310.912 | 65.657 |
+| `embedder.bge-m3.single` | 52.737 | 56.343 | 0.266 |
+
+规模点：会话 1k / 10k 回合（每回合 user + assistant 两行）；记忆 1k / 10k /
+100k 条。SQLite 回退仅支持 keyword；100k 单次超过 30 秒记「超时」并跳过该
+用例，不判红。真实嵌入器用例在 Ollama `bge-m3` 未就绪时记 `null`（「待补」），
+同样不判红。每个用例预热 1 次、取样 5 次；灌库与索引统计刷新不计入样本。
+
+### 运行与更新
+
+```bash
+docker start seekdb-smoke        # 前置：本地 root 空密码容器（同 tests-seekdb）
+
+cd backend && pixi run bench-scale                 # 报告 + 写证据（恒 exit 0）
+cd backend && pixi run bench-scale --self-check    # 注册表 / 基线键集双向一致（不连库）
+cd backend && pixi run bench-scale --gate          # 门禁（median 超基线 × 3 即红）
+cd backend && pixi run bench-scale --update        # 重建基线（评审后提交）
+```
+
+根任务 `pixi run bench-scale` 委托 backend 环境；参数透传写法为
+`pixi run bench-scale -- --self-check`。`--self-check` 可入无容器门禁链；
+`--gate` 需要真 SeekDB。
+
+### 怎么读
+
+- 只比较**同机、同容器配额、相近负载**下的复跑；比值在 3 倍内视为噪声带，
+  超过 3 倍再看是否结构性退化（例如会话读取退回全量、检索失去索引计划）。
+- 会话用例的耗时主要随读取窗口而非历史总量变化；若 10k 回合相对 1k 出现
+  接近线性的增长，应检查是否退回了全量读取。
+- 记忆用例的 keyword / hybrid 随条目数增长是预期；dense 走 HNSW 索引，正常
+  应显著低于 keyword 全表匹配。dense 突然与 keyword 同量级，通常意味着索引
+  统计缺失、优化器回退了全表扫描。
+
+### 明确不覆盖
+
+- **召回质量**：合成向量是噪声，dense / hybrid 的分数与排序没有语义；本页
+  只测索引与 IO 开销。
+- **容量规划**：本页不给「多少用户 / 多少 QPS 需要几核」的结论，那是部署
+  阶段的事。
+- LLM 调用链、提示词、前端渲染均不进入本基准。
+- SQLite 回退是 keyword-only 对照面，不代表生产检索能力。
+
 ## 与其它门禁的边界
 
-- `bench_core --self-check` / `api-smoke --self-check` 只校验注册表与基线
-  键集合，不跑计时、不建库，适合每次门禁链执行；
+- `bench_core --self-check` / `api-smoke --self-check` / `bench-scale
+  --self-check` 只校验注册表与基线键集合，不跑计时、不建库，适合每次门禁链
+  执行；`bench-scale --self-check` 不依赖 SeekDB 容器；
 - `--gate` 只判定数量级回归，不替代 `tests-all` / `coverage-gates` 的正确性
   门禁；
 - 基线文件是纯数据（JSON），不引入新依赖、新 env 键或数据库迁移。

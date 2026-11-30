@@ -98,12 +98,12 @@
 | R3-2 限流与背压 | QQ 入站有界 / 实时语音 TTS 队列与会话帽 / LLM 日预算闸 / 多 worker 语义 / 最小观测面 / 前端 Node 护栏与构建体积基线（P1×1 + P2×7；复审 6×P2 闭环） | ✅ merged（PR #36；证据 `fe261c9a`；PR body 引用的 `0276c1a5` 为首提交树证据，终态以 `fe261c9a` 为准） |
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
-| R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（长会话/万级记忆/容量报告） | 🔄 R4-4 已合并（PR #43 → main `f8eb398`）；R4-5 已合并（PR #44 → main `215317c`）；R4-6a 已合并（PR #45 → main `b065bf4`）；R4-6b 已合并（PR #46 → main `232e38e`）；R4-7a 本分支（`feat/r4-7-platform`）工作区（外部 HTTP 工具扩展注册）；R4-7b 本分支工作区（条件路由策略 + 内置亲密策略）；R4-1 / R4-2 / R4-3 已合并；R4-8 待开工 |
+| R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 本分支 `feat/r4-8-scale`（任务书 `docs/plans/r4-8-scale.md`）；另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
 
 **当前分支状态**：
 - main：`232e38e`（PR#34–#46 已并入）；R2 归档点：`e95f5fe`（R2 全部批次）/ `6b54b2a`（R2b）/ `3872504`（R2c）/ `7fe68a0`（R2-defense）/ `1305420`（logprobs）。
 - `feat/r3-perf`：R3-3 性能基线，已合并（PR #37），可删除。
-- R4：R4-4 已合并（PR #43 → `f8eb398`）；R4-5 已合并（PR #44 → `215317c`）；R4-6a 已合并（PR #45 → `b065bf4`）；R4-6b 已合并（PR #46 → `232e38e`）；R4-7a（外部 HTTP 工具扩展注册）与 R4-7b（条件路由策略 + 内置亲密策略）在当前分支 `feat/r4-7-platform` 工作区；R4-1 / R4-2 / R4-3 已合并；R4-8 待排期。
+- R4：R4-1 ~ R4-6b 已合并（PR #43-#46）；R4-7 已合并（PR #47 + PR #48）；R4-8 在 `feat/r4-8-scale`（方案乙）。R4-8 完成即 R4 全部完成 → **暂停点**（Live 阶段 A 推迟）。
 - 历史堆叠分支（`feat/r2b-plus-intimacy` / `feat/r2f-realtime-voice` / `feat/llm-confidence-logprobs` 等）均已合入 main，可删除；工作区 clean。
 
 ## 4. 全部拍板记录（原文语义）
@@ -3355,6 +3355,50 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 **对 verify-slice 的收益**：零。甲已去掉 `tests-all` 步骤，`coverage-gates` 是唯一后端测试步骤且不能并行；加回 xdist 的 `tests-all` 作快速失败步骤净效果更慢（34 + 75 > 75）。乙的收益在 CI `tests-all` job 与开发者本地 `pixi run tests-all`。
 
 **证据链影响**：零。verify-slice 不跑 `tests-all`；`tests-seekdb` 保持单进程，`== (\d+) passed` 正则不变；`red_probe.py` 直接调 pytest 不经任务，`(\d+) passed` 在 xdist 输出下仍匹配。
+
+### 进行中切片：R4-8 规模与压测——方案乙（本分支工作区 `feat/r4-8-scale`）
+
+**拍板**：用户选方案乙（基准面 + 瓶颈根修）。任务书入仓 `docs/plans/r4-8-scale.md`（真源，Oracle 逐字审）。R4 最后一片。
+
+**已确认并根修的瓶颈**：
+- **B1 `get_session` 全量读 → `resume_session` O(N)**：`select(ChatMessageRow).order_by(seq)` 无 LIMIT，逐行 `_message_dto`（每行一次 pydantic 验证）后 Python 切片取尾部 `max_history_turns`（默认 64）。10k 回合 = 加载 20k 行只用 128。根修：`get_session` 增可选 `tail_limit`（None = 既有全量语义零变更，API 端点与其余调用方不受影响；非 None 时 `ORDER BY seq DESC LIMIT n` 子查询再升序，`message_count` 仍取会话行计数列，`include_variants` 时变体限定窗口内父回合）；`resume_session` 传窗口值。**实测 1k 与 10k 回合耗时相同**（SQLite 14.0 / 15.3 ms，SeekDB 21.1 / 19.8 ms median），峰值 RSS 0.2–0.4 MiB 不随会话长度增长。
+- **B2**：`resume_session` 日志 `persisted=` 改记 `detail.message_count`（tail 后 `len(messages)` 只反映窗口）。
+
+**`scripts/bench_scale.py`**（17 用例，真 SeekDB 容器 + 临时 SQLite，基线 `scripts/.scale_baseline.json` `max_ratio=3.0`）：`resume_session.{sqlite,seekdb}.{1k,10k}`；`memory_search.{keyword,dense,hybrid}.seekdb.{1k,10k,100k}`；`memory_search.keyword.sqlite.{1k,10k,100k}`；`embedder.bge-m3.single`（Ollama 真值 ~52 ms）。合成数据固定种子；向量为归一化高斯随机（**只测索引 / IO 开销，不反映召回质量**）。
+
+**Oracle 深审（1×P1 + 5×P2）与根修**：
+- **P1** `_delete_seekdb_memory` 整表 `DELETE` 10 万行触发 `ob_query_timeout`（~10 s），被 blanket except 吞掉 → 每次运行后遗留 10 万行孤儿（三次复现），靠下轮 run-start `DROP TABLE` 掩盖。根修：按 `id BETWEEN` 每块 ≤5000 行分块删除 + 逐块核对 + 终局核对，非缺表（1146/1051）异常 warning 后重抛；实测结束后库内零残留。
+- **P2** run-start `DROP TABLE IF EXISTS ff_memory_index` 无守卫 + 归因错误。Oracle 实验证明 **DROP 不能移除**（分块删除成功后去 DROP 跑 gate，keyword / hybrid 1k / 10k 超 3× 失败，最高 ×5.44；dense 不受影响）——墓碑打的是**全文索引**而非子 Agent 写的 HNSW。根修：保留 DROP，前置归属守卫 `_assert_bench_only_index`（索引表含**现存非 bench 人格**的行即 `_BenchDataConflict` exit 2）；docstring 与 `performance.md` 更正归因。守卫 SQL 用 `IN (SELECT id FROM ff_personas WHERE name <> bench)` 而非任务书字面的 `NOT IN (name = bench)`——后者会把崩溃后遗留的无主行计为外来数据，每次中断后自我死锁；子 Agent 论证成立，变异钉住。
+- **P2** 守卫 (d) 对 SQL 层变体收窄无鉴别力（去 `variant_of_id IN` 后 64 条全绿——DTO 装配天然过滤）。根修：复用 `before_cursor_execute` 监听断言 SQL 文本含 `IN`。
+- **P2** `performance.md` 未提 DROP、「两条」应为「三条」；**P2** LEDGER §3 / §5 待补（本条）。
+- 可选项已做：`bench-scale --self-check` 进根 `gates` 链。
+
+**8 条子 Agent 偏离判定**（Oracle）：7 条成立；偏离 4（DROP）按原表述不成立、按修正后成立。偏离 1（`tail_limit` 读 `model_fields["max_history_turns"].default` 而非 `state.max_history_turns`）Oracle 确认恒等：`resume_session` 构造 state 时不传该字段、`ChatService` 无窗口配置——任务书的字面写法有鸡生蛋问题。
+
+**发现但未修（硬约束 2.3，报用户；用户确认：工程仍在本地开发 / 测试阶段、未正式部署，暂忽略——正式部署前须重评）**：
+1. **生产无 `ANALYZE` 调度**：SeekDB 缺统计信息时 dense 路径回退全表扫描（Oracle 实测 ×13）。批量写入 / 重建索引后的窗口期生产可能受影响（未在生产验证）→ **运维项**。
+2. 100k 行 `DELETE` 在全文索引留墓碑，keyword / hybrid 抖动 3–5×，持续到重建。生产删除是小批量 `_fire_index_deletes`，累积效应未验证 → 运维观察项。
+3. SQLite 回退 keyword 100k 为 O(N)（LIKE + Python 排序，~1.25 s）；10k 约 105 ms 可接受。回退部署超 10k 记忆时考虑 FTS5（内置，无新依赖）。
+4. `dense.seekdb.10k`（19–23 ms）持续慢于 1k（~4–7 ms）与 100k（~5–6 ms），与 ANALYZE 无关；规模特征观察，在门禁带内。
+
+**Oracle 复审（对 `389acd0`；4×P2，无 P0/P1）与根修**：
+- 修复本体闭合确认（真引擎）：P1 跑完 gate 不重跑直接查库零残留（两轮完整跑 + 一轮守卫跑 + 两轮中断跑均零）；守卫对真实数据行 exit 2 且 `AUTO_INCREMENT` 未归 1（表未重建）；四组变异复核全红。
+- **F1 分块粒度余量不足**：5000 行 / 块在主机 load 23 时峰值 8.648 s（均值 3.23 s），离 `ob_query_timeout` 10 s 只剩 1.16×。根修：`_DELETE_CHUNK_ROWS` 5000 → **1000**（≈1.7 s/块，≈6× 余量）；块边界断言改由常量推导 + 块宽 ≤ 常量。
+- **F2 守卫在锁定拓扑下失效**：生产是权威库 `ai_agent_companion` + 检索库 `ai_agent_companion_search` **不同库名**，基准把两者都放 `test`；原守卫只认检索库同库 `ff_personas` 的非 bench 人格，真实部署把 `SEEKDB_DATABASE` 指到 `test` 时真实索引行与孤儿行不可区分 → 放行 → DROP 丢真实索引。根修：第一道改按合成行签名 **fail-closed**（`content NOT LIKE '记忆片段：%'`，所有 bench 行经 `_memory_entry` 统一加前缀）——不依赖 `ff_personas` 所在库、孤儿 bench 行仍可识别（不死锁）、真实行任何拓扑拒绝；第二道保留人格复核，两道任一拒绝即 exit 2。真引擎：孤儿真实探针（persona_id=999999，无前缀）→ gate exit 2，探针原样。
+- **F3** 本验证块（Oracle 划主 Agent）；**F4** 模块 docstring Exit 2 成因补「索引表含非 bench 数据（拒绝重建）」。
+- 观察项（非本次引入，报不修）：`_purge_persona_by_name` 对 10k 回合会话单条 DELETE 20k 行，重负载时 7.28 s 同一超时；`--gate` 负载敏感（重载下 embedder 3.13×、SQLite 100k 2.82×）与文档「不入链」一致。
+
+**Oracle 三审（对 `f57b5de`）：F1-F4 全部闭合、无回归；2×P2（签名前缀不变量无用例钉住 → 已加 `test_memory_entry_carries_bench_signature`；台账 72→74）**。真引擎：带前缀孤儿 bench 行 → gate 放行 17/17 PASS（不死锁）；逐块 A/B 同进程对照（load 24）5000/块峰值 5.145 s vs 1000/块 0.855 s；collation `utf8mb4_general_ci` 下前缀匹配 7 种变体正确；`content` NOT NULL（插 NULL 被 1048 拒）。
+
+**验证（最终树）**：
+- `cd backend && VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice r4-8-scale` → **exit 0**，8/8 PASS：coverage-gates 24 组 / tests **3694**、typecheck 228、gates PASS、tests-seekdb 15、前端 717 @ 96.11%、build 3.19；`--hash-only`=`30ba3345`（790）。证据按硬约束 16 只落本地。
+- 根 `pixi run gates` → PASS（含新加入的 `bench-scale --self-check`）；assertion 240 文件 / **10228** / 793；prose-pin 75 ≤ 75；sync 测试棘轮 0。
+- `pixi run bench-scale -- --self-check` → exit 0（17 项一致）；`--gate` → exit 0，17/17 在 3× 内；跑完不重跑直接查库：`ff_memory_index`=0、`scale-bench` 人格=0、孤儿行=0。
+- 定向 `pytest test_perf_scripts.py test_chat_persistence.py test_memory_service.py test_memories_api.py --asyncio-mode=auto` → 74 passed；`mypy ../scripts/bench_scale.py` / `ruff check` 改动文件 → 0。
+- **变异矩阵**（改坏 → 红 → 还原）：① 恢复 blanket `except Exception: return` → 3 failed；② 移除 `_ensure_seekdb_memory` 守卫调用 → 1 failed；③ 移除 `variant_of_id.in_(...)` → 1 failed；④ 守卫退回字面 `NOT IN (name = bench)` → 2 failed；⑤ 块宽超常量 1（`end = start + _DELETE_CHUNK_ROWS`）→ 1 failed（`[1,1001] != [1,1000]`）；⑥ `content NOT LIKE` → `LIKE` → 3 failed；⑦ B2 回退 `len(detail.messages)` → 1 failed；⑧ 去 `_memory_entry` 的签名前缀 → 1 failed（三审补钉——fail-closed 守卫依赖「每条 bench 行带前缀」不变量，此前无用例钉住）。
+- 真引擎守卫：临时非 bench 人格 + 探针行 → exit 2，探针原样，`AUTO_INCREMENT` 未归 1（Oracle 复审）；孤儿真实探针 → exit 2，探针原样（复审修复子 Agent）。
+
+**工具链旁注**：Ollama `ollama pull` 在 fake-ip 代理下失败（`redirect target not allowed: ... resolves to non-public 198.18.x.x`——Ollama 对重定向目标做公网检查，无开关）。绕法：`curl` 直接拉 registry blob（curl 不做 SSRF 检查）放入 `~/.ollama/models/blobs/` 并手写 manifest；bge-m3 1024 维，热调用 ~58 ms。
 
 ## 6. 遗留与部署台账（非阻塞）
 

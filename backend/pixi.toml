@@ -173,6 +173,11 @@ prose-pin = { cmd = "python ../scripts/prose_pin_check.py --gate", description =
 # 超过基线 × max_ratio 时红；--update 重建基线；--self-check 只校验注册表
 # 与基线键集一致（门禁链用，不跑计时）。
 bench-core = { cmd = "python ../scripts/bench_core.py", description = "纯本地微基准（默认报告；--gate 门禁 / --update 重建基线 / --self-check 键集自检）" }
+# 规模基准（真 SeekDB + 真 SQLite）：默认报告写 docs/evidence/scale 证据；
+# --gate 在 median 超过基线 × max_ratio 时红；--update 重建基线；--self-check
+# 只校验注册表与基线键集（不连库，门禁链用）。前置：本地 seekdb 容器在跑
+# （同 tests-seekdb——docker 命令见上方注释）。
+bench-scale = { cmd = "python ../scripts/bench_scale.py", description = "规模基准（真 SeekDB + 真 SQLite；默认报告 / --gate / --update / --self-check；前置 seekdb 容器）" }
 # ASGI 进程内只读端点冒烟（临时 SQLite + 隔离 Settings）：默认报告要求
 # 全部响应 200；--gate 在 p95 超过基线 × max_ratio 时红；--update 重建基线；
 # --self-check 只校验端点注册表与基线键集一致（门禁链用，不建库不跑请求）。

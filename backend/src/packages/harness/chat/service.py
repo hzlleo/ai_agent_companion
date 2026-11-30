@@ -1193,12 +1193,12 @@ class ChatService:
     async def resume_session(
         self, session_id: int, *, db_session: AsyncSession
     ) -> ChatSessionStateModel:
-        """恢复持久化会话到内存态（全量读取、窗口截断后回放；卡片重取当前正典）。
+        """恢复持久化会话到内存态（按窗口读取、窗口回放；卡片重取当前正典）。
 
-        回放语义：持久化消息**全量读取**（append-only 完整记录不丢失），
-        但仅回放**最近 ``max_history_turns`` 条**进内存态 ``turns``——
-        与 ``append_turn`` 的滑动窗口同口径（内存窗口是上下文组装面，
-        超窗历史不再进入后续 compose；持久化行不受影响）。
+        回放语义：持久化消息按**最近 ``max_history_turns`` 条窗口**读取
+        （库内 append-only 完整记录不受影响，读取面只取回放所需尾部），
+        并原样回放进内存态 ``turns``——与 ``append_turn`` 的滑动窗口同
+        口径（内存窗口是上下文组装面，超窗历史不进入后续 compose）。
 
         人格作用域契约：会话行经 PersonaMixin 自动过滤——**调用方须先
         绑定目标人格上下文**（``bind_persona_context``）；他人格会话
@@ -1222,7 +1222,12 @@ class ChatService:
                 code=ErrorCode.INTERNAL_ERROR,
                 message="会话持久化服务未绑定，无法恢复会话",
             )
-        detail = await self._session_service.get_session(db_session, session_id)
+        # 回放窗口取会话状态模型声明的默认上限；会话详情先于状态读取，
+        # 因此从模型字段声明取同一数值，与下方状态实例的窗口保持一致。
+        replay_limit = int(ChatSessionStateModel.model_fields["max_history_turns"].default)
+        detail = await self._session_service.get_session(
+            db_session, session_id, tail_limit=replay_limit
+        )
         persona = await self._persona_service.get(db_session, int(detail.persona_id))
         state = ChatSessionStateModel(
             persona_id=persona.id,
@@ -1240,7 +1245,7 @@ class ChatService:
             "聊天会话已恢复: session_id={}, persona_id={}, persisted={}, replayed={}",
             detail.id,
             persona.id,
-            len(detail.messages),
+            detail.message_count,
             len(replay_window),
         )
         return state
