@@ -186,7 +186,7 @@ resolve(role)
               与已绑定角色清单)
 ```
 
-热重建语义：`ModelResolver.rebuild` 原子替换内部索引（条目表 + 角色→条目索引）；在途已解析条目引用不受影响（不可变 Pydantic 模型）。loader 每次加载 config.yaml 后经 `rebuild_model_resolver` 重建全局索引。`route_policies` 与内置亲密策略在网关构造期快照；运行中重载 config.yaml 只刷新条目与 `intimate` 别名绑定，策略增删改须重启进程生效。
+热重建语义：`ModelResolver.rebuild` 原子替换内部索引（条目表 + 角色→条目索引 + 条件路由策略 + 内置通道条目）；在途已解析条目引用不受影响（不可变 Pydantic 模型）。loader 每次加载 config.yaml 后经 `rebuild_model_resolver` 重建全局索引与路由状态。`route_policies` 与内置亲密策略随解析器热重建生效，网关不持装配期快照；config.yaml 的加载点只有进程启动与注册表写（落盘后重读）两处，无文件 watcher 与 reload 端点。**手改 `route_policies` 后须重启生效**：策略增删改没有管理 API，而注册表写以内存中的 `llm` 段整体回写（含 `route_policies` 与 `role_bindings`）再重读，尚未加载的手改内容会在重读前被覆盖、只留于 `config.yaml.bak-<epoch-ms>`——手改后、重启前不要做注册表写。内置通道启停走 `.env` 文件形态时下次加载即生效，走进程环境变量形态时仍需重启。关闭 / 半配置时热重建即清空（半配置 warning 每进程一次）。
 
 ### 条件路由策略（route_policies）
 

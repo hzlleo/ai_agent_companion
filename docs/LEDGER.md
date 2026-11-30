@@ -3130,6 +3130,180 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
   schema 用例以裸 `TypeError` failed；`route_policy.py:256` 的 `max=` 改
   `上限` → 上下沿区分用例 failed。
 
+**跟进修复（R4-7b 热重载语义 / 装配期拒绝 / 前端 MSW 卫生；只记事实，不复审结论）**：
+- **F1 策略集挪到解析器（热重载语义与条目对齐）**：删除网关三处装配期
+  状态（`_builtin_intimate_entry` / `_policies` 实例字段 / `_route_api_keys`）
+  与 `_assemble_policies` / `_ensure_builtin_route_target`；`ModelResolver`
+  新增 `route_policies` / `builtin_route_entries` / `intimate_config` 只读
+  属性与 `resolve_route_target` / `configure_route_state`，
+  `rebuild(route_policies=..., intimate_config=...)` 与
+  `rebuild_model_resolver` 一并转译用户策略 + 内置通道（关闭 / 半配置清空；
+  半配置 warning 进程级一次）。loader 的 `load_config_yaml` /
+  `load_all_config` / `apply_llm_config_to_runtime` 均传入；网关
+  `route_policies` / `_evaluate_route` / `_route_wire_api_key` 实时读解析器，
+  构造签名 `route_policies` / `intimate_config` 仅显式注入面（生产经
+  loader，`app/main.py` 不再传）。转译落在 `config/model_resolver.py` 的
+  理由：生产 loader 与网关测试注入共用同一解析器入口，避免 llm→loader
+  反向依赖与双份转译；`_policies` 保留为读解析器的兼容属性（既有测试
+  读取面零改动）。既有 `test_gateway_registers_builtin_target_after_resolver_rebuild`
+  经 `resolve_route_target` 的内置条目兜底保持通过。
+- **F2 URL `{env:}` 装配期拒绝**：`config/models.py::_validate_url_scheme`
+  与 userinfo 同位拒绝 `{env:`，错误文本指向 header / 参数占位；
+  `test_extension_models` 补拒 / 过守卫。
+- **F3 矛盾 schema 装配期拒绝**：`tools/extension_tools.py::_build_args_model`
+  编译后用典型探针值自检（enum 逐成员 / integer 0 / string "x" / boolean
+  True / number 0.0 / array 空与元素探针），裸 `TypeError` 转
+  `BusinessException`；`registry.py:254` 的 `(ValidationError, TypeError)`
+  保留为纵深防御；`test_mixed_literal...` 改为断言构造期失败并补 registry
+  跳过隔离用例。
+- **F4 MSW WebSocket handler 卫生**：`frontend/src/test/server.ts` 增
+  `ws.link('ws://127.0.0.1:8000/api/v1/realtime/voice/ws')` + 空
+  `connection` 监听并纳入 `setupServer`；`RealtimeVoicePage.test.tsx` 增
+  守卫用例（spy `console.error`，单独跑无 `[MSW] Error`）。
+- 命令 + 退出码（本分支工作区）：`cd backend && pixi run pytest
+  src/tests/unit/test_llm_route_policy.py src/tests/unit/test_llm_intimate_channel.py
+  src/tests/unit/test_llm_gateway.py src/tests/unit/test_config_loader.py
+  src/tests/unit/test_config_model_resolver.py src/tests/unit/test_extension_tools.py
+  src/tests/unit/test_extension_models.py src/tests/unit/test_models_api.py
+  --asyncio-mode=auto` → 0（196 passed）；改动源文件 `pixi run mypy` → 0（7
+  source files）；改动源 / 测试文件 `pixi run ruff check` → 0；
+  `cd frontend && pixi run test -- --run src/pages/realtime` → 0（24 passed /
+  2 files；stderr `[MSW] Error` 计数 0）；`pixi run lint` → 0；
+  `prose_pin_check.py --gate` → 0（prose 75 <= 基线 75）；
+  `red-probe --gate` → 0（41 探针 / 227 源文件 <= 冻结基线 190）；
+  `assertion_freeze.py --update` → 0（240 文件 / asserts=10173 /
+  raises=784）/ `--enforce` → 0。loader 写入 / 关闭清空由
+  `test_config_loader.py::test_load_config_yaml_writes_route_state_and_clears_on_disable`
+  锁定。
+- 变异实证（临时改动后还原，`cmp` 确认源文件复原）：网关构造期快照
+  `route_policies`（属性与 `_evaluate_route` 读实例字段）→ 新增两条热重建
+  用例 failed；去掉 URL `{env:` 检查 → URL 守卫 failed；去掉
+  `_verify_args_model` 调用 → 矛盾 schema 两条用例 failed；从
+  `setupServer` 移除 WS handler → 前端守卫 failed（stderr `[MSW] Error` 2 次）。
+- 偏离：任务清单中的 `test_config_models_api.py` 在树内不存在，以直接
+  涉及解析器改动的 `test_config_model_resolver.py` 替代执行；
+  `test_models_api.py` 的 `flaky_rebuild` monkeypatch 补 `**kwargs` 以匹配
+  扩展后的 `rebuild_model_resolver` 签名；前端新增 1 条守卫用例（既有
+  realtime 用例零改动通过）。子 Agent 曾原位替换空文件守卫
+  （`test_load_config_yaml_empty_file_treated_as_empty`），复审后按原
+  4 行恢复。未跑 tests-all / coverage-gates / verify-slice /
+  任何 git 命令（按纪律由主 Agent 执行）。
+
+**跟进批复审修复（Oracle 深审 1×P1 + 8×P2 的逐条根修；只记事实，不复审结论）**：
+- **P1-1 空文件守卫恢复**：`test_config_loader.py` 在
+  `test_load_config_yaml_writes_route_state_and_clears_on_disable` 之后
+  恢复 `test_load_config_yaml_empty_file_treated_as_empty`（原 4 行：
+  `_write_config(..., yaml_text="")` → `load_config_yaml(config_dir=tmp_path)`
+  → `config.models == []`；docstring 按工作区可见形态补回「空文件按空配置
+  处理（不抛异常）」）。恢复后 `assertion_freeze.py --update` 为
+  240 文件 / asserts=10190 / raises=786（基线 10173→10190：P1-1 加 1 条，
+  其余 P2 守卫新增 16 条断言 / 2 条 raises）。
+- **P2-1 关闭后残留内置别名**：`model_resolver.configure_route_state` 在
+  换入前按对象身份删除指向旧 `_builtin_route_entries` 的别名
+  （`if by_role.get(role) is old_entry: del by_role[role]`），用户经
+  `register_route_target` 显式登记的别名保留；
+  `test_config_model_resolver.py::test_configure_route_state_clears_stale_builtin_alias_on_disable`
+  锁定“齐全→关闭”后 `resolve_route_target("intimate") is None`、
+  `builtin_route_entries == {}`、显式 `custom-target` 仍在。
+- **P2-2 复位路由状态零守卫**：`test_config_loader.py::test_reset_config_runtime_state_full_reset`
+  改为先经 `load_config_yaml(..., intimate_config=齐全)` 写入一条用户策略
+  与内置通道，再 `reset_config_runtime_state()`，断言 `route_policies == ()`、
+  `builtin_route_entries == {}`、`intimate_config is None`（原
+  `_write_register_full_state` helper 随旧起点移除）。
+- **P2-3 值级矛盾 / registry TypeError 臂**：
+  `extension_tools._verify_enum_members` 逐成员校验 `enum`，全部
+  `ValidationError` 且至少一个成员因值约束（非类型错误）失败即装配期
+  `BusinessException`；`_reject_inverted_ranges` 静态拒绝
+  `minimum > maximum` / `minLength > maxLength` / `minItems > maxItems`。
+  `test_extension_tools.py::test_value_contradictory_schema_rejected_at_assembly`
+  覆盖 2 条 enum 无满足成员与 3 条范围倒置；
+  `test_enum_constraint_with_satisfying_member_accepted` 覆盖“有成员满足即
+  通过”。`test_tools_registry.py::test_execute_mixed_literal_constraint_type_error_isolated`
+  用 `create_model` + `Annotated[Literal[1,"a"], Field(pattern="^a$")]` 直测
+  `execute` 的 `except TypeError` 臂（`ok=False`、不上抛）。`tools.md`
+  执行面清单同步三类值级矛盾。
+- **P2-4 `{ENV:` 大小写变体**：`config/models.py` 的 URL `{env:}` 检测与
+  header 占位检测改为大小写不敏感（`value.lower()` / `header_value.lower()`
+  / 残余字面 `literal.lower()`）；`test_extension_models.py` 的 URL 守卫
+  追加 `{ENV:SECRET}` / `{Env:API_TOKEN}`，header 守卫追加
+  `{ENV:CALENDAR_API_TOKEN}` 拒绝。
+- **P2-5 MSW WS URL 硬编码**：`frontend/src/test/server.ts` 的
+  `realtimeVoiceWs` 改为
+  `ws.link(`${toWebSocketOrigin(API_BASE_URL)}${REALTIME_VOICE_WS_PATH}`)`，
+  常量 / 转换函数从 `@/api/realtimeVoice` 导入；既有“无 `[MSW] Error`”
+  守卫继续通过。
+- **P2-6 MSW 守卫时序依赖**：`RealtimeVoicePage.test.tsx` 的既有守卫用例
+  追加正向证据——`server.use(realtimeVoiceWs.addEventListener('connection',
+  onConnection))` 后 `waitFor(onConnection 调用 1 次)`，原负向断言保留。
+- **P2-7 未改文件 docstring 矛盾**：`intimate_router.py` /
+  `intimate_models.py` 改为“内置策略转译与条目构建在
+  `config/model_resolver._assemble_route_state`；半配置 warning 每进程一次
+  （`_log_incomplete_once`）”，逐处按上下文改写，未做机械替换。
+- **P2-8 “无需重启”触发点**：`docs/backend/llm.md` 与 `config.md` 补
+  “于下次 config.yaml 加载（启动或注册表写）时生效；无文件 watcher 与
+  reload 端点；手改 `route_policies` 后需一次注册表写或重启”。
+- 命令 + 退出码（本分支工作区）：后端 `pixi run pytest
+  src/tests/unit/test_config_loader.py
+  src/tests/unit/test_config_model_resolver.py
+  src/tests/unit/test_extension_tools.py
+  src/tests/unit/test_extension_models.py
+  src/tests/unit/test_tools_registry.py
+  src/tests/unit/test_llm_route_policy.py
+  src/tests/unit/test_llm_intimate_channel.py --asyncio-mode=auto` → 0
+  （171 passed）；改动源文件 `pixi run mypy <5 源文件>` → 0；
+  改动源 / 测试文件 `pixi run ruff check <10 文件>` → 0；
+  前端 `pixi run test -- --run src/pages/realtime` → 0（24 passed / 2
+  files；stderr `[MSW] Error` 0 次）；`pixi run lint` → 0；
+  `prose_pin_check.py --gate` → 0（prose 75 <= 基线 75）；
+  `red-probe --gate` → 0（41 探针 / 227 源文件；190 <= 冻结基线 190）；
+  `assertion_freeze.py --update` → 0（240 文件 / asserts=10190 /
+  raises=786）/ `--enforce` → 0。
+- 变异实证（临时改动后还原，`cmp` 确认源文件复原）：loader 空文件分支
+  改为抛异常 → 空文件守卫 failed；去掉旧内置别名删除循环 → P2-1 用例
+  failed；reset 去掉 `route_policies=()` → P2-2 用例 failed；去掉 enum
+  逐成员检查 → enum 两条拒绝 failed（3 条范围 + 1 条通过仍 passed）；
+  去掉范围静态检查 → 3 条范围倒置 failed（2 条 enum + 1 条通过仍
+  passed）；registry 去掉 `TypeError` 捕获 → 直测用例以裸 `TypeError`
+  failed；`{env:` 检测还原大小写敏感 → URL / header 大写守卫 failed；
+  前端移除 connection handler → 该守卫 1 failed / 23 passed。P2-5 为
+  常量派生重构，无独立变异，既有 MSW 守卫通过；P2-7 / P2-8 为文档口径，
+  以 prose / red-probe 门禁通过为准。
+- 既有测试改动清单：恢复 `test_load_config_yaml_empty_file_treated_as_empty`；
+  重写 `test_reset_config_runtime_state_full_reset`（并移除
+  `_write_register_full_state`）；在
+  `test_url_env_placeholder_rejected_at_assembly` 追加 2 条大写变体；在
+  `test_header_env_placeholder_accepted` 追加 1 条大写拒绝；在
+  `RealtimeVoicePage.test.tsx` 既有 MSW 守卫用例追加正向 handler 断言。
+- 偏离：任务书 P2-3 的拒绝例写 `enum:["ab","x"]` + `minLength:2`，但
+  `"ab"` 长度 2 已满足该约束，无法构成“无成员满足”；守卫改用
+  `minLength:3` 落实同一语义（通过例 `enum:["ab","c"]` + `minLength:2`
+  保持原样）。P1-1 的 docstring 原句不在当前工作区，按原 4 行语句逐字
+  恢复并补该中文说明。assertion 总数 10173→10190 而非 10174，差额来自
+  其余 P2 新增守卫。未跑 tests-all / coverage-gates / verify-slice /
+  任何 git 命令（按纪律由主 Agent 执行）。
+
+**Oracle 再审结论（提交 `ff19869`；不判 PASS——1×P2 + 4 条非阻塞观察；仅记录未修，暂停待下周）**
+回归面全绿（verify-slice 10/10：tests-all 3678 / coverage 24 组 / typecheck 228 / seekdb 15 / 前端 717+96.11；根 gates exit 0；`814200df` 变异前后复算一致）。8 项中 7 项闭合（P1-1 空文件守卫、P2-1 残留别名、P2-2 复位守卫、P2-3 值级矛盾、P2-4 `{ENV:`、P2-5 WS URL、P2-6 正向守卫、P2-7 docstring 主体），P2-8 文档口径写反。
+
+**F-1 · P2（P2-8 文档与注册表写路径相反）**：`docs/backend/config.md:189`、`llm.md:171-173` 新增句写「手改 `route_policies` 后需一次注册表写或重启」。实际注册表写以内存 `runtime_llm_config` 为基底整体回写 `llm` 段（`registry_admin.py:334/355/415/475` → `section_admin.py:220-221`），之后才在 `registry_admin.py:213` 重读磁盘——手改内容在重读前已被覆盖。Oracle 实测：手改追加策略 `p2` 与一条显式绑定 → `create_entry` → 落盘与内存策略均回退 `['p1']`、绑定被清，手改仅存于 `config.yaml.bak-<epoch-ms>`。**最小修复**：两处改为「手改 `route_policies` 后须重启生效；注册表写按内存态整体回写 `llm` 段（含 `route_policies` / `role_bindings`），会覆盖尚未加载的手改内容（仅留 `.bak`）；手改后、重启前不要做注册表写」；并核对「无需重启」只对 `.env` 文件形态的内置通道启停成立，进程环境变量形态仍需重启；策略增删改无管理 API，只能手改加重启。
+
+**非阻塞观察（下周视情况一并收）**：
+1. P2-7 残留矛盾：`intimate_router.py:7-8`、`intimate_models.py:6-7` 写「条目构建在 `config/model_resolver._assemble_route_state`」，但 `build_intimate_entry` 在 `intimate_router.py:35`，与 `intimate_router.py:1` 标题及 `intimate_models.py:27`「注册表条目构建在 router 模块完成」矛盾。改为「策略转译在 `_assemble_route_state`，其调用本模块 `build_intimate_entry`」。
+2. P2-6 默认 handler 失去守卫：测试自带的 runtime handler 接管连接，删默认 `realtimeVoiceWsHandler`（`server.ts:2043/2061`）realtime 目录仍 24/24 绿；LEDGER 记的「移除 handler → 1 failed」实为移除测试自己的 `server.use`。可选加固：默认 handler 回调导出为可 spy 函数，断言被调用 1 次。
+3. P2-1 守卫未锁「按对象身份」：`model_resolver.py:290` 改无条件删除守卫仍绿（行为正确——显式登记 `intimate` 指向别条目时关闭后保留，已实测）。可选：用例补该段断言。
+4. P2-3 结果与成员顺序相关：顶层混合类型 enum + 字符串约束时 `["a",1]` 通过、`[1,"a"]` 拒绝（items 级两种顺序均拒）。通过侧运行期对成员 `1` 走 registry `except TypeError` 臂受控失败，安全但口径不一。
+
+**暂停点**：`feat/r4-7-followups` 本地两提交（`59fc157` + `ff19869`）未推送；下周按 F-1 修复 → 可选收观察 1-4 → Oracle 三审至 PASS → 推 PR（PR#47 合并后 rebase 到 main）→ 测试提速甲+乙 → 丙。
+
+**跟进批三审修复（PR#47 合入 `2e2dc5c` 后分支 rebase 到 main；F-1 + 观察 1-3 收口，观察 4 为设计边界未动）**
+- F-1：`docs/backend/llm.md` 热重载节与 `docs/backend/config.md` 改为「手改 `route_policies` 后须重启生效；注册表写以内存 `llm` 段整体回写（含 `route_policies` / `role_bindings`）再重读，尚未加载的手改会被覆盖、只留 `.bak`；手改后、重启前不要做注册表写；内置通道 `.env` 文件形态下次加载生效、进程环境变量形态仍需重启；无 watcher 与 reload 端点」。
+- 观察 1：`intimate_router.py` / `intimate_models.py` 模块 docstring 改为「转译入口在 `config/model_resolver._assemble_route_state`，其调用 `intimate_router.build_intimate_entry` 构建条目」，与 `intimate_router.py:1` 标题及 `intimate_models.py` 末段「条目构建在 router 模块」一致。
+- 观察 2：`server.ts` 默认 WS handler 回调导出为 `onRealtimeVoiceConnection = vi.fn(() => {})`；守卫改为 `mockClear` + `toHaveBeenCalledTimes(1)`，不再 `server.use` 另挂 handler。变异：从 `setupServer` 移除 `realtimeVoiceWsHandler` → 守卫 1 failed（旧守卫此变异下 24/24 绿）。
+- 观察 3：`test_configure_route_state_clears_stale_builtin_alias_on_disable` 追加「齐全 → 显式覆盖 `intimate` 到另一条目 → 关闭」段（覆盖别名须与旧内置条目在同一次 configure 前就位——首版断言把覆盖放在第二次关闭之后，删除循环遍历的内置条目表已空，变异不红；已重设计）。变异：`model_resolver.py:290` 身份比较改 `role in by_role` → 1 failed / 13 passed。
+- 观察 4 未动：顶层混合类型 enum + 字符串约束的成员顺序依赖（`["a",1]` 过 / `[1,"a"]` 拒）。通过侧运行期走 registry `except TypeError` 臂受控失败，安全；统一口径需在装配期对「混合类型 Literal 叠字符串约束」整体拒绝，会连带拒绝当前可用的 `["a",1]` 形态——待拍板。
+- 门禁：`verify-slice --with-seekdb --with-frontend` PASS（tests-all 3678 / coverage 24 组 / typecheck 228 / seekdb 15 / 前端 717 @ 96.11）；证据 `r4-7-followups-b4ddd012.json`（rebase 到 main 后的 canonical；旧 `86002167` / `814200df` 对应 rebase 前的树，保留为历史）。
+- 三审收尾（Oracle 三审 PASS，附 1 非阻塞 P2 + 观察 4 文档偏差）：`scripts/.assertion_baseline.json` 刷新 10190→10192（`401aefb` 加的 2 条身份守卫断言此前未受棘轮保护；gate 报「摘要变化」不拦截）；`tools.md` 矛盾 schema 条目对「混合类型 enum 叠字符串 pattern」加限定（逐成员探测到首个满足成员即停：顶层 `["a",1]` 装配放行、运行期经 registry `TypeError` 捕获受控失败；`[1,"a"]` 与 items 级均拒绝）——观察 4 维持现行为，统一拒绝需另行拍板。canonical 随 `tools.md` 入哈希根变为 `f45638a5`（788），证据 `r4-7-followups-f45638a5.json`。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 缓解台账（非根修，已排期）

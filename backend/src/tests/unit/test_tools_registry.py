@@ -10,9 +10,9 @@ get_current_time（注入时钟 + naive 本地格式化）；内置 search_memor
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from packages.harness.core.context import bind_context
 from packages.harness.memory.retrieval_models import (
@@ -175,6 +175,31 @@ async def test_execute_args_defaults_materialized() -> None:
     result = await registry.execute("with_defaults", {"query": "近况"})
     assert result.ok is True
     assert seen[0] == {"query": "近况", "limit": 5, "mode": "keyword"}
+
+
+async def test_execute_mixed_literal_constraint_type_error_isolated() -> None:
+    """混合类型 Literal + 字符串约束：裸 TypeError 归一 ok=False，不上抛。"""
+    args_model = create_model(
+        "MixedLiteralArgs",
+        value=(Annotated[Literal[1, "a"], Field(pattern="^a$")], ...),
+    )
+
+    async def _execute(args: dict[str, Any]) -> dict[str, Any]:
+        """回显参数。"""
+        return {"echo": args["value"]}
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpecModel(
+            name="mixed_literal",
+            description="混合类型约束",
+            args_model=args_model,
+        ),
+        _execute,
+    )
+    result = await registry.execute("mixed_literal", {"value": 1})
+    assert result.ok is False
+    assert "参数校验失败" in (result.error or "")
 
 
 async def test_execute_spec_without_args_model_passes_raw() -> None:

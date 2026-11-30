@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import SecretStr
 
 from packages.harness.config import loader
 from packages.harness.config.loader import (
@@ -24,6 +25,11 @@ from packages.harness.config.models import DatabaseConfig, LogConfig
 from packages.harness.config.multimodal_fallback_loader import resolve_multimodal_chain
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.llm.intimate_models import IntimateChannelConfig
+from packages.harness.llm.route_policy_models import (
+    INTIMATE_BUILTIN_POLICY_NAME,
+    INTIMATE_TARGET_ROLE,
+)
 
 
 def _write_config(
@@ -268,8 +274,82 @@ async def test_load_config_yaml_with_search_section_does_not_warn(tmp_path: Path
     assert not any("未识别的顶层键" in message for message in captured)
 
 
+async def test_load_config_yaml_writes_route_state_and_clears_on_disable(
+    tmp_path: Path,
+) -> None:
+    """loader 写入策略 + 内置通道；关闭后热重建清空（无陈旧策略 / 条目）。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "main",
+                        "base_url": "http://h/v1",
+                        "model": "m1",
+                        "roles": ["chat"],
+                    },
+                    {
+                        "name": "night",
+                        "base_url": "http://n/v1",
+                        "model": "n1",
+                    },
+                ],
+                "role_bindings": {"chat_night": "night"},
+                "route_policies": [
+                    {
+                        "name": "night-chat",
+                        "source_role": "chat",
+                        "target_role": "chat_night",
+                        "condition": {},
+                    }
+                ],
+            }
+        },
+    )
+    intimate = IntimateChannelConfig(
+        enabled=True,
+        base_url="http://i/v1",
+        api_key=SecretStr("k"),
+        model="im",
+    )
+    load_config_yaml(config_dir=tmp_path, intimate_config=intimate)
+
+    resolver = get_model_resolver()
+    names = [policy.name for policy in resolver.route_policies]
+    assert names == ["night-chat", INTIMATE_BUILTIN_POLICY_NAME]
+    assert resolver.resolve_route_target(INTIMATE_TARGET_ROLE) is not None
+    assert INTIMATE_TARGET_ROLE in resolver.builtin_route_entries
+
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "main",
+                        "base_url": "http://h/v1",
+                        "model": "m1",
+                        "roles": ["chat"],
+                    }
+                ]
+            }
+        },
+    )
+    load_config_yaml(
+        config_dir=tmp_path,
+        intimate_config=IntimateChannelConfig(
+            enabled=False, base_url="", api_key=SecretStr(""), model=""
+        ),
+    )
+
+    assert resolver.route_policies == ()
+    assert resolver.builtin_route_entries == {}
+    assert resolver.resolve_route_target(INTIMATE_TARGET_ROLE) is None
+
+
 async def test_load_config_yaml_empty_file_treated_as_empty(tmp_path: Path) -> None:
-    """空文件（None 顶层）→ 空配置（合法）。"""
+    """空文件按空配置处理（不抛异常）。"""
     _write_config(tmp_path, yaml_text="")
     config = load_config_yaml(config_dir=tmp_path)
     assert config.models == []
@@ -338,24 +418,58 @@ async def test_load_all_config_default_paths_missing_files_ok() -> None:
     assert extensions.tools == []
 
 
-async def test_reset_config_runtime_state_full_reset() -> None:
-    """复位：llm 段 / 工具清单 / 解析器 / 回退链 / 回调全清。"""
-    _write_register_full_state()
+async def test_reset_config_runtime_state_full_reset(tmp_path: Path) -> None:
+    """复位：llm 段 / 工具清单 / 解析器 / 路由状态 / 回退链 / 回调全清。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "main",
+                        "base_url": "http://h/v1",
+                        "model": "m1",
+                        "roles": ["chat"],
+                    },
+                    {
+                        "name": "night",
+                        "base_url": "http://n/v1",
+                        "model": "n1",
+                    },
+                ],
+                "role_bindings": {"chat_night": "night"},
+                "route_policies": [
+                    {
+                        "name": "night-chat",
+                        "source_role": "chat",
+                        "target_role": "chat_night",
+                        "condition": {},
+                    }
+                ],
+            }
+        },
+    )
+    load_config_yaml(
+        config_dir=tmp_path,
+        intimate_config=IntimateChannelConfig(
+            enabled=True,
+            base_url="http://i/v1",
+            api_key=SecretStr("k"),
+            model="im",
+        ),
+    )
+    resolver = get_model_resolver()
+    assert resolver.route_policies
+    assert resolver.builtin_route_entries != {}
+    assert resolver.intimate_config is not None
+
     reset_config_runtime_state()
     assert loader.runtime_llm_config.models == []
     assert loader.extensions_config.tools == []
-    assert get_model_resolver().bound_roles == []
-
-
-def _write_register_full_state() -> None:
-    """向运行时注入非空状态（复位测试的起点）。"""
-    from packages.harness.config.model_entry import parse_model_entry
-    from packages.harness.config.model_resolver import rebuild_model_resolver
-
-    entry = parse_model_entry(
-        {"name": "x", "base_url": "http://x/v1", "model": "mx", "roles": ["chat"]}
-    )
-    rebuild_model_resolver([entry])
+    assert resolver.bound_roles == []
+    assert resolver.route_policies == ()
+    assert resolver.builtin_route_entries == {}
+    assert resolver.intimate_config is None
 
 
 async def test_setup_logging_from_settings_wires_core(tmp_path: Path) -> None:

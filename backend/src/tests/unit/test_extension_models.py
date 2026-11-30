@@ -66,6 +66,10 @@ async def test_header_env_placeholder_accepted() -> None:
     assert target.headers["Authorization"] == "{env:CALENDAR_API_TOKEN}"
     with pytest.raises(ValidationError):
         HttpToolTargetModel(url="http://h/x", headers={"Authorization": "{env:1BAD}"})
+    with pytest.raises(ValidationError):
+        HttpToolTargetModel(
+            url="http://h/x", headers={"Authorization": "{ENV:CALENDAR_API_TOKEN}"}
+        )
 
 
 async def test_header_secret_rejected_after_env_placeholder_removal() -> None:
@@ -101,6 +105,21 @@ async def test_url_userinfo_and_secret_query_rejected() -> None:
             HttpToolTargetModel(url=bad)
     assert HttpToolTargetModel(url="https://h/x?token=short").url.endswith("token=short")
     assert HttpToolTargetModel(url="https://h/x?token={token}").url.endswith("token={token}")
+
+
+async def test_url_env_placeholder_rejected_at_assembly() -> None:
+    """url 含 {env:} 占位：装配期拒绝（运行期不替换，会按字面发送）。"""
+    for bad in (
+        "https://h/x?token={env:SECRET}",
+        "https://h/x?access_token={env:API_TOKEN}",
+        "https://h/{env:BASE}/x",
+        "https://h/x?token={ENV:SECRET}",
+        "https://h/x?access_token={Env:API_TOKEN}",
+    ):
+        with pytest.raises(ValidationError):
+            HttpToolTargetModel(url=bad)
+    accepted = HttpToolTargetModel(url="https://h/x?token={user_access_token}")
+    assert accepted.url.endswith("token={user_access_token}")
 
 
 async def test_url_secret_query_placeholder_value_not_rejected() -> None:

@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import RealtimeVoicePage from './RealtimeVoicePage'
 import { renderWithProviders } from '@/test/utils'
+import { onRealtimeVoiceConnection } from '@/test/server'
 import type {
   MicrophoneCaptureLike,
   RealtimeClientHandlers,
@@ -425,6 +426,26 @@ describe('RealtimeVoicePage', () => {
     renderWithProviders(<RealtimeVoicePage />)
     await user.click(screen.getByRole('button', { name: /开始对话/ }))
     expect(screen.getByLabelText('会话状态')).toHaveTextContent('连接中')
+  })
+
+  it('默认工厂的 WebSocket 连接命中 MSW handler，不打印未处理连接告警', async () => {
+    const user = userEvent.setup()
+    onRealtimeVoiceConnection.mockClear()
+    const errorSpy = vi.spyOn(console, 'error')
+    try {
+      renderWithProviders(<RealtimeVoicePage />)
+      await user.click(screen.getByRole('button', { name: /开始对话/ }))
+      await waitFor(() => expect(onRealtimeVoiceConnection).toHaveBeenCalledTimes(1))
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0)
+      })
+      const mswErrors = errorSpy.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === 'string' && arg.includes('[MSW] Error')),
+      )
+      expect(mswErrors).toEqual([])
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 
   it('播放错误回调展示提示条', async () => {
