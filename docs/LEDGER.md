@@ -3375,11 +3375,26 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **8 条子 Agent 偏离判定**（Oracle）：7 条成立；偏离 4（DROP）按原表述不成立、按修正后成立。偏离 1（`tail_limit` 读 `model_fields["max_history_turns"].default` 而非 `state.max_history_turns`）Oracle 确认恒等：`resume_session` 构造 state 时不传该字段、`ChatService` 无窗口配置——任务书的字面写法有鸡生蛋问题。
 
-**发现但未修（硬约束 2.3，报用户）**：
+**发现但未修（硬约束 2.3，报用户；用户确认：工程仍在本地开发 / 测试阶段、未正式部署，暂忽略——正式部署前须重评）**：
 1. **生产无 `ANALYZE` 调度**：SeekDB 缺统计信息时 dense 路径回退全表扫描（Oracle 实测 ×13）。批量写入 / 重建索引后的窗口期生产可能受影响（未在生产验证）→ **运维项**。
 2. 100k 行 `DELETE` 在全文索引留墓碑，keyword / hybrid 抖动 3–5×，持续到重建。生产删除是小批量 `_fire_index_deletes`，累积效应未验证 → 运维观察项。
 3. SQLite 回退 keyword 100k 为 O(N)（LIKE + Python 排序，~1.25 s）；10k 约 105 ms 可接受。回退部署超 10k 记忆时考虑 FTS5（内置，无新依赖）。
 4. `dense.seekdb.10k`（19–23 ms）持续慢于 1k（~4–7 ms）与 100k（~5–6 ms），与 ANALYZE 无关；规模特征观察，在门禁带内。
+
+**Oracle 复审（对 `389acd0`；4×P2，无 P0/P1）与根修**：
+- 修复本体闭合确认（真引擎）：P1 跑完 gate 不重跑直接查库零残留（两轮完整跑 + 一轮守卫跑 + 两轮中断跑均零）；守卫对真实数据行 exit 2 且 `AUTO_INCREMENT` 未归 1（表未重建）；四组变异复核全红。
+- **F1 分块粒度余量不足**：5000 行 / 块在主机 load 23 时峰值 8.648 s（均值 3.23 s），离 `ob_query_timeout` 10 s 只剩 1.16×。根修：`_DELETE_CHUNK_ROWS` 5000 → **1000**（≈1.7 s/块，≈6× 余量）；块边界断言改由常量推导 + 块宽 ≤ 常量。
+- **F2 守卫在锁定拓扑下失效**：生产是权威库 `ai_agent_companion` + 检索库 `ai_agent_companion_search` **不同库名**，基准把两者都放 `test`；原守卫只认检索库同库 `ff_personas` 的非 bench 人格，真实部署把 `SEEKDB_DATABASE` 指到 `test` 时真实索引行与孤儿行不可区分 → 放行 → DROP 丢真实索引。根修：第一道改按合成行签名 **fail-closed**（`content NOT LIKE '记忆片段：%'`，所有 bench 行经 `_memory_entry` 统一加前缀）——不依赖 `ff_personas` 所在库、孤儿 bench 行仍可识别（不死锁）、真实行任何拓扑拒绝；第二道保留人格复核，两道任一拒绝即 exit 2。真引擎：孤儿真实探针（persona_id=999999，无前缀）→ gate exit 2，探针原样。
+- **F3** 本验证块（Oracle 划主 Agent）；**F4** 模块 docstring Exit 2 成因补「索引表含非 bench 数据（拒绝重建）」。
+- 观察项（非本次引入，报不修）：`_purge_persona_by_name` 对 10k 回合会话单条 DELETE 20k 行，重负载时 7.28 s 同一超时；`--gate` 负载敏感（重载下 embedder 3.13×、SQLite 100k 2.82×）与文档「不入链」一致。
+
+**验证（最终树）**：
+- `cd backend && VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice r4-8-scale` → **exit 0**，8/8 PASS：coverage-gates 24 组 / tests **3693**、typecheck 228、gates PASS、tests-seekdb 15、前端 717 @ 96.11%、build 2.77；`--hash-only`=`b2c95f89`（790）。证据按硬约束 16 只落本地。
+- 根 `pixi run gates` → PASS（含新加入的 `bench-scale --self-check`）；assertion 240 文件 / **10227** / 793；prose-pin 75 ≤ 75。
+- `pixi run bench-scale -- --self-check` → exit 0（17 项一致）；`--gate` → exit 0，17/17 在 3× 内；跑完不重跑直接查库：`ff_memory_index`=0、`scale-bench` 人格=0、孤儿行=0。
+- 定向 `pytest test_perf_scripts.py test_chat_persistence.py test_memory_service.py test_memories_api.py --asyncio-mode=auto` → 72 passed（复审轮）；`mypy ../scripts/bench_scale.py` / `ruff check` 改动文件 → 0。
+- **变异矩阵**（改坏 → 红 → 还原）：① 恢复 blanket `except Exception: return` → 3 failed；② 移除 `_ensure_seekdb_memory` 守卫调用 → 1 failed；③ 移除 `variant_of_id.in_(...)` → 1 failed；④ 守卫退回字面 `NOT IN (name = bench)` → 2 failed；⑤ 块宽超常量 1（`end = start + _DELETE_CHUNK_ROWS`）→ 1 failed（`[1,1001] != [1,1000]`）；⑥ `content NOT LIKE` → `LIKE` → 3 failed；⑦ B2 回退 `len(detail.messages)` → 1 failed。
+- 真引擎守卫：临时非 bench 人格 + 探针行 → exit 2，探针原样，`AUTO_INCREMENT` 未归 1（Oracle 复审）；孤儿真实探针 → exit 2，探针原样（复审修复子 Agent）。
 
 **工具链旁注**：Ollama `ollama pull` 在 fake-ip 代理下失败（`redirect target not allowed: ... resolves to non-public 198.18.x.x`——Ollama 对重定向目标做公网检查，无开关）。绕法：`curl` 直接拉 registry blob（curl 不做 SSRF 检查）放入 `~/.ollama/models/blobs/` 并手写 manifest；bge-m3 1024 维，热调用 ~58 ms。
 

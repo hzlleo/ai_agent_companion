@@ -180,8 +180,11 @@ ASR / TTS / voiceprint 的日预算闸在每次出站前执行一次 usage 查�
 - 每轮开始整体重建检索索引表（`DROP TABLE IF EXISTS ff_memory_index`，目标
   是本地容器 `test` 库）：跨轮大批量删除会在全文索引（keyword / hybrid 路径）
   留下墓碑，使这两类检索抖动 3–5 倍；dense 不受墓碑影响。重建前有数据归属
-  守卫——索引表含非 bench 现存人格的行即拒绝并 exit 2（指向已删除人格的孤儿
-  行没有读者，随重建丢弃），避免基准指向真实库时丢掉真实索引。
+  守卫——先按合成行签名 fail-closed：bench 行的 `content` 统一以 `记忆片段：`
+  为前缀，任何不带该前缀的索引行都视为真实数据并拒绝；再做人格归属复核（索引
+  表含非 bench 现存人格的行同样拒绝），两道任一命中即 exit 2。签名判据不依赖
+  `ff_personas` 与索引表是否同库，孤儿 bench 行仍可识别，真实行在任何拓扑下都
+  拒绝，避免基准指向真实库时丢掉真实索引。
 - 证据文件写入 `docs/evidence/scale/<UTC 时间戳>.json` 与同名 `.md`，是本地
   产物、不入仓；只有基线 `scripts/.scale_baseline.json` 随仓库提交。
 

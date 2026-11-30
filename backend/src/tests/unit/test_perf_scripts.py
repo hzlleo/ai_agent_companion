@@ -253,7 +253,8 @@ def _seekdb_pool(
 
 
 async def test_delete_seekdb_memory_deletes_in_bounded_chunks() -> None:
-    """大表清理按 ≤5000 行区间分块执行，且每块端点连续覆盖全范围。"""
+    """大表清理按常量上限分块执行，且每块端点连续覆盖全范围。"""
+    chunk = BENCH_SCALE._DELETE_CHUNK_ROWS
 
     def handler(sql: str) -> tuple[Any, ...] | None:
         if sql.startswith("SELECT MIN"):
@@ -268,15 +269,17 @@ async def test_delete_seekdb_memory_deletes_in_bounded_chunks() -> None:
     deletes = [
         params for sql, params in cursor.executions if sql.startswith("DELETE")
     ]
-    assert len(deletes) == 3
-    assert [params[1:] for params in deletes] == [
-        [1, 5000],
-        [5001, 10000],
-        [10001, 12000],
-    ]
+    expected: list[list[int]] = []
+    start = 1
+    while start <= 12000:
+        end = min(start + chunk - 1, 12000)
+        expected.append([start, end])
+        start = end + 1
+    assert len(deletes) == len(expected)
+    assert [params[1:] for params in deletes] == expected
     for params in deletes:
         assert params[0] == 42
-        assert params[2] - params[1] + 1 <= 5000
+        assert params[2] - params[1] + 1 <= chunk
 
 
 async def test_delete_seekdb_memory_fails_loud_on_first_chunk_timeout() -> None:
@@ -342,22 +345,50 @@ async def test_delete_seekdb_memory_fails_loud_on_nonzero_total() -> None:
 
 
 async def test_index_rebuild_guard_rejects_foreign_rows() -> None:
-    """索引表含非 bench 人格的行时拒绝整体重建。"""
+    """即使人格复核会放行，非 bench 签名的行仍拒绝整体重建。"""
 
-    _, cursor = _seekdb_pool(lambda _sql: (5,))
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        if "NOT LIKE" in sql:
+            return (1,)
+        return (0,)
+
+    _, cursor = _seekdb_pool(handler)
     with pytest.raises(BENCH_SCALE._BenchDataConflict, match="非 bench 数据"):
         await BENCH_SCALE._assert_bench_only_index(cursor)
-    assert "name <> %s" in cursor.executions[0][0]
+    sql, params = cursor.executions[0]
+    assert "NOT LIKE" in sql
+    assert params == [f"{BENCH_SCALE._BENCH_CONTENT_PREFIX}%"]
+    assert len(cursor.executions) == 1
+
+
+async def test_index_rebuild_guard_rejects_foreign_persona_rows() -> None:
+    """签名通过后仍以人格归属复核拒绝现存非 bench 人格的行。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        if "NOT LIKE" in sql:
+            return (0,)
+        return (2,)
+
+    _, cursor = _seekdb_pool(handler)
+    with pytest.raises(BENCH_SCALE._BenchDataConflict, match="非 bench 数据"):
+        await BENCH_SCALE._assert_bench_only_index(cursor)
+    assert len(cursor.executions) == 2
+    assert "name <> %s" in cursor.executions[1][0]
 
 
 async def test_index_rebuild_guard_allows_bench_only_rows() -> None:
-    """索引表只有 bench 人格的行时放行。"""
+    """索引表只有 bench 签名的行且人格归属复核通过时放行。"""
 
     _, cursor = _seekdb_pool(lambda _sql: (0,))
     await BENCH_SCALE._assert_bench_only_index(cursor)
-    assert "name <> %s" in cursor.executions[0][0]
-    assert "NOT IN" not in cursor.executions[0][0]
-    assert cursor.executions[0][1] == [BENCH_SCALE._PERSONA_NAME]
+    assert len(cursor.executions) == 2
+    content_sql, content_params = cursor.executions[0]
+    assert "NOT LIKE" in content_sql
+    assert content_params == [f"{BENCH_SCALE._BENCH_CONTENT_PREFIX}%"]
+    persona_sql, persona_params = cursor.executions[1]
+    assert "name <> %s" in persona_sql
+    assert persona_params == [BENCH_SCALE._PERSONA_NAME]
+    assert "NOT IN" not in persona_sql
 
 
 async def test_index_rebuild_guard_skips_missing_table() -> None:

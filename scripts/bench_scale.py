@@ -58,7 +58,7 @@
 Exit:
     0 = 报告 / 门禁通过 / 自检通过 / 基线更新成功；
     1 = 门禁超限或自检键集不一致；
-    2 = 参数错误、基线缺失或损坏、SeekDB 不可达。
+    2 = 参数错误、基线缺失或损坏、SeekDB 不可达、索引表含非 bench 数据（拒绝重建）。
 """
 
 from __future__ import annotations
@@ -112,11 +112,14 @@ _SEED = 20261130
 #: bench 人格注册名（每个真引擎库内一份；结束删除）。
 _PERSONA_NAME = "scale-bench"
 
+#: bench 合成记忆行统一携带的 content 前缀（重建守卫据此区分真实数据）。
+_BENCH_CONTENT_PREFIX = "记忆片段："
+
 #: 合成数据批量写入大小。
 _BATCH = 500
 
 #: 单块删除的 id 区间行数上限（整表一次删除会触发服务端语句超时）。
-_DELETE_CHUNK_ROWS = 5000
+_DELETE_CHUNK_ROWS = 1000
 
 #: SQLite 回退存储单次检索超时秒数（超时即记「超时」并跳过该用例）。
 _SQLITE_TIMEOUT_SECONDS = 30.0
@@ -544,14 +547,15 @@ class _BenchContext:
     async def _ensure_seekdb_memory(self) -> tuple[Any, Any]:
         """建立 SeekDB 检索存储与连接池（首次调用确保索引表就绪）。
 
-        重建索引表前先做数据归属守卫：表中含现存非 bench 人格的行即拒绝，避免
-        基准指向真实库时丢掉真实索引；表不存在则跳过守卫直接建表。
+        重建索引表前先做数据归属守卫：表中含非 bench 签名的行或现存非 bench
+        人格的行即拒绝，避免基准指向真实库时丢掉真实索引；表不存在则跳过守卫
+        直接建表。
 
         Returns:
             ``(store, pool)`` 二元组（存储生命周期归本上下文，池由本上下文关闭）。
 
         Raises:
-            _BenchDataConflict: 索引表含现存非 bench 人格的行。
+            _BenchDataConflict: 索引表含非 bench 数据。
         """
         if self._seekdb_store is not None:
             return self._seekdb_store, self._seekdb_pool
@@ -895,7 +899,7 @@ def _memory_entry(
         kind="chat",
         provenance=MemoryProvenance.OWNER,
         ts_ms=started_ms + index * 1000,
-        content=f"记忆片段：{_synthetic_text(rng, 30, 60)}",
+        content=f"{_BENCH_CONTENT_PREFIX}{_synthetic_text(rng, 30, 60)}",
     )
 
 
@@ -953,18 +957,36 @@ async def _analyze_seekdb_index(pool: Any) -> None:
 
 
 async def _assert_bench_only_index(cursor: Any) -> None:
-    """整体重建索引表前的数据归属守卫。
+    """整体重建索引表前的数据归属守卫（按合成行签名 fail-closed）。
 
-    只把**现存非 bench 人格**的行视作外来数据：指向已删除人格的索引行不再
-    可读，随重建丢弃没有损失。表不存在（含人格表尚未建立）时跳过守卫，交给
-    ``ensure_schema`` 建表。
+    第一道按合成行签名判定：bench 记忆行的 ``content`` 统一以
+    ``_BENCH_CONTENT_PREFIX`` 开头，任何不带该前缀的索引行都视为真实数据并
+    拒绝重建。该判据不依赖 ``ff_personas`` 与索引表是否同库，孤儿 bench 行
+    （人格已删）仍可识别，真实行在任何拓扑下都拒绝。第二道保留人格归属复核：
+    索引表含现存非 bench 人格的行同样拒绝。两道任一命中即拒绝。表不存在（含
+    人格表尚未建立）时跳过对应检查，交给 ``ensure_schema`` 建表。
 
     Args:
         cursor: SeekDB 连接游标。
 
     Raises:
-        _BenchDataConflict: 索引表存在且含现存的非 bench 人格的行。
+        _BenchDataConflict: 索引表含非 bench 签名的行或非 bench 现存人格的行。
     """
+    try:
+        await cursor.execute(
+            "SELECT COUNT(*) FROM ff_memory_index WHERE content NOT LIKE %s",
+            [f"{_BENCH_CONTENT_PREFIX}%"],
+        )
+    except Exception as exc:
+        if _mysql_error_code(exc) in _MISSING_TABLE_ERROR_CODES:
+            return
+        raise
+    row = await cursor.fetchone()
+    foreign_rows = int(row[0]) if row is not None else 0
+    if foreign_rows:
+        raise _BenchDataConflict(
+            f"索引表含非 bench 数据（{foreign_rows} 行），拒绝重建 {_PERSONA_NAME}"
+        )
     try:
         await cursor.execute(
             "SELECT COUNT(*) FROM ff_memory_index "

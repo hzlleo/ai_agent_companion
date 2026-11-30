@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10220,
-    "raises": 792,
+    "asserts": 10227,
+    "raises": 793,
     "files": 240
   },
   "files": {
@@ -743,9 +743,9 @@
       "digest": "00d0f7c12ca3c185986d61eaff5958cf1b72d3983744a271f4335ac0c4c51878"
     },
     "backend/src/tests/unit/test_perf_scripts.py": {
-      "asserts": 37,
-      "raises": 8,
-      "digest": "9ed3165a1a479f9a06aff4f2595e057df20c712c6408e06d99a2d6bb68bee02e"
+      "asserts": 44,
+      "raises": 9,
+      "digest": "2355043cfcf4f5ebb68708c6ea867a53789a91c5f3429c2bb3212c66ecafe6fd"
     },
     "backend/src/tests/unit/test_persona_api.py": {
       "asserts": 152,
