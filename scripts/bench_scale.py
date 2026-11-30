@@ -38,8 +38,9 @@
       ``upsert`` 每批 500 条，灌库耗时不计入用例；
     - 每个规模点在灌数前按 bench 人格清理既有行，脚本结束删除该人格
       （含 SeekDB 原始索引表与回退表），不残留跨规模数据；SeekDB 索引表在
-      本轮开始前整体重建，避免上一轮大批量删除留下的 HNSW 墓碑拖慢本轮
-      首批检索（同一轮内各规模点的墓碑分布对复跑一致，门禁比值可比）。
+      本轮开始前整体重建，避免上一轮大批量删除留下的全文索引（keyword /
+      hybrid 路径）墓碑拖慢本轮首批检索（同一轮内各规模点的墓碑分布对复跑
+      一致，门禁比值可比）。
       灌库后对 SeekDB 索引表执行 ``ANALYZE`` 刷新统计信息（不计时）——缺
       统计时向量检索会回退全表扫描，dense 延迟出现一个数量级的虚假抖动。
 
@@ -65,6 +66,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import math
 import os
 import random
@@ -113,12 +115,18 @@ _PERSONA_NAME = "scale-bench"
 #: 合成数据批量写入大小。
 _BATCH = 500
 
+#: 单块删除的 id 区间行数上限（整表一次删除会触发服务端语句超时）。
+_DELETE_CHUNK_ROWS = 5000
+
 #: SQLite 回退存储单次检索超时秒数（超时即记「超时」并跳过该用例）。
 _SQLITE_TIMEOUT_SECONDS = 30.0
 
 #: 真实嵌入器（Ollama）地址与模型名。
 _OLLAMA_BASE = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 _OLLAMA_MODEL = "bge-m3"
+
+#: 本脚本日志（清理失败等非致命路径需要可观测）。
+_LOGGER = logging.getLogger("bench_scale")
 
 #: 会话规模点 → 回合数（每回合一对 user / assistant 消息）。
 _RESUME_TURNS: dict[str, int] = {"1k": 1000, "10k": 10000}
@@ -200,6 +208,29 @@ class ScaleMeasurement:
 
 class _SeekDbUnavailable(RuntimeError):
     """SeekDB 真引擎不可达（fail loud——不静默跳过）。"""
+
+
+class _BenchDataConflict(RuntimeError):
+    """检索索引表含非 bench 数据（拒绝整体重建）。"""
+
+
+#: MySQL「表不存在」错误码：1146 = ER_NO_SUCH_TABLE，1051 = ER_BAD_TABLE_ERROR。
+_MISSING_TABLE_ERROR_CODES = frozenset({1051, 1146})
+
+
+def _mysql_error_code(error: BaseException) -> int | None:
+    """提取数据库驱动异常携带的 MySQL 错误码。
+
+    Args:
+        error: 驱动抛出的异常。
+
+    Returns:
+        首个参数为整数时返回该错误码，否则返回 None。
+    """
+    args = getattr(error, "args", ())
+    if args and isinstance(args[0], int):
+        return args[0]
+    return None
 
 
 def _terminal_hint() -> str:
@@ -513,8 +544,14 @@ class _BenchContext:
     async def _ensure_seekdb_memory(self) -> tuple[Any, Any]:
         """建立 SeekDB 检索存储与连接池（首次调用确保索引表就绪）。
 
+        重建索引表前先做数据归属守卫：表中含现存非 bench 人格的行即拒绝，避免
+        基准指向真实库时丢掉真实索引；表不存在则跳过守卫直接建表。
+
         Returns:
             ``(store, pool)`` 二元组（存储生命周期归本上下文，池由本上下文关闭）。
+
+        Raises:
+            _BenchDataConflict: 索引表含现存非 bench 人格的行。
         """
         if self._seekdb_store is not None:
             return self._seekdb_store, self._seekdb_pool
@@ -532,8 +569,14 @@ class _BenchContext:
             pool_min=config.pool_min,
             pool_max=config.pool_max,
         )
-        async with pool.acquire() as conn, conn.cursor() as cursor:
-            await cursor.execute("DROP TABLE IF EXISTS ff_memory_index")
+        try:
+            async with pool.acquire() as conn, conn.cursor() as cursor:
+                await _assert_bench_only_index(cursor)
+                await cursor.execute("DROP TABLE IF EXISTS ff_memory_index")
+        except BaseException:
+            pool.close()
+            await pool.wait_closed()
+            raise
         store = SeekDBStore(config, pool=pool)
         await store.ensure_schema()
         self._seekdb_store = store
@@ -909,23 +952,106 @@ async def _analyze_seekdb_index(pool: Any) -> None:
         await cursor.fetchall()
 
 
+async def _assert_bench_only_index(cursor: Any) -> None:
+    """整体重建索引表前的数据归属守卫。
+
+    只把**现存非 bench 人格**的行视作外来数据：指向已删除人格的索引行不再
+    可读，随重建丢弃没有损失。表不存在（含人格表尚未建立）时跳过守卫，交给
+    ``ensure_schema`` 建表。
+
+    Args:
+        cursor: SeekDB 连接游标。
+
+    Raises:
+        _BenchDataConflict: 索引表存在且含现存的非 bench 人格的行。
+    """
+    try:
+        await cursor.execute(
+            "SELECT COUNT(*) FROM ff_memory_index "
+            "WHERE persona_id IN (SELECT id FROM ff_personas WHERE name <> %s)",
+            [_PERSONA_NAME],
+        )
+    except Exception as exc:
+        if _mysql_error_code(exc) in _MISSING_TABLE_ERROR_CODES:
+            return
+        raise
+    row = await cursor.fetchone()
+    foreign_rows = int(row[0]) if row is not None else 0
+    if foreign_rows:
+        raise _BenchDataConflict(
+            f"索引表含非 bench 数据（{foreign_rows} 行），拒绝重建 {_PERSONA_NAME}"
+        )
+
+
 async def _delete_seekdb_memory(pool: Any, persona_id: int | None) -> None:
-    """按人格清空 SeekDB 原始索引表行。
+    """按人格分块清空 SeekDB 原始索引表行，并校验归零。
+
+    单条 ``DELETE`` 覆盖十万行会在服务端触发语句超时（``ob_query_timeout``），
+    清理异常若被吞掉，残留就只能靠下一轮开头的整体重建掩盖。这里按 id 区间
+    分块删除，每块后核对块内余量，全部块完成后核对该人格余量，任一非零即抛出。
 
     Args:
         pool: SeekDB aiomysql 连接池。
         persona_id: 人格主键（None = 无数据可清）。
+
+    Raises:
+        RuntimeError: 分块删除后仍有残留。
+        BaseException: 非「表不存在」的驱动异常原样上抛。
     """
     if persona_id is None:
         return
     try:
         async with pool.acquire() as conn, conn.cursor() as cursor:
             await cursor.execute(
-                "DELETE FROM ff_memory_index WHERE persona_id = %s", [persona_id]
+                "SELECT MIN(id), MAX(id) FROM ff_memory_index WHERE persona_id = %s",
+                [persona_id],
             )
-    except Exception:
-        # 索引表尚未建立（首次探测 / 失败路径）——清理非关键，继续。
-        return
+            bounds = await cursor.fetchone()
+            if bounds is None or bounds[0] is None or bounds[1] is None:
+                return
+            high = int(bounds[1])
+            start = int(bounds[0])
+            while start <= high:
+                end = min(start + _DELETE_CHUNK_ROWS - 1, high)
+                await cursor.execute(
+                    "DELETE FROM ff_memory_index WHERE persona_id = %s "
+                    "AND id BETWEEN %s AND %s",
+                    [persona_id, start, end],
+                )
+                await cursor.execute(
+                    "SELECT COUNT(*) FROM ff_memory_index WHERE persona_id = %s "
+                    "AND id BETWEEN %s AND %s",
+                    [persona_id, start, end],
+                )
+                remaining = await cursor.fetchone()
+                if remaining is None or int(remaining[0]) != 0:
+                    residual = remaining[0] if remaining is not None else "未知"
+                    raise RuntimeError(
+                        f"分块删除后仍有残留: persona_id={persona_id} "
+                        f"id∈[{start},{end}] 剩余={residual}"
+                    )
+                start = end + 1
+            await cursor.execute(
+                "SELECT COUNT(*) FROM ff_memory_index WHERE persona_id = %s",
+                [persona_id],
+            )
+            residual_row = await cursor.fetchone()
+            if residual_row is None or int(residual_row[0]) != 0:
+                residual = residual_row[0] if residual_row is not None else "未知"
+                raise RuntimeError(
+                    f"索引行清理未归零: persona_id={persona_id} 剩余={residual}"
+                )
+    except Exception as exc:
+        error_code = _mysql_error_code(exc)
+        if error_code in _MISSING_TABLE_ERROR_CODES:
+            return
+        _LOGGER.warning(
+            "SeekDB 索引行清理失败（persona_id=%s 错误码=%s）：%s",
+            persona_id,
+            error_code,
+            exc,
+        )
+        raise
 
 
 async def _clear_sqlite_memory(engine: Any, persona_id: int) -> None:
@@ -1469,6 +1595,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return asyncio.run(_run_mode(args))
     except _SeekDbUnavailable as exc:
+        print(f"[bench_scale] {exc}", file=sys.stderr)
+        return 2
+    except _BenchDataConflict as exc:
         print(f"[bench_scale] {exc}", file=sys.stderr)
         return 2
 

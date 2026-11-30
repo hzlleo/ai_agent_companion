@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10203,
-    "raises": 786,
+    "asserts": 10220,
+    "raises": 792,
     "files": 240
   },
   "files": {
@@ -223,9 +223,9 @@
       "digest": "e8fddb4e6583285790316000b3fcd31a9cbf7b64d073ac7bd283412ee2c85970"
     },
     "backend/src/tests/unit/test_chat_persistence.py": {
-      "asserts": 72,
+      "asserts": 74,
       "raises": 3,
-      "digest": "f8a0a73dbd19e85e8fc29fb885c6f6f38e50cc454763eea55f63a937e9c79fe7"
+      "digest": "5a4e0f0d0a05cac00b527fbe16c969ac99cdef79e823464735aba520acfd10ac"
     },
     "backend/src/tests/unit/test_chat_prompts.py": {
       "asserts": 31,
@@ -743,9 +743,9 @@
       "digest": "00d0f7c12ca3c185986d61eaff5958cf1b72d3983744a271f4335ac0c4c51878"
     },
     "backend/src/tests/unit/test_perf_scripts.py": {
-      "asserts": 22,
-      "raises": 2,
-      "digest": "511f7125533b51b7427449cc2fac71649a0725c630e24f4ed616a3d2eef90e06"
+      "asserts": 37,
+      "raises": 8,
+      "digest": "9ed3165a1a479f9a06aff4f2595e057df20c712c6408e06d99a2d6bb68bee02e"
     },
     "backend/src/tests/unit/test_persona_api.py": {
       "asserts": 152,

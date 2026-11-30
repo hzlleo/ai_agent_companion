@@ -9,7 +9,9 @@
     - 配置校验错误折叠助手：构造真实 pydantic ``ValidationError``，断言输出
       为单行且含字段路径 / 校验消息 / 错误类型（不启动应用）；
     - ``api_smoke`` 端点表为四项，且标识与 ``docs/backend/performance.md``
-      的端点表一致（文档与脚本漂移即红）。
+      的端点表一致（文档与脚本漂移即红）；
+    - ``bench_scale`` 的分块清理失败形态（首块超时 / 缺表 1146 / 删除后残留）
+      与索引表重建守卫（含非 bench 数据即拒绝）——替身池与游标，不连真 SeekDB。
 
 脚本以 ``importlib`` 从仓库 ``scripts/`` 直接加载并注册到 ``sys.modules``，
 路径由本文件位置推导——不依赖 ``chdir``、不触网、不建库、不等待。
@@ -21,8 +23,10 @@ import importlib.util
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
@@ -71,6 +75,77 @@ def _load_script(module_name: str, filename: str) -> ModuleType:
 #: 被测脚本（模块加载一次，导入期只依赖标准库）。
 BENCH_CORE = _load_script("perf_scripts_bench_core", "bench_core.py")
 API_SMOKE = _load_script("perf_scripts_api_smoke", "api_smoke.py")
+BENCH_SCALE = _load_script("perf_scripts_bench_scale", "bench_scale.py")
+
+
+class _DriverError(Exception):
+    """替身驱动异常（``args[0]`` 承载 MySQL 错误码）。"""
+
+
+class _FakeSeekDBCursor:
+    """脚本化游标：按语句分派预设返回或异常，并记录执行过的语句与参数。"""
+
+    def __init__(self, handler: Callable[[str], tuple[Any, ...] | None]) -> None:
+        self.executions: list[tuple[str, Any]] = []
+        self._handler = handler
+        self._row: tuple[Any, ...] | None = None
+
+    async def __aenter__(self) -> _FakeSeekDBCursor:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+    async def execute(self, sql: str, params: Any = None) -> None:
+        self.executions.append((sql, params))
+        self._row = self._handler(sql)
+
+    async def fetchone(self) -> tuple[Any, ...] | None:
+        return self._row
+
+
+class _FakeSeekDBConnection:
+    """只返回同一脚本化游标的连接替身。"""
+
+    def __init__(self, cursor: _FakeSeekDBCursor) -> None:
+        self._cursor = cursor
+
+    async def __aenter__(self) -> _FakeSeekDBConnection:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+    def cursor(self) -> _FakeSeekDBCursor:
+        return self._cursor
+
+
+class _FakeSeekDBPool:
+    """只实现清理与重建路径消费面的连接池替身。"""
+
+    def __init__(self, cursor: _FakeSeekDBCursor) -> None:
+        self._cursor = cursor
+        self.closed = False
+
+    def acquire(self) -> _FakeSeekDBConnection:
+        return _FakeSeekDBConnection(self._cursor)
+
+    def close(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self) -> None:
+        return None
+
+
+class _FakeSeekDBStore:
+    """替身检索存储：只提供空实现的建表入口。"""
+
+    def __init__(self, config: Any, pool: Any) -> None:
+        self.config = config
+        self.pool = pool
+
+    async def ensure_schema(self) -> None:
+        return None
 
 
 def _load_baseline_payload(path: Path) -> dict[str, object]:
@@ -167,3 +242,165 @@ async def test_api_smoke_endpoints_documented() -> None:
     assert documented == names
     for endpoint in endpoints:
         assert any(endpoint.path in name for name in documented)
+
+
+def _seekdb_pool(
+    handler: Callable[[str], tuple[Any, ...] | None],
+) -> tuple[_FakeSeekDBPool, _FakeSeekDBCursor]:
+    """构造替身连接池并返回其脚本化游标（便于断言执行记录）。"""
+    cursor = _FakeSeekDBCursor(handler)
+    return _FakeSeekDBPool(cursor), cursor
+
+
+async def test_delete_seekdb_memory_deletes_in_bounded_chunks() -> None:
+    """大表清理按 ≤5000 行区间分块执行，且每块端点连续覆盖全范围。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        if sql.startswith("SELECT MIN"):
+            return (1, 12000)
+        if sql.startswith("DELETE"):
+            return None
+        return (0,)
+
+    pool, cursor = _seekdb_pool(handler)
+    await BENCH_SCALE._delete_seekdb_memory(pool, 42)
+
+    deletes = [
+        params for sql, params in cursor.executions if sql.startswith("DELETE")
+    ]
+    assert len(deletes) == 3
+    assert [params[1:] for params in deletes] == [
+        [1, 5000],
+        [5001, 10000],
+        [10001, 12000],
+    ]
+    for params in deletes:
+        assert params[0] == 42
+        assert params[2] - params[1] + 1 <= 5000
+
+
+async def test_delete_seekdb_memory_fails_loud_on_first_chunk_timeout() -> None:
+    """首块删除超时不再被吞掉——异常带原始错误码上抛。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        if sql.startswith("SELECT MIN"):
+            return (1, 20000)
+        if sql.startswith("DELETE"):
+            raise _DriverError(4012, "Timeout")
+        return (0,)
+
+    pool, _ = _seekdb_pool(handler)
+    with pytest.raises(_DriverError) as exc_info:
+        await BENCH_SCALE._delete_seekdb_memory(pool, 42)
+    assert exc_info.value.args[0] == 4012
+
+
+async def test_delete_seekdb_memory_is_silent_only_when_table_missing() -> None:
+    """仅「表不存在」（1146）静默放行，且不再下发 DELETE。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        raise _DriverError(1146, "Table 'ff_memory_index' doesn't exist")
+
+    pool, cursor = _seekdb_pool(handler)
+    await BENCH_SCALE._delete_seekdb_memory(pool, 42)
+    assert len(cursor.executions) == 1
+    assert cursor.executions[0][0].startswith("SELECT MIN")
+
+
+async def test_delete_seekdb_memory_fails_loud_on_residual_chunk_rows() -> None:
+    """分块删除后块内仍有残留即抛出（不靠下一轮重建掩盖）。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        if sql.startswith("SELECT MIN"):
+            return (1, 10000)
+        if sql.startswith("DELETE"):
+            return None
+        if "BETWEEN" in sql:
+            return (5,)
+        return (0,)
+
+    pool, _ = _seekdb_pool(handler)
+    with pytest.raises(RuntimeError, match="分块删除后仍有残留"):
+        await BENCH_SCALE._delete_seekdb_memory(pool, 42)
+
+
+async def test_delete_seekdb_memory_fails_loud_on_nonzero_total() -> None:
+    """全部块清完但人格总余量非零即抛出。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        if sql.startswith("SELECT MIN"):
+            return (1, 10000)
+        if sql.startswith("DELETE"):
+            return None
+        if "BETWEEN" in sql:
+            return (0,)
+        return (3,)
+
+    pool, _ = _seekdb_pool(handler)
+    with pytest.raises(RuntimeError, match="未归零"):
+        await BENCH_SCALE._delete_seekdb_memory(pool, 42)
+
+
+async def test_index_rebuild_guard_rejects_foreign_rows() -> None:
+    """索引表含非 bench 人格的行时拒绝整体重建。"""
+
+    _, cursor = _seekdb_pool(lambda _sql: (5,))
+    with pytest.raises(BENCH_SCALE._BenchDataConflict, match="非 bench 数据"):
+        await BENCH_SCALE._assert_bench_only_index(cursor)
+    assert "name <> %s" in cursor.executions[0][0]
+
+
+async def test_index_rebuild_guard_allows_bench_only_rows() -> None:
+    """索引表只有 bench 人格的行时放行。"""
+
+    _, cursor = _seekdb_pool(lambda _sql: (0,))
+    await BENCH_SCALE._assert_bench_only_index(cursor)
+    assert "name <> %s" in cursor.executions[0][0]
+    assert "NOT IN" not in cursor.executions[0][0]
+    assert cursor.executions[0][1] == [BENCH_SCALE._PERSONA_NAME]
+
+
+async def test_index_rebuild_guard_skips_missing_table() -> None:
+    """索引表或人格表不存在（1146）时跳过守卫。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        raise _DriverError(1146, "Table 'ff_memory_index' doesn't exist")
+
+    _, cursor = _seekdb_pool(handler)
+    await BENCH_SCALE._assert_bench_only_index(cursor)
+
+
+async def test_index_rebuild_guard_propagates_other_errors() -> None:
+    """非缺表异常不再被守卫吞掉。"""
+
+    def handler(sql: str) -> tuple[Any, ...] | None:
+        raise _DriverError(4012, "Timeout")
+
+    _, cursor = _seekdb_pool(handler)
+    with pytest.raises(_DriverError) as exc_info:
+        await BENCH_SCALE._assert_bench_only_index(cursor)
+    assert exc_info.value.args[0] == 4012
+
+
+async def test_ensure_seekdb_memory_refuses_rebuild_before_drop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重建入口先过守卫：含非 bench 行即失败、关闭池，且不下发 DROP。"""
+    from packages.harness.memory import seekdb_store as seekdb_store_module
+    from packages.harness.pools import seekdb_compat
+
+    cursor = _FakeSeekDBCursor(lambda _sql: (7,))
+    pool = _FakeSeekDBPool(cursor)
+
+    async def _fake_create_pool(**_kwargs: Any) -> _FakeSeekDBPool:
+        return pool
+
+    monkeypatch.setattr(seekdb_compat, "create_seekdb_pool", _fake_create_pool)
+    monkeypatch.setattr(seekdb_store_module, "SeekDBStore", _FakeSeekDBStore)
+
+    context = BENCH_SCALE._BenchContext()
+    with pytest.raises(BENCH_SCALE._BenchDataConflict, match="非 bench 数据"):
+        await context._ensure_seekdb_memory()
+    assert pool.closed is True
+    assert len(cursor.executions) == 1
+    assert "DROP" not in cursor.executions[0][0]

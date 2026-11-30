@@ -392,7 +392,9 @@ async def test_resume_tail_limit_sql_has_limit(
     assert any("LIMIT" in statement.upper() for statement in canonical_reads)
 
 
-async def test_get_session_tail_limit_scopes_variants(persist_env: tuple) -> None:
+async def test_get_session_tail_limit_scopes_variants(
+    persist_env: tuple, shared_db_engine: AsyncEngine
+) -> None:
     """tail_limit 与变体嵌套组合：只嵌套尾部窗口内父回合的变体。"""
     _, service, session_service, persona, db_session = persist_env
     state = await service.create_session(persona=persona, db_session=db_session)
@@ -420,17 +422,44 @@ async def test_get_session_tail_limit_scopes_variants(persist_env: tuple) -> Non
             variant_index=1,
             content="窗口内变体",
         )
-        detail = await session_service.get_session(
-            db_session,
-            state.session_id or 0,
-            include_variants=True,
-            tail_limit=2,
+        statements: list[str] = []
+
+        def _record_statement(
+            conn: Any,
+            cursor: Any,
+            statement: str,
+            parameters: Any,
+            context: Any,
+            executemany: bool,
+        ) -> None:
+            statements.append(statement)
+
+        event.listen(
+            shared_db_engine.sync_engine, "before_cursor_execute", _record_statement
         )
+        try:
+            detail = await session_service.get_session(
+                db_session,
+                state.session_id or 0,
+                include_variants=True,
+                tail_limit=2,
+            )
+        finally:
+            event.remove(
+                shared_db_engine.sync_engine, "before_cursor_execute", _record_statement
+            )
     assert [message.seq for message in detail.messages] == [5, 6]
     nested_contents = [
         variant.content for message in detail.messages for variant in message.variants
     ]
     assert nested_contents == ["窗口内变体"]
+    variant_reads = [
+        statement
+        for statement in statements
+        if "ff_chat_messages" in statement and "variant_of_id IS NOT NULL" in statement
+    ]
+    assert variant_reads
+    assert any("variant_of_id IN" in statement for statement in variant_reads)
 
 
 async def test_resume_logs_persisted_from_message_count(persist_env: tuple) -> None:
