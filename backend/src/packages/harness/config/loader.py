@@ -41,7 +41,10 @@ from loguru import logger
 from pydantic import ValidationError
 
 from packages.harness.config.model_entry import SUPPORTED_MODEL_ROLES, parse_model_entry
-from packages.harness.config.model_resolver import rebuild_model_resolver
+from packages.harness.config.model_resolver import (
+    rebuild_model_resolver,
+    reset_route_policy_warning,
+)
 from packages.harness.config.models import (
     ExtensionsConfig,
     LlmConfig,
@@ -51,6 +54,7 @@ from packages.harness.config.models import (
 from packages.harness.config.multimodal_fallback_loader import record_multimodal_fallback
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging import setup_logging
+from packages.harness.llm.intimate_models import IntimateChannelConfig
 from packages.harness.llm.route_policy_models import RoutePolicyModel
 
 __all__ = [
@@ -150,16 +154,24 @@ def _wrap_config_invalid(source: str, exc: Exception) -> BusinessException:
     )
 
 
-def load_config_yaml(path: Path | None = None, *, config_dir: Path | None = None) -> LlmConfig:
+def load_config_yaml(
+    path: Path | None = None,
+    *,
+    config_dir: Path | None = None,
+    intimate_config: IntimateChannelConfig | None = None,
+) -> LlmConfig:
     """加载 config.yaml，解析 ``llm`` 段并更新运行时状态。
 
-    解析成功后：更新 ``runtime_llm_config``、重建模型解析器索引、记录
-    多模态回退链。文件缺失为合法状态（保持默认值）。
+    解析成功后：更新 ``runtime_llm_config``、重建模型解析器索引与路由
+    状态（策略 + 内置亲密通道）、记录多模态回退链。文件缺失为合法状态
+    （保持默认值）。
 
     Args:
         path: 显式文件路径（优先）。
         config_dir: 配置目录（``path`` 未给时拼接 ``config.yaml``）；
             两者均未给时用 CWD 相对默认路径。
+        intimate_config: 内置亲密通道配置（None = 按 ``LLM_INTIMATE_*``
+            env 现场构造——与网关缺省形态一致）。
 
     Returns:
         解析后的 :class:`LlmConfig`（未加载文件时返回当前运行时值）。
@@ -215,7 +227,7 @@ def load_config_yaml(path: Path | None = None, *, config_dir: Path | None = None
 
     runtime_llm_config = config
     _loaded_config_yaml_path = yaml_path
-    _rebuild_runtime_resolver(config)
+    _rebuild_runtime_resolver(config, intimate_config=intimate_config)
     record_multimodal_fallback(config.multimodal_fallback)
     logger.info(
         "config.yaml 已加载: {} 个模型条目, 已绑定角色={}, 条件路由策略={}, "
@@ -229,22 +241,35 @@ def load_config_yaml(path: Path | None = None, *, config_dir: Path | None = None
     return config
 
 
-def _rebuild_runtime_resolver(config: LlmConfig) -> None:
-    """重建全局解析器并把策略角色的显式绑定登记为路由别名。
+def _rebuild_runtime_resolver(
+    config: LlmConfig, *, intimate_config: IntimateChannelConfig | None = None
+) -> None:
+    """重建全局解析器（模型索引 + 策略 + 内置通道）并登记路由别名。
 
-    注册表五角色经 ``role_bindings`` 正常进入索引；条件路由策略声明的
-    源 / 目标角色不属于五角色面，重建后再按绑定条目登记为路由别名
-    （未知角色告警语义保持——未在策略中声明且未绑定的角色仍被忽略）。
+    注册表五角色经 ``role_bindings`` 正常进入索引；条件路由策略与内置
+    亲密通道由 ``rebuild_model_resolver`` 一并写入（关闭 / 半配置即清空）。
+    策略声明的源 / 目标角色不属于五角色面，重建后再按绑定条目登记为路由
+    别名（config.yaml 的显式绑定优先于内置通道别名，保持既往语义；未知
+    角色告警语义不变）。
 
     Args:
         config: llm 段配置。
+        intimate_config: 内置亲密通道配置（None = 按 env 现场构造）。
     """
     supported = {
         role: entry_name
         for role, entry_name in config.role_bindings.items()
         if role in SUPPORTED_MODEL_ROLES
     }
-    resolver = rebuild_model_resolver(config.models, supported)
+    resolved_intimate = (
+        intimate_config if intimate_config is not None else IntimateChannelConfig()
+    )
+    resolver = rebuild_model_resolver(
+        config.models,
+        supported,
+        route_policies=config.route_policies,
+        intimate_config=resolved_intimate,
+    )
     known_entries = {entry.name for entry in config.models}
     for role, entry_name in config.role_bindings.items():
         if role in SUPPORTED_MODEL_ROLES:
@@ -382,7 +407,11 @@ def load_extensions_config(
     return config
 
 
-def load_all_config(*, config_dir: Path | None = None) -> tuple[LlmConfig, ExtensionsConfig]:
+def load_all_config(
+    *,
+    config_dir: Path | None = None,
+    intimate_config: IntimateChannelConfig | None = None,
+) -> tuple[LlmConfig, ExtensionsConfig]:
     """一次性加载 config.yaml + extensions_config.json 并通知重载回调。
 
     在 app lifespan 启动序列（见 ``app/main.py``）最先调用（先于 ``pool_manager.start()``）。
@@ -391,6 +420,7 @@ def load_all_config(*, config_dir: Path | None = None) -> tuple[LlmConfig, Exten
 
     Args:
         config_dir: 配置目录（None = CWD 相对默认路径；测试注入 tmp_path）。
+        intimate_config: 内置亲密通道配置（None = 按 env 现场构造）。
 
     Returns:
         ``(llm 段配置, 工具清单)`` 二元组。
@@ -398,19 +428,20 @@ def load_all_config(*, config_dir: Path | None = None) -> tuple[LlmConfig, Exten
     Raises:
         BusinessException: 任一文件存在但解析失败（``CONFIG_INVALID``）。
     """
-    llm = load_config_yaml(config_dir=config_dir)
+    llm = load_config_yaml(config_dir=config_dir, intimate_config=intimate_config)
     extensions = load_extensions_config(config_dir=config_dir)
     _notify_reload_callbacks()
     return llm, extensions
 
 
 def reset_config_runtime_state() -> None:
-    """复位运行时状态（测试隔离用——llm 段 / 工具清单 / 重载回调全清）。"""
+    """复位运行时状态（测试隔离用——llm 段 / 工具清单 / 路由状态 / 回调全清）。"""
     global runtime_llm_config, extensions_config, _loaded_config_yaml_path
     runtime_llm_config = LlmConfig()
     extensions_config = ExtensionsConfig()
     _loaded_config_yaml_path = None
-    rebuild_model_resolver([], {})
+    rebuild_model_resolver([], {}, route_policies=())
+    reset_route_policy_warning()
     record_multimodal_fallback(None)
     _reload_callbacks.clear()
 
@@ -431,21 +462,24 @@ def get_loaded_config_yaml_path() -> Path:
     return _CONFIG_YAML_PATH
 
 
-def apply_llm_config_to_runtime(config: LlmConfig) -> None:
+def apply_llm_config_to_runtime(
+    config: LlmConfig, *, intimate_config: IntimateChannelConfig | None = None
+) -> None:
     """将 :class:`LlmConfig` 整体应用到运行时状态（最小公开重建入口）。
 
     与 :func:`load_config_yaml` 的差异：入参是内存模型而非文件——供
     「已有可信配置对象、需整体换血运行时」的消费面使用（注册表管理
     服务 ``registry_admin`` 的**回滚路径**：热重建失败后把写前快照恢复到运行时）。三步与
     ``load_config_yaml`` 成功尾段完全一致（runtime_llm_config 赋值 →
-    解析器重建 → 回退链记录），保证两条路径行为不漂移。
+    解析器与路由状态重建 → 回退链记录），保证两条路径行为不漂移。
 
     Args:
         config: 待应用的 LlmConfig（模型注册表 + 角色绑定 + 回退链）。
+        intimate_config: 内置亲密通道配置（None = 按 env 现场构造）。
     """
     global runtime_llm_config
     runtime_llm_config = config
-    _rebuild_runtime_resolver(config)
+    _rebuild_runtime_resolver(config, intimate_config=intimate_config)
     record_multimodal_fallback(config.multimodal_fallback)
 
 

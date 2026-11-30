@@ -36,10 +36,11 @@
     - 用户策略经 config.yaml ``llm.route_policies`` 装配；原角色在条件命中
       时改由目标角色条目承接，``resolved_purpose`` 仍按原角色（预算 / 用量
       归属不变）；
-    - 内置亲密策略由 ``intimate_config`` 在装配期自动转译（
+    - 内置亲密策略由配置解析器在装配 / 热重建时转译（
       ``name="__intimate_builtin"``、源角色 chat、目标角色 intimate、优先级
-      最低、``requires_summary=True``、允许回落）——既有 ``LLM_INTIMATE_*``
-      env 面与语义不变，用户策略可覆盖；
+      最低、``requires_summary=True``、允许回落）——网关只读解析器的策略
+      与内置条目，不持装配期快照；既有 ``LLM_INTIMATE_*`` env 面与语义不变，
+      用户策略可覆盖；
     - 命中判据：全局开关开启 + base_url / api_key / model 齐备 + 本轮
       等级不低于配置阈值 + 关系摘要可用；摘要缺失（None）或读取降级
       （空摘要 = 0）时回退默认通道——默认路径请求字节与未启用形态一致；
@@ -68,10 +69,6 @@ from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.llm.client import LlmHttpClient
 from packages.harness.llm.intimate_models import IntimateChannelConfig
-from packages.harness.llm.intimate_router import (
-    build_intimate_entry,
-    log_incomplete_intimate_config,
-)
 from packages.harness.llm.llm_models import (
     DEFAULT_PROMPT_LOGPROBS,
     DEFAULT_TOP_LOGPROBS,
@@ -87,12 +84,9 @@ from packages.harness.llm.llm_models import (
 )
 from packages.harness.llm.route_policy import evaluate_route
 from packages.harness.llm.route_policy_models import (
-    INTIMATE_BUILTIN_POLICY_NAME,
-    INTIMATE_BUILTIN_PRIORITY,
     INTIMATE_TARGET_ROLE,
     ConditionResultModel,
     PolicyEvalTraceModel,
-    RouteConditionModel,
     RouteDecisionModel,
     RouteDecisionReason,
     RoutePolicyModel,
@@ -213,12 +207,13 @@ class LlmGateway:
             prompt_logprobs: 提示词 token logprobs 数（None = 省略；app
                 装配从 ``Settings.llm.prompt_logprobs`` 传入——env
                 ``LLM_PROMPT_LOGPROBS``；流式请求仍恒省该字段）。
-            intimate_config: 亲密回复通道配置（None = 现场按
-                ``LLM_INTIMATE_`` env 构造——默认关闭形态；注入即替换
-                整个通道配置，见模块 docstring「条件路由与内置亲密策略」）。
-                通道开启且配置齐全时自动转译为一条内置路由策略。
-            route_policies: 条件路由策略（None / 空 = 无用户策略；app
-                装配从 config.yaml ``llm.route_policies`` 传入）。
+            intimate_config: 亲密回复通道配置（仅显式注入面——测试 / 局部
+                装配；None = 不覆盖解析器既有路由状态。显式传入时经
+                ``resolver.configure_route_state`` 写入注入的解析器，生产
+                装配不传（通道状态由 loader 热重建写入）。
+            route_policies: 条件路由策略（仅显式注入面——测试 / 局部装配；
+                None = 不覆盖解析器既有策略。生产装配不传，经 loader 从
+                config.yaml ``llm.route_policies`` 写入解析器）。
         """
         self._resolver = resolver
         self._pool_manager = pool_manager
@@ -231,21 +226,23 @@ class LlmGateway:
         self._retry_after_max_seconds = retry_after_max_seconds
         self._top_logprobs = top_logprobs
         self._prompt_logprobs = prompt_logprobs
-        #: 亲密通道配置（默认实例读 LLM_INTIMATE_ env——关闭即零行为变更）。
-        self._intimate_config = (
-            intimate_config if intimate_config is not None else IntimateChannelConfig()
-        )
-        #: 路由目标的独立凭据覆盖（目标角色 → 明文密钥；仅内置通道条目
-        #: 身份消费——别名改绑到其它条目时不施加，见 _route_wire_api_key）。
-        self._route_api_keys: dict[str, str] = {}
-        #: 内置亲密策略的条目（配置齐全时构建——池键 / 熔断器稳定）。
-        self._builtin_intimate_entry: LlmModelEntry | None = None
-        self._policies = self._assemble_policies(route_policies)
+        if route_policies is not None or intimate_config is not None:
+            target = self._resolver if self._resolver is not None else get_model_resolver()
+            target.configure_route_state(
+                tuple(route_policies or ()),
+                intimate_config if intimate_config is not None else IntimateChannelConfig(),
+            )
 
     @property
     def route_policies(self) -> tuple[RoutePolicyModel, ...]:
-        """当前生效的策略集合（用户策略 + 内置策略；装配期快照）。"""
-        return self._policies
+        """当前生效的策略集合（实时读解析器——随热重建更新，无装配快照）。"""
+        resolver = self._resolver if self._resolver is not None else get_model_resolver()
+        return resolver.route_policies
+
+    @property
+    def _policies(self) -> tuple[RoutePolicyModel, ...]:
+        """既有读取面兼容别名（与 :attr:`route_policies` 同源）。"""
+        return self.route_policies
 
     # ------------------------------------------------------------------
     # 角色门面（chat / stream）
@@ -596,10 +593,16 @@ class LlmGateway:
     def _resolve_role(self, role: ModelRole | str) -> LlmModelEntry:
         """角色解析（缺省全局解析器——loader 热重建后自动生效）。
 
+        路由别名缺失时按解析器的内置通道条目兜底（条目快照归解析器所有，
+        网关不持有）；仍未命中则走既有 ``MODEL_NOT_FOUND`` 语义。
+
         Raises:
             BusinessException: 角色未绑定（``MODEL_NOT_FOUND``）。
         """
         resolver = self._resolver if self._resolver is not None else get_model_resolver()
+        entry = resolver.resolve_route_target(role)
+        if entry is not None:
+            return entry
         return resolver.resolve(role)
 
     def _require_pool_manager(self) -> PoolManager:
@@ -616,63 +619,12 @@ class LlmGateway:
         """取 LLM 条目池（信号量 + 熔断器注册表）。"""
         return self._require_pool_manager().get_llm_entry_pool()
 
-    def _assemble_policies(
-        self, route_policies: Sequence[RoutePolicyModel] | None
-    ) -> tuple[RoutePolicyModel, ...]:
-        """装配用户策略与内置亲密策略（后者优先级最低，用户策略可覆盖）。
-
-        Args:
-            route_policies: 用户策略（None / 空 = 无）。
-
-        Returns:
-            求值用策略元组（内置策略存在时追加在末尾——其优先级恒低于
-            用户策略，排序后仍可被覆盖）。
-        """
-        policies = list(route_policies or ())
-        config = self._intimate_config
-        if not config.enabled:
-            return tuple(policies)
-        if not config.is_configured:
-            log_incomplete_intimate_config(config)
-            return tuple(policies)
-        entry = build_intimate_entry(config)
-        if config.temperature is not None:
-            entry = entry.model_copy(
-                update={"default_params": ChatRequestParams(temperature=config.temperature)}
-            )
-        self._builtin_intimate_entry = entry
-        self._route_api_keys[INTIMATE_TARGET_ROLE] = config.api_key.get_secret_value()
-        self._ensure_builtin_route_target()
-        policies.append(
-            RoutePolicyModel(
-                name=INTIMATE_BUILTIN_POLICY_NAME,
-                source_role=_role_value(ModelRole.CHAT),
-                target_role=INTIMATE_TARGET_ROLE,
-                priority=INTIMATE_BUILTIN_PRIORITY,
-                condition=RouteConditionModel(
-                    min_intimacy_level=config.min_intimacy_level,
-                    requires_summary=True,
-                ),
-                fallback_to_source=True,
-            )
-        )
-        return tuple(policies)
-
-    def _ensure_builtin_route_target(self) -> None:
-        """确保内置通道条目挂在解析器的路由别名上（热重建后自动补登记）。"""
-        entry = self._builtin_intimate_entry
-        if entry is None:
-            return
-        resolver = self._resolver if self._resolver is not None else get_model_resolver()
-        if resolver.resolve_optional(INTIMATE_TARGET_ROLE) is None:
-            resolver.register_route_target(INTIMATE_TARGET_ROLE, entry)
-
     def _route_wire_api_key(self, entry: LlmModelEntry) -> str | None:
         """路由目标的 wire 凭据覆盖（仅内置亲密通道条目，按条目身份判定）。
 
         凭据属于内置通道**条目本身**，不跟随 ``intimate`` 角色别名——当
         config.yaml 把 ``intimate`` 别名绑定到另一条目时，该条目仍走自身
-        ``api_key_env`` 解析链，通道密钥不会发往错误端点。判定按装配期
+        ``api_key_env`` 解析链，通道密钥不会发往错误端点。判定按解析器
         持有的内置条目实例（对象身份），admin 在 config.yaml 建同名条目
         也不会套上通道密钥。
 
@@ -682,14 +634,19 @@ class LlmGateway:
         Returns:
             内置亲密通道条目的明文密钥；其余条目 ``None``（走条目密钥解析）。
         """
-        if entry is not self._builtin_intimate_entry:
+        resolver = self._resolver if self._resolver is not None else get_model_resolver()
+        builtin_entry = resolver.builtin_route_entries.get(INTIMATE_TARGET_ROLE)
+        if entry is not builtin_entry:
             return None
-        return self._route_api_keys.get(INTIMATE_TARGET_ROLE)
+        config = resolver.intimate_config
+        if config is None:
+            return None
+        return config.api_key.get_secret_value()
 
     def _evaluate_route(
         self, role: ModelRole | str, intimacy_level: int | None, purpose: str
     ) -> RouteDecisionModel:
-        """裁决本轮生效角色（条件路由纯函数 + 内置策略装配面）。
+        """裁决本轮生效角色（条件路由纯函数——策略实时读解析器）。
 
         Args:
             role: 本轮原角色。
@@ -701,12 +658,11 @@ class LlmGateway:
             与未命中 direct 的 debug 日志附带轨迹摘要，routed 只记策略名与
             原因。
         """
-        self._ensure_builtin_route_target()
         resolver = self._resolver if self._resolver is not None else get_model_resolver()
         source_role = _role_value(role)
         decision = evaluate_route(
             source_role,
-            self._policies,
+            resolver.route_policies,
             intimacy_level=intimacy_level,
             now_ms=self._route_now_ms(),
             has_summary=intimacy_level is not None,
@@ -749,7 +705,8 @@ class LlmGateway:
         Returns:
             epoch 毫秒；无时段条件时返回 0（时段判定不会被调用）。
         """
-        if any(policy.condition.time_window is not None for policy in self._policies):
+        resolver = self._resolver if self._resolver is not None else get_model_resolver()
+        if any(policy.condition.time_window is not None for policy in resolver.route_policies):
             return self._clock()
         return 0
 

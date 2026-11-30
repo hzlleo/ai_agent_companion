@@ -45,7 +45,7 @@ embed 在角色解析之前。
 from packages.harness.llm.gateway import LlmGateway, wire_default_usage_recorder
 
 gateway = LlmGateway(
-    resolver=None,            # None = config 全局解析器（loader 热重建后自动生效；条目与别名，策略集除外）
+    resolver=None,            # None = config 全局解析器（loader 热重建后自动生效；条目 / 别名 / 策略集均实时读取）
     pool_manager=None,        # None = pools 全局单例（调用时读取；未装配 fail loud INTERNAL_ERROR）
     settings=None,            # None = config 全局单例（llm 兜底密钥 + llm_request_timeout_seconds）
     usage_recorder=wire_default_usage_recorder(),  # None = 未接线（零记录）
@@ -56,8 +56,8 @@ gateway = LlmGateway(
     retry_after_max_seconds=30.0,  # Retry-After 等待封顶
     top_logprobs=20,          # 每次生成位置回传前 N 候选（None = 省略；LLM_TOP_LOGPROBS）
     prompt_logprobs=20,       # 提示词 logprobs 数（None = 省略；LLM_PROMPT_LOGPROBS；流式恒省）
-    intimate_config=None,     # None = 按 LLM_INTIMATE_* env 构造（默认关闭形态）
-    route_policies=None,      # None/空 = 无用户策略；app 装配读 config.yaml llm.route_policies
+    intimate_config=None,     # None = 不覆盖解析器既有路由状态；显式注入仅测试 / 局部装配
+    route_policies=None,      # None = 不覆盖解析器既有策略；生产经 loader 从 config.yaml 写入
 )
 ```
 
@@ -165,8 +165,19 @@ evaluate_route(role, policies, intimacy_level, now_ms, has_summary, purpose, res
 
 ### 热重载边界
 
-`route_policies` 与内置亲密策略在网关构造期快照；运行中重载 config.yaml
-只刷新条目与 `intimate` 别名绑定，策略增删改须重启进程生效。
+`route_policies` 与内置亲密策略随配置解析器（`ModelResolver`）热重建
+生效；网关无装配期策略 / 条目快照，每次裁决实时读取解析器。config.yaml
+的加载点只有两个：进程启动，以及注册表写（`RegistryAdminService` 落盘后
+重读）。加载会刷新条目、`intimate` 别名绑定、策略增删改与内置通道启停。
+关闭或半配置内置通道时，热重建即清空其策略与条目（半配置 warning 每进程
+只记一次）。
+
+**手改 `route_policies` 后须重启生效。** 策略增删改没有管理 API，只能手改
+文件；而注册表写（条目增删改）以内存中的 `llm` 段为基底整体回写——含
+`route_policies` 与 `role_bindings`——再重读磁盘，尚未加载的手改内容会在
+重读前被覆盖（只留在 `config.yaml.bak-<epoch-ms>`）。手改后、重启前不要
+做注册表写。内置通道的启停走 `.env` 文件形态时，下次加载即生效；走进程
+环境变量形态时仍需重启。无文件 watcher 与 reload 端点。
 
 ## 内置亲密策略（roles:intimate）
 
@@ -175,12 +186,12 @@ evaluate_route(role, policies, intimacy_level, now_ms, has_summary, purpose, res
 保持原样。该通道**默认关闭**，未开启时全部请求走既有 chat 角色通道，请求
 字节零变化。
 
-**实现形态**：通道不再由网关特判，而是在装配期转译为一条内置条件路由
-策略（`name="__intimate_builtin"`、源角色 `chat`、目标角色 `intimate`、
-优先级最低 `-999`、`requires_summary=true`、`fallback_to_source=true`），
-并把通道条目登记为 `intimate` 路由别名。用户 `route_policies` 的优先级
-高于内置策略，因此可覆盖。`LLM_INTIMATE_*` env 面、配置类与语义保持不变
-（与「条件路由策略」节共用同一求值路径）。
+**实现形态**：通道不再由网关特判，而是由配置解析器在装配 / 热重建时
+转译为一条内置条件路由策略（`name="__intimate_builtin"`、源角色 `chat`、
+目标角色 `intimate`、优先级最低 `-999`、`requires_summary=true`、
+`fallback_to_source=true`），并把通道条目登记为 `intimate` 路由别名。
+用户 `route_policies` 的优先级高于内置策略，因此可覆盖。`LLM_INTIMATE_*`
+env 面、配置类与语义保持不变（与「条件路由策略」节共用同一求值路径）。
 
 通道标识 `roles:intimate` 只存在于本 env 面 / 路由别名，**不进入**
 config.yaml 的模型注册表（`ModelRole` 维持 chat / duty / dream / look_at /
@@ -236,7 +247,7 @@ embed 五角色，注册表管理 API 面不变）。
 ```
 chat_by_role(role, messages, params, intimacy_level=N)
     ↓ ① evaluate_route(..., policies=[用户策略, __intimate_builtin])  条件路由求值
-    ↓ ② resolver.resolve_optional("intimate")                内置条目别名（装配期登记）
+    ↓ ② resolver.resolve_route_target("intimate")            内置条目（解析器热重建持有）
     ↓ ③ build_intimate_entry(config)                         条目键 = llm-intimate-channel；通道默认温度挂 default_params
     ↓ ④ pools.entry_gate(条目)                               公共池：专属信号量 + 熔断器
     ↓ ⑤ llm.client.chat / stream                             共享 HTTP 池；wire 凭据 = LLM_INTIMATE_API_KEY
