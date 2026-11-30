@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from loguru import logger
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -325,6 +326,138 @@ async def test_resume_truncates_to_history_window(persist_env: tuple) -> None:
     async with bind_persona_context(persona.id):
         detail = await session_service.get_session(db_session, state.session_id or 0)
     assert detail.message_count == total
+
+
+async def test_resume_tail_limit_matches_full_window(persist_env: tuple) -> None:
+    """尾部窗口读取与全量读取后截窗的回放逐条一致（tail_limit 不改变结果）。"""
+    _, service, session_service, persona, db_session = persist_env
+    state = await service.create_session(persona=persona, db_session=db_session)
+    total = state.max_history_turns + 10
+    async with bind_persona_context(persona.id):
+        for index in range(total):
+            await session_service.append_message(
+                db_session,
+                state.session_id or 0,
+                role=ChatMessageRole.USER if index % 2 == 0 else ChatMessageRole.ASSISTANT,
+                content=f"回放第{index}句",
+            )
+        full_detail = await session_service.get_session(db_session, state.session_id or 0)
+        resumed = await service.resume_session(state.session_id or 0, db_session=db_session)
+    full_window = full_detail.messages[-resumed.max_history_turns :]
+    expected = [(message.role, message.content) for message in full_window]
+    actual = [(turn.role, turn.content) for turn in resumed.turns]
+    assert actual == expected
+    assert len(actual) == resumed.max_history_turns
+    assert full_detail.message_count == total
+
+
+async def test_resume_tail_limit_sql_has_limit(
+    persist_env: tuple, shared_db_engine: AsyncEngine
+) -> None:
+    """尾部读取在 SQL 层带 LIMIT（恢复成全量读取时本守卫变红）。"""
+    _, service, session_service, persona, db_session = persist_env
+    state = await service.create_session(persona=persona, db_session=db_session)
+    async with bind_persona_context(persona.id):
+        for index in range(4):
+            await session_service.append_message(
+                db_session,
+                state.session_id or 0,
+                role=ChatMessageRole.USER if index % 2 == 0 else ChatMessageRole.ASSISTANT,
+                content=f"查询第{index}句",
+            )
+    statements: list[str] = []
+
+    def _record_statement(
+        conn: Any,
+        cursor: Any,
+        statement: str,
+        parameters: Any,
+        context: Any,
+        executemany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    event.listen(shared_db_engine.sync_engine, "before_cursor_execute", _record_statement)
+    try:
+        async with bind_persona_context(persona.id):
+            await service.resume_session(state.session_id or 0, db_session=db_session)
+    finally:
+        event.remove(shared_db_engine.sync_engine, "before_cursor_execute", _record_statement)
+    canonical_reads = [
+        statement
+        for statement in statements
+        if "ff_chat_messages" in statement and "variant_of_id IS NULL" in statement
+    ]
+    assert canonical_reads
+    assert any("LIMIT" in statement.upper() for statement in canonical_reads)
+
+
+async def test_get_session_tail_limit_scopes_variants(persist_env: tuple) -> None:
+    """tail_limit 与变体嵌套组合：只嵌套尾部窗口内父回合的变体。"""
+    _, service, session_service, persona, db_session = persist_env
+    state = await service.create_session(persona=persona, db_session=db_session)
+    async with bind_persona_context(persona.id):
+        for index in range(6):
+            await session_service.append_message(
+                db_session,
+                state.session_id or 0,
+                role=ChatMessageRole.USER if index % 2 == 0 else ChatMessageRole.ASSISTANT,
+                content=f"变体第{index}句",
+            )
+        full_detail = await session_service.get_session(db_session, state.session_id or 0)
+        by_seq = {message.seq: message for message in full_detail.messages}
+        await session_service.append_variant(
+            db_session,
+            state.session_id or 0,
+            parent_message_id=by_seq[2].id,
+            variant_index=1,
+            content="窗口外变体",
+        )
+        await session_service.append_variant(
+            db_session,
+            state.session_id or 0,
+            parent_message_id=by_seq[6].id,
+            variant_index=1,
+            content="窗口内变体",
+        )
+        detail = await session_service.get_session(
+            db_session,
+            state.session_id or 0,
+            include_variants=True,
+            tail_limit=2,
+        )
+    assert [message.seq for message in detail.messages] == [5, 6]
+    nested_contents = [
+        variant.content for message in detail.messages for variant in message.variants
+    ]
+    assert nested_contents == ["窗口内变体"]
+
+
+async def test_resume_logs_persisted_from_message_count(persist_env: tuple) -> None:
+    """恢复日志的 persisted 取会话行计数列，而不是回放窗口长度。"""
+    _, service, session_service, persona, db_session = persist_env
+    state = await service.create_session(persona=persona, db_session=db_session)
+    total = state.max_history_turns + 6
+    async with bind_persona_context(persona.id):
+        for index in range(total):
+            await session_service.append_message(
+                db_session,
+                state.session_id or 0,
+                role=ChatMessageRole.USER if index % 2 == 0 else ChatMessageRole.ASSISTANT,
+                content=f"日志第{index}句",
+            )
+    captured: list[str] = []
+    handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
+    try:
+        async with bind_persona_context(persona.id):
+            resumed = await service.resume_session(state.session_id or 0, db_session=db_session)
+    finally:
+        logger.remove(handler_id)
+    restored_lines = [line for line in captured if "聊天会话已恢复" in line]
+    assert restored_lines
+    assert any(f"persisted={total}" in line for line in restored_lines)
+    assert any(f"replayed={resumed.max_history_turns}" in line for line in restored_lines)
+    assert not any(f"persisted={resumed.max_history_turns}" in line for line in restored_lines)
 
 
 async def test_resume_other_persona_session_not_found(persist_env: tuple) -> None:

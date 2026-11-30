@@ -53,6 +53,9 @@ lint-all = { cmd = "cd backend && pixi run lint", description = "全量 lint（�
 typecheck = { cmd = "cd backend && pixi run typecheck", description = "后端 mypy 类型检查" }
 # 按模块覆盖率门禁：harness 子包包级 + app 层分组 ≥80%（enforce 模式）
 coverage-gates = { cmd = "cd backend && pixi run coverage-gates", description = "按模块覆盖率门禁（≥80% enforce）" }
+# 规模基准：委托 backend pixi 环境执行（真 SeekDB + 真 SQLite）。前置：本地
+# seekdb 容器在跑（docker start seekdb-smoke）；参数透传（如 -- --self-check）。
+bench-scale = { cmd = "cd backend && pixi run bench-scale", description = "规模基准（委托 backend pixi 环境；前置本地 seekdb 容器）" }
 # 工程门禁集：中文注释门（backend + 沙盒树）+ 同步测试棘轮（双树）+ noqa/type:ignore
 # 冻结（双树）+ conftest env 硬覆盖完整性 + 沙盒契约漂移门 + 红探针 / 文档真相 /
 # 断言棘轮 / 导出面 / 性能基线自检与门禁 / prose-pin（脚本在根 scripts/，经 backend
