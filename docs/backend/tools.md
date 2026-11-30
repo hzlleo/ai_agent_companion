@@ -65,8 +65,11 @@
 - **矛盾 schema 装配期拒绝**：编译后的参数模型用典型探针值自检（枚举逐
   成员 / 基础类型典型值 / 数组空与元素探针）。三类值级矛盾在装配期受控
   失败（该工具跳过并记录 reason，不进入注册表）：pydantic 抛裸 `TypeError`
-  （如混合类型 `enum` 叠加字符串 `pattern`）；`enum` 与 `pattern` /
-  `minimum` / `maxLength` 等值约束互斥且无任何成员满足约束；范围约束
+  （如混合类型 `enum` 叠加字符串 `pattern`——逐成员探测到首个满足约束的
+  成员即停，故顶层 `["a", 1]` 形态装配放行、运行期对 `1` 经 registry 的
+  `TypeError` 捕获受控失败；`[1, "a"]` 与 `items` 级两种顺序均装配拒绝）；
+  `enum` 与 `pattern` / `minimum` / `maxLength` 等值约束互斥且无任何成员
+  满足约束；范围约束
   倒置（`minimum > maximum` / `minLength > maxLength` / `minItems >
   maxItems`）。执行期 `TypeError` 捕获保留为纵深防御。
 

@@ -3302,6 +3302,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 观察 3：`test_configure_route_state_clears_stale_builtin_alias_on_disable` 追加「齐全 → 显式覆盖 `intimate` 到另一条目 → 关闭」段（覆盖别名须与旧内置条目在同一次 configure 前就位——首版断言把覆盖放在第二次关闭之后，删除循环遍历的内置条目表已空，变异不红；已重设计）。变异：`model_resolver.py:290` 身份比较改 `role in by_role` → 1 failed / 13 passed。
 - 观察 4 未动：顶层混合类型 enum + 字符串约束的成员顺序依赖（`["a",1]` 过 / `[1,"a"]` 拒）。通过侧运行期走 registry `except TypeError` 臂受控失败，安全；统一口径需在装配期对「混合类型 Literal 叠字符串约束」整体拒绝，会连带拒绝当前可用的 `["a",1]` 形态——待拍板。
 - 门禁：`verify-slice --with-seekdb --with-frontend` PASS（tests-all 3678 / coverage 24 组 / typecheck 228 / seekdb 15 / 前端 717 @ 96.11）；证据 `r4-7-followups-b4ddd012.json`（rebase 到 main 后的 canonical；旧 `86002167` / `814200df` 对应 rebase 前的树，保留为历史）。
+- 三审收尾（Oracle 三审 PASS，附 1 非阻塞 P2 + 观察 4 文档偏差）：`scripts/.assertion_baseline.json` 刷新 10190→10192（`401aefb` 加的 2 条身份守卫断言此前未受棘轮保护；gate 报「摘要变化」不拦截）；`tools.md` 矛盾 schema 条目对「混合类型 enum 叠字符串 pattern」加限定（逐成员探测到首个满足成员即停：顶层 `["a",1]` 装配放行、运行期经 registry `TypeError` 捕获受控失败；`[1,"a"]` 与 items 级均拒绝）——观察 4 维持现行为，统一拒绝需另行拍板。canonical 随 `tools.md` 入哈希根变为 `f45638a5`（788），证据 `r4-7-followups-f45638a5.json`。
 
 ## 6. 遗留与部署台账（非阻塞）
 
