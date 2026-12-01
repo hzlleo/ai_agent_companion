@@ -3458,8 +3458,8 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 **验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3800**、typecheck 228、seekdb 15、前端 717 @ 96.11%；`--hash-only`=`3252679e`（791）；根 gates PASS：**prose-pin 71 ≤ 71**、assertion **241** 文件 / **10400** / 800、sync 0、todo 7；`doc-counts` 13 项一致；`docs-truth` env 表一致。
 
 **Oracle 深审（对 `fd9da8c`）：实现与任务书逐字一致、无行为违规、12 组变异 10 组转红；不通过（1 P1 阻断 + 1 P1 缺口 + 3 P2），修复如下**：
-- **P1-1 gates 红（主 Agent 之过）**：本条目记录「任务书因含标记词触发 todo 门禁」时自己写了 `TODO`×2 + `待办`×1，再次触发同一门禁（基线 7→10）。改写该行，棘轮回 7/7。
-- **P1-2 目标「every tool-failure test asserts a code」未闭环**：15 个工具边界用例仅断 `ok is False`——任务书 §3.3 只扫 `.error` 断言，这 15 处从未有 `.error`（任务书自身只点名 look_at 两处）。全部补 `error_code`，**实测全是 `ARGUMENT_VALIDATION_FAILED`**（Oracle 猜混合 enum 可能走 `ERROR` 分支——实测不是：扩展 schema 用 `field_validator(after)` 不用 `Literal`）。`test_invoke_response_terminal_shapes` 是 wire 模型不适用。
+- **P1-1 gates 红（主 Agent 之过）**：本条目记录「任务书因含标记词触发 todo 门禁」时自己写了 3 处未完成标记词，再次触发同一门禁（基线 7→10）。改写该行。**复审又抓到同类缺陷**：修那一行时新加的深审记录自身再次写入 2 处标记词（棘轮实测 3 > 1，总数 9 > 7）；主 Agent 两次误读 `--enforce` 输出——通过时末行是「棘轮通过」，红时末行是「基线总数 N」——现以末行四字为准。已改写，禁 `--update` 基线。
+- **P1-2 目标「every tool-failure test asserts a code」未闭环**：15 个工具边界用例仅断 `ok is False`——任务书 §3.3 只扫 `.error` 断言，这 15 处从未有 `.error`（任务书自身只点名 look_at 两处）。全部补 `error_code`，**14/15 实测 `ARGUMENT_VALIDATION_FAILED`**（`test_non_2xx_body_snippet_truncated` 为 `EXTENSION_HTTP_STATUS`；Oracle 猜混合 enum 可能走 `ERROR` 分支——实测不是：扩展 schema 用 `field_validator(after)` 不用 `Literal`，两分支都 `ValidationError`）。`test_invoke_response_terminal_shapes` 是 wire 模型不适用。
 - **P2** `"X\n"` 尾换行边界无守卫（`fullmatch→match` 变异存活；实现正确——`fullmatch` 拒、pydantic Rust 正则同样拒）→ 畸形码用例参数化 7 例，变异现红。6 处测试 docstring 过时（「→ INTERNAL_ERROR 归一」）已改。
 - **判定无需改动**：`outcome.error_code or *_TOOL_FAILED`——`""` 无法存在于真实 `ToolResultModel`（pattern 要求 ≥1 字符），且 `or` 是任务书逐字原文；`duty.md:252`「错误码（零新增）」指 HTTP `ErrorCode`/i18n 面，与 `ToolErrorCode` 自洽。
 
