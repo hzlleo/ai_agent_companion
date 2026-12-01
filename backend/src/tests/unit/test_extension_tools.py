@@ -1447,3 +1447,237 @@ async def test_const_normalized_to_single_member_enum() -> None:
         rejected = await registry.execute(tool.name, {"value": "b"})
     assert accepted.ok is True
     assert rejected.ok is False
+
+
+# ---------------------------------------------------------------------------
+# schema 边界（数组长度不误判成员 / 白名单 / 布尔 schema / const 交集 /
+# 嵌套数组 enum / 整数键浮点写法）
+# ---------------------------------------------------------------------------
+
+
+async def test_items_enum_with_min_items_registers_and_accepts_member() -> None:
+    """items 级 enum 叠加数组级 minItems：成员合法即注册，重复成员可执行。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {"type": "string", "enum": ["a"]},
+                }
+            },
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        result = await registry.execute(tool.name, {"value": ["a", "a"]})
+    assert result.ok is True
+
+
+async def test_items_enum_with_min_items_rejects_true_contradiction() -> None:
+    """minItems 叠加元素级真矛盾（enum 与 pattern 无交集）：仍装配期拒绝。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {"type": "string", "enum": ["a"], "pattern": "^b$"},
+                }
+            },
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+
+
+@pytest.mark.parametrize(
+    ("keyword", "value"),
+    [
+        pytest.param("prefixItems", [{"type": "string"}], id="prefixItems"),
+        pytest.param("minContains", 1, id="minContains"),
+        pytest.param("unevaluatedItems", False, id="unevaluatedItems"),
+    ],
+)
+async def test_whitelist_rejects_unimplemented_keyword(
+    keyword: str, value: Any
+) -> None:
+    """白名单外的断言关键字：装配期拒绝（不静默透传）。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": {"type": "array", keyword: value}},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert keyword in report.skipped[0].reason
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        pytest.param(
+            {
+                "type": "object",
+                "properties": {"value": {"type": "array", "items": False}},
+                "required": ["value"],
+            },
+            id="items-false",
+        ),
+        pytest.param(
+            {
+                "type": "object",
+                "properties": {"value": False},
+                "required": ["value"],
+            },
+            id="property-false",
+        ),
+    ],
+)
+async def test_boolean_schema_rejected_at_assembly(
+    parameters: dict[str, Any],
+) -> None:
+    """布尔 schema（``items`` / ``properties`` 值）：装配期拒绝。"""
+    report = _assembly_report(parameters)
+    assert report.registered == []
+    assert report.skipped_count == 1
+
+
+@pytest.mark.parametrize(
+    "property_schema",
+    [
+        pytest.param(
+            {
+                "type": "object",
+                "properties": {"inner": {"type": "string"}},
+                "required": ["inner"],
+                "additionalProperties": False,
+            },
+            id="nested-object",
+        ),
+        pytest.param({"type": "string", "format": "date-time"}, id="format"),
+        pytest.param({"type": "string", "readOnly": True}, id="readOnly"),
+    ],
+)
+async def test_ignored_keys_and_nested_object_register(
+    property_schema: dict[str, Any],
+) -> None:
+    """嵌套 object 内部属性面与注解键：放行注册。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == ["calendar_query"]
+    assert report.skipped_count == 0
+
+
+async def test_const_enum_disjoint_rejected_at_assembly() -> None:
+    """``const`` 与 ``enum`` 无交集：装配期拒绝（两约束矛盾）。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {
+                "value": {"type": "string", "const": "a", "enum": ["b", "c"]}
+            },
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+
+
+async def test_const_enum_intersection_narrows_to_const() -> None:
+    """``const`` 与 ``enum`` 有交集：收窄为单成员，只接受 ``const`` 值。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {"type": "string", "const": "a", "enum": ["a", "b"]}
+            },
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        accepted = await registry.execute(tool.name, {"value": "a"})
+        rejected = await registry.execute(tool.name, {"value": "b"})
+    assert accepted.ok is True
+    assert rejected.ok is False
+
+
+async def test_nested_array_enum_rejected_at_assembly() -> None:
+    """深度 ≥ 2 的数组元素 enum：装配期拒绝（不静默丢弃元素约束）。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["a"]},
+                    },
+                }
+            },
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+
+
+async def test_float_min_length_normalized_to_int() -> None:
+    """``minLength`` 的整值浮点写法：按整数归一执行。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {"value": {"type": "string", "minLength": 2.0}},
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        too_short = await registry.execute(tool.name, {"value": "a"})
+        accepted = await registry.execute(tool.name, {"value": "ab"})
+    assert too_short.ok is False
+    assert accepted.ok is True
+
+
+async def test_float_max_items_normalized_to_int() -> None:
+    """``maxItems`` 的整值浮点写法：按整数归一执行。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 1.0,
+                }
+            },
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        too_long = await registry.execute(tool.name, {"value": ["a", "b"]})
+        accepted = await registry.execute(tool.name, {"value": ["a"]})
+    assert too_long.ok is False
+    assert accepted.ok is True

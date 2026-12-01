@@ -74,17 +74,38 @@
 - **值约束**：`required`、`pattern`、`minimum` / `maximum`、`minLength` /
   `maxLength`、`items`（数组元素类型与元素级上述约束，含 `enum`）、
   `minItems` / `maxItems`、`additionalProperties`（`false` = 拒绝额外键）。
-- **`type` 缺省**：只允许标注类键 `description` / `title` / `default` /
-  `examples` / `deprecated` / `$comment` / `format`，注解为任意值；出现
-  `enum`、值约束、`items`、`properties` 等任何非标注键即装配期拒绝（缺类型
-  时无法判定约束归属，静默丢弃会制造虚假约束）。
-- **封闭关键字集**：有 `type` 的属性也拒绝编译器未实现的断言——`oneOf` /
-  `anyOf` / `allOf` / `not` / `if` / `then` / `else` / `$ref` / `nullable` /
-  `exclusiveMinimum` / `exclusiveMaximum` / `multipleOf` / `uniqueItems` /
-  `contains` / `propertyNames` / `patternProperties` / `minProperties` /
-  `maxProperties` / `dependentRequired` / `dependentSchemas`。`format` 是
-  注解而非断言（2020-12 默认不参与校验），忽略；`const` 归一为单成员
-  `enum`。嵌套 `object` 内部属性的约束仍不展开（`object` 只校验为映射）。
+- **`type` 缺省**：只允许标注类键（`description` / `title` / `default` /
+  `examples` / `deprecated` / `$comment` / `format`）与下方「封闭关键字集」
+  列出的忽略键，注解为任意值；出现 `enum`、值约束、`items`、`properties`
+  等任何非标注键即装配期拒绝（缺类型时无法判定约束归属，静默丢弃会制造
+  虚假约束）。
+- **封闭关键字集（白名单）**：编译器只接受显式支持的关键字，其余一律装配
+  期拒绝——未实现的断言（`oneOf` / `anyOf` / `allOf` / `not` / `if` /
+  `then` / `else` / `$ref` / `nullable` / `exclusiveMinimum` /
+  `exclusiveMaximum` / `multipleOf` / `uniqueItems` / `contains` /
+  `prefixItems` / `minContains` / `unevaluatedItems` / `propertyNames` /
+  `patternProperties` / `minProperties` / `maxProperties` /
+  `dependentRequired` / `dependentSchemas`）静默透传会让模型按未生效的
+  约束组织参数。有 `type` 时允许的键为 `type` / `enum` / `const` /
+  `pattern` / `minLength` / `maxLength` / `minimum` / `maximum` /
+  `minItems` / `maxItems` / `items`，加上标注与忽略键。忽略键不参与校验：
+  `description` / `title` / `default` / `examples` / `deprecated` /
+  `$comment` / `format` / `contentEncoding` / `contentMediaType` /
+  `contentSchema` / `readOnly` / `writeOnly` / `$defs` / `$id` /
+  `$anchor`；嵌套 `object` 的 `properties` / `required` /
+  `additionalProperties` 也被接受但不展开——`object` 只校验为映射，内部
+  属性约束不进入执行面。
+- **布尔 schema 未支持**：`properties` 的值或 `items` 写成 `false` / `true`
+  时装配期拒绝（编译器只为映射形态生成字段与元素约束，布尔形态会被静默
+  当作空模式）。
+- **嵌套数组 enum 未支持**：`items` 的直接层 `enum`（含 `const`）逐元素
+  校验；更深的数组元素 `enum`（如 `items.items.enum`，深度 ≥ 2）没有逐
+  元素校验器，装配期拒绝而不是静默丢弃。
+- **`const` 与 `enum` 交集**：两者同时声明时按「类型与值都相等」求交；
+  交集为空（两约束矛盾）装配期拒绝，交集非空则归一为只接受 `const` 值。
+- **整数键接受 `.0` 写法**：`minLength` / `maxLength` / `minItems` /
+  `maxItems` 接受 `2.0` 这类整值浮点并按整数归一执行；`minimum` /
+  `maximum` 本就接受浮点，照常生效。
 - **矛盾 schema 装配期拒绝**：`enum` 全部成员都不满足 `type` 与值约束、
   `default` 不满足自身约束、范围倒置（`minimum > maximum` / `minLength >
   maxLength` / `minItems > maxItems`）均使该工具跳过并记录 reason（含工具
