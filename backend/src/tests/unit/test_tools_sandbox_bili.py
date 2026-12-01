@@ -33,16 +33,23 @@ from packages.harness.tools.sandbox_models import (
     build_bili_video_info_spec,
     build_bili_video_subtitle_spec,
 )
-from packages.harness.tools.tool_models import ToolResultModel
+from packages.harness.tools.tool_models import ToolErrorCode, ToolResultModel
 
 
 class FakeSandboxClient:
     """fake 沙盒客户端（记录调用；可配置成败终态——SandboxClientFace 满足）。"""
 
-    def __init__(self, *, fail: bool = False, error: str = "Bilibili 风险控制硬冷却中") -> None:
+    def __init__(
+        self,
+        *,
+        fail: bool = False,
+        error: str = "Bilibili 风险控制硬冷却中",
+        error_code: str | None = None,
+    ) -> None:
         """初始化（fail=True 时 invoke 返回 ok=False 终态）。"""
         self.fail = fail
         self.error = error
+        self.error_code = error_code
         self.invocations: list[tuple[str, dict[str, Any]]] = []
         self.has_token = True
 
@@ -50,7 +57,9 @@ class FakeSandboxClient:
         """记录调用并返回配置的终态。"""
         self.invocations.append((tool, dict(arguments)))
         if self.fail:
-            return ToolResultModel(tool=tool, ok=False, error=self.error)
+            return ToolResultModel(
+                tool=tool, ok=False, error_code=self.error_code, error=self.error
+            )
         return ToolResultModel(tool=tool, ok=True, result={"videos": [], "page": 1})
 
 
@@ -110,7 +119,9 @@ class TestRegisterSandboxToolsForBili:
     async def test_proxy_failure_maps_to_business_error(self) -> None:
         """代理回路（失败）：fake ok=False → INTERNAL_ERROR 归一（registry 隔离）。"""
         client = FakeSandboxClient(
-            fail=True, error="Bilibili 风险控制拦截（HTTP 412）——进入 600 秒硬冷却"
+            fail=True,
+            error="Bilibili 风险控制拦截（HTTP 412）——进入 600 秒硬冷却",
+            error_code=ToolErrorCode.SANDBOX_HTTP_STATUS,
         )
         registry = _registered_registry(client)
         result = await registry.execute(
@@ -118,8 +129,7 @@ class TestRegisterSandboxToolsForBili:
         )
         assert result.ok is False
         assert result.result == {}
-        assert "INTERNAL_ERROR" in (result.error or "")
-        assert "沙盒工具 bili_video_info 执行失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.SANDBOX_HTTP_STATUS
         assert "412" in (result.error or "")
 
     async def test_local_validation_fail_fast(self) -> None:
@@ -130,7 +140,7 @@ class TestRegisterSandboxToolsForBili:
             BILI_VIDEO_INFO_TOOL_NAME, {"bvid": "AV170001"}
         )
         assert result.ok is False
-        assert "参数校验失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         assert client.invocations == []
 
     async def test_local_bounds_enforced(self) -> None:

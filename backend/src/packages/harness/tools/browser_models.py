@@ -171,7 +171,7 @@ class BrowserSidecarClientFace(Protocol):
 
         Returns:
             执行结果（成功 result = sidecar 工具结果 dict；失败 ok=False
-                + error 人读原因）。
+                + error_code 机器码 + error 人读原因）。
         """
         ...
 

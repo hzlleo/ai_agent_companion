@@ -23,8 +23,8 @@
       沙盒工具失败五类失败均归一 :class:`ToolResultModel` ok=False 终态
       （duty 工具循环恒不见异常——与 registry.execute 同契约）；
     - **registry executor 无关**：:func:`register_sandbox_tool` 以闭包
-      代理接入（registry 零改动——代理失败转 ``INTERNAL_ERROR`` 业务
-      异常，经 registry 归一 ok=False）。
+      代理接入（registry 零改动——代理失败按客户端错误码转业务异常，
+      缺省 ``SANDBOX_TOOL_FAILED``，经 registry 归一 ok=False）。
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ import httpx
 from loguru import logger
 from pydantic import ValidationError
 
-from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.core.errors import BusinessException
 from packages.harness.core.time_utils import now_ms
 from packages.harness.tools.registry import ToolRegistry
 from packages.harness.tools.sandbox_models import (
@@ -50,7 +50,7 @@ from packages.harness.tools.sandbox_models import (
     build_bili_video_info_spec,
     build_bili_video_subtitle_spec,
 )
-from packages.harness.tools.tool_models import ToolResultModel, ToolSpecModel
+from packages.harness.tools.tool_models import ToolErrorCode, ToolResultModel, ToolSpecModel
 
 __all__ = [
     "SANDBOX_HEALTH_PATH",
@@ -169,14 +169,19 @@ class ToolSandboxClient:
             arguments: 调用参数（registry 校验物化后的 dict）。
 
         Returns:
-            执行结果（ok=False + error 携带失败原因——token 未配置 /
-            沙盒不可达 / 非成功状态 / wire 契约破坏 / 沙盒工具失败；
-            成功时 result = 沙盒工具结果 dict、latency_ms = 沙盒侧
-            执行时延；失败时 latency_ms = 客户端侧往返耗时）。
+            执行结果（ok=False + error_code 机器码 + error 人读原因——
+            token 未配置 / 沙盒不可达 / 非成功状态 / wire 契约破坏 /
+            沙盒工具失败；成功时 result = 沙盒工具结果 dict、latency_ms =
+            沙盒侧执行时延；失败时 latency_ms = 客户端侧往返耗时）。
         """
         started_ms = now_ms()
         if self._token is None:
-            return self._failure(tool, started_ms, "沙盒 token 未配置（invoke 短路失败）")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.SANDBOX_TOKEN_MISSING,
+                "沙盒 token 未配置（invoke 短路失败）",
+            )
         request = InvokeRequestModel(tool=tool, arguments=arguments)
         try:
             response = await self._http.post(
@@ -189,14 +194,24 @@ class ToolSandboxClient:
             logger.warning(
                 "工具沙盒不可达: tool={}, error={}", tool, type(exc).__name__
             )
-            return self._failure(tool, started_ms, f"沙盒不可达: {type(exc).__name__}")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.SANDBOX_UNREACHABLE,
+                f"沙盒不可达: {type(exc).__name__}",
+            )
         if response.status_code != 200:
             logger.warning(
                 "工具沙盒 invoke 非成功状态: tool={}, status={}",
                 tool,
                 response.status_code,
             )
-            return self._failure(tool, started_ms, f"沙盒返回非成功状态 {response.status_code}")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.SANDBOX_HTTP_STATUS,
+                f"沙盒返回非成功状态 {response.status_code}",
+            )
         try:
             wire = InvokeResponseModel.model_validate_json(response.content)
         except ValidationError as exc:
@@ -205,11 +220,17 @@ class ToolSandboxClient:
                 tool,
                 str(exc)[:200],
             )
-            return self._failure(tool, started_ms, "沙盒响应非法（wire 契约破坏）")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.SANDBOX_WIRE_INVALID,
+                "沙盒响应非法（wire 契约破坏）",
+            )
         if not wire.ok:
             return ToolResultModel(
                 tool=tool,
                 ok=False,
+                error_code=ToolErrorCode.SANDBOX_TOOL_FAILED,
                 error=wire.error or "沙盒工具执行失败",
                 latency_ms=wire.latency_ms,
             )
@@ -225,12 +246,15 @@ class ToolSandboxClient:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _failure(tool: str, started_ms: int, error: str) -> ToolResultModel:
+    def _failure(
+        tool: str, started_ms: int, error_code: ToolErrorCode, error: str
+    ) -> ToolResultModel:
         """失败终态归一（时延 = 客户端侧往返耗时）。
 
         Args:
             tool: 工具名（echo 回调用面）。
             started_ms: 请求起始 epoch 毫秒。
+            error_code: 失败错误码（沙盒客户端失败词表成员）。
             error: 人读失败原因。
 
         Returns:
@@ -239,6 +263,7 @@ class ToolSandboxClient:
         return ToolResultModel(
             tool=tool,
             ok=False,
+            error_code=error_code,
             error=error,
             latency_ms=now_ms() - started_ms,
         )
@@ -272,9 +297,9 @@ def register_sandbox_tool(
 ) -> None:
     """注册沙盒代理工具（executor 闭包代理 /invoke——registry 保持 executor 无关）。
 
-    失败语义：客户端恒不抛（ok=False 终态）；代理执行器把 ok=False 转
-    ``INTERNAL_ERROR`` 业务异常（沙盒侧基础设施失败面——无新增错误码，
-    复用既有码表），经 registry 归一 ok=False——duty 工具循环恒不见异常。
+    失败语义：客户端恒不抛（ok=False 终态）；代理执行器把 ok=False 按
+    客户端错误码转业务异常（缺省 ``SANDBOX_TOOL_FAILED``），经 registry
+    归一 ok=False——duty 工具循环恒不见异常。
 
     Args:
         registry: 工具注册表（装配目标——同名后写覆盖前写）。
@@ -289,7 +314,7 @@ def register_sandbox_tool(
         outcome = await sandbox_client.invoke(spec.name, args)
         if not outcome.ok:
             raise BusinessException(
-                code=ErrorCode.INTERNAL_ERROR,
+                code=outcome.error_code or ToolErrorCode.SANDBOX_TOOL_FAILED,
                 message=f"沙盒工具 {spec.name} 执行失败: {outcome.error or '未知原因'}",
             )
         return outcome.result
@@ -305,7 +330,7 @@ def register_sandbox_tools_for_bili(
     工具面（全部只读公开 JSON 接口，语义在沙盒树 ``bili_tools.py``）：
     ``bili_search_videos`` / ``bili_video_info`` / ``bili_video_comments`` /
     ``bili_video_subtitle``。失败语义同 http_fetch 代理（客户端 ok=False
-    转 ``INTERNAL_ERROR`` 业务异常，registry 归一 ok=False）。
+    按客户端错误码转业务异常，registry 归一 ok=False）。
 
     Args:
         registry: 工具注册表（装配目标——同名后写覆盖前写）。

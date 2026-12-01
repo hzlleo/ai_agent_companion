@@ -23,7 +23,7 @@ from packages.harness.tools.browser_models import (
     EVALUATE_TOOL_NAME,
 )
 from packages.harness.tools.registry import ToolRegistry
-from packages.harness.tools.tool_models import ToolResultModel
+from packages.harness.tools.tool_models import ToolErrorCode, ToolResultModel
 
 
 class FakeBrowserSidecarClient:
@@ -50,6 +50,7 @@ class FakeBrowserSidecarClient:
             return ToolResultModel(
                 tool=tool,
                 ok=False,
+                error_code=self.next_result.error_code,
                 error=self.next_result.error or "sidecar 工具执行失败",
             )
         return ToolResultModel(
@@ -179,11 +180,14 @@ class TestProxyLoop:
         """sidecar 失败归一：ok=False → INTERNAL_ERROR 业务异常 → registry ok=False。"""
         registry, fake = _registry_with_fake()
         fake.next_result = ToolResultModel(
-            tool="navigate", ok=False, error="目标域名不在允许清单: evil.example.org"
+            tool="navigate",
+            ok=False,
+            error="目标域名不在允许清单: evil.example.org",
+            error_code=ToolErrorCode.BROWSER_TOOL_FAILED,
         )
         result = await registry.execute("navigate", {"url": "https://evil.example.org/x"})
         assert result.ok is False
-        assert "浏览器工具 navigate 执行失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.BROWSER_TOOL_FAILED
         assert "允许清单" in (result.error or "")
 
     async def test_local_validation_fail_fast(self) -> None:
@@ -191,7 +195,7 @@ class TestProxyLoop:
         registry, fake = _registry_with_fake()
         result = await registry.execute("navigate", {"url": "javascript:alert(1)"})
         assert result.ok is False
-        assert "参数校验失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         result = await registry.execute("close_tab", {"tab_index": -1})
         assert result.ok is False
         result = await registry.execute("read_text", {"max_chars": 100001})

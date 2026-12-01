@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10358,
+    "asserts": 10364,
     "raises": 800,
     "files": 241
   },
@@ -1013,14 +1013,14 @@
       "digest": "71fadf4a851d819fecf833c567841707b573f28b46687da28c76fd3e32e57458"
     },
     "backend/src/tests/unit/test_tools_browser_sidecar_client.py": {
-      "asserts": 41,
+      "asserts": 44,
       "raises": 0,
-      "digest": "885a4d7badbdd3120f65611848306c06eed03d65e603fb3ba6cf7baf26dfb2cd"
+      "digest": "dbd5d548ff78c81237a05fcb7cfaf94630d892f24865a6bbbb77dafb2ce636f9"
     },
     "backend/src/tests/unit/test_tools_browser_sidecar_registry.py": {
       "asserts": 38,
       "raises": 0,
-      "digest": "b85b72f406e105ed83928dbc9a0baa36c84f7fabf9eb5431337c0d992470cbc0"
+      "digest": "ccadee66615c4acd68c43538c981f634d7c7963eb720c7910dac7f7c3233edb0"
     },
     "backend/src/tests/unit/test_tools_browser_sidecar_settings.py": {
       "asserts": 17,
@@ -1038,19 +1038,19 @@
       "digest": "f2cb48b2a5d5fb5df4acaa19b8a9d65f2c8b9d78649ffdb7f08dff15961bf5ac"
     },
     "backend/src/tests/unit/test_tools_sandbox_bili.py": {
-      "asserts": 41,
+      "asserts": 40,
       "raises": 14,
-      "digest": "d35114dc48b1c6eb0894e481d9f4b73541dc951ee68b1d56fa6074000fc57936"
+      "digest": "a645cf31927d2b02f028a26592e55f6542ce9f04b256278e5fec59b96ccce58d"
     },
     "backend/src/tests/unit/test_tools_sandbox_client.py": {
-      "asserts": 43,
+      "asserts": 47,
       "raises": 0,
-      "digest": "a48d1756846cbadff1a663e1dfb40d37e1940a1bc0958be0b46eeddfd97fd693"
+      "digest": "dd7c84eca152868d58fc1725f0f2c29285a192662e2da70e82f27da562414abd"
     },
     "backend/src/tests/unit/test_tools_sandbox_registry.py": {
       "asserts": 26,
       "raises": 10,
-      "digest": "65a80709e77a90a2dba7f2e3d2d79019844177bd4b1010feefd60ef07cb9a268"
+      "digest": "ed119c8a033793608b2da55d4fdef5ae5d260aed1b0a89f20ad22a5bf5f0a451"
     },
     "backend/src/tests/unit/test_tools_sandbox_settings.py": {
       "asserts": 17,

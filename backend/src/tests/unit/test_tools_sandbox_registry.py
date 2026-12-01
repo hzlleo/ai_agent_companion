@@ -24,7 +24,7 @@ from packages.harness.tools.sandbox_models import (
     InvokeResponseModel,
     build_http_fetch_spec,
 )
-from packages.harness.tools.tool_models import ToolResultModel
+from packages.harness.tools.tool_models import ToolErrorCode, ToolResultModel
 
 
 class FakeSandboxClient:
@@ -69,6 +69,7 @@ class TestRegisterSandboxTool:
         assert result.ok is True
         assert result.tool == HTTP_FETCH_TOOL_NAME
         assert result.result == {"status_code": 200, "body": "ok"}
+        assert result.error_code is None
         # wire 面：参数经本地默认值物化后透传（timeout 默认 10）
         assert client.invocations == [
             (HTTP_FETCH_TOOL_NAME, {"url": "https://example.com/x", "timeout_seconds": 10})
@@ -83,8 +84,7 @@ class TestRegisterSandboxTool:
         )
         assert result.ok is False
         assert result.result == {}
-        assert "INTERNAL_ERROR" in (result.error or "")
-        assert "沙盒工具 http_fetch 执行失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.SANDBOX_TOOL_FAILED
         assert "允许清单" in (result.error or "")
 
     async def test_local_validation_fail_fast(self) -> None:
@@ -95,7 +95,7 @@ class TestRegisterSandboxTool:
             HTTP_FETCH_TOOL_NAME, {"url": "ftp://example.com/file"}
         )
         assert result.ok is False
-        assert "参数校验失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         assert client.invocations == []
 
     async def test_local_timeout_bounds_enforced(self) -> None:
