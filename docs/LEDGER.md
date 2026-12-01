@@ -98,7 +98,8 @@
 | R3-2 限流与背压 | QQ 入站有界 / 实时语音 TTS 队列与会话帽 / LLM 日预算闸 / 多 worker 语义 / 最小观测面 / 前端 Node 护栏与构建体积基线（P1×1 + P2×7；复审 6×P2 闭环） | ✅ merged（PR #36；证据 `fe261c9a`；PR body 引用的 `0276c1a5` 为首提交树证据，终态以 `fe261c9a` 为准） |
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
-| R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 本分支 `feat/r4-8-scale`（任务书 `docs/plans/r4-8-scale.md`）；另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
+| R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器（分支 `fix/schema-compiler`，任务书 `docs/plans/schema-compiler.md`，S1/S2/S3 + 深审修复已提交，Oracle 再审中）；结构化错误码待派 Plan；技术债清单待分片 |
 
 **当前分支状态**：
 - main：`232e38e`（PR#34–#46 已并入）；R2 归档点：`e95f5fe`（R2 全部批次）/ `6b54b2a`（R2b）/ `3872504`（R2c）/ `7fe68a0`（R2-defense）/ `1305420`（logprobs）。
@@ -3399,6 +3400,33 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 真引擎守卫：临时非 bench 人格 + 探针行 → exit 2，探针原样，`AUTO_INCREMENT` 未归 1（Oracle 复审）；孤儿真实探针 → exit 2，探针原样（复审修复子 Agent）。
 
 **工具链旁注**：Ollama `ollama pull` 在 fake-ip 代理下失败（`redirect target not allowed: ... resolves to non-public 198.18.x.x`——Ollama 对重定向目标做公网检查，无开关）。绕法：`curl` 直接拉 registry blob（curl 不做 SSRF 检查）放入 `~/.ollama/models/blobs/` 并手写 manifest；bge-m3 1024 维，热调用 ~58 ms。
+
+### 进行中切片：扩展工具参数 schema 编译器根修（三层切法；本分支 `fix/schema-compiler`）
+
+**起因**：用户要求 Oracle 二次深审「混合类型 enum + 字符串约束的成员顺序依赖」并做全局扫描。Oracle 两轮（二次深审 + 方案评审）推翻了主 Agent「这是单点 bug」的判断：编译器没有自己的 schema 语义（是「pydantic 碰巧能表达的子集」）、探测证据单位是「整模型异常类型」、**隔离边界按异常类型而非按边界划定**。17 条缺陷（§0 清单），其中 **P1 D-esc**：11 种管理员可触发形态（含 JSON Schema 合法的 lookbehind / 反向引用，pydantic-core 用 Rust regex 不支持）逃逸到 `_register_extensions` → **进程启动失败**。
+
+**用户拍板**：三层切法（己 边界收口 + 丁 `check_schema` 元校验 + 戊 编译器重写），`args_model: type[BaseModel]` 契约不变；B1（约束无 type）装配期拒绝；A8（可空枚举）选项 A（`type: [X, "null"]` → `T | None`）。主 Agent 原提的「丙 静态 enum-vs-type」被 Oracle 判为戊的真子集。
+
+**任务书** `docs/plans/schema-compiler.md`（入仓，Oracle 逐字审真源）。Oracle 方案评审纠正主 Agent 5 处：`check_schema` 必须传 `format_checker=None`（默认用 Python re 会误拒 `\p{L}+`/`\z` 等 Rust 合法 pattern）；`check_schema` 不覆盖 A6 / 空 enum / 倒置范围（手写）；enum 探针保留但换隔离形态（删了会丢 B3 与 ∩=∅ 检测）；items 级 enum 必须覆盖；registry 需兜底网（pydantic 会抛裸 `RuntimeError`）。
+
+**三片提交**：
+- **S1 己**（`bb8df8a`）：`create_model` 包裹（`SchemaError`/`PydanticUserError`/`ValueError`/`TypeError` → 无法编译；`UserWarning` → 遮蔽）；`_validate_args` 拆 `except ValidationError` + `except Exception`（不移进 `execute` 的 try）；registry 循环末位兜底网。**P1 D-esc 消灭**（p4/p5 0 ESCAPED）、**C2 消灭**（p12.4 五类 0 LEAK，`CancelledError` 仍传播）。Oracle 审 1×P2：`model_config` 属性名不告警但**静默丢字段**（`model_fields=[]`，`required` 失效；`extra=forbid` 下带该参数恒失败）→ 结构校验 `set(field_definitions) - set(args_model.model_fields)` 非空即拒。变异 8 组 7 红（元组四名各自承重：`SchemaError` 非 ValueError 子类、`PydanticUserError` 非 TypeError 子类）。
+- **S2 丁**（`e6a8055`）：`Draft202012Validator.check_schema(format_checker=None)` 进 `catch_warnings` 块、`create_model` 前；A6（`required ∉ properties`）+ 空 enum 递归手写；`jsonschema>=4.20` 进运行时依赖（lock 恰 5 包：jsonschema 4.26.0 / attrs 26.1.0 / jsonschema-specifications 2025.9.1 / referencing 0.37.0 / rpds-py 2026.9.1 manylinux_2_17_x86_64）；mypy `ignore_missing_imports`（无 py.typed，沿用 yaml/aiomysql 豁免面）。`\p{L}+` 守卫 + 变异红（去 `format_checker=None` → `is not a 'regex'`）。任务书「Docker prod 镜像」前提错误：backend 不容器化（`docker-compose.yml:3` 明示），子 Agent 按宿主 linux-64 验证。
+- **S3 戊**（`b8a4b7b`）：`_scalar_type`（type str → 严格基类型；`[X,"null"]` 恰两元素顺序无关；`"null"` 字符串 / 其他数组拒）；enum → `field_validator(mode="after")` 叠加严格基类型（`type(v) is type(m) and v == m`，bool≠int；None 旁路 `is_required` 显式 bool 传参）；items 级 enum 逐元素 validator；`validate_default=True`；B1 白名单；A7 封闭集；`_verify_args_model` 重写（enum 成员 `{name: member}` + loc 过滤不拼 baseline；default 探针 `model_validate({})` 过滤 `missing`）；`const` 归一单成员 enum；`_reject_inverted_ranges` 改逐属性调用。五组变异全红。**既有测试改 2 条**（前提失效）：`test_incompatible_schema_skipped_at_registration` 改真矛盾 schema；`test_mixed_literal_with_incompatible_constraint_fails_controlled` → `test_items_mixed_enum_with_satisfying_member_is_usable`（items `[1,"a"]`+`^a$` 现可用，`[1]` → `string_type`）。`test_execute_mixed_literal_constraint_type_error_isolated` 零改动保留。
+
+**Oracle 深审 S2+S3（无 P0/P1；逃逸 0、D-miss 全覆盖、变异 9/9 组有效）→ 3×P2 + 3×P3，修复 `177174d`**：
+- P2-1 误检：`minItems≥2 + items.enum` 被装配期拒——合成 payload `[member]` 触发数组级 `too_short` 被计为成员失败。**源头在任务书 §3.1 的探针形态**。修复：`_is_member_failure` 排除 loc 长 1 且 `too_short/too_long`（选排除法而非 payload 填充：探针成员 ∈ enum 故 enum after-validator 不会对其失败，其余失败均为 core 级（元素级 loc 可见）；`maxItems:0` 下只有 `[]` 合法、成员检查无意义；填充法在 `maxItems=0` 仍误判。Oracle 复审纠正原措辞「pydantic 只在元素合法时才发数组级错误」过强——元素只失败于 after-validator 时 pydantic 只发 `too_short`、`maxItems:0` 时短路只发 `too_long`，两者对探针均无害）。
+- P2-2 「封闭集」实为 denylist：`prefixItems` / `minContains` / `unevaluatedItems` / **布尔 schema**（`items:false` 本意「只允许空数组」→ 编译成 `list[Any]`；`properties:{"p":false}` → `Any`）静默透传 LLM 面。修复：`_validate_property_keywords` 改白名单 `_SUPPORTED_KEYS`（已实现键 ∪ 注解键 ∪ 显式忽略键 ∪ 嵌套 object 键）；布尔 schema 在三处 `else {}` 旁路显式拒。
+- P2-3 死代码：`_annotation_for` 仓库内零调用者（只 `/tmp` 探针 `compile_only` 用，而它复刻的是 S3 前路径已失真）+ `_field_constraints` 的 `base_type=None` 分支 → 删；白名单化后 `_UNSUPPORTED_ASSERTION_KEYS` 无引用 → 删。
+- P3-1 `const ∉ enum` 交集丢失 → 类型严格判交，空集拒。P3-2 深度 ≥2 `items.enum` 静默丢弃 → 递归 `depth≥1` 时子模式含 enum/const 拒。P3-3 整数键浮点写法（`minLength:2.0`）过元校验后被 `isinstance(int)` 门丢弃 → `_integer_constraint` 归一。
+- **12 条子 Agent 偏离全判定**：S2 5 条合规；S3 偏离 2「顶层 `["a",1]` 两序均注册」实现正确、**任务书措辞应更正**（A1 闭合 = 两序一致，不等于拒绝；勘误已加 `a35f0af`）；偏离 5/6 对应 P2-3/P3-2。
+- 主 Agent 收编：`/tmp/opencode/ext_probe/probe_lib.compile_only` 改调 `_build_args_model`（原复刻 S3 前路径，p13「现状」对照线已失真）。
+
+**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3787**、typecheck 228、seekdb 15、前端 717 @ 96.11%；`--hash-only`=`5bf69cb3`（790）；根 gates PASS：assertion 240 / 10340 / 799、prose 75、sync 0。探针 p9/p10/p13 结论不变（p13「现状 Literal」对照线改走 HEAD 真实路径后 `"c"` 由 OK 变 `VE[value_error]`，即 enum 真实生效）；p7 为 S3 前可行性原型，`probe_lib.compile_only` 收编后曾 ImportError，已改为直接 import `_field_constraints` 并传 `base`——最终树上复跑两序一致。六组变异（深审修复）：去排除 → 1 红 / 改回 denylist → 3 红 / 还原 const 覆盖 → 1 红 / 去深度检查 → 1 红 / 去 float 归一 → 2 红 / 死代码以 grep 零引用为证。
+
+**Oracle 复审（对 `177174d`）：PASS——无 P0/P1/P2**。六项全闭合、变异全红、回归全绿（verify-slice 8/8、162 passed、gates 全过）。复审附带：(1) 主 Agent 收编 `probe_lib.compile_only` 后 p7 曾 ImportError（`from probe_lib import _field_constraints`，且单参调用）→ 已改为直接 import + 传 `base`；(2) 两处变异存活的测试缺口 → 补 `test_const_enum_intersection_is_type_strict`（`const:1/enum:[True]`，去 `type() is` → 红）与 `test_items_enum_with_max_items_zero_registers`（`maxItems:0` 下 `[]` ok、`["a"]` 拒，排除集去 `too_long` → 红）；(3) 纠正子 Agent P2-1 理由措辞过强（见上）。记台账追加：顶层 `parameters` 的断言键（如 `oneOf`）不受属性层白名单约束、原样进 LLM 面（S3 范围=属性层）；`{"type":"string","items":{…}}` 被拒但 reason 误导（fail-closed，既有）。
+
+**记台账不修（§4 任务书 + Oracle 观察）**：D-config 整文件 fail-loud（loader.py:25 明示策略）；非必填非可空字段显式 `null` 被接受（良性，执行器剔 None）；`^abc$` 对 `"abc\n"` Python 匹配 Rust 拒（core 更严）；顶层 `parameters.type` 未强制 `object`；E2-E4（skipped reason 无消费者 / chat+duty 装配两次日志 / `except ValidationError` 在 config 层已校验后不可达）；**`_reject_inverted_ranges` 类型无关**（`{"type":"string","minimum":10,"maximum":5}` 被判倒置，对 string 两键本为 no-op——既有行为 S3 未动）；嵌套 `object` 的 `properties/required/additionalProperties` 不展开（`tools.md:87` 记载，白名单显式列入忽略集）。
 
 ## 6. 遗留与部署台账（非阻塞）
 

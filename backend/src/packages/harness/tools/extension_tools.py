@@ -34,22 +34,28 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+import warnings
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import httpx
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError as JsonSchemaError
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PydanticUserError,
     StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
     ValidationError,
     create_model,
+    field_validator,
 )
+from pydantic_core import SchemaError
 
 from packages.harness.config.models import ExtensionTool, HttpToolTargetModel, JsonSchema
 from packages.harness.core.errors import BusinessException, ErrorCode
@@ -74,15 +80,97 @@ _ARG_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 #: 环境变量占位形态（``{env:VAR_NAME}``）。
 _ENV_PLACEHOLDER_RE = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
 
+#: 数值类型的 Python 注解（``number`` 同时接受整数与浮点，符合 JSON Schema）。
+_NUMBER_ANNOTATION: Any = StrictFloat | StrictInt
+#: 数组类型的 Python 注解（元素约束在编译期叠加）。
+_ARRAY_ANNOTATION: Any = list[Any]
+
 #: JSON Schema 基础类型 → Python 注解（动态参数模型编译面）。
 #: JSON Schema 语义不接受字符串强转——一律使用 pydantic 严格类型。
 _SCHEMA_PYTHON_TYPES: dict[str, Any] = {
     "string": StrictStr,
     "integer": StrictInt,
-    "number": StrictFloat | StrictInt,
+    "number": _NUMBER_ANNOTATION,
     "boolean": StrictBool,
+    "array": _ARRAY_ANNOTATION,
     "object": dict[str, Any],
 }
+
+#: 仅提供标注语义、不参与校验的关键字（type 缺省时允许单独出现）。
+_ANNOTATION_ONLY_KEYS: frozenset[str] = frozenset(
+    {
+        "description",
+        "title",
+        "default",
+        "examples",
+        "deprecated",
+        "$comment",
+        "format",
+    }
+)
+
+#: 仅提供元数据语义、忽略不参与校验的注解关键字。
+#: ``contentEncoding`` / ``contentMediaType`` / ``contentSchema`` 是内容
+#: 注解，``readOnly`` / ``writeOnly`` 是写入提示，``$defs`` / ``$id`` /
+#: ``$anchor`` 是引用与标识元数据；编译器不据此约束取值。
+_IGNORED_ANNOTATION_KEYS: frozenset[str] = frozenset(
+    {
+        "contentEncoding",
+        "contentMediaType",
+        "contentSchema",
+        "readOnly",
+        "writeOnly",
+        "$defs",
+        "$id",
+        "$anchor",
+    }
+)
+
+#: 嵌套 ``object`` 的内部属性面——``object`` 只校验为映射，内部约束不展开。
+_NESTED_OBJECT_KEYS: frozenset[str] = frozenset(
+    {"properties", "required", "additionalProperties"}
+)
+
+#: 有 ``type`` 时允许出现的全部关键字（白名单——集合外一律装配期拒绝）。
+_SUPPORTED_KEYS: frozenset[str] = (
+    _ANNOTATION_ONLY_KEYS
+    | _IGNORED_ANNOTATION_KEYS
+    | _NESTED_OBJECT_KEYS
+    | frozenset(
+        {
+            "type",
+            "enum",
+            "const",
+            "pattern",
+            "minLength",
+            "maxLength",
+            "minimum",
+            "maximum",
+            "minItems",
+            "maxItems",
+            "items",
+        }
+    )
+)
+
+#: 缺省 ``type`` 时允许出现的键——只有标注类键合法，值约束与类型判别键
+#: （``enum`` / ``items`` / ``properties`` 等）都因缺少类型归属而拒绝。
+_ANNOTATION_KEYS_WITHOUT_TYPE: frozenset[str] = (
+    _ANNOTATION_ONLY_KEYS | _IGNORED_ANNOTATION_KEYS | {"type"}
+)
+
+#: 失败原因里按 JSON Schema 键名拼装的字段顺序（人读定位面）。
+_REASON_KEY_ORDER: tuple[str, ...] = (
+    "type",
+    "enum",
+    "pattern",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "minItems",
+    "maxItems",
+)
 
 #: 错误文本中的响应片段字节 / 字符上限（不含响应头）。
 _ERROR_SNIPPET_MAX_BYTES: int = 256
@@ -105,45 +193,260 @@ def _extension_error(tool_name: str, message: str) -> BusinessException:
     )
 
 
-def _annotation_for(sub_schema: Mapping[str, Any]) -> Any:
-    """把 JSON Schema 子模式映射为 Python 类型注解（基础类型面）。
+def _schema_key_labels(sub_schema: Mapping[str, Any]) -> str:
+    """把子模式中出现的 JSON Schema 关键字拼成失败原因片段。
+
+    Args:
+        sub_schema: 属性或数组元素子模式。
+
+    Returns:
+        以 ``/`` 连接的关键字名（无匹配时为 ``schema``）。
+    """
+    present = [key for key in _REASON_KEY_ORDER if key in sub_schema]
+    return "/".join(present) if present else "schema"
+
+
+def _scalar_type(
+    sub_schema: Mapping[str, Any], prop_name: str, tool_name: str
+) -> tuple[Any, bool]:
+    """把 JSON Schema ``type`` 解析为严格 Python 注解与可空标记。
+
+    ``type`` 为字符串时映射为单一严格基类型；为数组时仅接受恰含一个
+    ``"null"`` 与一个基类型名的两元素形态（顺序无关），返回基类型与
+    ``True``（可空）。混合联合（如 ``["integer", "string"]``）叠加值约束
+    在运行期会对不匹配分支抛裸 ``TypeError``，因此在装配期拒绝。
+
+    Args:
+        sub_schema: 属性或数组元素子模式。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
+
+    Returns:
+        ``(Python 注解, 是否可空)``；``type`` 缺省时为 ``(Any, False)``。
+
+    Raises:
+        BusinessException: ``type`` 为字符串 ``"null"`` / 未知类型，或
+            ``type`` 数组不是 ``[基类型, "null"]`` 两元素形态。
+    """
+    raw_type = sub_schema.get("type")
+    if raw_type is None:
+        return Any, False
+    if isinstance(raw_type, str):
+        if raw_type == "null":
+            raise _extension_error(
+                tool_name,
+                f'参数 {prop_name} 的 type 不能是字符串 "null"'
+                '（可空请写 ["类型", "null"]）',
+            )
+        mapped = _SCHEMA_PYTHON_TYPES.get(raw_type)
+        if mapped is None:
+            raise _extension_error(
+                tool_name, f"参数 {prop_name} 的 type 非法: {raw_type!r}"
+            )
+        return mapped, False
+    if isinstance(raw_type, list):
+        non_null = [item for item in raw_type if item != "null"]
+        if len(raw_type) != 2 or len(non_null) != 1:
+            raise _extension_error(
+                tool_name,
+                f'参数 {prop_name} 的 type 数组仅支持 ["类型", "null"] 两元素: '
+                f"{raw_type!r}",
+            )
+        base_name = non_null[0]
+        if not isinstance(base_name, str) or base_name not in _SCHEMA_PYTHON_TYPES:
+            raise _extension_error(
+                tool_name,
+                f"参数 {prop_name} 的 type 数组含非法类型: {raw_type!r}",
+            )
+        return _SCHEMA_PYTHON_TYPES[base_name], True
+    raise _extension_error(
+        tool_name, f"参数 {prop_name} 的 type 形态非法: {raw_type!r}"
+    )
+
+
+def _normalize_schema_keys(
+    sub_schema: Mapping[str, Any], prop_name: str, tool_name: str
+) -> dict[str, Any]:
+    """把 ``const`` 归一为单成员 ``enum``（含数组元素子模式的递归）。
+
+    ``const`` 与 ``enum`` 同时声明时按类型严格交集裁决：交集为空说明两条
+    约束互相矛盾，装配期拒绝；交集非空则两者同时成立的唯一取值就是
+    ``const``，归一为 ``enum=[const]`` 与原语义等价。
 
     Args:
         sub_schema: 属性子模式。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
 
     Returns:
-        Python 类型（enum → ``Literal``；array → 元素类型列表——``items``
-        自身的元素级约束包进 ``Annotated[元素, Field(...)]``；未知 /
-        复合模式回落 ``Any``）。
+        归一后的子模式副本（``const`` 键已移除）。
+
+    Raises:
+        BusinessException: ``const`` 与 ``enum`` 无交集。
     """
-    enum_values = sub_schema.get("enum")
-    if isinstance(enum_values, list) and enum_values:
-        try:
-            return Literal[tuple(enum_values)]
-        except TypeError:
-            pass
-    raw_type = sub_schema.get("type")
-    if raw_type == "array":
+    normalized = dict(sub_schema)
+    if "const" in normalized:
+        const_value = normalized["const"]
+        enum_values = normalized.get("enum")
+        if isinstance(enum_values, list) and enum_values:
+            intersects = any(
+                type(member) is type(const_value) and member == const_value
+                for member in enum_values
+            )
+            if not intersects:
+                raise _extension_error(
+                    tool_name,
+                    f"参数 {prop_name} 的 const 与 enum 无交集: "
+                    f"const={const_value!r}, enum={enum_values!r}",
+                )
+        normalized["enum"] = [const_value]
+        del normalized["const"]
+    items = normalized.get("items")
+    if isinstance(items, Mapping):
+        normalized["items"] = _normalize_schema_keys(items, prop_name, tool_name)
+    return normalized
+
+
+def _sub_schema_mapping(
+    raw: Any, prop_name: str, tool_name: str
+) -> Mapping[str, Any]:
+    """把属性 / 元素子模式规范为映射；布尔 schema 装配期拒绝。
+
+    JSON Schema 允许 ``properties`` 的值或 ``items`` 写成布尔 schema，但编译器
+    只为映射形态生成字段与元素约束，布尔形态会被静默当作空模式——装配期
+    显式拒绝，避免模型按未生效的约束组织参数。
+
+    Args:
+        raw: 子模式原始值（映射 / 布尔 / ``None``）。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
+
+    Returns:
+        子模式映射（``None`` 视为空映射）。
+
+    Raises:
+        BusinessException: 子模式为布尔 schema。
+    """
+    if isinstance(raw, bool):
+        raise _extension_error(
+            tool_name, f"参数 {prop_name} 的布尔 schema 未支持"
+        )
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def _validate_property_keywords(
+    sub_schema: Mapping[str, Any], prop_name: str, tool_name: str
+) -> None:
+    """按白名单裁决子模式关键字（拒绝未实现断言与缺类型的约束）。
+
+    有 ``type`` 时只允许 :data:`_SUPPORTED_KEYS` 内的键；集合外任何断言
+    关键字都会让模型按未生效的约束组织参数，故装配期拒绝。缺省 ``type``
+    时只有标注类键合法——任何值约束都因缺少类型判别而无法编译。
+
+    Args:
+        sub_schema: 属性或数组元素子模式。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: 缺省 ``type`` 却含非标注键，或含白名单外的关键字。
+    """
+    if sub_schema.get("type") is None:
+        extra = sorted(set(sub_schema) - _ANNOTATION_KEYS_WITHOUT_TYPE)
+        if extra:
+            raise _extension_error(
+                tool_name, f"参数 {prop_name} 缺少 type 却声明了约束: {extra}"
+            )
+    unsupported = sorted(set(sub_schema) - _SUPPORTED_KEYS)
+    if unsupported:
+        raise _extension_error(
+            tool_name,
+            f"参数 {prop_name} 的 schema 含未支持的关键字: {unsupported}",
+        )
+
+
+def _annotation_for_schema(
+    sub_schema: Mapping[str, Any],
+    prop_name: str,
+    tool_name: str,
+    *,
+    depth: int = 0,
+) -> Any:
+    """把子模式编译为 Python 注解（标量严格类型 / 可空联合 / 数组元素面）。
+
+    Args:
+        sub_schema: 属性或数组元素子模式。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
+        depth: 数组嵌套层数（0 = 属性顶层）。
+
+    Returns:
+        Python 类型注解；数组按 ``items`` 递归编译元素注解与元素级约束。
+
+    Raises:
+        BusinessException: 嵌套数组（深度 ≥ 2）的元素级 ``enum`` / ``const``
+            未支持——逐元素枚举校验器只挂在直接 ``items`` 层。
+    """
+    base_type, nullable = _scalar_type(sub_schema, prop_name, tool_name)
+    annotation = base_type
+    if base_type is _ARRAY_ANNOTATION:
         items = sub_schema.get("items")
-        item_schema: Mapping[str, Any] = items if isinstance(items, Mapping) else {}
-        item_annotation = _annotation_for(item_schema)
-        item_constraints = _field_constraints(item_schema)
+        item_schema = _sub_schema_mapping(items, prop_name, tool_name)
+        _validate_property_keywords(item_schema, prop_name, tool_name)
+        nested_enum = item_schema.get("enum")
+        if depth >= 1 and (
+            "const" in item_schema
+            or (isinstance(nested_enum, list) and nested_enum)
+        ):
+            raise _extension_error(
+                tool_name,
+                f"参数 {prop_name} 的嵌套数组 enum 未支持（深度 {depth + 1}）",
+            )
+        item_annotation = _annotation_for_schema(
+            item_schema, prop_name, tool_name, depth=depth + 1
+        )
+        item_base_type, _ = _scalar_type(item_schema, prop_name, tool_name)
+        item_constraints = _field_constraints(item_schema, item_base_type)
         item_constraints.pop("description", None)
         if item_constraints:
             item_annotation = Annotated[item_annotation, Field(**item_constraints)]
-        return list.__class_getitem__(item_annotation)
-    if isinstance(raw_type, str):
-        mapped = _SCHEMA_PYTHON_TYPES.get(raw_type)
-        if mapped is not None:
-            return mapped
-    return Any
+        annotation = list.__class_getitem__(item_annotation)
+    if nullable:
+        annotation = annotation | None
+    return annotation
 
 
-def _field_constraints(sub_schema: Mapping[str, Any]) -> dict[str, Any]:
-    """提取属性子模式的校验约束（长度 / 数值范围 / 正则 / 数组长度）。
+def _integer_constraint(value: Any) -> int | None:
+    """把整数型长度 / 条目约束归一为 ``int``（接受 ``2.0`` 这类整值浮点写法）。
 
     Args:
-        sub_schema: 属性子模式。
+        value: schema 中 ``minLength`` / ``maxLength`` / ``minItems`` /
+            ``maxItems`` 的原始值。
+
+    Returns:
+        整数约束值；布尔、非数值与非整值浮点返回 ``None``（视作未声明）。
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _field_constraints(
+    sub_schema: Mapping[str, Any],
+    base_type: Any,
+) -> dict[str, Any]:
+    """提取属性子模式的校验约束（长度 / 数值范围 / 正则 / 数组长度）。
+
+    约束归属按解析后的基类型判定，不做 ``type`` 字符串直比——``number``
+    与 ``integer`` 共用数值范围。
+
+    Args:
+        sub_schema: 属性或数组元素子模式。
+        base_type: 已解析的基类型。
 
     Returns:
         ``Field`` 关键字参数字典。
@@ -152,46 +455,145 @@ def _field_constraints(sub_schema: Mapping[str, Any]) -> dict[str, Any]:
     description = sub_schema.get("description")
     if isinstance(description, str) and description:
         constraints["description"] = description
-    schema_type = sub_schema.get("type")
-    if schema_type in ("integer", "number"):
+    if base_type is StrictInt or base_type is _NUMBER_ANNOTATION:
         minimum = sub_schema.get("minimum")
         maximum = sub_schema.get("maximum")
         if isinstance(minimum, (int, float)) and not isinstance(minimum, bool):
             constraints["ge"] = minimum
         if isinstance(maximum, (int, float)) and not isinstance(maximum, bool):
             constraints["le"] = maximum
-    elif schema_type == "string":
+    elif base_type is StrictStr:
         pattern = sub_schema.get("pattern")
         if isinstance(pattern, str):
             constraints["pattern"] = pattern
-        min_length = sub_schema.get("minLength")
-        max_length = sub_schema.get("maxLength")
-        if isinstance(min_length, int) and not isinstance(min_length, bool):
+        min_length = _integer_constraint(sub_schema.get("minLength"))
+        max_length = _integer_constraint(sub_schema.get("maxLength"))
+        if min_length is not None:
             constraints["min_length"] = min_length
-        if isinstance(max_length, int) and not isinstance(max_length, bool):
+        if max_length is not None:
             constraints["max_length"] = max_length
-    elif schema_type == "array":
-        min_items = sub_schema.get("minItems")
-        max_items = sub_schema.get("maxItems")
-        if isinstance(min_items, int) and not isinstance(min_items, bool):
+    elif base_type is _ARRAY_ANNOTATION:
+        min_items = _integer_constraint(sub_schema.get("minItems"))
+        max_items = _integer_constraint(sub_schema.get("maxItems"))
+        if min_items is not None:
             constraints["min_length"] = min_items
-        if isinstance(max_items, int) and not isinstance(max_items, bool):
+        if max_items is not None:
             constraints["max_length"] = max_items
     return constraints
 
 
-#: pydantic 约束失败错误码（区别于 Literal / 类型不匹配）。
-_CONSTRAINT_ERROR_TYPES: frozenset[str] = frozenset(
-    {
-        "string_pattern_mismatch",
-        "string_too_short",
-        "string_too_long",
-        "greater_than_equal",
-        "less_than_equal",
-        "too_short",
-        "too_long",
-    }
-)
+def _make_enum_validator(
+    allowed: list[Any], is_required: bool
+) -> Callable[[Any, Any], Any]:
+    """构造类型严格的 enum 成员匹配校验器（after 模式）。
+
+    成员匹配要求 Python 类型完全一致（``True`` 与 ``1`` 互不匹配）。
+    非必填字段的 ``None`` 是「未提供」的物化值，旁路成员匹配；必填字段
+    的 ``None`` 是否合法由基类型与成员集合共同裁决。
+
+    Args:
+        allowed: enum 允许值。
+        is_required: 字段是否必填（显式传入，避免闭包捕获循环变量）。
+
+    Returns:
+        pydantic after-validator 函数。
+    """
+    members = tuple(allowed)
+
+    def _validate_enum(cls: Any, value: Any) -> Any:
+        """校验取值命中 enum 成员。"""
+        if value is None and not is_required:
+            return value
+        if any(type(value) is type(member) and value == member for member in members):
+            return value
+        raise ValueError(f"不在 enum 允许值内: {list(members)}")
+
+    return _validate_enum
+
+
+def _make_items_enum_validator(allowed: list[Any]) -> Callable[[Any, Any], Any]:
+    """构造数组元素级 enum 校验器（after 模式逐元素匹配）。
+
+    Args:
+        allowed: 元素 enum 允许值。
+
+    Returns:
+        pydantic after-validator 函数。
+    """
+    members = tuple(allowed)
+
+    def _validate_items(cls: Any, value: Any) -> Any:
+        """逐个校验数组元素命中 enum 成员。"""
+        if value is None:
+            return value
+        for element in value:
+            if not any(
+                type(element) is type(member) and element == member
+                for member in members
+            ):
+                raise ValueError(f"元素不在 enum 允许值内: {element!r}")
+        return value
+
+    return _validate_items
+
+
+def _compile_property_field(
+    sub_schema: Mapping[str, Any],
+    prop_name: str,
+    is_required: bool,
+    tool_name: str,
+) -> tuple[Any, Any, list[tuple[str, Any]]]:
+    """编译单个属性的字段定义与 enum 校验器。
+
+    Args:
+        sub_schema: 已归一的属性子模式。
+        prop_name: 属性名。
+        is_required: 属性是否在 ``required`` 中。
+        tool_name: 工具名（错误文本定位面）。
+
+    Returns:
+        ``(注解, Field 定义, [(校验器名, 校验器)])``。
+    """
+    _validate_property_keywords(sub_schema, prop_name, tool_name)
+    _reject_inverted_ranges(sub_schema, prop_name, tool_name)
+    base_type, nullable = _scalar_type(sub_schema, prop_name, tool_name)
+    annotation = _annotation_for_schema(sub_schema, prop_name, tool_name)
+    constraints = _field_constraints(sub_schema, base_type)
+    field_validators: list[tuple[str, Any]] = []
+    enum_values = sub_schema.get("enum")
+    if isinstance(enum_values, list) and enum_values:
+        field_validators.append(
+            (
+                f"_enum_{prop_name}",
+                field_validator(prop_name, mode="after")(
+                    _make_enum_validator(list(enum_values), is_required)
+                ),
+            )
+        )
+    if base_type is _ARRAY_ANNOTATION:
+        items = sub_schema.get("items")
+        if isinstance(items, Mapping):
+            item_enum = items.get("enum")
+            if isinstance(item_enum, list) and item_enum:
+                field_validators.append(
+                    (
+                        f"_items_enum_{prop_name}",
+                        field_validator(prop_name, mode="after")(
+                            _make_items_enum_validator(list(item_enum))
+                        ),
+                    )
+                )
+    if not is_required and not nullable:
+        annotation = annotation | None
+    if is_required:
+        field_info = Field(..., validate_default=True, **constraints)
+    else:
+        field_info = Field(
+            default=sub_schema.get("default"),
+            validate_default=True,
+            **constraints,
+        )
+    return annotation, field_info, field_validators
 
 
 def _reject_inverted_ranges(
@@ -232,146 +634,194 @@ def _reject_inverted_ranges(
         _reject_inverted_ranges(items, prop_name, tool_name)
 
 
+def _is_member_failure(
+    error: Mapping[str, Any], prop_name: str, *, as_array: bool
+) -> bool:
+    """判断单条校验错误是否归因于本字段的成员，而非数组级长度约束。
+
+    Args:
+        error: pydantic 校验错误条目。
+        prop_name: 属性名。
+        as_array: True = 单元数组探针，排除数组级长度错误。
+
+    Returns:
+        是否为本字段成员级失败。
+    """
+    loc = error.get("loc") or ()
+    if not loc or loc[0] != prop_name:
+        return False
+    return not (
+        as_array
+        and len(loc) == 1
+        and error.get("type") in {"too_short", "too_long"}
+    )
+
+
 def _verify_enum_members(
     args_model: type[BaseModel],
-    baseline: Mapping[str, Any],
     prop_name: str,
-    members: Sequence[Any],
+    members: list[Any],
+    sub_schema: Mapping[str, Any],
     tool_name: str,
+    *,
+    as_array: bool,
 ) -> None:
-    """逐成员校验 enum；无一成员通过约束即装配期拒绝。
+    """逐成员隔离校验 enum；全部成员都不满足本字段约束即装配期拒绝。
 
-    ``enum`` 与 ``pattern`` / ``minimum`` / ``maxLength`` 等值约束互斥：
-    至少一个成员满足全部约束才是可用 schema。
+    每个成员单独构造最小 payload 并只统计本字段的错误——不拼其余属性的
+    探针值，错误归因不随属性顺序漂移。重叠 ``type`` 与值约束（含数组
+    元素级）由此一次性裁决。数组级长度约束（``minItems`` / ``maxItems``）
+    不是成员失败，单元数组探针必须排除它们，否则合法成员会被长度阈值误判。
 
     Args:
         args_model: 已编译的参数校验 Model Class。
-        baseline: 其余属性的典型探针值（构造完整 payload）。
         prop_name: 枚举属性名。
-        members: 枚举成员。
+        members: 枚举成员（数组元素级时为元素允许值）。
+        sub_schema: 参与约束的 schema 节点（属性或 ``items``）。
         tool_name: 工具名（错误文本定位面）。
+        as_array: True = 以单元数组 ``[member]`` 校验元素级 enum。
 
     Raises:
-        BusinessException: 全部成员失败且至少一个成员因约束（非类型错误）
-            失败；或成员校验触发裸 ``TypeError``。
+        BusinessException: 全部成员校验都在本字段产生错误。
     """
-    constraint_failure = False
+    all_failed = True
     for member in members:
-        payload = {**baseline, prop_name: member}
+        payload_value = [member] if as_array else member
         try:
-            args_model.model_validate(payload)
-        except TypeError as exc:
-            raise _extension_error(
-                tool_name,
-                f"参数 {prop_name} 的 schema 约束与声明类型不相容: {exc}",
-            ) from exc
+            args_model.model_validate({prop_name: payload_value})
         except ValidationError as exc:
-            if any(
-                error["loc"]
-                and error["loc"][0] == prop_name
-                and error["type"] in _CONSTRAINT_ERROR_TYPES
+            own_error = any(
+                _is_member_failure(error, prop_name, as_array=as_array)
                 for error in exc.errors()
-            ):
-                constraint_failure = True
-            continue
+            )
+            if not own_error:
+                all_failed = False
         else:
-            return
-    if constraint_failure:
+            all_failed = False
+    if all_failed:
+        labels = _schema_key_labels(sub_schema)
         raise _extension_error(
             tool_name,
-            f"参数 {prop_name} 的 enum 成员均不满足 schema 约束"
-            "（enum 与 pattern / minimum / maxLength 等互斥）",
+            f"参数 {prop_name} 的 enum 成员均不满足 {labels} 约束: {members}",
         )
 
 
-def _probe_values(sub_schema: Mapping[str, Any]) -> list[Any]:
-    """构造单个属性子模式的典型探针值（装配期 schema 相容性自检）。
+def _verify_defaults(
+    args_model: type[BaseModel],
+    properties: Mapping[str, Mapping[str, Any]],
+    tool_name: str,
+) -> None:
+    """空参校验一次，拒绝不满足自身约束的 ``default``。
 
-    枚举逐成员、基础类型取典型值、数组取空数组与各元素探针的单元数组；
-    未知 / 无类型模式不产生探针。
+    必填字段的缺失错误（``missing``）不代表默认值问题；其余错误说明某个
+    省略参数的物化默认值无法通过类型 / 值约束（LLM 省略该参数时会在
+    运行期失败），装配期即拒绝并定位到具体字段。
 
     Args:
-        sub_schema: 属性子模式。
+        args_model: 已编译的参数校验 Model Class。
+        properties: 归一后的属性子模式（错误文本取 JSON Schema 键名）。
+        tool_name: 工具名（错误文本定位面）。
 
-    Returns:
-        待校验的探针值列表（可为空）。
+    Raises:
+        BusinessException: 空参校验出现非 ``missing`` 错误。
     """
-    enum_values = sub_schema.get("enum")
-    if isinstance(enum_values, list) and enum_values:
-        return list(enum_values)
-    raw_type = sub_schema.get("type")
-    if raw_type == "integer":
-        return [0]
-    if raw_type == "string":
-        return ["x"]
-    if raw_type == "boolean":
-        return [True]
-    if raw_type == "number":
-        return [0.0]
-    if raw_type == "array":
-        items = sub_schema.get("items")
-        item_schema: Mapping[str, Any] = items if isinstance(items, Mapping) else {}
-        probes: list[Any] = [[]]
-        probes.extend([probe] for probe in _probe_values(item_schema))
-        return probes
-    if raw_type == "object":
-        return [{}]
-    return []
+    try:
+        args_model.model_validate({})
+    except ValidationError as exc:
+        failures = [error for error in exc.errors() if error["type"] != "missing"]
+        if not failures:
+            return
+        first = failures[0]
+        loc = first["loc"]
+        prop_name = str(loc[0]) if loc else ""
+        sub_schema = properties.get(prop_name, {})
+        labels = _schema_key_labels(sub_schema)
+        raise _extension_error(
+            tool_name,
+            f"参数 {prop_name} 的 default={sub_schema.get('default')!r} "
+            f"不满足 {labels} 约束: {first['msg']}",
+        ) from exc
 
 
 def _verify_args_model(
     args_model: type[BaseModel],
-    schema: JsonSchema,
+    properties: Mapping[str, Mapping[str, Any]],
     tool_name: str,
 ) -> None:
-    """用典型探针值试校验编译结果（矛盾 schema 装配期受控失败）。
-
-    pydantic 对混合类型 ``Literal`` 叠加字符串约束（如
-    ``enum=[1, "a"]`` + ``pattern``）会抛裸 ``TypeError``——装配期在此
-    转为业务异常，registry 构造期隔离将该工具跳过并记录 reason。
+    """对编译结果做单属性单成员的隔离自检（装配期矛盾 schema 受控失败）。
 
     Args:
         args_model: 已编译的参数校验 Model Class。
+        properties: 归一后的属性子模式（``const`` 已变为单成员 enum）。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: 某属性 enum（含数组元素级）的全部成员都不满足
+            约束；或某属性的 ``default`` 不满足自身约束。
+    """
+    for prop_name, sub_schema in properties.items():
+        enum_values = sub_schema.get("enum")
+        if isinstance(enum_values, list) and enum_values:
+            _verify_enum_members(
+                args_model,
+                prop_name,
+                list(enum_values),
+                sub_schema,
+                tool_name,
+                as_array=False,
+            )
+        items = sub_schema.get("items")
+        if isinstance(items, Mapping):
+            item_enum = items.get("enum")
+            if isinstance(item_enum, list) and item_enum:
+                _verify_enum_members(
+                    args_model,
+                    prop_name,
+                    list(item_enum),
+                    items,
+                    tool_name,
+                    as_array=True,
+                )
+    _verify_defaults(args_model, properties, tool_name)
+
+
+def _reject_undeclared_required(schema: JsonSchema, tool_name: str) -> None:
+    """拒绝 ``required`` 引用未声明属性的 schema（元 schema 不检查该语义）。
+
+    Args:
         schema: 工具参数 JSON Schema。
         tool_name: 工具名（错误文本定位面）。
 
     Raises:
-        BusinessException: 探针校验触发裸 ``TypeError``（约束与类型不相容）；
-            范围倒置（``minimum > maximum`` 等）；``enum`` 成员无一满足附加
-            值约束。
+        BusinessException: ``required`` 含 ``properties`` 未声明的属性名。
     """
-    probe_map: dict[str, list[Any]] = {}
-    baseline: dict[str, Any] = {}
-    enum_props: dict[str, list[Any]] = {}
-    for prop_name, raw_schema in schema.properties.items():
-        sub_schema: Mapping[str, Any] = raw_schema if isinstance(raw_schema, Mapping) else {}
-        _reject_inverted_ranges(sub_schema, prop_name, tool_name)
-        enum_values = sub_schema.get("enum")
-        if isinstance(enum_values, list) and enum_values:
-            enum_props[prop_name] = list(enum_values)
-        probes = _probe_values(sub_schema)
-        if not probes:
-            continue
-        probe_map[prop_name] = probes
-        baseline[prop_name] = probes[0]
-    for prop_name, members in enum_props.items():
-        _verify_enum_members(args_model, baseline, prop_name, members, tool_name)
-    for prop_name, probes in probe_map.items():
-        if prop_name in enum_props:
-            continue
-        for probe in probes:
-            payload = {**baseline, prop_name: probe}
-            try:
-                args_model.model_validate(payload)
-            except TypeError as exc:
-                raise _extension_error(
-                    tool_name,
-                    f"参数 {prop_name} 的 schema 约束与声明类型不相容: {exc}",
-                ) from exc
-            except ValidationError:
-                # 探针值可合法地不满足业务约束（如 minimum=5 遇典型值 0）；
-                # 只有裸 TypeError 才代表 schema 自相矛盾。
-                continue
+    missing = set(schema.required) - set(schema.properties)
+    if missing:
+        raise _extension_error(
+            tool_name,
+            f"参数 schema required 引用未声明属性: {sorted(missing)}",
+        )
+
+
+def _reject_empty_enums(
+    sub_schema: Mapping[str, Any], prop_name: str, tool_name: str
+) -> None:
+    """拒绝空 ``enum`` 列表（含 ``items`` 递归；空列表会让约束全部失效）。
+
+    Args:
+        sub_schema: 属性子模式。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: ``enum`` 为空列表。
+    """
+    enum_values = sub_schema.get("enum")
+    if isinstance(enum_values, list) and not enum_values:
+        raise _extension_error(tool_name, f"参数 {prop_name} 的 enum 为空")
+    items = sub_schema.get("items")
+    if isinstance(items, Mapping):
+        _reject_empty_enums(items, prop_name, tool_name)
 
 
 def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
@@ -386,31 +836,76 @@ def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
         校验并物化默认值）。
 
     Raises:
-        BusinessException: 编译结果无法接受典型探针值（矛盾 schema）。
+        BusinessException: 参数 schema 未通过元 schema 校验（非法长度 / 非法
+            类型数组 / enum 非列表 / properties 子值非 schema / items 元组
+            形态等）；``required`` 引用未声明属性；``enum`` 为空列表；缺省
+            ``type`` 却声明约束 / 含未支持断言关键字 / ``type`` 数组形态
+            非法；参数 schema 无法编译（非法正则 / 负长度 / 超大长度 /
+            属性名遮蔽 BaseModel 属性 / 键名冲突等）；或编译结果存在
+            ``enum`` 全成员不满足 / ``default`` 不满足自身约束的矛盾。
+            全部失败均在装配期隔离，不阻塞启动。
     """
-    field_definitions: dict[str, Any] = {}
-    required = set(schema.required)
-    for prop_name, raw_schema in schema.properties.items():
-        sub_schema: Mapping[str, Any] = raw_schema if isinstance(raw_schema, Mapping) else {}
-        annotation = _annotation_for(sub_schema)
-        constraints = _field_constraints(sub_schema)
-        if prop_name in required:
-            field_definitions[prop_name] = (annotation, Field(..., **constraints))
-        else:
-            default = sub_schema.get("default")
-            field_definitions[prop_name] = (
-                annotation | None,
-                Field(default=default, **constraints),
-            )
     extra: Literal["allow", "forbid"] = (
         "forbid" if schema.additional_properties is False else "allow"
     )
-    args_model: type[BaseModel] = create_model(
-        "ExtensionToolArgsModel",
-        __config__=ConfigDict(extra=extra),
-        **field_definitions,
-    )
-    _verify_args_model(args_model, schema, tool_name)
+    # 属性名遮蔽 BaseModel 属性时 create_model 只发 UserWarning 并照常注册，
+    # 运行期访问被遮蔽属性语义不定——把警告升级为异常，与编译失败同路隔离。
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        # 元 schema 只裁决结构合法性；format_checker=None 关闭 Python re 对
+        # pattern 的预校验——正则方言的裁决权只归 pydantic-core（Rust）。
+        try:
+            Draft202012Validator.check_schema(
+                schema.model_dump(exclude_none=True, by_alias=True),
+                format_checker=None,
+            )
+        except JsonSchemaError as exc:
+            raise _extension_error(
+                tool_name, f"参数 schema 非法: {str(exc.message)[:160]}"
+            ) from exc
+        _reject_undeclared_required(schema, tool_name)
+        for enum_prop_name, prop_raw_schema in schema.properties.items():
+            prop_schema = _sub_schema_mapping(
+                prop_raw_schema, enum_prop_name, tool_name
+            )
+            _reject_empty_enums(prop_schema, enum_prop_name, tool_name)
+        properties: dict[str, Mapping[str, Any]] = {}
+        field_definitions: dict[str, Any] = {}
+        validators: dict[str, Any] = {}
+        required = set(schema.required)
+        for prop_name, raw_schema in schema.properties.items():
+            raw_prop_schema = _sub_schema_mapping(raw_schema, prop_name, tool_name)
+            sub_schema = _normalize_schema_keys(raw_prop_schema, prop_name, tool_name)
+            properties[prop_name] = sub_schema
+            annotation, field_info, field_validators = _compile_property_field(
+                sub_schema, prop_name, prop_name in required, tool_name
+            )
+            field_definitions[prop_name] = (annotation, field_info)
+            validators.update(field_validators)
+        try:
+            args_model: type[BaseModel] = create_model(
+                "ExtensionToolArgsModel",
+                __config__=ConfigDict(extra=extra),
+                __validators__=validators,
+                **field_definitions,
+            )
+        except (SchemaError, PydanticUserError, ValueError, TypeError) as exc:
+            raise _extension_error(
+                tool_name,
+                f"参数 schema 无法编译: {type(exc).__name__}: {str(exc)[:160]}",
+            ) from exc
+        except UserWarning as exc:
+            raise _extension_error(
+                tool_name, f"参数 schema 属性名遮蔽 BaseModel 属性: {exc}"
+            ) from exc
+    dropped = set(field_definitions) - set(args_model.model_fields)
+    if dropped:
+        raise _extension_error(
+            tool_name,
+            "参数 schema 属性名与 pydantic 保留名冲突，无法编译: "
+            f"{sorted(dropped)}",
+        )
+    _verify_args_model(args_model, properties, tool_name)
     return args_model
 
 
@@ -712,7 +1207,8 @@ def build_extension_tool(
 
     Raises:
         BusinessException: 占位未声明 / 环境变量缺失 / header 换行 /
-            参数 schema 自相矛盾（探针校验触发裸 ``TypeError``）。
+            参数 schema 非法或自相矛盾（类型形态、缺省类型的约束声明、
+            未支持关键字、``enum`` 全成员不满足、``default`` 不满足约束等）。
     """
     declared = set(spec.parameters.properties)
     _ensure_declared(target.url, declared, spec.name, "url")
