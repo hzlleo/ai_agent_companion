@@ -99,7 +99,7 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码（分支 `feat/error-codes`，任务书 `docs/plans/error-codes.md`，C1-C4 已提交，Oracle 审中）；技术债清单待分片 |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 **T1 SeekDB 统计刷新**（分支 `fix/t1-analyze`，任务书 `docs/plans/t1-analyze.md`，实现已提交，Oracle 审中）；后续按 §6 分片顺序 |
 
 **当前分支状态**：
 - main：`232e38e`（PR#34–#46 已并入）；R2 归档点：`e95f5fe`（R2 全部批次）/ `6b54b2a`（R2b）/ `3872504`（R2c）/ `7fe68a0`（R2-defense）/ `1305420`（logprobs）。
@@ -3465,6 +3465,29 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **记台账不修**：budget 码改名变异对生产侧不成立（`test_search_tool.py:141` fake 用字面量构造、`:148` 断同一字面量，只验证 registry 透传；生产常量 `search_service.py:83` 的值全仓无字面量钉住——既有测试结构，合规于 §3.2.3）；`wire 契约破坏` 第三处（wechat_gui，可选后续：wechat_gui_client 自带码后降至 70）；`ErrorCode` 收编 search 两个字面量（需 http_status + i18n 1:1 + 三方案拍板）；`duty.md:252`「错误码（零新增）」标题语义指 `ErrorCode`/i18n，与 `ToolErrorCode` 不冲突。
 
+### 已完成切片：T1 SeekDB 统计刷新调度（本分支 `fix/t1-analyze`）
+
+**起因**：技术债 T1（P1）——`SeekDBStore` 全文无 `ANALYZE`，只有 bench 的灌库助手在跑。生产 dense 路径在表超过自适应扫描悬崖后回退暴力扫描。
+
+**主 Agent 实测**（`/tmp/opencode/t1_probe.py`）：ANALYZE 开销 ~13μs/行线性（100k=1.3s）；同表增量灌库下 50k 窗口回退 ×24.8。Plan Agent（Flash）实测找到可观测信号 `SHOW TABLE STATUS LIKE 'ff_memory_index'` 的 `Rows` 列（零统计 0 → ANALYZE 后精确 N）。
+
+**Oracle 二审（25 分钟，真引擎三组独立探针）——Plan 6 条 P1 不改则实现者卡住**：
+- **根因论证错、结论对**：失败条件不是「零统计」，是**估计行数低于 `VECTOR INDEX ADAPTIVE SCAN` 走索引的阈值**（本镜像 est 在 20k–40k 切换）。零统计（est=99）与 5× 陈旧（est=10k）在 40–50k 行同样退化（74–80ms），est ≥ 40k 即走索引（3–7ms）。阈值触发维持 est 滞后 ≤ N。
+- **嵌套锁自死锁**：`_refresh_statistics_quietly` 的 `await self._stats_lock ... / refresh` 有两种读法，嵌套获取 `asyncio.Lock`（不可重入）→ 后台任务自锁，只表现为「再也不 ANALYZE」无报错。
+- **Plan 批评冷却「饿死尾刷新」自己有小号同款**：burst 在 in-flight 期间结束，尾部 ≤N 行无刷新 → `finally` 重检计数器。
+- `build_memory_store` 两分支都要传 manager（路由级 `api/memories.py:146` 走它）；fake pool 现状写不出 4 个用例；`upsert` 无内层分片（≤500/批是 bench 调用侧）；`ob_query_timeout` 停机宽限 10s < 60s 语句上限；ANALYZE 在 1M 行 13s 阻塞 lifespan（接受，>500k 再评估）。
+- 15 条修订 + 8 条遗漏落地，任务书入仓 `22b44a4`。
+
+**设计**：阈值 10k 行（`upsert` 计 `len(entries)`、`delete` 计 1），无冷却、单飞、`finally` 重检；后台 task 经注入 `BackgroundTaskManager`（无则自持）；刷新在单连接 `SELECT @@ob_query_timeout → SET 60s → ANALYZE → fetchall → finally 恢复`；`refresh_statistics()` 公开加锁入口（quiet 路径只调它、禁再包锁）；`drain_statistics()` 供测试/bench；`warm_up()` = `ensure_schema` + 一次刷新（覆盖升级场景：旧表从无统计）；`close()` 两池形态都 cancel 在途任务，cancel 路径 `conn.close()` 防脏连接回池。配置 `SEEKDB_ANALYZE_ROW_THRESHOLD`（默认 10000，0 禁用写路径，1..999 拒）。
+
+**实现**（`b21d233`，59 分钟）：112 passed / `tests-seekdb` **16 passed** / bench 20 项 self-check + gate PASS（50k dense 5.9ms 比值 1.16）/ 变异 **13 组全红**（含嵌套锁变异 `EXIT=124` 30s 超时无报错——正是 Oracle 预言的失败形态）。真引擎集成用例：步骤 3「灌 1500 后仍 `Rows==0`」判别「非真空但无统计」、步骤 5「灌到 3000 跨 2000 后 `Rows>=2000`」。
+
+**任务书两处事实错误（子 Agent 发现）**：①「`src/conftest.py` 无需改动」——`conftest_env_check` 以生成器登记表为全量键集逐键核对，新增 Settings 字段必红（240 vs 240），子 Agent 越界加 1 行（正确）；②7 个原子提交按阶段切不可行——阶段 1 的测试引用阶段 2/3 的接口（`warm_up` / `background_manager`），硬切会制造不可运行的中间提交；改为「实现 + 文档」两个自洽提交。
+
+**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3821**、typecheck 228、**seekdb 16**、前端 717 @ 96.11%；`--hash-only`=`46fa6222`（792）；根 gates PASS：prose 71、assertion 241 / 10445 / 804、sync 0、todo 7、conftest-env 240/240、surface-check、doc-counts 13。
+
+**T5 归因**：10k dense 修后不变（est=10k 低于自适应阈值，本就暴力扫描）——设计内，非缺陷。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 技术债总清单（用户 2026-12-01 拍板「修正所有技术债」，Live 前完成）
@@ -3473,11 +3496,11 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 | # | 项 | 严重度 | 来源 | 根修方向 | 状态 |
 |---|---|---|---|---|---|
-| T1 | 生产无 `ANALYZE` 调度：SeekDB 缺统计时 dense 回退全表扫描（实测 ×13） | P1 | R4-8 | 启动期 + 批量写入后 `ANALYZE TABLE ff_memory_index`（调度器钩子或 store 写路径阈值触发）；`bench_scale` 作验收 | 待修 |
+| T1 | 生产无 `ANALYZE` 调度：SeekDB 缺统计时 dense 回退全表扫描（实测 ×13） | P1 | R4-8 | 写路径阈值触发（10k 行，后台单飞 + finally 重检）+ 启动期 `warm_up`；`SET SESSION ob_query_timeout` 抬 60s 并恢复；bench 50k 回归点 + `Rows > 0` 断言；真引擎集成用例 | ✅ 已闭合（`fix/t1-analyze`，§5） |
 | T2 | 100k `DELETE` 全文索引留墓碑，keyword/hybrid 抖动 3–5× | P2 | R4-8 | 生产小批量删除的累积效应先实测（`bench_scale` 加小批量删除场景）；若真实抖动 → 周期性 `OPTIMIZE TABLE` 或重建调度 | 待修 |
 | T3 | SQLite 回退 keyword 100k 为 O(N)（~1.25s） | P2 | R4-8 | 回退存储加 FTS5（内置，无新依赖）；10k 以下可接受 | 待修 |
 | T4 | `_purge_persona_by_name` 对 10k 回合会话单条 DELETE 20k 行，重负载 7.3s（同一 10s 超时） | P2 | R4-8 Oracle 复审 | 按 `seq` 区间分块删除（与 `bench_scale._delete_seekdb_memory` 同形态） | 待修 |
-| T5 | `dense.seekdb.10k` 持续慢于 1k 与 100k，与 ANALYZE 无关 | P3 | R4-8 | 规模特征观察；T1 修后复测，若仍在 → 查 HNSW 参数 | 观察 |
+| T5 | `dense.seekdb.10k` 持续慢于 1k 与 100k，与 ANALYZE 无关 | P3 | R4-8 | **T1 复测结论（Oracle 二分）**：10k dense 修后**不变**——`est = 10 000` 低于 `VECTOR INDEX ADAPTIVE SCAN` 走索引的阈值（本镜像在 20k–40k 之间切换），本就走暴力扫描（热态 ~22 ms、首查 ~50 ms）。归因是自适应阈值而非 HNSW 参数，不是缺陷 | ✅ 已归因（设计内） |
 | T6 | coverage-gates 与 pytest-xdist 不兼容：pytest-cov 以 cwd 判定同机，conftest per-process scratch 使 topdir 永不等；三处叠加后覆盖率近乎全丢而门禁仍绿 | P2 | 测试提速乙 | 绕开 pytest-cov 的 xdist 集成：`COVERAGE_PROCESS_START` + `coverage process_startup()`（经 `.pth`）让 worker 独立写后缀文件，controller 手动 `coverage combine`；`.coveragerc` 的 source/data_file 须绝对路径或包名。**修前须先查明第 5 次尝试的 worker 静默丢测试原因**（3678 → 3556，xdist 吞 stderr） | 待修（独立工程） |
 | T7 | `src/conftest.py` import 期 `os.chdir` 使 xdist 下相对路径收集得 0 items | P3 | 测试提速乙 | 开发者直接 `pytest src/tests -n N` 会踩坑；任务用绝对路径不受影响。chdir 移至 `pytest_configure` + 文档说明（与 T6 的 conftest 改动一并做） | 待修（随 T6） |
 | T8 | 流式路径合规守卫不重试 | P2 | 缓解台账 | 有界首段缓冲（首句成稿前完成检测）或收尾时追加一次角色提醒纠偏；目标 R5-1 | 待修（R5-1） |

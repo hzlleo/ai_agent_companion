@@ -19,10 +19,10 @@
 | `dtos.py` | 事件 / 策展 / 会话的创建 / 记录 / 查询 / 批量删除 DTO | `EpisodeCreateDTO` / `CuratedUpsertDTO` / `ChatSessionDetailDTO` 等 |
 | `service.py` | `MemoryService`（情景 + 策展；可选 indexer 联动）+ `ChatSessionService`（会话） | `MemoryService` / `ChatSessionService` |
 | `retrieval_models.py` | 检索层契约（模式 / 引用类型枚举 + 索引条目 / 检索查询 / 检索结果 / 请求体 DTO + SeekDBStoreConfig） | `MemorySearchQueryDTO` / `SeekDBStoreConfig` 等 |
-| `store.py` | `MemoryStore` 协议 + 纯 SQL 构建器（SeekDB 事实卡逐字对齐；hybrid = Form B JSON DSL 载荷构建） | `build_search_sql` / `build_hybrid_search_payload` / `build_upsert_sql` / `build_ensure_schema_sql` |
-| `seekdb_store.py` | SeekDB 生产存储（aiomysql raw SQL——自有池 / 注入池两形态） | `SeekDBStore` |
+| `store.py` | `MemoryStore` 协议 + 纯 SQL 构建器（SeekDB 事实卡逐字对齐；hybrid = Form B JSON DSL 载荷构建；统计刷新 = ANALYZE + 会话超时读 / 设） | `build_search_sql` / `build_hybrid_search_payload` / `build_upsert_sql` / `build_ensure_schema_sql` / `build_analyze_sql` / `build_set_query_timeout_sql` |
+| `seekdb_store.py` | SeekDB 生产存储（aiomysql raw SQL——自有池 / 注入池两形态 + 写路径统计刷新调度） | `SeekDBStore` |
 | `sqlite_store.py` | SQLite 回退存储（keyword-only + `ff_memory_index_lite` 表） | `SQLiteFallbackStore` |
-| `retrieval.py` | 检索编排（MemoryIndexer 索引管道含按引用删除 + MemorySearchService 含写读强化 + `build_memory_store` 装配工厂 + 条目构建辅助） | `MemoryIndexer` / `MemorySearchService` / `CuratedAccessReinforcerFace` / `build_memory_store` |
+| `retrieval.py` | 检索编排（MemoryIndexer 索引管道含按引用删除 + MemorySearchService 含写读强化 + `build_memory_store` 装配工厂 + `warm_memory_store` 启动预热 + 条目构建辅助） | `MemoryIndexer` / `MemorySearchService` / `CuratedAccessReinforcerFace` / `build_memory_store` / `warm_memory_store` |
 | `lifecycle.py` | 记忆生命周期纯函数（LifecycleConfig + 有效强度 + 归档判定——零 I/O / 零 env） | `LifecycleConfig` / `effective_strength` / `should_archive` |
 | `episode_sink.py` | chat 回合情景落库面（EpisodeSinkFace + ChatTurnEpisodeSink——对话管道闭合） | `EpisodeSinkFace` / `ChatTurnEpisodeSink` |
 | `dreaming_models.py` | 梦境 DTO + 构造级参数（DreamJobConfig / 统计 / 决策 / 提案 / 运行记录 / 触发请求） | `DreamJobConfig` / `DreamRunRecordDTO` / `DreamFactProposedItemModel` / `DreamSkillProposedItemModel` 等 |
@@ -349,7 +349,7 @@ chat 回合（reply / stream_reply）
 - 检索层五件：`test_memory_retrieval_sql.py`（构建器精确字符串断言 + hybrid 执行面形态异常含多列 fail loud）/ `test_memory_seekdb_store.py`（假 aiomysql 池）/ `test_memory_sqlite_store.py`（共享引擎回退往返）/ `test_memory_indexer.py`（索引管道 + 服务联动）/ `test_memory_search_api.py`（POST /search 全模式）+ `test_pools_seekdb.py`（池生命周期）；
 - 梦境三件：`test_dreaming_prompts.py`（byte-lock + 渲染契约）/ `test_dreaming.py`（纯函数数学 + 门矩阵 + fail-closed 全链 + 孤儿 running 收敛 / 已晋升回溯窗 / 事件上限截断 / 合并中断决策补齐 / **重入闸（窗内 running 行直接返回）** / 注入时钟终态时间轴 + **人物事实阶段**（提案解析 / 落库与元数据刷新 / 逐条丢弃 / 单次上限 / 结构失败前置终止 / 人格隔离））/ `test_dream_api.py`（trigger + runs 端点）；
 - 生命周期五件：`test_memory_lifecycle.py`（衰减 / 强化 / 归档判定精确数学）/ `test_memory_dream_lifecycle.py`（归档阶段 + 冻结 / 置顶语义）/ `test_memory_curated_lifecycle.py`（pin / freeze 端点 + 排序 / 归档过滤 + 索引收口）/ `test_memory_episode_sink.py`（对话回合 → 情景层管道 + 失败吞没）/ `test_memory_reinforcement.py`（写读强化调度与落库）+ `test_migration_curated_lifecycle.py`（迁移 0012 SQLite round-trip）；
-- SeekDB 真引擎强制套件：`src/tests/integration_seekdb/`（迁移链 round-trip / 并发不变式 / 混合检索往返——缺 env 即 fail，不跳过；见 docs/test-strategy/README.md「SeekDB 真引擎强制套件」）；
+- SeekDB 真引擎强制套件：`src/tests/integration_seekdb/`（迁移链 round-trip / 并发不变式 / 混合检索往返 / 写路径统计刷新可观测——16 用例；缺 env 即 fail，不跳过；见 docs/test-strategy/README.md「SeekDB 真引擎强制套件」）；
 - 共享 SQLite fixture（StaticPool 单连接）+ PersonaMixin contextvars 隔离驱动；零真实网络 / 零真实配置；
 - 门禁：`harness/memory` ≥80%、`app/api` ≥80%（`pixi run coverage-gates`）；运行：`cd backend && pixi run tests-unit`。
 
@@ -381,7 +381,7 @@ chat 回合（reply / stream_reply）
 | 条件 | 存储 | 能力 |
 |---|---|---|
 | `SEEKDB_ENABLED=false`（默认） | `SQLiteFallbackStore` | keyword-only（LIKE + 朴素相关度）——零配置开发 / 测试 hermetic |
-| `SEEKDB_ENABLED=true` + PoolManager 已启动 | `SeekDBStore`（注入共享 aiomysql 池） | dense / keyword / hybrid 全模式——池生命周期归 PoolManager（app 停机经 `pool_manager.stop()` 收口，**app/main.py 无需感知存储**） |
+| `SEEKDB_ENABLED=true` + PoolManager 已启动 | `SeekDBStore`（注入共享 aiomysql 池） | dense / keyword / hybrid 全模式——池生命周期归 PoolManager（app 停机经 `pool_manager.stop()` 收口）；启动预热经存储形态无关的 `warm_memory_store`（app 不区分存储实现） |
 | `SEEKDB_ENABLED=true` + 无已启动管理器 | `SeekDBStore`（自持池，惰性创建） | 同上——`close` 归存储（独立场景 / 冒烟测试面） |
 
 工厂 `build_memory_store(settings)` 由 memories 路由（进程级 once 缓存）与后续 CLI / app 装配共用。
@@ -490,7 +490,8 @@ SeekDB（v1.4.0 钉死）官方仅文档化 PyMySQL / mysqlclient；本工程选
 原 env 门控默认跳过的冒烟（`tests/integration/test_seekdb_smoke.py`）已由
 `src/tests/integration_seekdb/` 强制套件取代：缺 `SEEKDB_TEST_URL` 即
 `pytest.fail`（不静默跳过），覆盖迁移链 round-trip（含 MySQL 错误 5320
-降级序回归）、并发不变式（唯一键守卫 + 行锁 1205）与混合检索往返。
+降级序回归）、并发不变式（唯一键守卫 + 行锁 1205）、混合检索往返与写路径
+统计刷新可观测（共 16 用例）。
 
 运行方式（容器启动命令与 CI 接线见 docs/test-strategy/README.md
 「SeekDB 真引擎强制套件」一节——单一事实源）：
@@ -509,6 +510,68 @@ POST /api/v1/memories/search          检索（body: query / mode / kinds / prov
 ```
 
 人格解析与既有端点同构（请求体 `persona_id` 可选——缺省激活人格，无激活 404）；响应 `ResultDTO[list[MemorySearchResultDTO]]`（score 方向随模式）。
+
+## 统计信息维护（写路径自动刷新）
+
+索引表（`ff_memory_index`）的优化器统计信息不会随 `INSERT` / `UPDATE` 自动
+更新：未刷新时 `SHOW TABLE STATUS` 的 `Rows` 保持 0，优化器因此高估扫描成本并
+回退全表扫描，dense 检索出现数量级退化（实测见下表）。统计刷新是存储组件自身
+的不变量，不依赖运维脚本或基准脚本手工执行。
+
+### 触发与执行
+
+- **写路径触发**：`upsert` 按本次条目数累计变更行、`delete` 按 1 行累计；
+  累计值达到 `SEEKDB_ANALYZE_ROW_THRESHOLD`（默认 10000，允许 `0` 或
+  `1000..10_000_000`）时调度一次刷新并把计数清零。`0` 表示写路径不触发，只
+  保留启动刷新。没有时间冷却——阈值计数本身限制频率。
+- **单飞与尾部补偿**：同一时刻至多一个刷新任务；任务结束（含取消）时若累计
+  计数再次达到阈值，补调度一次，避免一次在途刷新期间写入的尾部数据不再被
+  分析。
+- **后台执行**：刷新是 `asyncio` 后台任务。装配注入全局后台任务管理器时登记
+  到管理器（停机统一 drain，drain 先于池关闭）；直接构造存储（测试 / 基准 /
+  独立场景）时由存储自跟踪，`close` 取消。刷新失败只记录 warning，不阻断
+  写入；计数在调度时已清零，下一次跨阈值自然重试。
+- **执行形态**：单条池连接上「读取当前会话超时 → 抬升到 60 秒 →
+  `ANALYZE TABLE ff_memory_index` → 恢复原超时」。抬升是会话语句超时的安全
+  阀（默认 10 秒会在较大表上中断 ANALYZE）；会话变量随连接归还池而残留，恢复
+  语句放在 `finally`。任务被取消（关停）时先关闭连接再继续抛出，避免带在途
+  结果的连接归还共享池。
+
+### 启动行为
+
+app 启动在 `build_memory_store` 之后调用 `warm_memory_store`：SeekDB 形态执行
+`ensure_schema` + 一次**无条件**统计刷新（不按阈值门控），覆盖「升级部署到
+已有大量数据、统计从未刷新」的表；SQLite 回退形态是 no-op（无优化器统计）。
+建表失败向上抛出（装配期 fail loud），统计刷新失败只告警（dense 退回退化计划
+但仍可用）。刷新耗时随表规模增长（空表至 0.98 秒、10 万行约 1.3 秒、百万行
+约 13 秒，受压时更慢），是每次启动的固定成本。
+
+### 成本（同一容器实测）
+
+| 行数 | ANALYZE 毫秒 | 刷新前 dense 毫秒 | 刷新后 dense 毫秒 | 比值 |
+|---:|---:|---:|---:|---:|
+| 10k | 297 | 67.6 | 45.2 | 1.5× |
+| 50k | 863 | 146.0 | 5.9 | **24.8×** |
+| 100k | 1295 | 9.0 | 8.1 | 1.1× |
+
+百万行级接近线性（约 13 微秒/行）；十万行以内主要受主机负载支配。批量导入
+100k 行按默认阈值约触发 10 次后台刷新，总代价在秒级且不占用调用方等待。
+
+### 观测
+
+- `SHOW TABLE STATUS LIKE 'ff_memory_index'` 的 `Rows` 列：0 表示空表或统计
+  从未刷新；刷新后变为估计行数。这是与延迟无关的确定性信号，真引擎套件的写
+  路径刷新用例以此断言。
+- `EXPLAIN` 的 `EST.ROWS` 会随统计变化，但它是外推估计（同镜像上会给出约 3
+  倍于真实行数的值），不作为断言面。
+- 该镜像 `SHOW INDEX ... CARDINALITY` 恒为 NULL，同样不作断言。
+
+### 与全文索引墓碑的边界
+
+`ANALYZE` 只重算优化器统计（行数 / 选择率），**不回收全文索引的墓碑段**。
+删除密集后 keyword / hybrid 的退化来自全文索引段膨胀，需要压缩 / 重建
+（`OPTIMIZE TABLE` 或整表重建）修复，属于独立路径；本节的刷新只保证 dense
+计划走索引、以及统计层面不被误估。
 
 ## 索引联动的边界（已闭合项与存量边界）
 

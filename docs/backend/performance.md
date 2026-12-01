@@ -175,8 +175,10 @@ ASR / TTS / voiceprint 的日预算闸在每次出站前执行一次 usage 查�
   `max_history_turns` 条（SQL 层 `ORDER BY seq DESC LIMIT n` 子查询再升序），
   库内历史仍为 append-only 完整记录，`message_count` 取会话行计数列。1k /
   10k 回合的数据规模指会话总行数，不是读取量。
-- 记忆用例在灌库后对 SeekDB 索引表执行 `ANALYZE`（不计时）：缺统计时优化器
-  回退全表扫描，会让 dense 延迟出现一个数量级的虚假抖动。
+- 记忆用例在灌库后等待存储自身触发的统计刷新任务排空（`drain_statistics`，
+  不计时）：生产写路径在累计变更行达到阈值时自动执行 ANALYZE，基准不再手工
+  刷新。50k 记忆点是统计退化的回归守卫——移除写路径刷新后，该点 dense 会
+  超出基线倍率而门禁变红。
 - 每轮开始整体重建检索索引表（`DROP TABLE IF EXISTS ff_memory_index`，目标
   是本地容器 `test` 库）：跨轮大批量删除会在全文索引（keyword / hybrid 路径）
   留下墓碑，使这两类检索抖动 3–5 倍；dense 不受墓碑影响。重建前有数据归属
@@ -195,28 +197,32 @@ ASR / TTS / voiceprint 的日预算闸在每次出站前执行一次 usage 查�
 
 | 用例 | 基线 median ms | 基线 p95 ms | 峰值 MiB |
 |---|---:|---:|---:|
-| `resume_session.sqlite.1k` | 14.045 | 14.642 | 0.239 |
-| `resume_session.seekdb.1k` | 21.120 | 28.353 | 0.415 |
-| `memory_search.keyword.seekdb.1k` | 3.892 | 4.374 | 0.255 |
-| `memory_search.dense.seekdb.1k` | 7.059 | 9.226 | 0.317 |
-| `memory_search.hybrid.seekdb.1k` | 12.200 | 13.567 | 0.638 |
-| `memory_search.keyword.sqlite.1k` | 21.073 | 26.601 | 0.493 |
-| `resume_session.sqlite.10k` | 15.313 | 19.728 | 0.234 |
-| `resume_session.seekdb.10k` | 19.765 | 19.888 | 0.413 |
-| `memory_search.keyword.seekdb.10k` | 17.936 | 36.962 | 0.255 |
-| `memory_search.dense.seekdb.10k` | 23.136 | 49.411 | 0.317 |
-| `memory_search.hybrid.seekdb.10k` | 32.162 | 33.032 | 0.638 |
-| `memory_search.keyword.sqlite.10k` | 109.052 | 112.318 | 6.272 |
-| `memory_search.keyword.seekdb.100k` | 190.492 | 211.609 | 0.255 |
-| `memory_search.dense.seekdb.100k` | 5.782 | 6.107 | 0.317 |
-| `memory_search.hybrid.seekdb.100k` | 238.419 | 257.023 | 0.639 |
-| `memory_search.keyword.sqlite.100k` | 1251.969 | 1310.912 | 65.657 |
-| `embedder.bge-m3.single` | 52.737 | 56.343 | 0.266 |
+| `resume_session.sqlite.1k` | 13.139 | 14.964 | 0.239 |
+| `resume_session.seekdb.1k` | 19.809 | 28.430 | 0.417 |
+| `memory_search.keyword.seekdb.1k` | 2.947 | 3.084 | 0.255 |
+| `memory_search.dense.seekdb.1k` | 4.458 | 5.068 | 0.317 |
+| `memory_search.hybrid.seekdb.1k` | 9.336 | 9.644 | 0.603 |
+| `memory_search.keyword.sqlite.1k` | 13.274 | 15.208 | 0.493 |
+| `resume_session.sqlite.10k` | 18.020 | 19.248 | 0.234 |
+| `resume_session.seekdb.10k` | 16.466 | 20.574 | 0.414 |
+| `memory_search.keyword.seekdb.10k` | 31.184 | 44.330 | 0.255 |
+| `memory_search.dense.seekdb.10k` | 62.657 | 76.651 | 0.317 |
+| `memory_search.hybrid.seekdb.10k` | 52.474 | 63.728 | 0.639 |
+| `memory_search.keyword.sqlite.10k` | 217.139 | 339.104 | 6.272 |
+| `memory_search.keyword.seekdb.50k` | 106.202 | 220.488 | 0.255 |
+| `memory_search.dense.seekdb.50k` | 5.084 | 5.461 | 0.317 |
+| `memory_search.hybrid.seekdb.50k` | 99.304 | 104.956 | 0.639 |
+| `memory_search.keyword.seekdb.100k` | 270.721 | 334.873 | 0.255 |
+| `memory_search.dense.seekdb.100k` | 8.501 | 10.015 | 0.317 |
+| `memory_search.hybrid.seekdb.100k` | 306.356 | 321.024 | 0.639 |
+| `memory_search.keyword.sqlite.100k` | 1360.441 | 1546.772 | 65.657 |
+| `embedder.bge-m3.single` | 54.229 | 61.692 | 0.266 |
 
 规模点：会话 1k / 10k 回合（每回合 user + assistant 两行）；记忆 1k / 10k /
-100k 条。SQLite 回退仅支持 keyword；100k 单次超过 30 秒记「超时」并跳过该
-用例，不判红。真实嵌入器用例在 Ollama `bge-m3` 未就绪时记 `null`（「待补」），
-同样不判红。每个用例预热 1 次、取样 5 次；灌库与索引统计刷新不计入样本。
+50k / 100k 条。SQLite 回退仅支持 keyword；100k 单次超过 30 秒记「超时」并
+跳过该用例，不判红。真实嵌入器用例在 Ollama `bge-m3` 未就绪时记 `null`
+（「待补」），同样不判红。每个用例预热 1 次、取样 5 次；灌库与索引统计刷新
+不计入样本。
 
 ### 运行与更新
 
