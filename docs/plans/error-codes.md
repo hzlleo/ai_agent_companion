@@ -595,13 +595,13 @@ Rules:
 7. No frontend/DTO/DB changes; no `docs/evidence/` commits; no env-key changes; `gen-examples` idempotent.
 8. The branch is based on `main` @ `230fe66` (PR #52 merged), and the final diff has no schema-compiler regressions.
 
-## 12. TODO list (add these)
+## 12. Execution checklist
 
 > Execute by wave. Implementation waves are sequential because LEDGER 3.6 forbids parallel implementation subagents. Read-only exploration may parallelize.
 
 ### Wave 1 (start immediately — docs only)
 
-- [ ] **C0. Commit the taskbook and ledger row**
+- **C0. Commit the taskbook and ledger row**
   - What: copy `/tmp/opencode/plans/error-codes.md` to `docs/plans/error-codes.md`; add the LEDGER slice row (planned/in progress, branch base, verification placeholders).
   - Depends: None
   - Blocks: C1
@@ -611,7 +611,7 @@ Rules:
 
 ### Wave 2 (after C0)
 
-- [ ] **C1. Model + registry + chat local**
+- **C1. Model + registry + chat local**
   - What: add `ToolErrorCode`/`error_code`; make registry failure branches emit codes; add the chat short-circuit code; write the new async tests and migrate the registry/core-memory/duty-tool assertions; run the red probe.
   - Depends: C0
   - Blocks: C2, C3
@@ -621,7 +621,7 @@ Rules:
 
 ### Wave 3 (after C1)
 
-- [ ] **C2. Sandbox and browser producers**
+- **C2. Sandbox and browser producers**
   - What: add `SANDBOX_*`/`BROWSER_*` codes, proxy propagation, and migrate the five sandbox/browser test files.
   - Depends: C1
   - Blocks: C4
@@ -631,7 +631,7 @@ Rules:
 
 ### Wave 4 (after C2)
 
-- [ ] **C3. Extension runtime producers**
+- **C3. Extension runtime producers**
   - What: add `_extension_runtime_error` and the eight `EXTENSION_*` runtime codes; migrate the runtime tests; keep assembly `INTERNAL_ERROR`.
   - Depends: C1
   - Blocks: C4
@@ -641,7 +641,7 @@ Rules:
 
 ### Wave 5 (after C3)
 
-- [ ] **C4. Residual tests, docs, baselines, full gates**
+- **C4. Residual tests, docs, baselines, full gates**
   - What: migrate look_at/search, update the five docs, set the prose-pin baseline to the measured 71, run `assertion_freeze --update` after review, update LEDGER, run `verify-slice`.
   - Depends: C2, C3
   - Blocks: V
@@ -651,7 +651,7 @@ Rules:
 
 ### Wave 6 (after C4 — main agent only)
 
-- [ ] **V. Final verification and atomic commits**
+- **V. Final verification and atomic commits**
   - What: run `tests-all`, `coverage-gates`, `lint`, `typecheck`, `gates`, `verify-slice`, `gen-examples`; inspect the diff; confirm no `docs/evidence/`; commit C0–C4 with explicit paths; open the PR with the PR #52 dependency note.
   - Depends: C4
   - Blocks: None
