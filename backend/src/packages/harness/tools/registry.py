@@ -251,11 +251,17 @@ class ToolRegistry:
             return args
         try:
             validated: BaseModel = args_model.model_validate(args)
-        except (ValidationError, TypeError) as exc:
-            # 约束与值类型不相容（如混合类型 Literal + pattern）时 pydantic
-            # 抛裸 TypeError；args 已由调用方保证是 dict，故此处只可能来自
-            # 约束不兼容——与校验失败同一受控路径。
+        except ValidationError as exc:
             logger.warning("工具参数校验失败: tool={}, errors={}", entry.spec.name, str(exc)[:300])
+            return None
+        except Exception as exc:
+            # 校验器自身缺陷（键 / 下标 / 算术 / 递归等）不得泄漏出 execute；
+            # 扩展工具 schema 已在装配期收口，此兜底主要覆盖内置手写模型。
+            logger.opt(exception=True).warning(
+                "工具参数校验异常（已隔离）: tool={}, reason={}",
+                entry.spec.name,
+                str(exc)[:300],
+            )
             return None
         return validated.model_dump()
 

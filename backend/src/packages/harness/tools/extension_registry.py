@@ -110,6 +110,19 @@ def register_extension_tools(
                 ExtensionSkippedToolModel(name=tool.name, reason="工具规格校验失败")
             )
             continue
+        except Exception as exc:
+            # 编译器白名单只收已知异常类型；未知形态（如 pydantic 抛裸
+            # RuntimeError）在此兜底，保证单个工具失败不阻塞进程启动。
+            reason = f"装配异常: {type(exc).__name__}: {str(exc)[:160]}"
+            logger.opt(exception=True).warning(
+                "外部工具装配异常，已跳过: tool={}, reason={}",
+                tool.name,
+                reason,
+            )
+            skipped.append(
+                ExtensionSkippedToolModel(name=tool.name, reason=reason)
+            )
+            continue
         registry.register(spec, executor)
         existing.add(tool.name)
         registered.append(tool.name)

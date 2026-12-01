@@ -10,9 +10,12 @@ get_current_time（注入时钟 + naive 本地格式化）；内置 search_memor
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, create_model
+import pytest
+from pydantic import BaseModel, Field, create_model, field_validator
 
 from packages.harness.core.context import bind_context
 from packages.harness.memory.retrieval_models import (
@@ -200,6 +203,108 @@ async def test_execute_mixed_literal_constraint_type_error_isolated() -> None:
     result = await registry.execute("mixed_literal", {"value": 1})
     assert result.ok is False
     assert "参数校验失败" in (result.error or "")
+
+
+# ---------------------------------------------------------------------------
+# 参数校验器自身缺陷（非 ValidationError）不得泄漏出 execute
+# ---------------------------------------------------------------------------
+
+
+def _bug_key_error(value: Any) -> Any:
+    """校验器缺陷：以不存在的键取值（KeyError）。"""
+    mapping: dict[int, int] = {}
+    return mapping[value]
+
+
+def _bug_attribute_error(value: Any) -> Any:
+    """校验器缺陷：访问 int 上不存在的属性（AttributeError）。"""
+    return value.strip()
+
+
+def _bug_index_error(value: Any) -> Any:
+    """校验器缺陷：越界下标（IndexError）。"""
+    items: list[int] = []
+    return items[value]
+
+
+def _bug_zero_division(value: Any) -> Any:
+    """校验器缺陷：除以零（ZeroDivisionError）。"""
+    return 1 / (value - 2)
+
+
+def _bug_recursion(value: Any) -> Any:
+    """校验器缺陷：无限自递归（RecursionError）。"""
+    return _bug_recursion(value)
+
+
+def _bug_cancelled(value: Any) -> Any:
+    """校验器缺陷：抛出取消信号（BaseException，不应被 Exception 兜底吞掉）。"""
+    raise asyncio.CancelledError()
+
+
+def _buggy_args_model(bug: Callable[[Any], Any]) -> type[BaseModel]:
+    """构造在非 1 取值下触发指定校验器缺陷的参数模型。"""
+
+    class BuggyArgsModel(BaseModel):
+        x: int = 1
+
+        @field_validator("x")
+        @classmethod
+        def _apply_bug(cls, value: int) -> Any:
+            return value if value == 1 else bug(value)
+
+    return BuggyArgsModel
+
+
+@pytest.mark.parametrize(
+    "bug",
+    [
+        pytest.param(_bug_key_error, id="key-error"),
+        pytest.param(_bug_attribute_error, id="attribute-error"),
+        pytest.param(_bug_index_error, id="index-error"),
+        pytest.param(_bug_zero_division, id="zero-division"),
+        pytest.param(_bug_recursion, id="recursion-error"),
+    ],
+)
+async def test_validate_args_validator_bug_isolated(
+    bug: Callable[[Any], Any],
+) -> None:
+    """校验器抛非 ValidationError 缺陷异常：归一 ok=False，不泄漏出 execute。"""
+
+    async def _execute(args: dict[str, Any]) -> dict[str, Any]:
+        """回显参数。"""
+        return {"echo": args}
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpecModel(
+            name="buggy", description="校验器缺陷", args_model=_buggy_args_model(bug)
+        ),
+        _execute,
+    )
+    result = await registry.execute("buggy", {"x": 2})
+    assert result.ok is False
+    assert "参数校验失败" in (result.error or "")
+
+
+async def test_validate_args_cancelled_error_propagates() -> None:
+    """取消信号（BaseException）不属于 Exception 兜底：仍向上传播。"""
+
+    async def _execute(args: dict[str, Any]) -> dict[str, Any]:
+        """回显参数。"""
+        return {"echo": args}
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpecModel(
+            name="cancel",
+            description="取消信号",
+            args_model=_buggy_args_model(_bug_cancelled),
+        ),
+        _execute,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await registry.execute("cancel", {"x": 2})
 
 
 async def test_execute_spec_without_args_model_passes_raw() -> None:

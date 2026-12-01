@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 import pytest
 
@@ -231,3 +233,28 @@ async def test_invalid_tool_spec_skipped() -> None:
     assert report.registered == []
     assert report.skipped_count == 1
     assert "规格校验失败" in report.skipped[0].reason
+
+
+async def test_unexpected_build_exception_skipped_by_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """兜底网：构造期抛出未知异常（裸 RuntimeError）→ skipped + 原因，不逃逸。"""
+
+    def _raise_runtime_error(*args: Any, **kwargs: Any) -> Any:
+        """模拟编译器白名单未覆盖的失败形态。"""
+        raise RuntimeError("约束与类型不相容")
+
+    monkeypatch.setattr(
+        "packages.harness.tools.extension_registry.build_extension_tool",
+        _raise_runtime_error,
+    )
+    registry = ToolRegistry()
+    report = register_extension_tools(
+        registry, _config(), http_client_factory=lambda: httpx.AsyncClient()
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert report.skipped[0].name == "calendar_query"
+    assert "装配异常" in report.skipped[0].reason
+    assert "RuntimeError" in report.skipped[0].reason
+    assert registry.tool_names == []

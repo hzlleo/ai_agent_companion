@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -43,6 +44,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PydanticUserError,
     StrictBool,
     StrictFloat,
     StrictInt,
@@ -50,6 +52,7 @@ from pydantic import (
     ValidationError,
     create_model,
 )
+from pydantic_core import SchemaError
 
 from packages.harness.config.models import ExtensionTool, HttpToolTargetModel, JsonSchema
 from packages.harness.core.errors import BusinessException, ErrorCode
@@ -386,7 +389,9 @@ def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
         校验并物化默认值）。
 
     Raises:
-        BusinessException: 编译结果无法接受典型探针值（矛盾 schema）。
+        BusinessException: 参数 schema 无法编译（非法正则 / 负长度 / 超大长度 /
+            属性名遮蔽 BaseModel 属性 / 键名冲突等）；或编译结果无法接受典型
+            探针值（矛盾 schema）。两类失败均在装配期隔离，不阻塞启动。
     """
     field_definitions: dict[str, Any] = {}
     required = set(schema.required)
@@ -405,11 +410,32 @@ def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
     extra: Literal["allow", "forbid"] = (
         "forbid" if schema.additional_properties is False else "allow"
     )
-    args_model: type[BaseModel] = create_model(
-        "ExtensionToolArgsModel",
-        __config__=ConfigDict(extra=extra),
-        **field_definitions,
-    )
+    # 属性名遮蔽 BaseModel 属性时 create_model 只发 UserWarning 并照常注册，
+    # 运行期访问被遮蔽属性语义不定——把警告升级为异常，与编译失败同路隔离。
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        try:
+            args_model: type[BaseModel] = create_model(
+                "ExtensionToolArgsModel",
+                __config__=ConfigDict(extra=extra),
+                **field_definitions,
+            )
+        except (SchemaError, PydanticUserError, ValueError, TypeError) as exc:
+            raise _extension_error(
+                tool_name,
+                f"参数 schema 无法编译: {type(exc).__name__}: {str(exc)[:160]}",
+            ) from exc
+        except UserWarning as exc:
+            raise _extension_error(
+                tool_name, f"参数 schema 属性名遮蔽 BaseModel 属性: {exc}"
+            ) from exc
+    dropped = set(field_definitions) - set(args_model.model_fields)
+    if dropped:
+        raise _extension_error(
+            tool_name,
+            "参数 schema 属性名与 pydantic 保留名冲突，无法编译: "
+            f"{sorted(dropped)}",
+        )
     _verify_args_model(args_model, schema, tool_name)
     return args_model
 

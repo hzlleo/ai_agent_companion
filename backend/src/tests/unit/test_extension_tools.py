@@ -793,3 +793,91 @@ async def test_invalid_url_runtime_failure_isolated() -> None:
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
     assert "InvalidURL" in (result.error or "")
+
+
+# ---------------------------------------------------------------------------
+# 装配期 schema 编译边界（无法编译 / 属性名遮蔽 / 合法非标识符）
+# ---------------------------------------------------------------------------
+
+#: 遮蔽 BaseModel 既有成员的属性名（create_model 仅发 UserWarning）。
+_SHADOWING_PROPERTY_NAMES = [
+    "json",
+    "copy",
+    "schema",
+    "model_fields",
+    "model_extra",
+]
+
+
+def _assembly_report(parameters: dict[str, Any]) -> Any:
+    """构造单工具扩展配置并装配，返回装配报告（HTTP 工厂装配期不调用）。"""
+    tool = _extension(parameters=parameters)
+    config = ExtensionsConfig(enabled=True, allow_override_builtin=False, tools=[tool])
+    return register_extension_tools(
+        ToolRegistry(), config, http_client_factory=lambda: httpx.AsyncClient()
+    )
+
+
+@pytest.mark.parametrize(
+    ("prop_name", "property_schema"),
+    [
+        pytest.param("x", {"type": "string", "pattern": "^a("}, id="illegal-regex"),
+        pytest.param("x", {"type": "string", "pattern": "(?<=a)b"}, id="lookbehind"),
+        pytest.param("x", {"type": "string", "pattern": r"(a)\1"}, id="backreference"),
+        pytest.param("x", {"type": "string", "minLength": -1}, id="negative-minLength"),
+        pytest.param("x", {"type": "string", "maxLength": -1}, id="negative-maxLength"),
+        pytest.param("x", {"type": "array", "minItems": -1}, id="negative-minItems"),
+        pytest.param("x", {"type": "string", "minLength": 10**30}, id="huge-minLength"),
+        pytest.param("model_dump", {"type": "string"}, id="protected-member"),
+        pytest.param("model_config", {"type": "string"}, id="config-slot"),
+        pytest.param("_private", {"type": "string"}, id="leading-underscore"),
+        pytest.param("__class__", {"type": "string"}, id="dunder-class"),
+        pytest.param("__init__", {"type": "string"}, id="dunder-init"),
+        pytest.param("__fields__", {"type": "string"}, id="dunder-fields"),
+    ],
+)
+async def test_uncompilable_parameter_schema_skipped_at_assembly(
+    prop_name: str, property_schema: dict[str, Any]
+) -> None:
+    """create_model 无法编译的 schema：装配期隔离（skipped + 原因），不逃逸。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {prop_name: property_schema},
+            "required": [prop_name],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert report.skipped[0].name == "calendar_query"
+    assert "无法编译" in report.skipped[0].reason
+
+
+@pytest.mark.parametrize("prop_name", _SHADOWING_PROPERTY_NAMES)
+async def test_shadowing_property_name_skipped_at_assembly(prop_name: str) -> None:
+    """属性名遮蔽 BaseModel 成员（UserWarning）升级为装配期隔离。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {prop_name: {"type": "string"}},
+            "required": [prop_name],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert report.skipped[0].name == "calendar_query"
+    assert "遮蔽" in report.skipped[0].reason
+
+
+@pytest.mark.parametrize("prop_name", ["", "my-param", "a.b"])
+async def test_non_identifier_property_names_register(prop_name: str) -> None:
+    """空串 / 含连字符 / 含点的属性名不触发遮蔽警告，照常注册。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {prop_name: {"type": "string"}},
+            "required": [prop_name],
+        }
+    )
+    assert report.registered == ["calendar_query"]
+    assert report.skipped_count == 0
