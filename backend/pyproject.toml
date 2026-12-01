@@ -21,6 +21,7 @@ dependencies = [
     "pydantic-settings>=2.6",
     "loguru>=0.7",
     "httpx>=0.28",
+    "jsonschema>=4.20",
     "alembic>=1.14",
     "tenacity>=8.2",
     "pyyaml>=6.0",
@@ -175,10 +176,14 @@ exclude = [
 # 依赖）：忽略 import-untyped / import-not-found。
 # - yaml：types-PyYAML 未入依赖清单；
 # - aiomysql：0.3.2 未随包发布 py.typed（harness/pools/seekdb_compat.py
-#   静态导入消费——代码零 type: ignore 的文档化豁免面）。
+#   静态导入消费——代码零 type: ignore 的文档化豁免面）；
+# - jsonschema：4.26.0 未随包发布 py.typed（harness/tools/extension_tools.py
+#   装配期元 schema 校验消费——同上豁免面）。
 [[tool.mypy.overrides]]
 module = [
     "yaml",
     "aiomysql",
+    "jsonschema",
+    "jsonschema.exceptions",
 ]
 ignore_missing_imports = true

@@ -824,9 +824,6 @@ def _assembly_report(parameters: dict[str, Any]) -> Any:
         pytest.param("x", {"type": "string", "pattern": "^a("}, id="illegal-regex"),
         pytest.param("x", {"type": "string", "pattern": "(?<=a)b"}, id="lookbehind"),
         pytest.param("x", {"type": "string", "pattern": r"(a)\1"}, id="backreference"),
-        pytest.param("x", {"type": "string", "minLength": -1}, id="negative-minLength"),
-        pytest.param("x", {"type": "string", "maxLength": -1}, id="negative-maxLength"),
-        pytest.param("x", {"type": "array", "minItems": -1}, id="negative-minItems"),
         pytest.param("x", {"type": "string", "minLength": 10**30}, id="huge-minLength"),
         pytest.param("model_dump", {"type": "string"}, id="protected-member"),
         pytest.param("model_config", {"type": "string"}, id="config-slot"),
@@ -881,3 +878,138 @@ async def test_non_identifier_property_names_register(prop_name: str) -> None:
     )
     assert report.registered == ["calendar_query"]
     assert report.skipped_count == 0
+
+
+# ---------------------------------------------------------------------------
+# 元 schema 校验（结构非法 → 装配期隔离；Rust 合法正则不被误拒）
+# ---------------------------------------------------------------------------
+
+_META_INVALID_PARAMETERS = [
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"x": {"type": "string", "minLength": -1}},
+            "required": ["x"],
+        },
+        id="negative-minLength",
+    ),
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"x": {"type": "string", "maxLength": -1}},
+            "required": ["x"],
+        },
+        id="negative-maxLength",
+    ),
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"x": {"type": "array", "minItems": -1}},
+            "required": ["x"],
+        },
+        id="negative-minItems",
+    ),
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"x": {"type": ["string", "string"]}},
+            "required": ["x"],
+        },
+        id="duplicate-type-array",
+    ),
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"x": {"type": ["string", "foo"]}},
+            "required": ["x"],
+        },
+        id="illegal-type-array-value",
+    ),
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"x": {"type": "string", "enum": "a"}},
+            "required": ["x"],
+        },
+        id="enum-not-list",
+    ),
+    pytest.param(
+        {"type": "object", "properties": {"x": 5}, "required": ["x"]},
+        id="property-not-schema",
+    ),
+    pytest.param(
+        {
+            "type": "object",
+            "properties": {"x": {"type": "array", "items": [{"type": "integer"}]}},
+            "required": ["x"],
+        },
+        id="items-tuple-form",
+    ),
+]
+
+
+@pytest.mark.parametrize("parameters", _META_INVALID_PARAMETERS)
+async def test_meta_invalid_schema_rejected_at_assembly(
+    parameters: dict[str, Any],
+) -> None:
+    """元 schema 判定非法的结构：装配期隔离，不注册。"""
+    report = _assembly_report(parameters)
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert report.skipped[0].name == "calendar_query"
+    assert "非法" in report.skipped[0].reason
+
+
+async def test_rust_only_pattern_not_rejected_by_meta_schema() -> None:
+    """``\\p{L}+`` 是 Rust 合法正则：元 schema 不做 Python re 预校验。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"date": {"type": "string", "pattern": "\\p{L}+"}},
+            "required": ["date"],
+        }
+    )
+    assert report.registered == ["calendar_query"]
+    assert report.skipped_count == 0
+
+
+async def test_undeclared_required_property_rejected_at_assembly() -> None:
+    """``required`` 引用未声明属性：装配期隔离。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"date": {"type": "string"}},
+            "required": ["date", "ghost"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert report.skipped[0].name == "calendar_query"
+    assert "未声明" in report.skipped[0].reason
+
+
+@pytest.mark.parametrize(
+    "property_schema",
+    [
+        pytest.param({"type": "string", "enum": []}, id="property-enum-empty"),
+        pytest.param(
+            {"type": "array", "items": {"type": "string", "enum": []}},
+            id="items-enum-empty",
+        ),
+    ],
+)
+async def test_empty_enum_rejected_at_assembly(
+    property_schema: dict[str, Any],
+) -> None:
+    """空 ``enum`` 列表（含 items 递归）：装配期隔离。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert report.skipped[0].name == "calendar_query"
+    assert "为空" in report.skipped[0].reason

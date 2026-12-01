@@ -40,6 +40,8 @@ from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import httpx
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError as JsonSchemaError
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -377,6 +379,45 @@ def _verify_args_model(
                 continue
 
 
+def _reject_undeclared_required(schema: JsonSchema, tool_name: str) -> None:
+    """拒绝 ``required`` 引用未声明属性的 schema（元 schema 不检查该语义）。
+
+    Args:
+        schema: 工具参数 JSON Schema。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: ``required`` 含 ``properties`` 未声明的属性名。
+    """
+    missing = set(schema.required) - set(schema.properties)
+    if missing:
+        raise _extension_error(
+            tool_name,
+            f"参数 schema required 引用未声明属性: {sorted(missing)}",
+        )
+
+
+def _reject_empty_enums(
+    sub_schema: Mapping[str, Any], prop_name: str, tool_name: str
+) -> None:
+    """拒绝空 ``enum`` 列表（含 ``items`` 递归；空列表会让约束全部失效）。
+
+    Args:
+        sub_schema: 属性子模式。
+        prop_name: 属性名（错误文本定位面）。
+        tool_name: 工具名（错误文本定位面）。
+
+    Raises:
+        BusinessException: ``enum`` 为空列表。
+    """
+    enum_values = sub_schema.get("enum")
+    if isinstance(enum_values, list) and not enum_values:
+        raise _extension_error(tool_name, f"参数 {prop_name} 的 enum 为空")
+    items = sub_schema.get("items")
+    if isinstance(items, Mapping):
+        _reject_empty_enums(items, prop_name, tool_name)
+
+
 def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
     """把工具 ``parameters`` JSON Schema 编译为参数校验 Model Class。
 
@@ -389,9 +430,12 @@ def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
         校验并物化默认值）。
 
     Raises:
-        BusinessException: 参数 schema 无法编译（非法正则 / 负长度 / 超大长度 /
-            属性名遮蔽 BaseModel 属性 / 键名冲突等）；或编译结果无法接受典型
-            探针值（矛盾 schema）。两类失败均在装配期隔离，不阻塞启动。
+        BusinessException: 参数 schema 未通过元 schema 校验（非法长度 / 非法
+            类型数组 / enum 非列表 / properties 子值非 schema / items 元组
+            形态等）；``required`` 引用未声明属性；``enum`` 为空列表；参数
+            schema 无法编译（非法正则 / 负长度 / 超大长度 / 属性名遮蔽
+            BaseModel 属性 / 键名冲突等）；或编译结果无法接受典型探针值
+            （矛盾 schema）。全部失败均在装配期隔离，不阻塞启动。
     """
     field_definitions: dict[str, Any] = {}
     required = set(schema.required)
@@ -414,6 +458,23 @@ def _build_args_model(schema: JsonSchema, *, tool_name: str) -> type[BaseModel]:
     # 运行期访问被遮蔽属性语义不定——把警告升级为异常，与编译失败同路隔离。
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
+        # 元 schema 只裁决结构合法性；format_checker=None 关闭 Python re 对
+        # pattern 的预校验——正则方言的裁决权只归 pydantic-core（Rust）。
+        try:
+            Draft202012Validator.check_schema(
+                schema.model_dump(exclude_none=True, by_alias=True),
+                format_checker=None,
+            )
+        except JsonSchemaError as exc:
+            raise _extension_error(
+                tool_name, f"参数 schema 非法: {str(exc.message)[:160]}"
+            ) from exc
+        _reject_undeclared_required(schema, tool_name)
+        for enum_prop_name, prop_raw_schema in schema.properties.items():
+            prop_schema: Mapping[str, Any] = (
+                prop_raw_schema if isinstance(prop_raw_schema, Mapping) else {}
+            )
+            _reject_empty_enums(prop_schema, enum_prop_name, tool_name)
         try:
             args_model: type[BaseModel] = create_model(
                 "ExtensionToolArgsModel",
