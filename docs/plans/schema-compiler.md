@@ -117,6 +117,7 @@ with warnings.catch_warnings():
 - **p13.3 items 级矩阵**：`[1]` → string_type（非裸 TypeError）；`["c"]` 对 `enum:["a","b"]` → 拒；items `enum:[a]+pattern:^b$` → 装配期拒。
 - **B1**：`{"pattern":...}` / `{"enum":["a","b"]}` / `{"minimum":5}` 无 type → 拒；`{"description":"x"}` 无 type → 放行（Any）。
 - 既有 `test_value_contradictory_schema_rejected_at_assembly` / `test_enum_constraint_with_satisfying_member_accepted` / `test_incompatible_schema_skipped_at_registration` / `test_mixed_literal_with_incompatible_constraint_fails_controlled` **逐条判定**：断言仍成立 → 零改动；行为按拍板变化（如 items 级 `[1,"a"]` 从 skipped 变可用、顶层 `["a",1]` 从放行变拒绝）→ 改断言并在报告列明。
+  - **勘误（深审 S3 偏离 2 判定）**：「顶层 `["a",1]` 从放行变拒绝」措辞不准。按 §3.1 的 `type ∧ enum` 交集语义，`type:"string"`+`pattern:"^a$"`+`["a",1]` 的成员 `"a"` 同时满足 type 与 enum 与 pattern → **两序一致：注册**；成员 `1` 被 type 拒（`string_type`）。A1 的缺陷是顺序依赖，闭合 = 两序一致，不等于拒绝。
 - `test_execute_mixed_literal_constraint_type_error_isolated`（registry 直测）**保留**——S3 后对扩展工具不可达，仍是内置手写模型的纵深防御。
 - `docs/backend/tools.md:58-74` 重写「执行面清单」：type 严格（含 enum）、type 数组规则、B1 白名单、default 校验、封闭关键字集、Rust regex 方言（lookbehind/反向引用不支持，`$` 更严）；删掉顺序依赖的描述。
 - `docs/LEDGER.md` §5 记录（主 Agent）。
