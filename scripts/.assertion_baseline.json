@@ -2,9 +2,9 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10340,
-    "raises": 799,
-    "files": 240
+    "asserts": 10400,
+    "raises": 800,
+    "files": 241
   },
   "files": {
     "backend/src/tests/unit/test_admin_auth.py": {
@@ -198,9 +198,9 @@
       "digest": "b32b45c87af2bd2250269c0518a89492925640f34a027dc4e3f8cc47fbc9f222"
     },
     "backend/src/tests/unit/test_chat_core_memory.py": {
-      "asserts": 49,
+      "asserts": 52,
       "raises": 0,
-      "digest": "e9c901d83680358007801d3dcee0857e511586e67eeff5cbc6de16594d17e086"
+      "digest": "64b84bcee154b8d80326ad7fe8683a23efdb830c9c76a62967fa20b0e24b4959"
     },
     "backend/src/tests/unit/test_chat_directives.py": {
       "asserts": 20,
@@ -378,9 +378,9 @@
       "digest": "d9eec42fd1465148754c62108feefd20d46b41d025f8eff74b3fdcf7611a435d"
     },
     "backend/src/tests/unit/test_core_memory_tool.py": {
-      "asserts": 20,
+      "asserts": 22,
       "raises": 2,
-      "digest": "e55aba6f2ae2cc1bbcfaff3d05b845c5a25cf216ffef7c5de9dc6a5aabc7c0e7"
+      "digest": "3bc2340407a1d7f418357642a92564f8d6fbe650396409de22c77b14a9eb684b"
     },
     "backend/src/tests/unit/test_core_thread_pool.py": {
       "asserts": 19,
@@ -468,9 +468,9 @@
       "digest": "10783351ae710954fccfdd02e842d00b995fcc6582a3463f6d78423a03124107"
     },
     "backend/src/tests/unit/test_duty_service.py": {
-      "asserts": 87,
+      "asserts": 88,
       "raises": 0,
-      "digest": "9f9c420d65214a610f442d56feb8c9b5b229093942201be8479a0ab91415de1d"
+      "digest": "c5c6622824c0c12ead56c1b4c3712aab4b3083e9815c96de1bd71924352b1985"
     },
     "backend/src/tests/unit/test_duty_settings.py": {
       "asserts": 35,
@@ -498,9 +498,9 @@
       "digest": "0510e57158249b8175864d17ef116135476bfa0c63b40d8bb71a81dce251a393"
     },
     "backend/src/tests/unit/test_extension_tools.py": {
-      "asserts": 179,
+      "asserts": 203,
       "raises": 9,
-      "digest": "2823fb20af04ab3cd1d80df05ccaeaed6b8c20ee3e1f10cbc9a88fe7df26f941"
+      "digest": "e27b5a880e18195d8c60a317270d8ea6be9a231b6825fe39cc2e4a16acfcb549"
     },
     "backend/src/tests/unit/test_facts_api.py": {
       "asserts": 37,
@@ -603,9 +603,9 @@
       "digest": "881b3786e626e3f61462635b8b028c90e65fc25f42c1369c7a2dbffa0b956f55"
     },
     "backend/src/tests/unit/test_look_at_tool.py": {
-      "asserts": 26,
+      "asserts": 31,
       "raises": 0,
-      "digest": "7a7241e887a436225cbc237ec94daa870cab1df4c8d3295a82113f1d72c2910a"
+      "digest": "60215d72d888770cbcf4080c0ec2e431dd5fd442b7ea113e61bcec7248ab3b2d"
     },
     "backend/src/tests/unit/test_memories_api.py": {
       "asserts": 93,
@@ -948,9 +948,9 @@
       "digest": "95b33e033a41e54aa53a9077fa011e4b811685c2ddf51b49368d5ab1ea8835d8"
     },
     "backend/src/tests/unit/test_search_tool.py": {
-      "asserts": 20,
+      "asserts": 24,
       "raises": 0,
-      "digest": "647412e4fd3962c424c18651b2560f9c2ff9cc92ae736ded6a68d7caa4a563a7"
+      "digest": "86eb920361973085582b702239b2a0f66f95445ea2e67060d741bc1535538dd5"
     },
     "backend/src/tests/unit/test_skills_api.py": {
       "asserts": 39,
@@ -1013,39 +1013,44 @@
       "digest": "71fadf4a851d819fecf833c567841707b573f28b46687da28c76fd3e32e57458"
     },
     "backend/src/tests/unit/test_tools_browser_sidecar_client.py": {
-      "asserts": 41,
+      "asserts": 44,
       "raises": 0,
-      "digest": "885a4d7badbdd3120f65611848306c06eed03d65e603fb3ba6cf7baf26dfb2cd"
+      "digest": "dbd5d548ff78c81237a05fcb7cfaf94630d892f24865a6bbbb77dafb2ce636f9"
     },
     "backend/src/tests/unit/test_tools_browser_sidecar_registry.py": {
       "asserts": 38,
       "raises": 0,
-      "digest": "b85b72f406e105ed83928dbc9a0baa36c84f7fabf9eb5431337c0d992470cbc0"
+      "digest": "ccadee66615c4acd68c43538c981f634d7c7963eb720c7910dac7f7c3233edb0"
     },
     "backend/src/tests/unit/test_tools_browser_sidecar_settings.py": {
       "asserts": 17,
       "raises": 4,
       "digest": "b372fae5c69e01c95d42f9117e731bb75a418e14931581e8fa6ab065975533a4"
     },
-    "backend/src/tests/unit/test_tools_registry.py": {
-      "asserts": 64,
+    "backend/src/tests/unit/test_tools_error_codes.py": {
+      "asserts": 6,
       "raises": 1,
-      "digest": "fed507c145a2ccd50d634a5900bdf1f451649e77c4d56b74790523fb913290cb"
+      "digest": "6b0f745643634054c27b8863e5a23623cf5bdf3742aa656d1f31f6815e8c2b4a"
+    },
+    "backend/src/tests/unit/test_tools_registry.py": {
+      "asserts": 71,
+      "raises": 1,
+      "digest": "6d23dad0800240efbe8b072cd83d17a29895cd444e8ebdb41a7e25d6beb71e4b"
     },
     "backend/src/tests/unit/test_tools_sandbox_bili.py": {
       "asserts": 41,
       "raises": 14,
-      "digest": "d35114dc48b1c6eb0894e481d9f4b73541dc951ee68b1d56fa6074000fc57936"
+      "digest": "92ef20b419cc0922dbab596f05c2830d87be1202f89e762643392acd90c9366f"
     },
     "backend/src/tests/unit/test_tools_sandbox_client.py": {
-      "asserts": 43,
+      "asserts": 47,
       "raises": 0,
-      "digest": "a48d1756846cbadff1a663e1dfb40d37e1940a1bc0958be0b46eeddfd97fd693"
+      "digest": "dd7c84eca152868d58fc1725f0f2c29285a192662e2da70e82f27da562414abd"
     },
     "backend/src/tests/unit/test_tools_sandbox_registry.py": {
-      "asserts": 26,
+      "asserts": 27,
       "raises": 10,
-      "digest": "65a80709e77a90a2dba7f2e3d2d79019844177bd4b1010feefd60ef07cb9a268"
+      "digest": "620342b3fa370d9f8300f4440f31322620d2941934f618d8df7151a3a2865e9d"
     },
     "backend/src/tests/unit/test_tools_sandbox_settings.py": {
       "asserts": 17,

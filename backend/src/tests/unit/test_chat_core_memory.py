@@ -444,6 +444,7 @@ async def test_empty_executable_face_still_blocks_out_of_face_call() -> None:
     ]
     feedback = tool_rounds[-1].content
     assert ("未注册工具: " + CORE_MEMORY_TOOL_NAME) in feedback
+    assert '"error_code":"UNREGISTERED_TOOL"' in feedback
     assert "可用" not in feedback
 
 
@@ -511,6 +512,7 @@ async def test_peer_turn_out_of_face_tool_call_blocked_before_executor() -> None
     ]
     feedback = tool_rounds[-1].content
     assert ("未注册工具: " + "calendar_query") in feedback
+    assert '"error_code":"UNREGISTERED_TOOL"' in feedback
     assert "可用" not in feedback
     assert "secret_tool" not in feedback
     follow_up = gateway.chat_calls[1]
@@ -548,6 +550,7 @@ async def test_peer_turn_unknown_tool_feedback_has_no_available_list() -> None:
     ]
     feedback = tool_rounds[-1].content
     assert ("未注册工具: " + "no_such_tool") in feedback
+    assert '"error_code":"UNREGISTERED_TOOL"' in feedback
     assert "可用" not in feedback
     assert "calendar_query" not in feedback
     assert "secret_tool" not in feedback

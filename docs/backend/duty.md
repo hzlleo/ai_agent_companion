@@ -9,7 +9,7 @@
 | `harness/llm/llm_models.py`（扩展） | 原生工具调用 Model Classes：`ToolDefinitionModel` / `ToolCallModel` / `ToolParametersSchema` + 消息形态扩展（assistant `tool_calls` 轮 / `tool` 结果轮） | `ToolDefinitionModel` / `ToolCallModel` / `TOOL_CHOICE_AUTO` / `ChatMessageRole.TOOL` |
 | `harness/llm/client.py`（扩展） | 请求构建携带 `tools` / `tool_choice`；响应 `tool_calls` robust 解析（arguments JSON 字符串 → dict） | `LlmHttpClient.chat(..., tools=?, tool_choice=?)` |
 | `harness/llm/gateway.py`（扩展） | `chat_by_role(..., tools=None)` 透传（非流式）；用量发射契约不变 | `LlmGateway.chat_by_role` |
-| `harness/tools/tool_models.py` | 工具域 Unit 文件：规格 / 结果 / 请求 Model Classes + 内置工具参数面 + 检索服务注入协议 | `ToolSpecModel` / `ToolResultModel` / `ToolCallRequestModel` / `MemorySearchFace` |
+| `harness/tools/tool_models.py` | 工具域 Unit 文件：规格 / 结果 / 请求 Model Classes + 失败错误码词表 + 内置工具参数面 + 检索服务注入协议 | `ToolSpecModel` / `ToolResultModel` / `ToolErrorCode` / `ToolCallRequestModel` / `MemorySearchFace` |
 | `harness/tools/registry.py` | ToolRegistry（注册 / OpenAI 定义列举 / 隔离执行）+ 内置工具工厂 | `ToolRegistry` / `register_builtin_tools` / `build_current_time_tool` / `build_search_memory_tool` |
 | `harness/duty/duty_models.py` | 值班轮 Unit 文件：运行参数 / 步骤条目 / 报告终态 | `DutyRunConfigModel` / `DutyStepModel` / `DutyReportModel` / `DutyStatus` / `DutyOwnerDelivery` |
 | `harness/duty/duty_prompts.py` | duty prompt Unit 文件（版本常量 + sha256 byte-lock，与 chat/prompts.py 同约定） | `DUTY_CHARTER_TEMPLATE` / `TOOL_LIST_TEMPLATE` / `TOOL_RESULT_WRAPPER_TEMPLATE` / `FINAL_REPORT_INSTRUCTION_TEMPLATE` |
@@ -36,7 +36,7 @@
     ↓ ② 参数校验（args_model 逐工具 Model Class——默认值物化；失败 → ok=False）
     ↓ ③ 执行器调用（异步 Callable[[dict], Awaitable[dict]]；异常捕获隔离 → ok=False）
     ↓ ④ 计时（epoch 毫秒差——成功 / 失败路径均落 latency_ms）
-ToolResultModel(tool, ok, result, error, latency_ms)
+ToolResultModel(tool, ok, result, error, error_code, latency_ms)
 ```
 
 - **list_specs()**：直接产出 `list[ToolDefinitionModel]`（llm 请求 `tools` 面——duty 轮经 `gateway.chat_by_role(..., tools=registry.list_specs())` 透传）；
@@ -133,13 +133,16 @@ duty 出站经 `ChannelRouter.get_adapter` 公共读取面获取 Telegram 适配
     "steps": [
       {
         "call": {"name": "search_memory", "arguments": {"query": "主人 近况", "limit": 5}},
-        "result": {"tool": "search_memory", "ok": true, "result": {"count": 3, "results": []}, "error": null, "latency_ms": 42}
+        "result": {"tool": "search_memory", "ok": true, "result": {"count": 3, "results": []}, "error": null, "error_code": null, "latency_ms": 42}
       }
     ],
     "error": null
   }
 }
 ```
+
+`details.steps[].result` 是 `ToolResultModel` 的序列化形态；`error_code`
+为加性字段，历史持久化行缺少该键时按 `None` 解码，无需数据库迁移。
 
 ## 中央调度器（harness/scheduler.py）
 

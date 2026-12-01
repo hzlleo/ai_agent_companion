@@ -17,6 +17,7 @@ import pytest
 from packages.harness.config.models import ToolsSandboxSettings
 from packages.harness.tools.sandbox import ToolSandboxClient, build_sandbox_client
 from packages.harness.tools.sandbox_models import InvokeResponseModel
+from packages.harness.tools.tool_models import ToolErrorCode
 
 #: conftest 硬覆盖的测试专用 token 变量（token_env 缺省指向形态）。
 _TEST_TOKEN_ENV = "SANDBOX_TEST_TOKEN"
@@ -88,7 +89,7 @@ class TestConstruction:
         result = await client.invoke("http_fetch", {"url": "https://example.com/x"})
         assert result.ok is False
         assert result.tool == "http_fetch"
-        assert "token 未配置" in (result.error or "")
+        assert result.error_code == ToolErrorCode.SANDBOX_TOKEN_MISSING
         assert calls == []
 
     async def test_token_whitespace_normalized(
@@ -146,6 +147,7 @@ class TestInvokeMapping:
         assert result.tool == "http_fetch"
         assert result.result == {"status_code": 200}
         assert result.error is None
+        assert result.error_code is None
         assert result.latency_ms == 42
 
     async def test_wire_failure_maps_to_tool_result(self) -> None:
@@ -157,6 +159,7 @@ class TestInvokeMapping:
         )
         result = await client.invoke("http_fetch", {"url": "https://evil.example.org/x"})
         assert result.ok is False
+        assert result.error_code == ToolErrorCode.SANDBOX_TOOL_FAILED
         assert "允许清单" in (result.error or "")
         assert result.result == {}
 
@@ -165,13 +168,14 @@ class TestInvokeMapping:
         client = _client(lambda request: _wire_response(InvokeResponseModel(ok=False)))
         result = await client.invoke("http_fetch", {})
         assert result.ok is False
-        assert result.error == "沙盒工具执行失败"
+        assert result.error_code == ToolErrorCode.SANDBOX_TOOL_FAILED
 
     async def test_non_200_status_mapped(self) -> None:
         """非成功状态（401 鉴权失败）：ok=False + 状态码入文案。"""
         client = _client(lambda request: httpx.Response(401, json={"detail": "鉴权失败"}))
         result = await client.invoke("http_fetch", {})
         assert result.ok is False
+        assert result.error_code == ToolErrorCode.SANDBOX_HTTP_STATUS
         assert "401" in (result.error or "")
 
     async def test_transport_error_mapped(self) -> None:
@@ -184,7 +188,7 @@ class TestInvokeMapping:
         client = _client(handler)
         result = await client.invoke("http_fetch", {})
         assert result.ok is False
-        assert "沙盒不可达" in (result.error or "")
+        assert result.error_code == ToolErrorCode.SANDBOX_UNREACHABLE
 
     async def test_timeout_mapped(self) -> None:
         """超时路径（ConnectTimeout）：ok=False 沙盒不可达（恒不抛）。"""
@@ -196,6 +200,7 @@ class TestInvokeMapping:
         client = _client(handler)
         result = await client.invoke("http_fetch", {})
         assert result.ok is False
+        assert result.error_code == ToolErrorCode.SANDBOX_UNREACHABLE
         assert "ConnectTimeout" in (result.error or "")
 
     async def test_malformed_wire_body_mapped(self) -> None:
@@ -203,7 +208,7 @@ class TestInvokeMapping:
         client = _client(lambda request: httpx.Response(200, content=b"not-json{"))
         result = await client.invoke("http_fetch", {})
         assert result.ok is False
-        assert "wire 契约破坏" in (result.error or "")
+        assert result.error_code == ToolErrorCode.SANDBOX_WIRE_INVALID
 
 
 class TestHealthProbe:

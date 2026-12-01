@@ -39,7 +39,7 @@ import httpx
 from loguru import logger
 from pydantic import ValidationError
 
-from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.core.errors import BusinessException
 from packages.harness.core.time_utils import now_ms
 from packages.harness.tools.browser_models import (
     BROWSER_LLM_TOOL_NAMES,
@@ -58,7 +58,12 @@ from packages.harness.tools.browser_models import (
     build_screenshot_spec,
 )
 from packages.harness.tools.registry import ToolRegistry
-from packages.harness.tools.tool_models import ToolExecutor, ToolResultModel, ToolSpecModel
+from packages.harness.tools.tool_models import (
+    ToolErrorCode,
+    ToolExecutor,
+    ToolResultModel,
+    ToolSpecModel,
+)
 
 __all__ = [
     "BROWSER_SIDECAR_HEALTH_PATH",
@@ -183,14 +188,20 @@ class BrowserSidecarClient:
             arguments: 调用参数（registry 校验物化后的 dict）。
 
         Returns:
-            执行结果（ok=False + error 携带失败原因——token 未配置 /
-            sidecar 不可达 / 非成功状态 / wire 契约破坏 / sidecar 工具
-            失败；成功时 result = sidecar 工具结果 dict、latency_ms =
-            sidecar 侧执行时延；失败时 latency_ms = 客户端侧往返耗时）。
+            执行结果（ok=False + error_code 机器码 + error 人读原因——
+            token 未配置 / sidecar 不可达 / 非成功状态 / wire 契约破坏 /
+            sidecar 工具失败；成功时 result = sidecar 工具结果 dict、
+            latency_ms = sidecar 侧执行时延；失败时 latency_ms =
+            客户端侧往返耗时）。
         """
         started_ms = now_ms()
         if self._token is None:
-            return self._failure(tool, started_ms, "浏览器 sidecar token 未配置（invoke 短路失败）")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.BROWSER_TOKEN_MISSING,
+                "浏览器 sidecar token 未配置（invoke 短路失败）",
+            )
         request = InvokeRequestModel(tool=tool, arguments=arguments)
         try:
             response = await self._http.post(
@@ -203,14 +214,24 @@ class BrowserSidecarClient:
             logger.warning(
                 "浏览器 sidecar 不可达: tool={}, error={}", tool, type(exc).__name__
             )
-            return self._failure(tool, started_ms, f"sidecar 不可达: {type(exc).__name__}")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.BROWSER_UNREACHABLE,
+                f"sidecar 不可达: {type(exc).__name__}",
+            )
         if response.status_code != 200:
             logger.warning(
                 "浏览器 sidecar invoke 非成功状态: tool={}, status={}",
                 tool,
                 response.status_code,
             )
-            return self._failure(tool, started_ms, f"sidecar 返回非成功状态 {response.status_code}")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.BROWSER_HTTP_STATUS,
+                f"sidecar 返回非成功状态 {response.status_code}",
+            )
         try:
             wire = InvokeResponseModel.model_validate_json(response.content)
         except ValidationError as exc:
@@ -219,11 +240,17 @@ class BrowserSidecarClient:
                 tool,
                 str(exc)[:200],
             )
-            return self._failure(tool, started_ms, "sidecar 响应非法（wire 契约破坏）")
+            return self._failure(
+                tool,
+                started_ms,
+                ToolErrorCode.BROWSER_WIRE_INVALID,
+                "sidecar 响应非法（wire 契约破坏）",
+            )
         if not wire.ok:
             return ToolResultModel(
                 tool=tool,
                 ok=False,
+                error_code=ToolErrorCode.BROWSER_TOOL_FAILED,
                 error=wire.error or "sidecar 工具执行失败",
                 latency_ms=wire.latency_ms,
             )
@@ -239,12 +266,15 @@ class BrowserSidecarClient:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _failure(tool: str, started_ms: int, error: str) -> ToolResultModel:
+    def _failure(
+        tool: str, started_ms: int, error_code: ToolErrorCode, error: str
+    ) -> ToolResultModel:
         """失败终态归一（时延 = 客户端侧往返耗时）。
 
         Args:
             tool: 工具名（echo 回调用面）。
             started_ms: 请求起始 epoch 毫秒。
+            error_code: 失败错误码（sidecar 客户端失败词表成员）。
             error: 人读失败原因。
 
         Returns:
@@ -253,6 +283,7 @@ class BrowserSidecarClient:
         return ToolResultModel(
             tool=tool,
             ok=False,
+            error_code=error_code,
             error=error,
             latency_ms=now_ms() - started_ms,
         )
@@ -363,11 +394,10 @@ def register_browser_sidecar_tools(
     """注册浏览器代理工具到 LLM 工具注册表（默认七工具——evaluate 关闭）。
 
     失败语义（与 ``register_sandbox_tool`` 同范式）：客户端恒不抛
-    （ok=False 终态）；代理执行器把 ok=False 转 ``INTERNAL_ERROR`` 业务
-    异常（sidecar 侧基础设施失败面——无新增错误码，复用既有码表），
-    经 registry 归一 ok=False——工具循环恒不见异常。成功路径按工具
-    格式化结果（read_text 不可信包裹 / screenshot 视觉提示——见
-    :func:`_format_browser_tool_result`）。
+    （ok=False 终态）；代理执行器把 ok=False 按客户端错误码转业务异常
+    （缺省 ``BROWSER_TOOL_FAILED``），经 registry 归一 ok=False——工具
+    循环恒不见异常。成功路径按工具格式化结果（read_text 不可信包裹 /
+    screenshot 视觉提示——见 :func:`_format_browser_tool_result`）。
 
     Args:
         registry: 工具注册表（装配目标——同名后写覆盖前写）。
@@ -386,7 +416,7 @@ def register_browser_sidecar_tools(
             outcome = await client.invoke(spec.name, args)
             if not outcome.ok:
                 raise BusinessException(
-                    code=ErrorCode.INTERNAL_ERROR,
+                    code=outcome.error_code or ToolErrorCode.BROWSER_TOOL_FAILED,
                     message=f"浏览器工具 {spec.name} 执行失败: {outcome.error or '未知原因'}",
                 )
             return _format_browser_tool_result(spec.name, outcome.result)

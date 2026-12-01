@@ -20,7 +20,11 @@ from packages.harness.persona.chara_card import CharaCardModel
 from packages.harness.tools.extension_registry import register_extension_tools
 from packages.harness.tools.extension_tools import build_extension_tool
 from packages.harness.tools.registry import ToolRegistry
-from packages.harness.tools.tool_models import ToolExecutor, ToolSpecModel
+from packages.harness.tools.tool_models import (
+    ToolErrorCode,
+    ToolExecutor,
+    ToolSpecModel,
+)
 
 
 def _extension(
@@ -193,6 +197,7 @@ async def test_header_argument_newline_rejected() -> None:
             tool.name, {"date": "2026-01-01", "note": "line1\nline2"}
         )
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_PLACEHOLDER_INVALID
     assert "含换行" in (result.error or "")
 
 
@@ -222,6 +227,7 @@ async def test_non_2xx_error_includes_status_and_body_not_headers() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_HTTP_STATUS
     error = result.error or ""
     assert "401" in error
     assert "denied by calendar service" in error
@@ -239,6 +245,7 @@ async def test_non_2xx_body_snippet_truncated() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_HTTP_STATUS
     assert "ENDMARK" not in (result.error or "")
 
 
@@ -253,6 +260,7 @@ async def test_response_size_cap() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_RESPONSE_TOO_LARGE
     assert "字节上限" in (result.error or "")
 
 
@@ -282,6 +290,7 @@ async def test_response_size_cap_stops_stream_mid_read() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_RESPONSE_TOO_LARGE
     assert "字节上限" in (result.error or "")
     assert stream.bytes_read < 100
 
@@ -296,9 +305,9 @@ async def test_header_unicode_encoding_failure_is_controlled() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
-    assert result.error is not None
-    assert result.error.startswith(f"{ErrorCode.INTERNAL_ERROR}: ")
-    assert "UnicodeEncodeError" in result.error
+    assert result.error_code == ToolErrorCode.EXTENSION_TRANSPORT_ERROR
+    assert (result.error or "").startswith("EXTENSION_TRANSPORT_ERROR: ")
+    assert "UnicodeEncodeError" in (result.error or "")
 
 
 @pytest.mark.parametrize(
@@ -359,7 +368,7 @@ async def test_json_schema_constraints_reject_violations(
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": value})
     assert result.ok is False
-    assert "参数校验失败" in (result.error or "")
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 @pytest.mark.parametrize(
@@ -389,7 +398,7 @@ async def test_json_schema_strict_types_reject_coercion(
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": value})
     assert result.ok is False
-    assert "参数校验失败" in (result.error or "")
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_json_schema_constraints_accept_valid_values() -> None:
@@ -480,7 +489,9 @@ async def test_items_mixed_enum_with_satisfying_member_is_usable() -> None:
 
     assert accepted.ok is True
     assert enum_violation.ok is False
+    assert enum_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert type_violation.ok is False
+    assert type_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"tags": [1]})
@@ -598,6 +609,7 @@ async def test_non_json_response_fails_controlled() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_INVALID_JSON
     assert "合法 JSON" in (result.error or "")
 
 
@@ -613,8 +625,8 @@ async def test_result_path_miss_fails_controlled() -> None:
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
     assert result.result == {}
-    assert result.error is not None
-    assert result.error.startswith(f"{ErrorCode.INTERNAL_ERROR}: ")
+    assert result.error_code == ToolErrorCode.EXTENSION_RESULT_PATH_MISSING
+    assert (result.error or "").startswith("EXTENSION_RESULT_PATH_MISSING: ")
 
 
 async def test_redirect_not_followed() -> None:
@@ -635,6 +647,7 @@ async def test_redirect_not_followed() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_HTTP_STATUS
     assert "302" in (result.error or "")
     assert len(calls) == 1
 
@@ -650,11 +663,16 @@ async def test_timeout_and_connect_errors_isolated() -> None:
         raise httpx.ConnectError("down", request=request)
 
     tool = _extension()
-    for handler, marker in ((timeout_handler, "超时"), (connect_handler, "ConnectError")):
+    cases = (
+        (timeout_handler, ToolErrorCode.EXTENSION_TIMEOUT, "超时"),
+        (connect_handler, ToolErrorCode.EXTENSION_TRANSPORT_ERROR, "ConnectError"),
+    )
+    for handler, error_code, marker in cases:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             registry, _, _ = _register(tool, lambda: client)
             result = await registry.execute(tool.name, {"date": "2026-01-01"})
         assert result.ok is False
+        assert result.error_code == error_code
         assert marker in (result.error or "")
 
 
@@ -805,6 +823,7 @@ async def test_invalid_url_runtime_failure_isolated() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_TRANSPORT_ERROR
     assert "InvalidURL" in (result.error or "")
 
 
@@ -1069,6 +1088,7 @@ async def test_nullable_type_array_still_enforces_base_type() -> None:
         registry, spec, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"value": 5})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"value": 5})
@@ -1109,8 +1129,11 @@ async def test_nullable_enum_none_is_member_gated() -> None:
     assert accepted.ok is True
     assert accepted_none.ok is True
     assert bad_member.ok is False
+    assert bad_member.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert bad_type.ok is False
+    assert bad_type.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert rejected_none.ok is False
+    assert rejected_none.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert with_spec.args_model is not None
     assert without_spec.args_model is not None
     with pytest.raises(ValidationError) as type_error:
@@ -1138,6 +1161,7 @@ async def test_non_nullable_type_rejects_none_even_if_enum_contains_it() -> None
         registry, spec, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"value": None})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"value": None})
@@ -1300,7 +1324,9 @@ async def test_items_enum_enforced_per_element() -> None:
         type_violation = await registry.execute(tool.name, {"value": [1]})
     assert accepted.ok is True
     assert enum_violation.ok is False
+    assert enum_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert type_violation.ok is False
+    assert type_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"value": [1]})
@@ -1325,6 +1351,7 @@ async def test_optional_enum_without_default_registers() -> None:
     assert omitted.ok is True
     assert accepted.ok is True
     assert rejected.ok is False
+    assert rejected.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_items_enum_without_satisfying_member_rejected() -> None:
@@ -1447,6 +1474,7 @@ async def test_const_normalized_to_single_member_enum() -> None:
         rejected = await registry.execute(tool.name, {"value": "b"})
     assert accepted.ok is True
     assert rejected.ok is False
+    assert rejected.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 # ---------------------------------------------------------------------------
@@ -1502,6 +1530,7 @@ async def test_items_enum_with_max_items_zero_registers() -> None:
 
     assert empty.ok is True
     assert one.ok is False
+    assert one.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_items_enum_with_min_items_rejects_true_contradiction() -> None:
@@ -1657,6 +1686,7 @@ async def test_const_enum_intersection_narrows_to_const() -> None:
         rejected = await registry.execute(tool.name, {"value": "b"})
     assert accepted.ok is True
     assert rejected.ok is False
+    assert rejected.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_nested_array_enum_rejected_at_assembly() -> None:
@@ -1696,6 +1726,7 @@ async def test_float_min_length_normalized_to_int() -> None:
         too_short = await registry.execute(tool.name, {"value": "a"})
         accepted = await registry.execute(tool.name, {"value": "ab"})
     assert too_short.ok is False
+    assert too_short.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert accepted.ok is True
 
 
@@ -1721,4 +1752,5 @@ async def test_float_max_items_normalized_to_int() -> None:
         too_long = await registry.execute(tool.name, {"value": ["a", "b"]})
         accepted = await registry.execute(tool.name, {"value": ["a"]})
     assert too_long.ok is False
+    assert too_long.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert accepted.ok is True

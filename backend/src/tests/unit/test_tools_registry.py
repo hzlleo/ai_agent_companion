@@ -18,6 +18,7 @@ import pytest
 from pydantic import BaseModel, Field, create_model, field_validator
 
 from packages.harness.core.context import bind_context
+from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.memory.retrieval_models import (
     MemoryRefType,
     MemorySearchQueryDTO,
@@ -34,6 +35,7 @@ from packages.harness.tools.registry import (
 from packages.harness.tools.tool_models import (
     GetCurrentTimeArgsModel,
     SearchMemoryArgsModel,
+    ToolErrorCode,
     ToolSpecModel,
 )
 
@@ -140,11 +142,19 @@ async def test_execute_unknown_tool_isolated() -> None:
     result = await registry.execute("nope")
     assert result.ok is False
     assert result.tool == "nope"
-    assert (result.error or "").startswith("未注册工具: " + "nope")
+    assert result.error_code == ToolErrorCode.UNREGISTERED_TOOL
     assert "可用" not in (result.error or "")
     assert "echo" not in (result.error or "")
     assert result.result == {}
     assert result.latency_ms >= 0
+
+
+async def test_execute_unknown_tool_reports_unregistered_code() -> None:
+    """未知工具：失败结果携带未注册机器码。"""
+    registry = ToolRegistry()
+    result = await registry.execute("nope")
+    assert result.ok is False
+    assert result.error_code == "UNREGISTERED_TOOL"
 
 
 async def test_execute_args_validation_failure_isolated() -> None:
@@ -154,9 +164,10 @@ async def test_execute_args_validation_failure_isolated() -> None:
     registry.register(spec, executor)
     out_of_range = await registry.execute("echo", {"value": 99})
     assert out_of_range.ok is False
-    assert "参数校验失败" in (out_of_range.error or "")
+    assert out_of_range.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     unknown_key = await registry.execute("echo", {"value": 1, "extra": True})
     assert unknown_key.ok is False
+    assert unknown_key.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_execute_args_defaults_materialized() -> None:
@@ -202,7 +213,7 @@ async def test_execute_mixed_literal_constraint_type_error_isolated() -> None:
     )
     result = await registry.execute("mixed_literal", {"value": 1})
     assert result.ok is False
-    assert "参数校验失败" in (result.error or "")
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +295,7 @@ async def test_validate_args_validator_bug_isolated(
     )
     result = await registry.execute("buggy", {"x": 2})
     assert result.ok is False
-    assert "参数校验失败" in (result.error or "")
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_ERROR
 
 
 async def test_validate_args_cancelled_error_propagates() -> None:
@@ -334,19 +345,37 @@ async def test_execute_executor_exception_isolated() -> None:
 
     async def _business_boom(args: dict[str, Any]) -> dict[str, Any]:
         """抛 BusinessException 的执行器。"""
-        from packages.harness.core.errors import BusinessException, ErrorCode
-
         raise BusinessException(code=ErrorCode.VALIDATION_ERROR, message="参数面拒绝")
 
     registry.register(ToolSpecModel(name="boom", description=""), _boom)
     registry.register(ToolSpecModel(name="biz_boom", description=""), _business_boom)
     runtime_result = await registry.execute("boom")
     assert runtime_result.ok is False
-    assert "工具执行器异常" in (runtime_result.error or "")
+    assert runtime_result.error_code == ToolErrorCode.EXECUTOR_ERROR
     biz_result = await registry.execute("biz_boom")
     assert biz_result.ok is False
-    assert "VALIDATION_ERROR" in (biz_result.error or "")
+    assert biz_result.error_code == "VALIDATION_ERROR"
     assert "参数面拒绝" in (biz_result.error or "")
+
+
+@pytest.mark.parametrize(
+    "raw_code",
+    ["not a code", "X\n", "", "中文", "A" * 65, "_X", "1X"],
+)
+async def test_execute_malformed_business_code_falls_back_to_executor_error(
+    raw_code: str,
+) -> None:
+    """业务异常码不符合机器码形态：归一通用执行器错误码且不上抛。"""
+    registry = ToolRegistry()
+
+    async def _bad_code(args: dict[str, Any]) -> dict[str, Any]:
+        """抛畸形业务码的执行器。"""
+        raise BusinessException(code=raw_code, message="畸形码")
+
+    registry.register(ToolSpecModel(name="bad_code", description=""), _bad_code)
+    result = await registry.execute("bad_code")
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXECUTOR_ERROR
 
 
 async def test_execute_none_arguments_treated_as_empty() -> None:
@@ -368,6 +397,7 @@ async def test_execute_success_carries_result_and_timing() -> None:
     assert result.tool == "echo"
     assert result.result == {"echo": 3}
     assert result.error is None
+    assert result.error_code is None
     assert result.latency_ms >= 0
 
 
@@ -400,6 +430,7 @@ async def test_current_time_tool_rejects_arguments() -> None:
     register_builtin_tools(registry)
     result = await registry.execute(CURRENT_TIME_TOOL_NAME, {"unexpected": 1})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +480,7 @@ async def test_search_memory_tool_missing_persona_context() -> None:
     registry.register(spec, executor)
     result = await registry.execute(SEARCH_MEMORY_TOOL_NAME, {"query": "日记"})
     assert result.ok is False
-    assert "人格上下文" in (result.error or "")
+    assert result.error_code == "PERSONA_CONTEXT_REQUIRED"
 
 
 async def test_search_memory_tool_non_numeric_persona() -> None:
@@ -461,7 +492,7 @@ async def test_search_memory_tool_non_numeric_persona() -> None:
     async with bind_context(persona_id="not-a-number"):
         result = await registry.execute(SEARCH_MEMORY_TOOL_NAME, {"query": "日记"})
     assert result.ok is False
-    assert "非数值" in (result.error or "")
+    assert result.error_code == "VALIDATION_ERROR"
 
 
 async def test_search_memory_tool_service_failure_isolated() -> None:
@@ -473,7 +504,7 @@ async def test_search_memory_tool_service_failure_isolated() -> None:
     async with bind_context(persona_id="701"):
         result = await registry.execute(SEARCH_MEMORY_TOOL_NAME, {"query": "日记"})
     assert result.ok is False
-    assert "工具执行器异常" in (result.error or "")
+    assert result.error_code == ToolErrorCode.EXECUTOR_ERROR
 
 
 async def test_register_builtin_tools_matrix() -> None:

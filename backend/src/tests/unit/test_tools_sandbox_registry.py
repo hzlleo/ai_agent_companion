@@ -1,7 +1,7 @@
 """harness/tools 沙盒注册测试——register_sandbox_tool 代理回路 + 规格面。
 
 覆盖矩阵：代理执行器回路（fake 客户端 ok → registry ok=True；ok=False →
-INTERNAL_ERROR 归一）；本地参数校验（fail-fast——客户端零调用）与默认值
+按客户端码转业务异常（缺省 SANDBOX_TOOL_FAILED））；本地参数校验（fail-fast——客户端零调用）与默认值
 物化（timeout 默认 10 经 wire）；http_fetch 规格的 LLM 呈现面（名称 /
 schema 形态 / args_model）；HttpFetchArgsModel 校验矩阵；wire 契约模型
 基础面（与沙盒树镜像的同一组断言——漂移门禁的行为锚点）。
@@ -24,7 +24,7 @@ from packages.harness.tools.sandbox_models import (
     InvokeResponseModel,
     build_http_fetch_spec,
 )
-from packages.harness.tools.tool_models import ToolResultModel
+from packages.harness.tools.tool_models import ToolErrorCode, ToolResultModel
 
 
 class FakeSandboxClient:
@@ -69,13 +69,14 @@ class TestRegisterSandboxTool:
         assert result.ok is True
         assert result.tool == HTTP_FETCH_TOOL_NAME
         assert result.result == {"status_code": 200, "body": "ok"}
+        assert result.error_code is None
         # wire 面：参数经本地默认值物化后透传（timeout 默认 10）
         assert client.invocations == [
             (HTTP_FETCH_TOOL_NAME, {"url": "https://example.com/x", "timeout_seconds": 10})
         ]
 
     async def test_proxy_failure_maps_to_business_error(self) -> None:
-        """代理回路（失败）：fake ok=False → INTERNAL_ERROR 归一（registry 隔离）。"""
+        """代理回路（失败）：fake ok=False → 按客户端码转业务异常（registry 隔离）。"""
         client = FakeSandboxClient(fail=True, error="目标域名不在允许清单: evil.example.org")
         registry = _registered_registry(client)
         result = await registry.execute(
@@ -83,8 +84,7 @@ class TestRegisterSandboxTool:
         )
         assert result.ok is False
         assert result.result == {}
-        assert "INTERNAL_ERROR" in (result.error or "")
-        assert "沙盒工具 http_fetch 执行失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.SANDBOX_TOOL_FAILED
         assert "允许清单" in (result.error or "")
 
     async def test_local_validation_fail_fast(self) -> None:
@@ -95,7 +95,7 @@ class TestRegisterSandboxTool:
             HTTP_FETCH_TOOL_NAME, {"url": "ftp://example.com/file"}
         )
         assert result.ok is False
-        assert "参数校验失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         assert client.invocations == []
 
     async def test_local_timeout_bounds_enforced(self) -> None:
@@ -107,6 +107,7 @@ class TestRegisterSandboxTool:
             {"url": "https://example.com/x", "timeout_seconds": 31},
         )
         assert result.ok is False
+        assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         assert client.invocations == []
 
     async def test_spec_listed_for_llm(self) -> None:

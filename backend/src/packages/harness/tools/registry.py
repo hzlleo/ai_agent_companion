@@ -3,11 +3,11 @@
 职责链（单一执行入口 :meth:`ToolRegistry.execute`）::
 
     ToolCallRequestModel / (name, arguments)
-        ↓ ① 寻址（未注册工具 → ok=False + error，不上抛）
+        ↓ ① 寻址（未注册工具 → ok=False + error_code + error，不上抛）
         ↓ ② 参数校验（args_model 逐工具 Model Class 校验 + 默认值物化；
-        ↓     失败 → ok=False + error）
-        ↓ ③ 执行器调用（异步；异常捕获隔离 → ok=False + error——
-        ↓     **execute 恒不抛异常**）
+        ↓     失败 → ok=False + error_code + error）
+        ↓ ③ 执行器调用（异步；异常捕获隔离 → ok=False + error_code +
+        ↓     error——**execute 恒不抛异常**）
         ↓ ④ 时延测量（epoch 毫秒差——成功 / 失败路径均计时）
 
 设计决策：
@@ -33,6 +33,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -53,6 +54,7 @@ from packages.harness.tools.tool_models import (
     MemorySearchFace,
     SearchMemoryArgsModel,
     ToolCallRequestModel,
+    ToolErrorCode,
     ToolExecutor,
     ToolResultModel,
     ToolSpecModel,
@@ -74,6 +76,10 @@ SEARCH_MEMORY_TOOL_NAME: str = "search_memory"
 
 #: epoch 毫秒 → 本地格式化时间的输出格式（naive 本地时间——无时区数据库）。
 _LOCAL_TIME_FORMAT: str = "%Y-%m-%d %H:%M:%S"
+
+#: 结果模型错误码字段的机器码形态（大写字母开头，后接大写字母 / 数字 /
+#: 下划线，总长不超过 64；畸形业务异常码在写入前按此形态收敛）。
+_MACHINE_CODE_PATTERN: re.Pattern[str] = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 #: 无参数工具的 JSON Schema（空 object——模型不可传参）。
 _EMPTY_OBJECT_SCHEMA: ToolParametersSchema = ToolParametersSchema(
@@ -200,19 +206,47 @@ class ToolRegistry:
         started_ms = now_ms()
         entry = self._entries.get(name)
         if entry is None:
-            logger.debug("未注册工具（可用清单仅排障面，不进模型上下文）: name={}, available={}", name, self.tool_names)
-            return self._failure(name, started_ms, f"未注册工具: {name}")
+            logger.debug(
+                "未注册工具（可用清单仅排障面，不进模型上下文）: name={}, "
+                "error_code={}, available={}",
+                name,
+                ToolErrorCode.UNREGISTERED_TOOL,
+                self.tool_names,
+            )
+            return self._failure(
+                name,
+                started_ms,
+                ToolErrorCode.UNREGISTERED_TOOL,
+                f"未注册工具: {name}",
+            )
         args = arguments if arguments is not None else {}
-        validated_args = self._validate_args(entry, args)
+        validated_args, validation_code = self._validate_args(entry, args)
         if validated_args is None:
-            return self._failure(name, started_ms, f"工具 {name} 参数校验失败")
+            failure_code = (
+                validation_code
+                if validation_code is not None
+                else ToolErrorCode.ARGUMENT_VALIDATION_ERROR
+            )
+            return self._failure(
+                name, started_ms, failure_code, f"工具 {name} 参数校验失败"
+            )
         try:
             result = await entry.executor(validated_args)
         except BusinessException as exc:
-            return self._failure(name, started_ms, f"{exc.code}: {exc.message}")
+            code = self._normalize_business_code(str(exc.code))
+            return self._failure(name, started_ms, code, f"{exc.code}: {exc.message}")
         except Exception as exc:  # executor 异常隔离——归一 ok=False，不上抛
-            logger.opt(exception=True).warning("工具执行器异常（已隔离）: tool={}", name)
-            return self._failure(name, started_ms, f"工具执行器异常: {exc}")
+            logger.opt(exception=True).warning(
+                "工具执行器异常（已隔离）: tool={}, error_code={}",
+                name,
+                ToolErrorCode.EXECUTOR_ERROR,
+            )
+            return self._failure(
+                name,
+                started_ms,
+                ToolErrorCode.EXECUTOR_ERROR,
+                f"工具执行器异常: {exc}",
+            )
         return ToolResultModel(
             tool=name,
             ok=True,
@@ -235,7 +269,9 @@ class ToolRegistry:
     # 内部
     # ------------------------------------------------------------------
 
-    def _validate_args(self, entry: _ToolEntry, args: dict[str, Any]) -> dict[str, Any] | None:
+    def _validate_args(
+        self, entry: _ToolEntry, args: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, ToolErrorCode | None]:
         """参数校验（args_model 存在时经 Model Class 归一 + 默认值物化）。
 
         Args:
@@ -243,35 +279,68 @@ class ToolRegistry:
             args: 原始参数 dict。
 
         Returns:
-            校验通过并物化默认值后的参数 dict；校验失败返回 None
+            二元组 ``(校验后参数, 失败码)``：校验通过并物化默认值时为
+            ``(dict, None)``；校验失败时为 ``(None, ToolErrorCode)``
             （错误细节已落日志——结果面收敛为统一失败文案）。
         """
         args_model = entry.spec.args_model
         if args_model is None:
-            return args
+            return args, None
         try:
             validated: BaseModel = args_model.model_validate(args)
         except ValidationError as exc:
-            logger.warning("工具参数校验失败: tool={}, errors={}", entry.spec.name, str(exc)[:300])
-            return None
+            logger.warning(
+                "工具参数校验失败: tool={}, error_code={}, errors={}",
+                entry.spec.name,
+                ToolErrorCode.ARGUMENT_VALIDATION_FAILED,
+                str(exc)[:300],
+            )
+            return None, ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         except Exception as exc:
             # 校验器自身缺陷（键 / 下标 / 算术 / 递归等）不得泄漏出 execute；
             # 扩展工具 schema 已在装配期收口，此兜底主要覆盖内置手写模型。
             logger.opt(exception=True).warning(
-                "工具参数校验异常（已隔离）: tool={}, reason={}",
+                "工具参数校验异常（已隔离）: tool={}, error_code={}, reason={}",
                 entry.spec.name,
+                ToolErrorCode.ARGUMENT_VALIDATION_ERROR,
                 str(exc)[:300],
             )
-            return None
-        return validated.model_dump()
+            return None, ToolErrorCode.ARGUMENT_VALIDATION_ERROR
+        return validated.model_dump(), None
 
     @staticmethod
-    def _failure(name: str, started_ms: int, error: str) -> ToolResultModel:
+    def _normalize_business_code(raw: str) -> str:
+        """把业务异常码收敛为可写入结果模型的机器码。
+
+        业务异常码是执行器给出的最具体成因，符合机器码形态时原样传播；
+        不符合时回退通用执行器错误码，避免畸形码触发结果模型的 pattern
+        校验而破坏「执行恒不抛」契约。
+
+        Args:
+            raw: 业务异常携带的原始码字符串。
+
+        Returns:
+            符合机器码形态的原始码，或 :attr:`ToolErrorCode.EXECUTOR_ERROR`
+            的字符串值。
+        """
+        if _MACHINE_CODE_PATTERN.fullmatch(raw):
+            return raw
+        logger.warning(
+            "业务异常码不符合机器码形态（回退通用执行器错误码）: raw_code={}",
+            raw,
+        )
+        return ToolErrorCode.EXECUTOR_ERROR.value
+
+    @staticmethod
+    def _failure(
+        name: str, started_ms: int, error_code: str, error: str
+    ) -> ToolResultModel:
         """失败结果归一（时延含失败路径耗时）。
 
         Args:
             name: 工具名。
             started_ms: 执行起始 epoch 毫秒。
+            error_code: 失败错误码（工具域成员或传播的业务异常码）。
             error: 人读失败原因。
 
         Returns:
@@ -280,6 +349,7 @@ class ToolRegistry:
         return ToolResultModel(
             tool=name,
             ok=False,
+            error_code=error_code,
             error=error,
             latency_ms=now_ms() - started_ms,
         )

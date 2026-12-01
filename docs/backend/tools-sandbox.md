@@ -25,7 +25,7 @@ duty 轮 tool_calls（DutyService 工具循环）
     ↓ 工具执行器                                沙盒树 http_fetch.py（域名允许清单 + 私网/DNS 复检 + 8KB 截断）
 ```
 
-失败语义（三层恒不抛）：客户端层——token 缺失 / 沙盒不可达 / 非成功状态 / wire 破坏 → `ToolResultModel(ok=False)`；代理层——客户端 ok=False 转 `INTERNAL_ERROR` 业务异常；registry 层——异常归一 ok=False（既有隔离面）。**duty 工具循环恒不见异常。**
+失败语义（三层恒不抛）：客户端层——token 缺失 / 沙盒不可达 / 非成功状态 / wire 破坏 / 远端工具失败分别归一 `SANDBOX_TOKEN_MISSING` / `SANDBOX_UNREACHABLE` / `SANDBOX_HTTP_STATUS` / `SANDBOX_WIRE_INVALID` / `SANDBOX_TOOL_FAILED` 的 `ToolResultModel(ok=False)`；代理层——客户端失败转 `BusinessException`，码取 `outcome.error_code or SANDBOX_TOOL_FAILED` 原样传播；registry 层——异常归一 ok=False（既有隔离面）。**duty 工具循环恒不见异常。**
 
 ## wire 契约（两树镜像）
 

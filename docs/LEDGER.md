@@ -99,7 +99,7 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器（分支 `fix/schema-compiler`，任务书 `docs/plans/schema-compiler.md`，S1/S2/S3 + 深审修复已提交，Oracle 再审中）；结构化错误码待派 Plan；技术债清单待分片 |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码（分支 `feat/error-codes`，任务书 `docs/plans/error-codes.md`，C1-C4 已提交，Oracle 审中）；技术债清单待分片 |
 
 **当前分支状态**：
 - main：`232e38e`（PR#34–#46 已并入）；R2 归档点：`e95f5fe`（R2 全部批次）/ `6b54b2a`（R2b）/ `3872504`（R2c）/ `7fe68a0`（R2-defense）/ `1305420`（logprobs）。
@@ -3427,6 +3427,43 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 **Oracle 复审（对 `177174d`）：PASS——无 P0/P1/P2**。六项全闭合、变异全红、回归全绿（verify-slice 8/8、162 passed、gates 全过）。复审附带：(1) 主 Agent 收编 `probe_lib.compile_only` 后 p7 曾 ImportError（`from probe_lib import _field_constraints`，且单参调用）→ 已改为直接 import + 传 `base`；(2) 两处变异存活的测试缺口 → 补 `test_const_enum_intersection_is_type_strict`（`const:1/enum:[True]`，去 `type() is` → 红）与 `test_items_enum_with_max_items_zero_registers`（`maxItems:0` 下 `[]` ok、`["a"]` 拒，排除集去 `too_long` → 红）；(3) 纠正子 Agent P2-1 理由措辞过强（见上）。记台账追加：顶层 `parameters` 的断言键（如 `oneOf`）不受属性层白名单约束、原样进 LLM 面（S3 范围=属性层）；`{"type":"string","items":{…}}` 被拒但 reason 误导（fail-closed，既有）。
 
 **记台账不修（§4 任务书 + Oracle 观察）**：D-config 整文件 fail-loud（loader.py:25 明示策略）；非必填非可空字段显式 `null` 被接受（良性，执行器剔 None）；`^abc$` 对 `"abc\n"` Python 匹配 Rust 拒（core 更严）；顶层 `parameters.type` 未强制 `object`；E2-E4（skipped reason 无消费者 / chat+duty 装配两次日志 / `except ValidationError` 在 config 层已校验后不可达）；**`_reject_inverted_ranges` 类型无关**（`{"type":"string","minimum":10,"maximum":5}` 被判倒置，对 string 两键本为 no-op——既有行为 S3 未动）；嵌套 `object` 的 `properties/required/additionalProperties` 不展开（`tools.md:87` 记载，白名单显式列入忽略集）。
+
+### 进行中切片：结构化错误码（本分支 `feat/error-codes`）
+
+**起因**：`ToolResultModel.error: str | None` 纯文本——工具失败测试只能钉中文措辞（prose-pin 棘轮里一批是工具错误文本），代码无法按失败类别分支。用户拍板「全仓加结构化错误码」，排技术债第 1。
+
+**任务书** `docs/plans/error-codes.md`：Plan Agent（Flash 类）出草稿 → **Oracle 二次审查**（用户要求）→ 15 条修订后入仓。**Oracle 抓出的 Plan 缺陷**：
+- **P0 `TOOL_NOT_EXECUTABLE` 泄露隐藏工具**：Plan 给 chat 短路拦截单独设码，与 `UNREGISTERED_TOOL` 区分。但 `tools.md` 文档化不变量——短路反馈不能让模型区分「存在但本轮不可见」与「不存在」（R4-7 关掉的洞）。Plan 自己把 `error_code` 放进 LLM JSON，两决定组合即回归。修：删该成员，短路发 `UNREGISTERED_TOOL`。
+- prose-pin 落点 **71 非 ≤70**：`wire 契约破坏` 第三处断言在 `test_wechat_gui_client.py:169`（wechat_gui 自己的异常），不在迁移范围。Plan 把 x3 写成「1 entry @ browser:194」。
+- **59/3/5 非 60/3/4**：`browser_sidecar_client:148 error is None` 是成功路径。
+- `test_search_tool.py` 三处映射错两处（`:133` 是参数校验非业务码；`:156` 是 `LLM_REQUEST_FAILED`，Plan 写的 `SEARCH_DISABLED` 文件里没有）。
+- 「117 处」实测 112（六种计数变体无一得 117）。
+- 架构判定（D1 `ToolErrorCode` 词表 + `str | None` 带 pattern / D3 verbatim 传播 + 8 运行期码 / D6 无 validator 顺序分片）全部成立。
+
+**设计**：`ToolErrorCode(StrEnum)` 22 成员（registry 机制 4 / `EXTENSION_*` 8 / `SANDBOX_*` 5 / `BROWSER_*` 5）；`error_code: str | None`，pattern `^[A-Z][A-Z0-9_]{0,63}$`（`BusinessException.code` 已是混合空间——search 用字面量 `"SEARCH_BUDGET_EXCEEDED"`，闭集枚举在类型层是假的）；`error` 文本保留供 LLM；`BusinessException.code` 合规即 verbatim 传播、畸形回退 `EXECUTOR_ERROR`（`_normalize_business_code`）；不加 `model_validator`（历史 duty `details` JSON 无该键 + 会给恒不抛契约加抛点）。
+
+**四片提交**：
+- **C1**（`f3bf094`）：`ToolErrorCode` + `error_code`；registry 四分支发码（`_validate_args` 拆 `ValidationError`→`ARGUMENT_VALIDATION_FAILED` / 其他→`ARGUMENT_VALIDATION_ERROR`）；chat 短路 `UNREGISTERED_TOOL`（三守卫断言 LLM JSON 里的码）；`_normalize_business_code`。红探针真红（`failed=1, errors=0`）；变异：去短路码→3 红 / 两分支互换→7 红 / 绕 normalizer→pydantic 异常。
+- **C2**（`8d8dc1e`）：sandbox/browser 各 5 raise 点发 `SANDBOX_*`/`BROWSER_*`；代理闭包 `BusinessException(code=outcome.error_code or *_TOOL_FAILED)`；协议 docstring。fake 分两路（bili/browser_registry 供码验证逐字传播；sandbox_registry 不供码验证回退）。**prose-pin 实测 71**。
+- **C3**（`d78894d`）：`_extension_runtime_error` 助手 + 8 运行期 raise 改码（占位缺失/换行、result_path、超限/超时/传输/非 2xx/非 JSON）；装配期 `INTERNAL_ERROR` 不动，`_extension_error` docstring 纠正（装配期进 skipped 不经 registry）。14 迁 1 保留。
+- **C4**（`e10478f`）：look_at/search 残余（`:133`→`ARGUMENT_VALIDATION_FAILED`，`:145`→`"SEARCH_BUDGET_EXCEEDED"`，`:156`→`LLM_REQUEST_FAILED`）；文档 5 处（`tools.md` 码表 + 短路同码、`duty.md` 形态 + 加性兼容、`tools-sandbox.md`/`tools-browser.md` 五码 + 传播、`chat.md` 双字段）；**prose-pin 基线 75→71**。
+
+**任务书实施中暴露的缺陷（Flash 模型对仓库门禁不熟，均由子 Agent 发现并如实报告）**：
+1. `red_probe.py` 只解析模块顶层符号——任务书 `--symbol ...:ToolRegistry.execute` 点号形式 exit=2。改用类符号 `ToolRegistry`（C1 实证）。
+2. `todo_freeze_check` 扫 docs 的未完成标记词——任务书 §12 标题含标记词 + 6 个 `- [ ]` 复选框，基线 7→8，gates 失败。改普通列表 + 重命名「Execution checklist」（`9ab52b4`）。
+3. `test_tools_sandbox_registry.py:189` 是 `InvokeResponseModel` wire 元组——模型无 `error_code` 字段且与 docker 树 byte 镜像。成功扩展落在 `ToolResultModel` 路径（Oracle 二审亦未察觉）。
+4. §2.4 C3 行号是 PR#52 重写前的；prompt 中提前校正。
+5. 主 Agent prompt 的变异 M3（去 `_extension_runtime_error` 消息前缀）**不会让任何测试红**——无断言钉住该前缀。子 Agent 补做 M3b（改细节文案→守卫红）。
+
+**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3800**、typecheck 228、seekdb 15、前端 717 @ 96.11%；`--hash-only`=`3252679e`（791）；根 gates PASS：**prose-pin 71 ≤ 71**、assertion **241** 文件 / **10400** / 800、sync 0、todo 7；`doc-counts` 13 项一致；`docs-truth` env 表一致。
+
+**Oracle 深审（对 `fd9da8c`）：实现与任务书逐字一致、无行为违规、12 组变异 10 组转红；不通过（1 P1 阻断 + 1 P1 缺口 + 3 P2），修复如下**：
+- **P1-1 gates 红（主 Agent 之过）**：本条目记录「任务书因含标记词触发 todo 门禁」时自己写了 3 处未完成标记词，再次触发同一门禁（基线 7→10）。改写该行。**复审又抓到同类缺陷**：修那一行时新加的深审记录自身再次写入 2 处标记词（棘轮实测 3 > 1，总数 9 > 7）；主 Agent 两次误读 `--enforce` 输出——通过时末行是「棘轮通过」，红时末行是「基线总数 N」——现以末行四字为准。已改写，禁 `--update` 基线。
+- **P1-2 目标「every tool-failure test asserts a code」未闭环**：15 个工具边界用例仅断 `ok is False`——任务书 §3.3 只扫 `.error` 断言，这 15 处从未有 `.error`（任务书自身只点名 look_at 两处）。全部补 `error_code`，**14/15 实测 `ARGUMENT_VALIDATION_FAILED`**（`test_non_2xx_body_snippet_truncated` 为 `EXTENSION_HTTP_STATUS`；Oracle 猜混合 enum 可能走 `ERROR` 分支——实测不是：扩展 schema 用 `field_validator(after)` 不用 `Literal`，两分支都 `ValidationError`）。`test_invoke_response_terminal_shapes` 是 wire 模型不适用。
+- **P2** `"X\n"` 尾换行边界无守卫（`fullmatch→match` 变异存活；实现正确——`fullmatch` 拒、pydantic Rust 正则同样拒）→ 畸形码用例参数化 7 例，变异现红。6 处测试 docstring 过时（「→ INTERNAL_ERROR 归一」）已改。
+- **判定无需改动**：`outcome.error_code or *_TOOL_FAILED`——`""` 无法存在于真实 `ToolResultModel`（pattern 要求 ≥1 字符），且 `or` 是任务书逐字原文；`duty.md:252`「错误码（零新增）」指 HTTP `ErrorCode`/i18n 面，与 `ToolErrorCode` 自洽。
+
+**记台账不修**：budget 码改名变异对生产侧不成立（`test_search_tool.py:141` fake 用字面量构造、`:148` 断同一字面量，只验证 registry 透传；生产常量 `search_service.py:83` 的值全仓无字面量钉住——既有测试结构，合规于 §3.2.3）；`wire 契约破坏` 第三处（wechat_gui，可选后续：wechat_gui_client 自带码后降至 70）；`ErrorCode` 收编 search 两个字面量（需 http_status + i18n 1:1 + 三方案拍板）；`duty.md:252`「错误码（零新增）」标题语义指 `ErrorCode`/i18n，与 `ToolErrorCode` 不冲突。
 
 ## 6. 遗留与部署台账（非阻塞）
 

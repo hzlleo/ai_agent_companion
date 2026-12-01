@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from enum import StrEnum
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -35,6 +36,7 @@ from packages.harness.memory.retrieval_models import (
 
 __all__ = [
     "ToolExecutor",
+    "ToolErrorCode",
     "ToolSpecModel",
     "ToolResultModel",
     "ToolCallRequestModel",
@@ -47,6 +49,55 @@ __all__ = [
 
 #: 工具执行器契约——参数 dict → 结果 dict（异步；异常由 registry 隔离）。
 ToolExecutor = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+class ToolErrorCode(StrEnum):
+    """工具执行失败码（工具层自产失败的封闭词表——机器值）。
+
+    码由工具边界自身产生：注册表机制失败、扩展 HTTP 运行期失败、沙盒与
+    浏览器 sidecar 客户端失败。执行器抛出的业务异常码不在此枚举内——注册
+    表按原值传播（如 ``PERSONA_CONTEXT_REQUIRED`` / ``SEARCH_BUDGET_EXCEEDED``），
+    以保留更具体的成因。
+
+    本枚举不是 HTTP 层的 ``ErrorCode``：成员不携带 ``http_status``，按业务
+    异常码查询时回退 400；工具执行在进程内捕获这些异常，不会进入 HTTP
+    异常处理器。
+
+    成员分组：
+        - 注册表机制：``UNREGISTERED_TOOL`` / ``ARGUMENT_VALIDATION_FAILED`` /
+          ``ARGUMENT_VALIDATION_ERROR`` / ``EXECUTOR_ERROR``；
+        - 扩展 HTTP 运行期：``EXTENSION_*``（装配期错误仍为 ``INTERNAL_ERROR``，
+          不进入 :class:`ToolResultModel`）；
+        - 沙盒客户端：``SANDBOX_*``；
+        - 浏览器 sidecar 客户端：``BROWSER_*``。
+    """
+
+    # 注册表机制。
+    UNREGISTERED_TOOL = "UNREGISTERED_TOOL"
+    ARGUMENT_VALIDATION_FAILED = "ARGUMENT_VALIDATION_FAILED"
+    ARGUMENT_VALIDATION_ERROR = "ARGUMENT_VALIDATION_ERROR"
+    EXECUTOR_ERROR = "EXECUTOR_ERROR"
+    # 扩展 HTTP 运行期（装配期错误仍为 INTERNAL_ERROR，不进入 ToolResultModel）。
+    EXTENSION_PLACEHOLDER_MISSING = "EXTENSION_PLACEHOLDER_MISSING"
+    EXTENSION_PLACEHOLDER_INVALID = "EXTENSION_PLACEHOLDER_INVALID"
+    EXTENSION_TIMEOUT = "EXTENSION_TIMEOUT"
+    EXTENSION_TRANSPORT_ERROR = "EXTENSION_TRANSPORT_ERROR"
+    EXTENSION_HTTP_STATUS = "EXTENSION_HTTP_STATUS"
+    EXTENSION_RESPONSE_TOO_LARGE = "EXTENSION_RESPONSE_TOO_LARGE"
+    EXTENSION_INVALID_JSON = "EXTENSION_INVALID_JSON"
+    EXTENSION_RESULT_PATH_MISSING = "EXTENSION_RESULT_PATH_MISSING"
+    # 沙盒客户端（直接构造 ToolResultModel）。
+    SANDBOX_TOKEN_MISSING = "SANDBOX_TOKEN_MISSING"
+    SANDBOX_UNREACHABLE = "SANDBOX_UNREACHABLE"
+    SANDBOX_HTTP_STATUS = "SANDBOX_HTTP_STATUS"
+    SANDBOX_WIRE_INVALID = "SANDBOX_WIRE_INVALID"
+    SANDBOX_TOOL_FAILED = "SANDBOX_TOOL_FAILED"
+    # 浏览器 sidecar 客户端（直接构造 ToolResultModel）。
+    BROWSER_TOKEN_MISSING = "BROWSER_TOKEN_MISSING"
+    BROWSER_UNREACHABLE = "BROWSER_UNREACHABLE"
+    BROWSER_HTTP_STATUS = "BROWSER_HTTP_STATUS"
+    BROWSER_WIRE_INVALID = "BROWSER_WIRE_INVALID"
+    BROWSER_TOOL_FAILED = "BROWSER_TOOL_FAILED"
 
 
 class ToolSpecModel(BaseModel):
@@ -85,14 +136,26 @@ class ToolResultModel(BaseModel):
         ok: 是否成功（False = 未知工具 / 参数校验失败 / 执行器异常——
             三类失败均归一为本形态，不上抛）。
         result: 结果 JSON（成功时为执行器返回 dict；失败恒空 dict）。
-        error: 失败原因（成功为 None；人读中文字符串）。
+        error: 失败原因（成功为 None；人读中文字符串——供模型调整与人工
+            诊断，不承担机器分类）。
+        error_code: 失败错误码（成功为 None；机器值——工具域成员或传播的
+            业务异常码；固定大写蛇形，不含空白与中文）。
         latency_ms: 单次执行时延（epoch 毫秒差；含失败路径耗时）。
+
+    失败原因分两路：``error`` 是给模型与人看的文本说明，``error_code``
+    是给日志、持久化与测试用的稳定分类；两者并存，互不替代。历史持久化
+    记录没有错误码时按 None 解码。
     """
 
     tool: str = Field(description="工具名（echo）")
     ok: bool = Field(default=True, description="是否成功")
     result: dict[str, Any] = Field(default_factory=dict, description="结果 JSON")
     error: str | None = Field(default=None, description="失败原因（成功为 None）")
+    error_code: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z][A-Z0-9_]{0,63}$",
+        description="失败错误码（机器值——ToolErrorCode 或传播的 BusinessException.code；成功为 None）",
+    )
     latency_ms: int = Field(default=0, ge=0, description="单次执行时延（毫秒）")
 
 

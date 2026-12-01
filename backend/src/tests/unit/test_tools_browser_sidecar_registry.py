@@ -1,7 +1,8 @@
 """harness/tools 浏览器 sidecar 代理注册测试——fake 客户端回路 + 结果格式化。
 
 覆盖矩阵：LLM 工具面七工具注册序（evaluate 默认不进 LLM 注册表——页面
-求值有副作用）；代理回路（ok 透传 / 失败归一 INTERNAL_ERROR）；
+求值有副作用）；代理回路（ok 透传 / 失败按客户端码转业务异常，缺省
+``BROWSER_TOOL_FAILED``）；
 本地校验 fail-fast（非法参数零网络往返）；默认值物化经 wire
 （read_text max_chars=8000）；read_text 不可信平台内容包裹（标注前缀 +
 provenance 字段——记忆域语义镜像）；screenshot 视觉提示（look_at 配对）；
@@ -23,7 +24,7 @@ from packages.harness.tools.browser_models import (
     EVALUATE_TOOL_NAME,
 )
 from packages.harness.tools.registry import ToolRegistry
-from packages.harness.tools.tool_models import ToolResultModel
+from packages.harness.tools.tool_models import ToolErrorCode, ToolResultModel
 
 
 class FakeBrowserSidecarClient:
@@ -50,6 +51,7 @@ class FakeBrowserSidecarClient:
             return ToolResultModel(
                 tool=tool,
                 ok=False,
+                error_code=self.next_result.error_code,
                 error=self.next_result.error or "sidecar 工具执行失败",
             )
         return ToolResultModel(
@@ -176,14 +178,17 @@ class TestProxyLoop:
         assert fake.invocations[-1] == ("read_text", {"max_chars": 8000})
 
     async def test_sidecar_failure_normalized(self) -> None:
-        """sidecar 失败归一：ok=False → INTERNAL_ERROR 业务异常 → registry ok=False。"""
+        """sidecar 失败归一：ok=False → 按客户端码转业务异常 → registry ok=False。"""
         registry, fake = _registry_with_fake()
         fake.next_result = ToolResultModel(
-            tool="navigate", ok=False, error="目标域名不在允许清单: evil.example.org"
+            tool="navigate",
+            ok=False,
+            error="目标域名不在允许清单: evil.example.org",
+            error_code=ToolErrorCode.BROWSER_TOOL_FAILED,
         )
         result = await registry.execute("navigate", {"url": "https://evil.example.org/x"})
         assert result.ok is False
-        assert "浏览器工具 navigate 执行失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.BROWSER_TOOL_FAILED
         assert "允许清单" in (result.error or "")
 
     async def test_local_validation_fail_fast(self) -> None:
@@ -191,7 +196,7 @@ class TestProxyLoop:
         registry, fake = _registry_with_fake()
         result = await registry.execute("navigate", {"url": "javascript:alert(1)"})
         assert result.ok is False
-        assert "参数校验失败" in (result.error or "")
+        assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         result = await registry.execute("close_tab", {"tab_index": -1})
         assert result.ok is False
         result = await registry.execute("read_text", {"max_chars": 100001})
