@@ -1478,6 +1478,32 @@ async def test_items_enum_with_min_items_registers_and_accepts_member() -> None:
     assert result.ok is True
 
 
+async def test_items_enum_with_max_items_zero_registers() -> None:
+    """``maxItems: 0`` 下只有空数组合法：数组级 ``too_long`` 不计为成员失败。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "array",
+                    "maxItems": 0,
+                    "items": {"type": "string", "enum": ["a"]},
+                }
+            },
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        empty = await registry.execute(tool.name, {"value": []})
+        one = await registry.execute(tool.name, {"value": ["a"]})
+
+    assert empty.ok is True
+    assert one.ok is False
+
+
 async def test_items_enum_with_min_items_rejects_true_contradiction() -> None:
     """minItems 叠加元素级真矛盾（enum 与 pattern 无交集）：仍装配期拒绝。"""
     report = _assembly_report(
@@ -1589,6 +1615,21 @@ async def test_const_enum_disjoint_rejected_at_assembly() -> None:
             "type": "object",
             "properties": {
                 "value": {"type": "string", "const": "a", "enum": ["b", "c"]}
+            },
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+
+
+async def test_const_enum_intersection_is_type_strict() -> None:
+    """``const`` 与 ``enum`` 的交集按类型严格判定：``1`` 与 ``True`` 不相交。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {
+                "value": {"type": "integer", "const": 1, "enum": [True]}
             },
             "required": ["value"],
         }
