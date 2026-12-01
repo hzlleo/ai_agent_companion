@@ -32,7 +32,7 @@ from packages.harness.llm.llm_models import ChatMessageRole, ChatResponseModel, 
 from packages.harness.memory.dtos import EpisodeCreateDTO
 from packages.harness.memory.models import DutyReportPayloadModel, EpisodeKind
 from packages.harness.tools.registry import ToolRegistry
-from packages.harness.tools.tool_models import ToolSpecModel
+from packages.harness.tools.tool_models import ToolErrorCode, ToolSpecModel
 
 #: 注入时钟（epoch 毫秒）。
 NOW = 1_760_000_000_000
@@ -435,6 +435,7 @@ async def test_round_unknown_tool_recorded_as_failed_step() -> None:
     assert report.status is DutyStatus.SUCCESS
     assert len(report.steps) == 1
     assert report.steps[0].result.ok is False
+    assert report.steps[0].result.error_code == ToolErrorCode.UNREGISTERED_TOOL
     assert "未注册工具" in (report.steps[0].result.error or "")
     # 失败结果仍作为 tool 反馈轮进入下一轮消息序列
     feedback = gateway.calls[1]["messages"][2]

@@ -387,6 +387,7 @@ from packages.harness.persona.service import PersonaService, bind_persona_contex
 from packages.harness.persona.skills_models import SkillRecordDTO
 from packages.harness.tools.tool_models import (
     ToolCallRequestModel,
+    ToolErrorCode,
     ToolResultModel,
     ToolSpecModel,
 )
@@ -1706,6 +1707,7 @@ class ChatService:
                         result = ToolResultModel(
                             tool=call.name,
                             ok=False,
+                            error_code=ToolErrorCode.UNREGISTERED_TOOL,
                             error=f"未注册工具: {call.name}",
                         )
                     else:

@@ -27,6 +27,7 @@ from packages.harness.persona.core_memory_models import (
 )
 from packages.harness.persona.service import bind_persona_context
 from packages.harness.tools.registry import ToolRegistry
+from packages.harness.tools.tool_models import ToolErrorCode
 
 #: 测试人格上下文轴。
 PERSONA = "core-tool"
@@ -115,6 +116,7 @@ async def test_execute_requires_persona_context(installed_engine: None) -> None:
         CORE_MEMORY_TOOL_NAME, {"block": "open_notes", "content": "备忘"}
     )
     assert result.ok is False
+    assert result.error_code == "PERSONA_CONTEXT_REQUIRED"
     assert "PERSONA_CONTEXT_REQUIRED" in (result.error or "")
 
 
@@ -126,6 +128,7 @@ async def test_execute_rejects_unknown_block_key(installed_engine: None) -> None
             CORE_MEMORY_TOOL_NAME, {"block": "fifth_block", "content": "内容"}
         )
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert "参数校验失败" in (result.error or "")
 
 
