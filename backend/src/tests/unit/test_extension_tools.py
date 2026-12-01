@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.service import ChatService
@@ -450,8 +451,12 @@ async def test_json_schema_items_constraints_accept_valid_elements() -> None:
     assert result.ok is True
 
 
-async def test_mixed_literal_with_incompatible_constraint_fails_controlled() -> None:
-    """混合类型 enum + 字符串约束：装配期即受控失败（不再等到执行期）。"""
+async def test_items_mixed_enum_with_satisfying_member_is_usable() -> None:
+    """items 级混合类型 enum：存在满足类型与约束的成员时照常注册并可执行。
+
+    ``"a"`` 同时满足 ``type=string`` / ``enum`` / ``pattern``；``1`` 只被类型
+    拒绝，不影响 schema 可用性（成员顺序无关）。
+    """
     tool = _extension(
         parameters={
             "type": "object",
@@ -468,11 +473,18 @@ async def test_mixed_literal_with_incompatible_constraint_fails_controlled() -> 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
     ) as client:
-        with pytest.raises(BusinessException) as exc_info:
-            _register(tool, lambda: client)
+        registry, spec, _ = _register(tool, lambda: client)
+        accepted = await registry.execute(tool.name, {"tags": ["a"]})
+        enum_violation = await registry.execute(tool.name, {"tags": ["c"]})
+        type_violation = await registry.execute(tool.name, {"tags": [1]})
 
-    assert exc_info.value.code == ErrorCode.INTERNAL_ERROR
-    assert "tags" in (exc_info.value.message or "")
+    assert accepted.ok is True
+    assert enum_violation.ok is False
+    assert type_violation.ok is False
+    assert spec.args_model is not None
+    with pytest.raises(ValidationError) as exc_info:
+        spec.args_model.model_validate({"tags": [1]})
+    assert [error["type"] for error in exc_info.value.errors()] == ["string_type"]
 
 
 async def test_incompatible_schema_skipped_at_registration() -> None:
@@ -483,7 +495,7 @@ async def test_incompatible_schema_skipped_at_registration() -> None:
             "properties": {
                 "tags": {
                     "type": "array",
-                    "items": {"type": "string", "enum": [1, "a"], "pattern": "^a$"},
+                    "items": {"type": "string", "enum": ["a"], "pattern": "^b$"},
                 },
             },
             "required": ["tags"],
@@ -503,6 +515,7 @@ async def test_incompatible_schema_skipped_at_registration() -> None:
     assert report.skipped_count == 1
     assert report.skipped[0].name == tool.name
     assert "tags" in report.skipped[0].reason
+    assert "pattern" in report.skipped[0].reason
     assert registry.tool_names == []
 
 
@@ -1013,3 +1026,424 @@ async def test_empty_enum_rejected_at_assembly(
     assert report.skipped_count == 1
     assert report.skipped[0].name == "calendar_query"
     assert "为空" in report.skipped[0].reason
+
+
+# ---------------------------------------------------------------------------
+# 类型收窄 / enum 成员 / default / 关键字闭合（编译语义层）
+# ---------------------------------------------------------------------------
+
+#: JSON Schema 六种基类型名（可空写法 ``[基类型, "null"]`` 的覆盖矩阵）。
+_NULLABLE_BASE_TYPES = ["string", "integer", "number", "boolean", "array", "object"]
+
+
+@pytest.mark.parametrize("base_type", _NULLABLE_BASE_TYPES)
+async def test_nullable_type_array_accepts_explicit_none(base_type: str) -> None:
+    """``[基类型, "null"]`` 必填字段接受显式 None（六基类型一致）。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {"value": {"type": [base_type, "null"]}},
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        result = await registry.execute(tool.name, {"value": None})
+    assert result.ok is True
+
+
+async def test_nullable_type_array_still_enforces_base_type() -> None:
+    """可空写法不放松基类型：非 None 取值仍按严格类型校验。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {"value": {"type": ["string", "null"]}},
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, spec, _ = _register(tool, lambda: client)
+        result = await registry.execute(tool.name, {"value": 5})
+    assert result.ok is False
+    assert spec.args_model is not None
+    with pytest.raises(ValidationError) as exc_info:
+        spec.args_model.model_validate({"value": 5})
+    assert [error["type"] for error in exc_info.value.errors()] == ["string_type"]
+
+
+async def test_nullable_enum_none_is_member_gated() -> None:
+    """可空必填 enum：None 仅当 enum 含 None 时通过，不含则由 enum 拒绝。"""
+    with_none = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {"type": ["string", "null"], "enum": ["asc", "desc", None]}
+            },
+            "required": ["value"],
+        }
+    )
+    without_none = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {"type": ["string", "null"], "enum": ["asc", "desc"]}
+            },
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        with_registry, with_spec, _ = _register(with_none, lambda: client)
+        without_registry, without_spec, _ = _register(without_none, lambda: client)
+        accepted = await with_registry.execute(with_none.name, {"value": "asc"})
+        accepted_none = await with_registry.execute(with_none.name, {"value": None})
+        bad_member = await with_registry.execute(with_none.name, {"value": "x"})
+        bad_type = await with_registry.execute(with_none.name, {"value": 5})
+        rejected_none = await without_registry.execute(without_none.name, {"value": None})
+
+    assert accepted.ok is True
+    assert accepted_none.ok is True
+    assert bad_member.ok is False
+    assert bad_type.ok is False
+    assert rejected_none.ok is False
+    assert with_spec.args_model is not None
+    assert without_spec.args_model is not None
+    with pytest.raises(ValidationError) as type_error:
+        with_spec.args_model.model_validate({"value": 5})
+    assert [error["type"] for error in type_error.value.errors()] == ["string_type"]
+    with pytest.raises(ValidationError) as enum_error:
+        without_spec.args_model.model_validate({"value": None})
+    assert [error["type"] for error in enum_error.value.errors()] == ["value_error"]
+
+
+async def test_non_nullable_type_rejects_none_even_if_enum_contains_it() -> None:
+    """``type:"string"`` 下 ``None`` 被基类型拒绝，enum 含 None 也不能放行。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {"type": "string", "enum": ["asc", "desc", None]}
+            },
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, spec, _ = _register(tool, lambda: client)
+        result = await registry.execute(tool.name, {"value": None})
+    assert result.ok is False
+    assert spec.args_model is not None
+    with pytest.raises(ValidationError) as exc_info:
+        spec.args_model.model_validate({"value": None})
+    assert [error["type"] for error in exc_info.value.errors()] == ["string_type"]
+
+
+@pytest.mark.parametrize(
+    "raw_type",
+    [
+        pytest.param(["integer", "string"], id="mixed-union"),
+        pytest.param(["string", "null", "integer"], id="three-elements"),
+        pytest.param(["null"], id="null-only-array"),
+        pytest.param("null", id="null-string"),
+    ],
+)
+async def test_invalid_type_forms_rejected_at_assembly(raw_type: Any) -> None:
+    """混合联合 / 三元素 / 仅 null / 字符串 ``"null"``：装配期拒绝。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": {"type": raw_type}},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert "type" in report.skipped[0].reason
+
+
+async def test_enum_order_independent_with_type_and_pattern() -> None:
+    """enum 成员顺序不影响装配与判定：type 与 enum 取交集。"""
+    forward = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {"type": "string", "enum": ["a", 1], "pattern": "^a$"}
+            },
+            "required": ["value"],
+        }
+    )
+    reverse = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {"type": "string", "enum": [1, "a"], "pattern": "^a$"}
+            },
+            "required": ["value"],
+        }
+    )
+    outcomes: list[tuple[bool, bool]] = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        for tool in (forward, reverse):
+            registry, _, _ = _register(tool, lambda: client)
+            matching = await registry.execute(tool.name, {"value": "a"})
+            non_string = await registry.execute(tool.name, {"value": 1})
+            outcomes.append((matching.ok, non_string.ok))
+    assert outcomes == [(True, False), (True, False)]
+
+
+@pytest.mark.parametrize(
+    ("property_schema", "conflict_key"),
+    [
+        pytest.param({"type": "integer", "enum": ["a", "b"]}, "type", id="B3"),
+        pytest.param(
+            {"type": "string", "enum": ["a", "b"], "pattern": "^c$"},
+            "pattern",
+            id="empty-intersection",
+        ),
+    ],
+)
+async def test_enum_type_and_constraint_intersection_enforced(
+    property_schema: dict[str, Any], conflict_key: str
+) -> None:
+    """``type`` 与 ``enum`` 取交集：全部成员不满足即装配期拒绝。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert "enum" in report.skipped[0].reason
+    assert conflict_key in report.skipped[0].reason
+
+
+_BAD_DEFAULTS = [
+    pytest.param({"type": "integer", "minimum": 5, "default": 0}, id="D1-minimum"),
+    pytest.param(
+        {"type": "string", "enum": ["a", "b"], "default": "z"}, id="D2-enum"
+    ),
+    pytest.param({"type": "integer", "default": "abc"}, id="D3-type"),
+    pytest.param(
+        {"type": "string", "minLength": 3, "default": "ab"}, id="D4-minLength"
+    ),
+    pytest.param(
+        {"type": "string", "pattern": "^a$", "default": "zz"}, id="D5-pattern"
+    ),
+    pytest.param({"type": "integer", "default": True}, id="D6-bool-int"),
+]
+
+
+@pytest.mark.parametrize("property_schema", _BAD_DEFAULTS)
+async def test_bad_default_rejected_at_assembly(
+    property_schema: dict[str, Any],
+) -> None:
+    """不满足自身约束的 ``default``：装配期拒绝并定位到 JSON Schema 键名。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert "default" in report.skipped[0].reason
+
+
+@pytest.mark.parametrize(
+    "property_schema",
+    [
+        pytest.param({"type": "integer", "minimum": 5, "default": 7}, id="numeric"),
+        pytest.param(
+            {"type": "string", "enum": ["a", "b"], "default": "a"}, id="enum"
+        ),
+    ],
+)
+async def test_valid_default_registers(property_schema: dict[str, Any]) -> None:
+    """满足自身约束的 ``default``：照常注册。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+        }
+    )
+    assert report.registered == ["calendar_query"]
+    assert report.skipped_count == 0
+
+
+async def test_items_enum_enforced_per_element() -> None:
+    """items 级 enum：逐元素匹配，类型错误是受控校验失败而非裸 TypeError。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {
+                "value": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+            },
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, spec, _ = _register(tool, lambda: client)
+        accepted = await registry.execute(tool.name, {"value": ["a", "b"]})
+        enum_violation = await registry.execute(tool.name, {"value": ["c"]})
+        type_violation = await registry.execute(tool.name, {"value": [1]})
+    assert accepted.ok is True
+    assert enum_violation.ok is False
+    assert type_violation.ok is False
+    assert spec.args_model is not None
+    with pytest.raises(ValidationError) as exc_info:
+        spec.args_model.model_validate({"value": [1]})
+    assert [error["type"] for error in exc_info.value.errors()] == ["string_type"]
+
+
+async def test_optional_enum_without_default_registers() -> None:
+    """非必填 enum 无默认值：物化 None 不触发成员匹配（None 旁路）。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {"value": {"type": "string", "enum": ["a", "b"]}},
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        omitted = await registry.execute(tool.name, {})
+        accepted = await registry.execute(tool.name, {"value": "a"})
+        rejected = await registry.execute(tool.name, {"value": "c"})
+    assert omitted.ok is True
+    assert accepted.ok is True
+    assert rejected.ok is False
+
+
+async def test_items_enum_without_satisfying_member_rejected() -> None:
+    """items 级 enum 与元素约束无交集：装配期拒绝（不注册死 schema）。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["a"], "pattern": "^b$"},
+                }
+            },
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert "pattern" in report.skipped[0].reason
+
+
+@pytest.mark.parametrize(
+    "property_schema",
+    [
+        pytest.param({"pattern": "^a$"}, id="pattern"),
+        pytest.param({"enum": ["a", "b"]}, id="enum"),
+        pytest.param({"minimum": 5}, id="minimum"),
+        pytest.param({"items": {"type": "string"}}, id="items"),
+        pytest.param({"properties": {}}, id="properties"),
+    ],
+)
+async def test_constraint_without_type_rejected(
+    property_schema: dict[str, Any],
+) -> None:
+    """缺省 ``type`` 却声明约束：装配期拒绝（不再静默丢弃）。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert "type" in report.skipped[0].reason
+
+
+@pytest.mark.parametrize(
+    "property_schema",
+    [
+        pytest.param({"description": "任意值"}, id="description"),
+        pytest.param({"format": "date-time"}, id="format"),
+    ],
+)
+async def test_annotation_only_property_without_type_registers(
+    property_schema: dict[str, Any],
+) -> None:
+    """缺省 ``type`` 且仅含标注键：放行（注解为 Any）。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == ["calendar_query"]
+    assert report.skipped_count == 0
+
+
+@pytest.mark.parametrize(
+    "assertion",
+    [
+        pytest.param({"oneOf": [{"type": "string"}]}, id="oneOf"),
+        pytest.param({"$ref": "#/definitions/x"}, id="ref"),
+        pytest.param({"nullable": True}, id="nullable"),
+    ],
+)
+async def test_unsupported_assertion_rejected(assertion: dict[str, Any]) -> None:
+    """未实现的断言关键字：装配期拒绝（不再静默透传给模型）。"""
+    property_schema = {"type": "string", **assertion}
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": property_schema},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    assert next(iter(assertion)) in report.skipped[0].reason
+
+
+async def test_format_is_ignored_not_rejected() -> None:
+    """``format`` 是注解而非断言：放行且不参与校验。"""
+    report = _assembly_report(
+        {
+            "type": "object",
+            "properties": {"value": {"type": "string", "format": "date-time"}},
+            "required": ["value"],
+        }
+    )
+    assert report.registered == ["calendar_query"]
+    assert report.skipped_count == 0
+
+
+async def test_const_normalized_to_single_member_enum() -> None:
+    """``const`` 归一为单成员 enum：仅该值通过。"""
+    tool = _extension(
+        parameters={
+            "type": "object",
+            "properties": {"value": {"type": "string", "const": "a"}},
+            "required": ["value"],
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ) as client:
+        registry, _, _ = _register(tool, lambda: client)
+        accepted = await registry.execute(tool.name, {"value": "a"})
+        rejected = await registry.execute(tool.name, {"value": "b"})
+    assert accepted.ok is True
+    assert rejected.ok is False
