@@ -22,6 +22,7 @@ from packages.harness.search.tool import (
     register_web_search_tool,
 )
 from packages.harness.tools.registry import ToolRegistry
+from packages.harness.tools.tool_models import ToolErrorCode
 
 
 class FakeSearchService:
@@ -110,6 +111,7 @@ class TestRegisterAndExecute:
         result = await registry.execute(WEB_SEARCH_TOOL_NAME, {"query": "查询词"})
         assert result.ok is True
         assert result.error is None
+        assert result.error_code is None
         assert result.result["count"] == 2
         assert result.result["provider"] == "bocha-main"
         assert result.result["text"].startswith("【1】结果1")
@@ -130,6 +132,7 @@ class TestRegisterAndExecute:
         for bad_args in ({"query": ""}, {"query": "长" * 257}, {}):
             result = await registry.execute(WEB_SEARCH_TOOL_NAME, bad_args)
             assert result.ok is False
+            assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
             assert result.error is not None
 
     async def test_service_budget_error_isolated(self) -> None:
@@ -142,6 +145,7 @@ class TestRegisterAndExecute:
         register_web_search_tool(registry, FakeSearchService(error=budget_error))
         result = await registry.execute(WEB_SEARCH_TOOL_NAME, {"query": "q"})
         assert result.ok is False
+        assert result.error_code == "SEARCH_BUDGET_EXCEEDED"
         assert "预算" in (result.error or "")
 
     async def test_service_degraded_error_isolated(self) -> None:
@@ -153,4 +157,5 @@ class TestRegisterAndExecute:
         register_web_search_tool(registry, FakeSearchService(error=degraded_error))
         result = await registry.execute(WEB_SEARCH_TOOL_NAME, {"query": "q"})
         assert result.ok is False
+        assert result.error_code == ErrorCode.LLM_REQUEST_FAILED
         assert "provider" in (result.error or "")

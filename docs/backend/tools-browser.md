@@ -25,7 +25,7 @@ duty / chat 轮 tool_calls
     ↓ 浏览器执行器                               sidecar 树 browser.py（策略链 + 八工具 + 资源护栏）
 ```
 
-失败语义（三层恒不抛，与沙盒同构）：客户端层——token 缺失 / sidecar 不可达 / 非成功状态 / wire 破坏 → `ToolResultModel(ok=False)`；代理层——客户端 ok=False 转 `INTERNAL_ERROR` 业务异常；registry 层——异常归一 ok=False（既有隔离面）。**工具循环恒不见异常。**
+失败语义（三层恒不抛，与沙盒同构）：客户端层——token 缺失 / sidecar 不可达 / 非成功状态 / wire 破坏 / 远端工具失败分别归一 `BROWSER_TOKEN_MISSING` / `BROWSER_UNREACHABLE` / `BROWSER_HTTP_STATUS` / `BROWSER_WIRE_INVALID` / `BROWSER_TOOL_FAILED` 的 `ToolResultModel(ok=False)`；代理层——客户端失败转 `BusinessException`，码取 `outcome.error_code or BROWSER_TOOL_FAILED` 原样传播；registry 层——异常归一 ok=False（既有隔离面）。**工具循环恒不见异常。**
 
 ## wire 契约（两树镜像）
 

@@ -140,8 +140,10 @@
 结构性剔除；执行面由服务端按本轮可执行名集拦截，不依赖模型是否看到——
 模型即使回传被剔除的名字也不进入执行器，反馈与「未注册工具」走同一
 受控路径（不区分「存在但本轮不可见」与「不存在」，隐藏工具名不进入
-模型上下文）。`expose_to_peer=true` 才在 peer 回合可见并可执行。内置
-`edit_core_memory` 恒为 owner-only（不受扩展配置影响）。
+模型上下文）；短路反馈的 `error_code` 与未注册工具同为
+`UNREGISTERED_TOOL`，模型无法凭错误码区分二者。`expose_to_peer=true`
+才在 peer 回合可见并可执行。内置 `edit_core_memory` 恒为 owner-only
+（不受扩展配置影响）。
 
 ## 完整示例
 
@@ -201,9 +203,33 @@
 ## 错误语义
 
 工具失败**永不抛出到对话层**：传输失败 / 超时 / 非 2xx / 响应超限 /
-非 JSON / `result_path` 未命中均转为受控中文错误，经 `ToolRegistry`
-归一为 `ok=False`，由 LLM 自行决定后续动作（与内置 / 沙盒工具一致）。
-非 2xx 错误文本包含状态码与截断后的响应片段（不含响应头）。
+非 JSON / `result_path` 未命中均归一为携带 `error_code` 的
+`ToolResultModel(ok=False)`，由 LLM 自行决定后续动作（与内置 / 沙盒工具
+一致）。非 2xx 错误文本包含状态码与截断后的响应片段（不含响应头）。
+
+失败结果同时携带人读 `error` 与机器码 `error_code`：`error` 供 LLM 理解
+并调整下一步，`error_code` 供日志、持久化与测试做稳定分类，两者并存、
+互不替代。工具层自产的失败码是封闭词表：
+
+| `error_code` | 触发条件 |
+|---|---|
+| `UNREGISTERED_TOOL` | 工具名不在注册表（含 chat 回合的 owner-only 短路，见上文可见性） |
+| `ARGUMENT_VALIDATION_FAILED` | 调用参数未通过 args_model / schema 校验 |
+| `ARGUMENT_VALIDATION_ERROR` | 参数校验器自身抛出非校验异常（已隔离） |
+| `EXECUTOR_ERROR` | 执行器抛出非业务异常 |
+| `EXTENSION_PLACEHOLDER_MISSING` | 占位引用的参数缺失 |
+| `EXTENSION_PLACEHOLDER_INVALID` | 占位替换值含换行（头注入防护） |
+| `EXTENSION_TIMEOUT` | 请求超时 |
+| `EXTENSION_TRANSPORT_ERROR` | 传输 / URL / 编码错误 |
+| `EXTENSION_HTTP_STATUS` | 非 2xx 响应 |
+| `EXTENSION_RESPONSE_TOO_LARGE` | 响应体超过字节上限 |
+| `EXTENSION_INVALID_JSON` | 响应不是合法 JSON |
+| `EXTENSION_RESULT_PATH_MISSING` | `result_path` 未命中 |
+
+执行器抛出 `BusinessException` 时，其 `code` 符合机器码形态（大写蛇形、
+≤64 字符）即原样作为 `error_code` 传播（如 `SEARCH_BUDGET_EXCEEDED` /
+`LLM_REQUEST_FAILED`），以保留最具体成因；不符合形态的码回退
+`EXECUTOR_ERROR`，不破坏「执行恒不上抛」契约。
 
 ## 与内置工具的优先级
 

@@ -14,6 +14,7 @@ from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.multimodal.look_at import LOOK_AT_TOOL_NAME, register_look_at_tool
 from packages.harness.multimodal.mm_models import LookAtResultModel
 from packages.harness.tools.registry import ToolRegistry
+from packages.harness.tools.tool_models import ToolErrorCode
 
 #: 测试图片字节（内容无关——base64 往返契约面）。
 _PNG_BYTES: bytes = b"\x89PNG\r\n\x1a\n fake-image-body"
@@ -136,6 +137,7 @@ async def test_execute_invalid_base64_is_tool_error() -> None:
         LOOK_AT_TOOL_NAME, {"image_base64": "!!!not-base64!!!"}
     )
     assert result.ok is False
+    assert result.error_code == "VALIDATION_ERROR"
     assert result.error is not None
     assert "base64" in result.error
     assert result.result == {}
@@ -148,6 +150,7 @@ async def test_execute_missing_image_arg_is_tool_error() -> None:
     registry = _registry_with(service)
     result = await registry.execute(LOOK_AT_TOOL_NAME, {"question": "看什么"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert service.calls == []
 
 
@@ -163,6 +166,7 @@ async def test_execute_unknown_mime_arg_is_tool_error() -> None:
         },
     )
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert service.calls == []
 
 
@@ -178,6 +182,7 @@ async def test_execute_service_failure_is_tool_error() -> None:
         LOOK_AT_TOOL_NAME, {"image_base64": base64.b64encode(_PNG_BYTES).decode("ascii")}
     )
     assert result.ok is False
+    assert result.error_code == "CONFIG_INVALID"
     assert result.error is not None
     assert "CONFIG_INVALID" in result.error
 
@@ -187,4 +192,5 @@ async def test_execute_unknown_tool_name_is_tool_error() -> None:
     registry = _registry_with(FakeLookAtService())
     result = await registry.execute("look_again", {})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNREGISTERED_TOOL
     assert "未注册工具" in (result.error or "")

@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10372,
+    "asserts": 10381,
     "raises": 800,
     "files": 241
   },
@@ -603,9 +603,9 @@
       "digest": "881b3786e626e3f61462635b8b028c90e65fc25f42c1369c7a2dbffa0b956f55"
     },
     "backend/src/tests/unit/test_look_at_tool.py": {
-      "asserts": 26,
+      "asserts": 31,
       "raises": 0,
-      "digest": "7a7241e887a436225cbc237ec94daa870cab1df4c8d3295a82113f1d72c2910a"
+      "digest": "60215d72d888770cbcf4080c0ec2e431dd5fd442b7ea113e61bcec7248ab3b2d"
     },
     "backend/src/tests/unit/test_memories_api.py": {
       "asserts": 93,
@@ -948,9 +948,9 @@
       "digest": "95b33e033a41e54aa53a9077fa011e4b811685c2ddf51b49368d5ab1ea8835d8"
     },
     "backend/src/tests/unit/test_search_tool.py": {
-      "asserts": 20,
+      "asserts": 24,
       "raises": 0,
-      "digest": "647412e4fd3962c424c18651b2560f9c2ff9cc92ae736ded6a68d7caa4a563a7"
+      "digest": "86eb920361973085582b702239b2a0f66f95445ea2e67060d741bc1535538dd5"
     },
     "backend/src/tests/unit/test_skills_api.py": {
       "asserts": 39,
