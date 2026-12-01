@@ -61,7 +61,11 @@ from packages.harness.config.models import ExtensionTool, HttpToolTargetModel, J
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.llm.llm_models import ToolParametersSchema
-from packages.harness.tools.tool_models import ToolExecutor, ToolSpecModel
+from packages.harness.tools.tool_models import (
+    ToolErrorCode,
+    ToolExecutor,
+    ToolSpecModel,
+)
 
 __all__ = [
     "HttpClientFactory",
@@ -178,7 +182,11 @@ _ERROR_SNIPPET_MAX_CHARS: int = 200
 
 
 def _extension_error(tool_name: str, message: str) -> BusinessException:
-    """构造扩展工具失败异常（受控中文文本——registry 归一 ok=False）。
+    """构造扩展工具装配失败异常（受控中文文本——装配层捕获后跳过该工具）。
+
+    装配期失败由扩展注册流程捕获并写入跳过报告，不经过
+    :class:`~packages.harness.tools.registry.ToolRegistry`，因此码值固定为
+    ``INTERNAL_ERROR``；执行期失败改用 :func:`_extension_runtime_error`。
 
     Args:
         tool_name: 工具名。
@@ -189,6 +197,25 @@ def _extension_error(tool_name: str, message: str) -> BusinessException:
     """
     return BusinessException(
         code=ErrorCode.INTERNAL_ERROR,
+        message=f"扩展工具 {tool_name} {message}",
+    )
+
+
+def _extension_runtime_error(
+    tool_name: str, code: ToolErrorCode, message: str
+) -> BusinessException:
+    """构造扩展工具运行期失败异常（受控中文文本——registry 归一 ok=False）。
+
+    Args:
+        tool_name: 工具名。
+        code: 运行期失败码（具体成因）。
+        message: 失败原因（人读文本）。
+
+    Returns:
+        携带具体失败码的业务异常。
+    """
+    return BusinessException(
+        code=code,
         message=f"扩展工具 {tool_name} {message}",
     )
 
@@ -1025,8 +1052,10 @@ def _render_placeholders(
         """替换单个参数占位。"""
         parameter = match.group(1)
         if parameter not in args:
-            raise _extension_error(
-                tool_name, f"{label} 占位参数 {{{parameter}}} 缺少调用值"
+            raise _extension_runtime_error(
+                tool_name,
+                ToolErrorCode.EXTENSION_PLACEHOLDER_MISSING,
+                f"{label} 占位参数 {{{parameter}}} 缺少调用值",
             )
         raw_value = args[parameter]
         if isinstance(raw_value, str):
@@ -1038,8 +1067,10 @@ def _render_placeholders(
         if url_encode:
             return quote(text, safe="")
         if "\r" in text or "\n" in text:
-            raise _extension_error(
-                tool_name, f"{label} 占位参数 {{{parameter}}} 含换行"
+            raise _extension_runtime_error(
+                tool_name,
+                ToolErrorCode.EXTENSION_PLACEHOLDER_INVALID,
+                f"{label} 占位参数 {{{parameter}}} 含换行",
             )
         return text
 
@@ -1078,7 +1109,11 @@ def _extract_result(payload: Any, result_path: str, tool_name: str) -> Any:
     current: Any = payload
     for segment in result_path.split("."):
         if not isinstance(current, Mapping) or segment not in current:
-            raise _extension_error(tool_name, f"result_path 未命中: {result_path}")
+            raise _extension_runtime_error(
+                tool_name,
+                ToolErrorCode.EXTENSION_RESULT_PATH_MISSING,
+                f"result_path 未命中: {result_path}",
+            )
         current = current[segment]
     return current
 
@@ -1152,29 +1187,39 @@ async def _execute_http_call(
                         break
                 elif len(body) > target.response_max_bytes:
                     await response.aclose()
-                    raise _extension_error(
-                        tool_name, f"响应体超过 {target.response_max_bytes} 字节上限"
+                    raise _extension_runtime_error(
+                        tool_name,
+                        ToolErrorCode.EXTENSION_RESPONSE_TOO_LARGE,
+                        f"响应体超过 {target.response_max_bytes} 字节上限",
                     )
     except httpx.TimeoutException as exc:
-        raise _extension_error(
-            tool_name, f"请求超时（{target.timeout_ms}ms）"
+        raise _extension_runtime_error(
+            tool_name,
+            ToolErrorCode.EXTENSION_TIMEOUT,
+            f"请求超时（{target.timeout_ms}ms）",
         ) from exc
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
-        raise _extension_error(
-            tool_name, f"请求失败: {type(exc).__name__}"
+        raise _extension_runtime_error(
+            tool_name,
+            ToolErrorCode.EXTENSION_TRANSPORT_ERROR,
+            f"请求失败: {type(exc).__name__}",
         ) from exc
 
     body_bytes = bytes(body)
     if not 200 <= status_code < 300:
         snippet = _truncate_snippet(body_bytes)
         suffix = f": {snippet}" if snippet else ""
-        raise _extension_error(
-            tool_name, f"返回非成功状态 {status_code}{suffix}"
+        raise _extension_runtime_error(
+            tool_name,
+            ToolErrorCode.EXTENSION_HTTP_STATUS,
+            f"返回非成功状态 {status_code}{suffix}",
         )
     try:
         decoded = json.loads(body_bytes)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise _extension_error(tool_name, "响应不是合法 JSON") from exc
+        raise _extension_runtime_error(
+            tool_name, ToolErrorCode.EXTENSION_INVALID_JSON, "响应不是合法 JSON"
+        ) from exc
     extracted = _extract_result(decoded, target.result_path, tool_name)
     if isinstance(extracted, str):
         text = extracted

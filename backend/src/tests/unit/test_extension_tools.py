@@ -20,7 +20,11 @@ from packages.harness.persona.chara_card import CharaCardModel
 from packages.harness.tools.extension_registry import register_extension_tools
 from packages.harness.tools.extension_tools import build_extension_tool
 from packages.harness.tools.registry import ToolRegistry
-from packages.harness.tools.tool_models import ToolExecutor, ToolSpecModel
+from packages.harness.tools.tool_models import (
+    ToolErrorCode,
+    ToolExecutor,
+    ToolSpecModel,
+)
 
 
 def _extension(
@@ -193,6 +197,7 @@ async def test_header_argument_newline_rejected() -> None:
             tool.name, {"date": "2026-01-01", "note": "line1\nline2"}
         )
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_PLACEHOLDER_INVALID
     assert "含换行" in (result.error or "")
 
 
@@ -222,6 +227,7 @@ async def test_non_2xx_error_includes_status_and_body_not_headers() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_HTTP_STATUS
     error = result.error or ""
     assert "401" in error
     assert "denied by calendar service" in error
@@ -253,6 +259,7 @@ async def test_response_size_cap() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_RESPONSE_TOO_LARGE
     assert "字节上限" in (result.error or "")
 
 
@@ -282,6 +289,7 @@ async def test_response_size_cap_stops_stream_mid_read() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_RESPONSE_TOO_LARGE
     assert "字节上限" in (result.error or "")
     assert stream.bytes_read < 100
 
@@ -296,9 +304,9 @@ async def test_header_unicode_encoding_failure_is_controlled() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
-    assert result.error is not None
-    assert result.error.startswith(f"{ErrorCode.INTERNAL_ERROR}: ")
-    assert "UnicodeEncodeError" in result.error
+    assert result.error_code == ToolErrorCode.EXTENSION_TRANSPORT_ERROR
+    assert (result.error or "").startswith("EXTENSION_TRANSPORT_ERROR: ")
+    assert "UnicodeEncodeError" in (result.error or "")
 
 
 @pytest.mark.parametrize(
@@ -359,7 +367,7 @@ async def test_json_schema_constraints_reject_violations(
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": value})
     assert result.ok is False
-    assert "参数校验失败" in (result.error or "")
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 @pytest.mark.parametrize(
@@ -389,7 +397,7 @@ async def test_json_schema_strict_types_reject_coercion(
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": value})
     assert result.ok is False
-    assert "参数校验失败" in (result.error or "")
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_json_schema_constraints_accept_valid_values() -> None:
@@ -598,6 +606,7 @@ async def test_non_json_response_fails_controlled() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_INVALID_JSON
     assert "合法 JSON" in (result.error or "")
 
 
@@ -613,8 +622,8 @@ async def test_result_path_miss_fails_controlled() -> None:
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
     assert result.result == {}
-    assert result.error is not None
-    assert result.error.startswith(f"{ErrorCode.INTERNAL_ERROR}: ")
+    assert result.error_code == ToolErrorCode.EXTENSION_RESULT_PATH_MISSING
+    assert (result.error or "").startswith("EXTENSION_RESULT_PATH_MISSING: ")
 
 
 async def test_redirect_not_followed() -> None:
@@ -635,6 +644,7 @@ async def test_redirect_not_followed() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_HTTP_STATUS
     assert "302" in (result.error or "")
     assert len(calls) == 1
 
@@ -650,11 +660,16 @@ async def test_timeout_and_connect_errors_isolated() -> None:
         raise httpx.ConnectError("down", request=request)
 
     tool = _extension()
-    for handler, marker in ((timeout_handler, "超时"), (connect_handler, "ConnectError")):
+    cases = (
+        (timeout_handler, ToolErrorCode.EXTENSION_TIMEOUT, "超时"),
+        (connect_handler, ToolErrorCode.EXTENSION_TRANSPORT_ERROR, "ConnectError"),
+    )
+    for handler, error_code, marker in cases:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             registry, _, _ = _register(tool, lambda: client)
             result = await registry.execute(tool.name, {"date": "2026-01-01"})
         assert result.ok is False
+        assert result.error_code == error_code
         assert marker in (result.error or "")
 
 
@@ -805,6 +820,7 @@ async def test_invalid_url_runtime_failure_isolated() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_TRANSPORT_ERROR
     assert "InvalidURL" in (result.error or "")
 
 
