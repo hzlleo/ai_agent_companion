@@ -3376,7 +3376,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **8 条子 Agent 偏离判定**（Oracle）：7 条成立；偏离 4（DROP）按原表述不成立、按修正后成立。偏离 1（`tail_limit` 读 `model_fields["max_history_turns"].default` 而非 `state.max_history_turns`）Oracle 确认恒等：`resume_session` 构造 state 时不传该字段、`ChatService` 无窗口配置——任务书的字面写法有鸡生蛋问题。
 
-**发现但未修（硬约束 2.3，报用户；用户确认：工程仍在本地开发 / 测试阶段、未正式部署，暂忽略——正式部署前须重评）**：
+**发现但未修（硬约束 2.3，报用户；用户澄清 2026-12-01：「未正式部署」只意味着不必操心数据迁移，不是记账不管——四条均纳入技术债总清单（§6），Live 前修）**：
 1. **生产无 `ANALYZE` 调度**：SeekDB 缺统计信息时 dense 路径回退全表扫描（Oracle 实测 ×13）。批量写入 / 重建索引后的窗口期生产可能受影响（未在生产验证）→ **运维项**。
 2. 100k 行 `DELETE` 在全文索引留墓碑，keyword / hybrid 抖动 3–5×，持续到重建。生产删除是小批量 `_fire_index_deletes`，累积效应未验证 → 运维观察项。
 3. SQLite 回退 keyword 100k 为 O(N)（LIKE + Python 排序，~1.25 s）；10k 约 105 ms 可接受。回退部署超 10k 记忆时考虑 FTS5（内置，无新依赖）。
@@ -3466,6 +3466,41 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 **记台账不修**：budget 码改名变异对生产侧不成立（`test_search_tool.py:141` fake 用字面量构造、`:148` 断同一字面量，只验证 registry 透传；生产常量 `search_service.py:83` 的值全仓无字面量钉住——既有测试结构，合规于 §3.2.3）；`wire 契约破坏` 第三处（wechat_gui，可选后续：wechat_gui_client 自带码后降至 70）；`ErrorCode` 收编 search 两个字面量（需 http_status + i18n 1:1 + 三方案拍板）；`duty.md:252`「错误码（零新增）」标题语义指 `ErrorCode`/i18n，与 `ToolErrorCode` 不冲突。
 
 ## 6. 遗留与部署台账（非阻塞）
+
+### 技术债总清单（用户 2026-12-01 拍板「修正所有技术债」，Live 前完成）
+
+> 用户澄清：「未正式部署」只意味着不必操心数据迁移，**不是记账不管**。下表归拢散落在 §5 各切片「记台账不修」与 §6 的全部条目，是「修正所有技术债」的执行清单；每条完成后在此标 ✅ 并链到切片记录。严重度：P1 = 门禁/安全/契约面，P2 = 功能缺陷或静默漏检，P3 = 观察项。
+
+| # | 项 | 严重度 | 来源 | 根修方向 | 状态 |
+|---|---|---|---|---|---|
+| T1 | 生产无 `ANALYZE` 调度：SeekDB 缺统计时 dense 回退全表扫描（实测 ×13） | P1 | R4-8 | 启动期 + 批量写入后 `ANALYZE TABLE ff_memory_index`（调度器钩子或 store 写路径阈值触发）；`bench_scale` 作验收 | 待修 |
+| T2 | 100k `DELETE` 全文索引留墓碑，keyword/hybrid 抖动 3–5× | P2 | R4-8 | 生产小批量删除的累积效应先实测（`bench_scale` 加小批量删除场景）；若真实抖动 → 周期性 `OPTIMIZE TABLE` 或重建调度 | 待修 |
+| T3 | SQLite 回退 keyword 100k 为 O(N)（~1.25s） | P2 | R4-8 | 回退存储加 FTS5（内置，无新依赖）；10k 以下可接受 | 待修 |
+| T4 | `_purge_persona_by_name` 对 10k 回合会话单条 DELETE 20k 行，重负载 7.3s（同一 10s 超时） | P2 | R4-8 Oracle 复审 | 按 `seq` 区间分块删除（与 `bench_scale._delete_seekdb_memory` 同形态） | 待修 |
+| T5 | `dense.seekdb.10k` 持续慢于 1k 与 100k，与 ANALYZE 无关 | P3 | R4-8 | 规模特征观察；T1 修后复测，若仍在 → 查 HNSW 参数 | 观察 |
+| T6 | coverage-gates 与 pytest-xdist 不兼容：pytest-cov 以 cwd 判定同机，conftest per-process scratch 使 topdir 永不等；三处叠加后覆盖率近乎全丢而门禁仍绿 | P2 | 测试提速乙 | 绕开 pytest-cov 的 xdist 集成：`COVERAGE_PROCESS_START` + `coverage process_startup()`（经 `.pth`）让 worker 独立写后缀文件，controller 手动 `coverage combine`；`.coveragerc` 的 source/data_file 须绝对路径或包名。**修前须先查明第 5 次尝试的 worker 静默丢测试原因**（3678 → 3556，xdist 吞 stderr） | 待修（独立工程） |
+| T7 | `src/conftest.py` import 期 `os.chdir` 使 xdist 下相对路径收集得 0 items | P3 | 测试提速乙 | 开发者直接 `pytest src/tests -n N` 会踩坑；任务用绝对路径不受影响。chdir 移至 `pytest_configure` + 文档说明（与 T6 的 conftest 改动一并做） | 待修（随 T6） |
+| T8 | 流式路径合规守卫不重试 | P2 | 缓解台账 | 有界首段缓冲（首句成稿前完成检测）或收尾时追加一次角色提醒纠偏；目标 R5-1 | 待修（R5-1） |
+| T9 | 实时语音多段转写完成序 | P2 | 缓解台账 | 携带段序并在生成入口做有界重排（超时即按完成序放行）；目标 R5-1 | 待修（R5-1） |
+| T10 | 声纹不可解析容器回落声明值（MP3/OGG/WebM/MP4） | P2 | 缓解台账 | 容器头探测（MP3 frame header / OGG page / ISO-BMFF box）或供应商元数据字段；目标 R5-2 | 待修（R5-2） |
+| T11 | TG 429 `retry_after` 夹取 1..30s 单次重试 | P2 | 缓解台账 | 可取消的预算内退避 + 失败消息再入队（不阻塞 send 调用）；目标 R5-1 | 待修（R5-1） |
+| T12 | 注释门对测试面豁免 | P3 | 缓解台账 | 对测试 helper 采用放宽策略（仅要求中文说明，不强制 Args/Returns）；目标 R5-1 | 待修（R5-1） |
+| T13 | SmsForwarder 通知发送者归一碰撞面（仅点位置不同的包名共用会话） | P2 | 缓解台账 | 点分段归一或保留原始包名作为会话键一部分；目标 R5-3（**需产品决定点语义**——拍板点） | 待拍板（R5-3） |
+| T14 | 流式 ASR 起始边界：VAD 防抖候选帧仅入批量缓冲，流式最终稿可能缺句首 | P2 | 缓解台账 | 把 VAD 候选帧纳入流式起点（起说确认后回放候选帧）并更新固化用例；目标 R5-1 | 待修（R5-1） |
+| T15 | 梦境 `stats` / `decisions` JSON 动态键 | — | 缓解台账 | **已记录例外**（不排期）；随 memory 域 schema 批次转模型时一并迁移 | 例外 |
+| T16 | 拦截命中（peer 回传面外工具名）只记 debug 日志 | P3 | R4-7 Oracle 可选后续 | 群聊注入探测若要告警或计数，需抬到 info/warn | 待修（Live 前） |
+| T17 | 策略增删改无管理 API（只能手改 `config.yaml` + 重启；注册表写会覆盖未加载的手改） | P3 | R4-7 跟进批 | 注册表 API 增 `route_policies` / `role_bindings` 编辑端点，走既有 `_rebuild_from_disk` 路径 | 待修（Live 前） |
+| T18 | `ErrorCode` 收编 search 字面量 `"SEARCH_BUDGET_EXCEEDED"` / `"SEARCH_DISABLED"`（现为 `str` 常量，`ToolErrorCode` 因此只能是混合空间） | P3 | 结构化错误码 | 需 `http_status` + i18n 1:1 + 三方案拍板；收编后 `error_code` 可收紧为真闭集 | 待拍板 |
+| T19 | `wire 契约破坏` 第三处（`test_wechat_gui_client.py:169`，wechat_gui 自身异常） | P3 | 结构化错误码 | wechat_gui_client 自带码后 prose-pin 可降至 70 | 待修（随 T18） |
+| T20 | budget 码改名变异对生产侧不成立（`test_search_tool.py:141` fake 用字面量构造、`:148` 断同一字面量；生产常量 `search_service.py:83` 的值全仓无字面量钉住） | P3 | 结构化错误码 Oracle 深审 | 既有测试结构合规于 §3.2.3；加一条 `search_service` 直测断常量值 | 待修 |
+| T21 | schema 编译器记台账 7 项：D-config 整文件 fail-loud（loader 明示策略）；非必填非可空字段显式 `null` 被接受（良性）；`^abc$` 对 `"abc\n"` Python 匹配 Rust 拒（core 更严）；顶层 `parameters` 断言键不受属性层白名单约束（原样进 LLM 面）；E2-E4（skipped reason 无消费者 / chat+duty 装配两次日志 / `except ValidationError` 在 config 层已校验后不可达）；`_reject_inverted_ranges` 类型无关；嵌套 `object` 不展开 | P3 | schema 编译器 | 逐项判定：D-config / `null` / `$` 语义 / 嵌套 object 为**设计内**（记台账即可）；顶层 `parameters` 断言键（`oneOf` 等）应拒绝（**修**）；E2 reason 应进管理台（**修**，随 T17）；E3/E4 随 T17 重构消除 | 部分待修 |
+| T22 | enum 顺序依赖观察 4：顶层混合类型 enum + 字符串约束——**已由 schema 编译器根修（PR#52）闭合** | — | R4-7 跟进批 | 三层切法（己/丁/戊），`type ∧ enum` 交集语义，两序一致 | ✅ 已闭合 |
+| T23 | Ollama `pull` 在 fake-ip 代理下失败（SSRF 检查拒 `198.18.0.0/15`，无开关） | P3 | R4-8 工具链 | 环境问题非代码；长期解法：代理 `fake-ip-filter` 加 `*.ollama.ai` / `*.r2.cloudflarestorage.com`；已手动导入 bge-m3 | 环境项（用户侧） |
+| T24 | `_annotation_for` 等 schema 编译器死代码 / 探针库 `/tmp/opencode/ext_probe/` 维护 | — | schema 编译器 | 已删；探针库是 Oracle 工作区，不入仓 | ✅ 已闭合 |
+
+**拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）。
+
+**建议分片顺序**（Live 前置）：① T1（P1，修法明确）→ ② T6+T7（独立工程，收益 verify-slice ~170s；先查丢测试原因）→ ③ T8/T9/T11/T14/T12（R5-1 同批次，语音/合规面）→ ④ T10（R5-2）→ ⑤ T2/T3/T4（R4-8 遗留，有 bench 验收）→ ⑥ T16/T17/E2-E4（注册表 API，同一切片）→ ⑦ T13/T18/T19/T20/T21（待拍板后）。
 
 ### 缓解台账（非根修，已排期）
 
