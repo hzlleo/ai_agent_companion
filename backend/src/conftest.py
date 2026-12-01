@@ -136,6 +136,7 @@ os.environ["SEEKDB_DATABASE"] = "test_seekdb"
 os.environ["SEEKDB_VECTOR_DIM"] = "1024"
 os.environ["SEEKDB_POOL_MIN"] = "1"
 os.environ["SEEKDB_POOL_MAX"] = "2"
+os.environ["SEEKDB_ANALYZE_ROW_THRESHOLD"] = "10000"
 # 密码本值（password_env 指向的变量 + 默认变量名——测试专用值，
 # 不可触达真实实例；单测经假池消费，永不真实连接）
 os.environ["SEEKDB_PASSWORD"] = "test-only-seekdb-password"

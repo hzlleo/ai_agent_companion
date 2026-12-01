@@ -41,8 +41,13 @@
       本轮开始前整体重建，避免上一轮大批量删除留下的全文索引（keyword /
       hybrid 路径）墓碑拖慢本轮首批检索（同一轮内各规模点的墓碑分布对复跑
       一致，门禁比值可比）。
-      灌库后对 SeekDB 索引表执行 ``ANALYZE`` 刷新统计信息（不计时）——缺
-      统计时向量检索会回退全表扫描，dense 延迟出现一个数量级的虚假抖动。
+      灌库后等待存储自身触发的统计刷新任务排空（``drain_statistics``，
+      不计时）——生产写路径在累计变更行达到阈值时自动刷新统计，基准不手工
+      执行 ANALYZE。50k 记忆点是统计退化的回归守卫：移除写路径刷新后该点
+      dense 延迟会超出基线倍率。
+      两条接受行为：清理用原始 ``DELETE``（不经 ``store.delete``），因此不
+      计入写路径计数、也不触发刷新；自动 ANALYZE 与灌库并发进行（单飞，
+      100k 规模约十次调用），落在不计时的灌库阶段。
 
 基线文件 ``scripts/.scale_baseline.json`` 记录每用例的 median / p95 毫秒、
 峰值内存与 ``max_ratio``。证据文件写入 ``docs/evidence/scale/``（被
@@ -135,7 +140,7 @@ _LOGGER = logging.getLogger("bench_scale")
 _RESUME_TURNS: dict[str, int] = {"1k": 1000, "10k": 10000}
 
 #: 记忆规模点 → 条目数。
-_MEMORY_COUNTS: dict[str, int] = {"1k": 1000, "10k": 10000, "100k": 100000}
+_MEMORY_COUNTS: dict[str, int] = {"1k": 1000, "10k": 10000, "50k": 50000, "100k": 100000}
 
 #: 合成正文词表（固定顺序；`random.Random` 按种子选取）。
 _VOCAB = (
@@ -378,6 +383,16 @@ def _build_cases() -> tuple[ScaleCase, ...]:
                 dataset="memory.sqlite",
                 scale=scale,
                 mode="keyword",
+            )
+        )
+    for mode in ("keyword", "dense", "hybrid"):
+        cases.append(
+            ScaleCase(
+                name=f"memory_search.{mode}.seekdb.50k",
+                description=f"记忆检索 {mode}（SeekDB / {_MEMORY_COUNTS['50k']} 条）",
+                dataset="memory.seekdb",
+                scale="50k",
+                mode=mode,
             )
         )
     for mode in ("keyword", "dense", "hybrid"):
@@ -711,7 +726,10 @@ class _BenchContext:
             pid = await self._ensure_persona("seekdb")
             await _delete_seekdb_memory(pool, pid)
             await _seed_memory_seekdb(store, pid, count, self.vector_dim())
-            await _analyze_seekdb_index(pool)
+            await store.drain_statistics()
+            threshold = _seekdb_config().analyze_row_threshold
+            if threshold > 0 and count >= threshold:
+                await _assert_statistics_observable(pool)
         else:
             store, engine = await self._ensure_sqlite_memory()
             pid = await self._ensure_persona("sqlite")
@@ -941,19 +959,28 @@ async def _seed_memory_sqlite(store: Any, persona_id: int, count: int) -> None:
         await store.upsert(entries, None)
 
 
-async def _analyze_seekdb_index(pool: Any) -> None:
-    """刷新 SeekDB 索引表统计信息（灌库后执行，不计入用例）。
+async def _assert_statistics_observable(pool: Any) -> None:
+    """校验写路径统计刷新已生效（``SHOW TABLE STATUS`` 的 ``Rows`` > 0）。
 
-    统计信息决定向量检索能否走 HNSW 索引：缺统计时优化器回退全表扫描，
-    dense 延迟会出现一个数量级的虚假抖动；灌库后显式 ``ANALYZE`` 让计划
-    稳定在索引路径上。
+    达到阈值的规模点在灌库后统计应可观测：``Rows`` 是优化器统计估计的行数，
+    零统计时为 0（空表或从未刷新）；这是与延迟无关的确定性信号。
 
     Args:
         pool: SeekDB aiomysql 连接池。
+
+    Raises:
+        RuntimeError: 统计行数缺失或仍为 0（写路径刷新未生效）。
     """
     async with pool.acquire() as conn, conn.cursor() as cursor:
-        await cursor.execute("ANALYZE TABLE ff_memory_index")
-        await cursor.fetchall()
+        await cursor.execute("SHOW TABLE STATUS LIKE 'ff_memory_index'")
+        row = await cursor.fetchone()
+        description = cursor.description or ()
+    columns = [str(column[0]).lower() for column in description]
+    if row is None or "rows" not in columns:
+        raise RuntimeError(f"SHOW TABLE STATUS 未返回 Rows 列: columns={columns}")
+    estimated_rows = int(row[columns.index("rows")] or 0)
+    if estimated_rows <= 0:
+        raise RuntimeError("写路径统计刷新未生效：SHOW TABLE STATUS.Rows = 0")
 
 
 async def _assert_bench_only_index(cursor: Any) -> None:

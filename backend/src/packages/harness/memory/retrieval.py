@@ -76,7 +76,7 @@ from typing import Any, Protocol
 from loguru import logger
 
 from packages.harness.config.models import Settings
-from packages.harness.core.background_tasks import BackgroundTaskManager
+from packages.harness.core.background_tasks import BackgroundTaskManager, background_task_manager
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms as current_ms
 from packages.harness.llm.llm_models import EmbeddingsResponseModel
@@ -107,6 +107,7 @@ __all__ = [
     "MemorySearchService",
     "CuratedAccessReinforcerFace",
     "build_memory_store",
+    "warm_memory_store",
     "curated_to_index_entry",
     "episode_to_index_entry",
     "flatten_episode_content",
@@ -691,10 +692,31 @@ def build_memory_store(settings: Settings) -> MemoryStore:
         vector_dim=resolved.vector_dim,
         pool_min=resolved.pool_min,
         pool_max=resolved.pool_max,
+        analyze_row_threshold=resolved.analyze_row_threshold,
     )
     manager = get_pool_manager()
     if manager is not None and manager.started and manager.seekdb_pool is not None:
         logger.info("记忆检索存储：SeekDB（共享池注入——生命周期归 PoolManager）")
-        return SeekDBStore(config, pool=manager.seekdb_pool)
+        return SeekDBStore(
+            config,
+            pool=manager.seekdb_pool,
+            background_manager=background_task_manager,
+        )
     logger.info("记忆检索存储：SeekDB（自持池——惰性创建，close 归存储）")
-    return SeekDBStore(config)
+    return SeekDBStore(config, background_manager=background_task_manager)
+
+
+async def warm_memory_store(store: MemoryStore) -> None:
+    """启动期预热记忆检索存储（SeekDB 建表 + 一次统计刷新）。
+
+    存储形态分派：:class:`SeekDBStore` 执行建表与统计刷新；SQLite 回退存储
+    没有优化器统计概念，是文档化的 no-op。SeekDB 的建表失败向上抛出（装配期
+    fail loud），统计刷新失败在存储内部只告警——dense 检索退回退化计划但仍
+    可用。
+
+    Args:
+        store: 已装配的记忆检索存储（app 启动期由 :func:`build_memory_store`
+            产出的同一实例）。
+    """
+    if isinstance(store, SeekDBStore):
+        await store.warm_up()

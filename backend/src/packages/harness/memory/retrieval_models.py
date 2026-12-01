@@ -219,6 +219,9 @@ class SeekDBStoreConfig(BaseModel):
             = Qwen3-Embedding-0.6B——插值进索引表 DDL 的 VECTOR(dim)）。
         pool_min: 连接池常驻连接数。
         pool_max: 连接池连接上限（不得小于 pool_min）。
+        analyze_row_threshold: 写路径累计变更行触发统计刷新的阈值
+            （0 = 仅启动刷新，写路径不触发；允许区间 0 或 1000 及以上
+            ——低于 1000 时统计刷新开销相对写入过大）。
     """
 
     host: str = Field(default="127.0.0.1", description="SeekDB 服务地址")
@@ -231,6 +234,12 @@ class SeekDBStoreConfig(BaseModel):
     )
     pool_min: int = Field(default=1, ge=1, description="连接池常驻连接数")
     pool_max: int = Field(default=4, ge=1, description="连接池连接上限")
+    analyze_row_threshold: int = Field(
+        default=10_000,
+        ge=0,
+        le=10_000_000,
+        description="写路径累计变更行触发统计刷新的阈值（0 = 仅启动刷新）",
+    )
 
     @model_validator(mode="after")
     def _verify_pool_bounds(self) -> SeekDBStoreConfig:
@@ -244,4 +253,21 @@ class SeekDBStoreConfig(BaseModel):
         """
         if self.pool_max < self.pool_min:
             raise ValueError(f"pool_max({self.pool_max}) 不得小于 pool_min({self.pool_min})")
+        return self
+
+    @model_validator(mode="after")
+    def _verify_analyze_threshold(self) -> SeekDBStoreConfig:
+        """校验统计刷新阈值下限（0 或 1000 及以上——拒绝 1..999）。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: 阈值落在 1..999（低于下限时刷新开销压过收益）。
+        """
+        if 0 < self.analyze_row_threshold < 1000:
+            raise ValueError(
+                "analyze_row_threshold 须为 0 或 >= 1000"
+                f"（当前 {self.analyze_row_threshold}）"
+            )
         return self
