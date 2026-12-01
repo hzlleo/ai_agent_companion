@@ -245,6 +245,7 @@ async def test_non_2xx_body_snippet_truncated() -> None:
         registry, _, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"date": "2026-01-01"})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.EXTENSION_HTTP_STATUS
     assert "ENDMARK" not in (result.error or "")
 
 
@@ -488,7 +489,9 @@ async def test_items_mixed_enum_with_satisfying_member_is_usable() -> None:
 
     assert accepted.ok is True
     assert enum_violation.ok is False
+    assert enum_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert type_violation.ok is False
+    assert type_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"tags": [1]})
@@ -1085,6 +1088,7 @@ async def test_nullable_type_array_still_enforces_base_type() -> None:
         registry, spec, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"value": 5})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"value": 5})
@@ -1125,8 +1129,11 @@ async def test_nullable_enum_none_is_member_gated() -> None:
     assert accepted.ok is True
     assert accepted_none.ok is True
     assert bad_member.ok is False
+    assert bad_member.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert bad_type.ok is False
+    assert bad_type.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert rejected_none.ok is False
+    assert rejected_none.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert with_spec.args_model is not None
     assert without_spec.args_model is not None
     with pytest.raises(ValidationError) as type_error:
@@ -1154,6 +1161,7 @@ async def test_non_nullable_type_rejects_none_even_if_enum_contains_it() -> None
         registry, spec, _ = _register(tool, lambda: client)
         result = await registry.execute(tool.name, {"value": None})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"value": None})
@@ -1316,7 +1324,9 @@ async def test_items_enum_enforced_per_element() -> None:
         type_violation = await registry.execute(tool.name, {"value": [1]})
     assert accepted.ok is True
     assert enum_violation.ok is False
+    assert enum_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert type_violation.ok is False
+    assert type_violation.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert spec.args_model is not None
     with pytest.raises(ValidationError) as exc_info:
         spec.args_model.model_validate({"value": [1]})
@@ -1341,6 +1351,7 @@ async def test_optional_enum_without_default_registers() -> None:
     assert omitted.ok is True
     assert accepted.ok is True
     assert rejected.ok is False
+    assert rejected.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_items_enum_without_satisfying_member_rejected() -> None:
@@ -1463,6 +1474,7 @@ async def test_const_normalized_to_single_member_enum() -> None:
         rejected = await registry.execute(tool.name, {"value": "b"})
     assert accepted.ok is True
     assert rejected.ok is False
+    assert rejected.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 # ---------------------------------------------------------------------------
@@ -1518,6 +1530,7 @@ async def test_items_enum_with_max_items_zero_registers() -> None:
 
     assert empty.ok is True
     assert one.ok is False
+    assert one.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_items_enum_with_min_items_rejects_true_contradiction() -> None:
@@ -1673,6 +1686,7 @@ async def test_const_enum_intersection_narrows_to_const() -> None:
         rejected = await registry.execute(tool.name, {"value": "b"})
     assert accepted.ok is True
     assert rejected.ok is False
+    assert rejected.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 async def test_nested_array_enum_rejected_at_assembly() -> None:
@@ -1712,6 +1726,7 @@ async def test_float_min_length_normalized_to_int() -> None:
         too_short = await registry.execute(tool.name, {"value": "a"})
         accepted = await registry.execute(tool.name, {"value": "ab"})
     assert too_short.ok is False
+    assert too_short.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert accepted.ok is True
 
 
@@ -1737,4 +1752,5 @@ async def test_float_max_items_normalized_to_int() -> None:
         too_long = await registry.execute(tool.name, {"value": ["a", "b"]})
         accepted = await registry.execute(tool.name, {"value": ["a"]})
     assert too_long.ok is False
+    assert too_long.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
     assert accepted.ok is True

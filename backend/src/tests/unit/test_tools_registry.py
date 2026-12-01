@@ -358,13 +358,19 @@ async def test_execute_executor_exception_isolated() -> None:
     assert "参数面拒绝" in (biz_result.error or "")
 
 
-async def test_execute_malformed_business_code_falls_back_to_executor_error() -> None:
+@pytest.mark.parametrize(
+    "raw_code",
+    ["not a code", "X\n", "", "中文", "A" * 65, "_X", "1X"],
+)
+async def test_execute_malformed_business_code_falls_back_to_executor_error(
+    raw_code: str,
+) -> None:
     """业务异常码不符合机器码形态：归一通用执行器错误码且不上抛。"""
     registry = ToolRegistry()
 
     async def _bad_code(args: dict[str, Any]) -> dict[str, Any]:
         """抛畸形业务码的执行器。"""
-        raise BusinessException(code="not a code", message="畸形码")
+        raise BusinessException(code=raw_code, message="畸形码")
 
     registry.register(ToolSpecModel(name="bad_code", description=""), _bad_code)
     result = await registry.execute("bad_code")
@@ -424,6 +430,7 @@ async def test_current_time_tool_rejects_arguments() -> None:
     register_builtin_tools(registry)
     result = await registry.execute(CURRENT_TIME_TOOL_NAME, {"unexpected": 1})
     assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
 # ---------------------------------------------------------------------------

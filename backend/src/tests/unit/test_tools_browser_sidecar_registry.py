@@ -1,7 +1,8 @@
 """harness/tools 浏览器 sidecar 代理注册测试——fake 客户端回路 + 结果格式化。
 
 覆盖矩阵：LLM 工具面七工具注册序（evaluate 默认不进 LLM 注册表——页面
-求值有副作用）；代理回路（ok 透传 / 失败归一 INTERNAL_ERROR）；
+求值有副作用）；代理回路（ok 透传 / 失败按客户端码转业务异常，缺省
+``BROWSER_TOOL_FAILED``）；
 本地校验 fail-fast（非法参数零网络往返）；默认值物化经 wire
 （read_text max_chars=8000）；read_text 不可信平台内容包裹（标注前缀 +
 provenance 字段——记忆域语义镜像）；screenshot 视觉提示（look_at 配对）；
@@ -177,7 +178,7 @@ class TestProxyLoop:
         assert fake.invocations[-1] == ("read_text", {"max_chars": 8000})
 
     async def test_sidecar_failure_normalized(self) -> None:
-        """sidecar 失败归一：ok=False → INTERNAL_ERROR 业务异常 → registry ok=False。"""
+        """sidecar 失败归一：ok=False → 按客户端码转业务异常 → registry ok=False。"""
         registry, fake = _registry_with_fake()
         fake.next_result = ToolResultModel(
             tool="navigate",

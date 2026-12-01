@@ -3450,14 +3450,20 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **任务书实施中暴露的缺陷（Flash 模型对仓库门禁不熟，均由子 Agent 发现并如实报告）**：
 1. `red_probe.py` 只解析模块顶层符号——任务书 `--symbol ...:ToolRegistry.execute` 点号形式 exit=2。改用类符号 `ToolRegistry`（C1 实证）。
-2. `todo_freeze_check` 扫 docs 的 `TODO`/`待办`——任务书 §12 标题「TODO list」+ 6 个 `- [ ]` 复选框，基线 7→8，gates 失败。改普通列表 + 重命名「Execution checklist」（`9ab52b4`）。
+2. `todo_freeze_check` 扫 docs 的未完成标记词——任务书 §12 标题含标记词 + 6 个 `- [ ]` 复选框，基线 7→8，gates 失败。改普通列表 + 重命名「Execution checklist」（`9ab52b4`）。
 3. `test_tools_sandbox_registry.py:189` 是 `InvokeResponseModel` wire 元组——模型无 `error_code` 字段且与 docker 树 byte 镜像。成功扩展落在 `ToolResultModel` 路径（Oracle 二审亦未察觉）。
 4. §2.4 C3 行号是 PR#52 重写前的；prompt 中提前校正。
 5. 主 Agent prompt 的变异 M3（去 `_extension_runtime_error` 消息前缀）**不会让任何测试红**——无断言钉住该前缀。子 Agent 补做 M3b（改细节文案→守卫红）。
 
-**验证（最终树 `e10478f`）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3794**（+7 新建 + 既有扩展）、typecheck 228、seekdb 15、前端 717 @ 96.11%；`--hash-only`=`ff5ac3b3`（791）；根 gates PASS：**prose-pin 71 ≤ 71**、assertion 240 文件 / **10381** / 800、sync 0、todo 7；`doc-counts` 13 项一致；`docs-truth` env 表一致。
+**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3800**、typecheck 228、seekdb 15、前端 717 @ 96.11%；`--hash-only`=`3252679e`（791）；根 gates PASS：**prose-pin 71 ≤ 71**、assertion **241** 文件 / **10400** / 800、sync 0、todo 7；`doc-counts` 13 项一致；`docs-truth` env 表一致。
 
-**记台账不修**：`wire 契约破坏` 第三处（wechat_gui，可选后续：wechat_gui_client 自带码后降至 70）；`ErrorCode` 收编 search 两个字面量（需 http_status + i18n 1:1 + 三方案拍板）；`duty.md:252`「错误码（零新增）」标题语义指 `ErrorCode`/i18n，与 `ToolErrorCode` 不冲突。
+**Oracle 深审（对 `fd9da8c`）：实现与任务书逐字一致、无行为违规、12 组变异 10 组转红；不通过（1 P1 阻断 + 1 P1 缺口 + 3 P2），修复如下**：
+- **P1-1 gates 红（主 Agent 之过）**：本条目记录「任务书因含标记词触发 todo 门禁」时自己写了 `TODO`×2 + `待办`×1，再次触发同一门禁（基线 7→10）。改写该行，棘轮回 7/7。
+- **P1-2 目标「every tool-failure test asserts a code」未闭环**：15 个工具边界用例仅断 `ok is False`——任务书 §3.3 只扫 `.error` 断言，这 15 处从未有 `.error`（任务书自身只点名 look_at 两处）。全部补 `error_code`，**实测全是 `ARGUMENT_VALIDATION_FAILED`**（Oracle 猜混合 enum 可能走 `ERROR` 分支——实测不是：扩展 schema 用 `field_validator(after)` 不用 `Literal`）。`test_invoke_response_terminal_shapes` 是 wire 模型不适用。
+- **P2** `"X\n"` 尾换行边界无守卫（`fullmatch→match` 变异存活；实现正确——`fullmatch` 拒、pydantic Rust 正则同样拒）→ 畸形码用例参数化 7 例，变异现红。6 处测试 docstring 过时（「→ INTERNAL_ERROR 归一」）已改。
+- **判定无需改动**：`outcome.error_code or *_TOOL_FAILED`——`""` 无法存在于真实 `ToolResultModel`（pattern 要求 ≥1 字符），且 `or` 是任务书逐字原文；`duty.md:252`「错误码（零新增）」指 HTTP `ErrorCode`/i18n 面，与 `ToolErrorCode` 自洽。
+
+**记台账不修**：budget 码改名变异对生产侧不成立（`test_search_tool.py:141` fake 用字面量构造、`:148` 断同一字面量，只验证 registry 透传；生产常量 `search_service.py:83` 的值全仓无字面量钉住——既有测试结构，合规于 §3.2.3）；`wire 契约破坏` 第三处（wechat_gui，可选后续：wechat_gui_client 自带码后降至 70）；`ErrorCode` 收编 search 两个字面量（需 http_status + i18n 1:1 + 三方案拍板）；`duty.md:252`「错误码（零新增）」标题语义指 `ErrorCode`/i18n，与 `ToolErrorCode` 不冲突。
 
 ## 6. 遗留与部署台账（非阻塞）
 

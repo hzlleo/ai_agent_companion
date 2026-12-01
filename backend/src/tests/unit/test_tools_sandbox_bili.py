@@ -5,7 +5,7 @@
 （**规格镜像的行为锚点**——与沙盒树 test_bili_tools.py 的同组断言对齐，
 两树行为等价即镜像面未漂移；文本面看护由根级漂移门禁承担）；
 ``register_sandbox_tools_for_bili`` 代理回路（fake 客户端 ok → registry
-ok=True；ok=False → INTERNAL_ERROR 归一；本地校验 fail-fast——客户端
+ok=True；ok=False → 按客户端码转业务异常（缺省 ``SANDBOX_TOOL_FAILED``）；本地校验 fail-fast——客户端
 零调用；默认值物化经 wire）。
 """
 
@@ -117,7 +117,7 @@ class TestRegisterSandboxToolsForBili:
         ]
 
     async def test_proxy_failure_maps_to_business_error(self) -> None:
-        """代理回路（失败）：fake ok=False → INTERNAL_ERROR 归一（registry 隔离）。"""
+        """代理回路（失败）：fake ok=False → 按客户端码转业务异常（registry 隔离）。"""
         client = FakeSandboxClient(
             fail=True,
             error="Bilibili 风险控制拦截（HTTP 412）——进入 600 秒硬冷却",
@@ -152,6 +152,7 @@ class TestRegisterSandboxToolsForBili:
             {"bvid": "BV1xx411c7mD", "page_size": 21},
         )
         assert result.ok is False
+        assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         assert client.invocations == []
 
 
