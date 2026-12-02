@@ -112,7 +112,7 @@ Empty table: first `ANALYZE` 983 ms, then 57–88 ms. Cost ~13 µs/row, linear o
 
 ### §1.5 Q5 — configuration surface and documentation
 
-**Decision:** expose `analyze_row_threshold` as a real config item (constraint 6: every config item must be manageable through `.env.example` / `config.example.yaml` / Setup Wizard).
+**Decision:** expose `analyze_row_threshold` as a real config key (constraint 6: every config key must be manageable through `.env.example` / `config.example.yaml` / Setup Wizard).
 
 - `SeekDBSettings.analyze_row_threshold` (env `SEEKDB_ANALYZE_ROW_THRESHOLD`, default `10000`, allowed `0` or `1000..10_000_000`), `SeekDBStoreConfig.analyze_row_threshold` (same validation, memory-domain DTO), `SeekDbResolvedConfig.analyze_row_threshold`, mapping in `resolve_seekdb_config` and `build_memory_store`.
 - Code constants (not config): the raised `ob_query_timeout` ceiling `60_000_000` µs (a protocol safety valve, not an operational knob) and the default threshold *lives* in the model, not duplicated in the store.
@@ -189,7 +189,7 @@ Empty table: first `ANALYZE` 983 ms, then 57–88 ms. Cost ~13 µs/row, linear o
 - `docs/backend/config.md`: regenerate only via `--sync-docs` (never hand-edit the generated block).
 - `docs/test-strategy/README.md:23`: add the new integration module and the 16-case count.
 - `docs/LEDGER.md`: §5 new slice record (commit sha8, gates, mutation matrix, bench result), §6 T1 → ✅ with a link to the slice record; update the tests-seekdb count and any test totals quoted there. **Also record the T5 retest**: the §6 T5 row says "retest after T1"; the bisection predicts 10k dense is unchanged by T1 (`est = 10 000` sits below the adaptive-scan threshold, so it was already a brute-force scan — hot ~22 ms, first query ~50 ms), i.e. the cause is the adaptive threshold, not HNSW parameters. Write that conclusion into the T5 row so it does not dangle.
-- `docs/plans/t1-analyze.md`: this document, sanitized of `item` / `条目` / `未决` / `尚未` (English body is naturally clean — do not add Chinese "待" words).
+- `docs/plans/t1-analyze.md`: this document, sanitized of the banned English list-entry word / `条目` / `未决` / `尚未` (English body is naturally clean — do not add Chinese "待" words).
 
 ---
 
@@ -287,7 +287,7 @@ Acceptance narrative (for the ledger): "With no manual `ANALYZE`, a 50k-row inde
 
 ## §6 Discipline (verbatim constraints for implementers)
 
-- Hard constraints `docs/LEDGER.md` §2 items 1.1–1.19, 2.1–2.3, 3.1–3.6, 4.1–4.3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15.1–15.4, 16–20 apply in full.
+- Hard constraints `docs/LEDGER.md` §2 constraints 1.1–1.19, 2.1–2.3, 3.1–3.6, 4.1–4.3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15.1–15.4, 16–20 apply in full.
 - **3.4 / 3.6**: implementation sub-agents touch only the whitelist below, run only their own targeted tests, run **no** git commands, and never run concurrently.
 - **1.4 / 4.1**: every new test is `async def` (sync-test ratchet baseline is 0); no `run_blocking_ops` needed here.
 - **1.5 / 15.x**: Google-style Chinese docstrings for new production symbols, no metadata, no mechanical replacement, read the whole docstring region before editing.

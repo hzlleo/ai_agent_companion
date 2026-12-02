@@ -443,46 +443,57 @@ class SeekDBStore:
         """在单条池连接上执行「捕获→抬升→ANALYZE→恢复」统计刷新序列。
 
         会话变量随连接归还池而保留，必须成对恢复；恢复语句放在内部
-        ``finally``，ANALYZE 失败时也执行。任务取消（关停）时先关闭连接再
-        继续抛出——池的归还逻辑不检查在途结果，直接归还会让共享池拿到脏连接。
+        ``finally``，ANALYZE 失败时也执行。捕获值小于 1 时无法交给
+        ``SET SESSION``（构建器要求 >=1）：跳过抬升与 ANALYZE，关闭连接后抛
+        ``INTERNAL_ERROR``；恢复语句失败说明连接状态未知，同样关闭连接再归还。
+        任务取消（关停）时 aiomysql 会自行关闭连接，取消标记令 ``finally``
+        跳过恢复，避免在已关闭连接上补发语句并记录失实日志。
 
         Raises:
             BusinessException: 驱动执行失败（``INTERNAL_ERROR``——operation=
-                ``analyze``）。
+                ``analyze``）；会话超时值不可读取（``INTERNAL_ERROR``）。
         """
         pool = await self._require_pool()
         try:
-            async with pool.acquire() as conn:
+            async with pool.acquire() as conn, conn.cursor() as cur:
+                captured: int | None = None
+                cancelled = False
                 try:
-                    async with conn.cursor() as cur:
-                        captured: int | None = None
-                        try:
-                            await cur.execute(build_query_timeout_read_sql())
-                            rows = await cur.fetchall()
-                            captured = (
-                                int(rows[0][0])
-                                if rows and rows[0][0] is not None
-                                else _ANALYZE_QUERY_TIMEOUT_US
-                            )
-                            await cur.execute(
-                                build_set_query_timeout_sql(
-                                    max(captured, _ANALYZE_QUERY_TIMEOUT_US)
-                                )
-                            )
-                            await cur.execute(build_analyze_sql())
-                            await cur.fetchall()
-                        finally:
-                            if captured is not None:
-                                try:
-                                    await cur.execute(build_set_query_timeout_sql(captured))
-                                except _ERROR_BASE as restore_exc:
-                                    logger.warning(
-                                        "SeekDB 会话语句超时恢复失败（统计已刷新）: reason={!r}",
-                                        f"{type(restore_exc).__name__}: {restore_exc}",
-                                    )
+                    await cur.execute(build_query_timeout_read_sql())
+                    rows = await cur.fetchall()
+                    read_value = (
+                        int(rows[0][0])
+                        if rows and rows[0][0] is not None
+                        else _ANALYZE_QUERY_TIMEOUT_US
+                    )
+                    if read_value < 1:
+                        conn.close()
+                        raise BusinessException(
+                            code=ErrorCode.INTERNAL_ERROR,
+                            message="ob_query_timeout 不可读取（≤0），跳过统计刷新",
+                        )
+                    captured = read_value
+                    await cur.execute(
+                        build_set_query_timeout_sql(
+                            max(captured, _ANALYZE_QUERY_TIMEOUT_US)
+                        )
+                    )
+                    await cur.execute(build_analyze_sql())
+                    await cur.fetchall()
                 except asyncio.CancelledError:
+                    cancelled = True
                     conn.close()
                     raise
+                finally:
+                    if captured is not None and not cancelled:
+                        try:
+                            await cur.execute(build_set_query_timeout_sql(captured))
+                        except _ERROR_BASE as restore_exc:
+                            conn.close()
+                            logger.warning(
+                                "SeekDB 会话语句超时恢复失败（统计已刷新）: reason={!r}",
+                                f"{type(restore_exc).__name__}: {restore_exc}",
+                            )
         except _ERROR_BASE as exc:
             raise self._map_error("analyze", exc) from exc
 
@@ -639,7 +650,7 @@ class SeekDBStore:
         """驱动异常 → 业务异常（错误码纪律：复用 INTERNAL_ERROR）。
 
         Args:
-            operation: 失败操作面（write / fetch / create_pool——入
+            operation: 失败操作面（write / fetch / create_pool / analyze——入
                 details 供排障）。
             exc: 驱动原始异常。
 

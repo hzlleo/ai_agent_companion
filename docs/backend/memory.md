@@ -19,7 +19,7 @@
 | `dtos.py` | 事件 / 策展 / 会话的创建 / 记录 / 查询 / 批量删除 DTO | `EpisodeCreateDTO` / `CuratedUpsertDTO` / `ChatSessionDetailDTO` 等 |
 | `service.py` | `MemoryService`（情景 + 策展；可选 indexer 联动）+ `ChatSessionService`（会话） | `MemoryService` / `ChatSessionService` |
 | `retrieval_models.py` | 检索层契约（模式 / 引用类型枚举 + 索引条目 / 检索查询 / 检索结果 / 请求体 DTO + SeekDBStoreConfig） | `MemorySearchQueryDTO` / `SeekDBStoreConfig` 等 |
-| `store.py` | `MemoryStore` 协议 + 纯 SQL 构建器（SeekDB 事实卡逐字对齐；hybrid = Form B JSON DSL 载荷构建；统计刷新 = ANALYZE + 会话超时读 / 设） | `build_search_sql` / `build_hybrid_search_payload` / `build_upsert_sql` / `build_ensure_schema_sql` / `build_analyze_sql` / `build_set_query_timeout_sql` |
+| `store.py` | `MemoryStore` 协议 + 纯 SQL 构建器（SeekDB 事实卡逐字对齐；hybrid = Form B JSON DSL 载荷构建；统计刷新 = ANALYZE + 会话超时读 / 设） | `build_search_sql` / `build_hybrid_search_payload` / `build_upsert_sql` / `build_ensure_schema_sql` / `build_analyze_sql` / `build_query_timeout_read_sql` / `build_set_query_timeout_sql` |
 | `seekdb_store.py` | SeekDB 生产存储（aiomysql raw SQL——自有池 / 注入池两形态 + 写路径统计刷新调度） | `SeekDBStore` |
 | `sqlite_store.py` | SQLite 回退存储（keyword-only + `ff_memory_index_lite` 表） | `SQLiteFallbackStore` |
 | `retrieval.py` | 检索编排（MemoryIndexer 索引管道含按引用删除 + MemorySearchService 含写读强化 + `build_memory_store` 装配工厂 + `warm_memory_store` 启动预热 + 条目构建辅助） | `MemoryIndexer` / `MemorySearchService` / `CuratedAccessReinforcerFace` / `build_memory_store` / `warm_memory_store` |
@@ -524,9 +524,9 @@ POST /api/v1/memories/search          检索（body: query / mode / kinds / prov
   累计值达到 `SEEKDB_ANALYZE_ROW_THRESHOLD`（默认 10000，允许 `0` 或
   `1000..10_000_000`）时调度一次刷新并把计数清零。`0` 表示写路径不触发，只
   保留启动刷新。没有时间冷却——阈值计数本身限制频率。
-- **单飞与尾部补偿**：同一时刻至多一个刷新任务；任务结束（含取消）时若累计
+- **单飞与尾部补偿**：同一时刻至多一个刷新任务；任务正常结束时若累计
   计数再次达到阈值，补调度一次，避免一次在途刷新期间写入的尾部数据不再被
-  分析。
+  分析；取消路径（关停）不补调度。
 - **后台执行**：刷新是 `asyncio` 后台任务。装配注入全局后台任务管理器时登记
   到管理器（停机统一 drain，drain 先于池关闭）；直接构造存储（测试 / 基准 /
   独立场景）时由存储自跟踪，`close` 取消。刷新失败只记录 warning，不阻断

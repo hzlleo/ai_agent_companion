@@ -381,6 +381,22 @@ async def test_refresh_statistics_restores_timeout_when_analyze_fails() -> None:
     assert (build_set_query_timeout_sql(10_000_000), None) in pool.executed
 
 
+async def test_refresh_statistics_rejects_unreadable_timeout() -> None:
+    """统计刷新：会话超时读数为 0 时关闭连接并抛 INTERNAL_ERROR，不发 SET / ANALYZE。"""
+    pool = FakeSeekDbPool()
+    pool.rows = [(0,)]
+    store = SeekDBStore(_config(), pool=pool)
+
+    with pytest.raises(BusinessException) as exc_info:
+        await store.refresh_statistics()
+
+    assert exc_info.value.code == ErrorCode.INTERNAL_ERROR
+    assert "≤0" in exc_info.value.message
+    assert pool.connection_closed is True
+    assert len(pool.executed) == 1
+    assert pool.executed[0] == (build_query_timeout_read_sql(), None)
+
+
 async def test_upsert_below_threshold_does_not_refresh_statistics() -> None:
     """写路径：低于阈值不触发统计刷新（drain 后无 ANALYZE）。"""
     pool = FakeSeekDbPool()
@@ -451,22 +467,30 @@ async def test_delete_counts_toward_threshold() -> None:
 
 
 async def test_close_cancels_inflight_statistics_refresh() -> None:
-    """关停：注入池形态下 close 取消在途统计刷新任务并关闭脏连接。"""
+    """关停：注入池形态下 close 取消在途刷新、关闭脏连接且不再补调度。"""
     pool = FakeSeekDbPool()
     pool.block_prefix = "ANALYZE"
     store = SeekDBStore(_config(analyze_row_threshold=1), pool=pool)
 
     await store.upsert([_entry()], [[0.1, 0.2, 0.3, 0.4]])
-    await pool.blocked_started.wait()
+    await asyncio.wait_for(pool.blocked_started.wait(), timeout=5)
     task = store._stats_task
     assert task is not None
 
+    # 阻塞期间再写一行：累计计数再次达到阈值，但任务在途——只累计不新建。
+    await store.upsert([_entry(ref_id=12)], [[0.1, 0.2, 0.3, 0.4]])
+    assert store._mutated_rows >= 1
+
     await store.close()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
 
     assert task.cancelled() is True
     assert pool.waiter_cancelled is True
     assert pool.connection_closed is True
     assert pool.closed is False
+    analyses = [sql for sql, _ in pool.executed if sql.startswith("ANALYZE")]
+    assert len(analyses) == 1
 
 
 async def test_threshold_zero_disables_write_path_refresh() -> None:
@@ -533,7 +557,7 @@ async def test_single_flight_and_tail_recheck() -> None:
 
     await store.upsert([_entry()], [vec])
     await store.upsert([_entry(ref_id=12)], [vec])
-    await pool.blocked_started.wait()
+    await asyncio.wait_for(pool.blocked_started.wait(), timeout=5)
     task_a = store._stats_task
     assert task_a is not None
 
