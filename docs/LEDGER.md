@@ -3493,7 +3493,9 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - **F6** `docs/plans/t1-analyze.md` 四处 `item` 字面（含 Oracle 未点名的 `:192`/`:290`）→ 清零；`memory.md:22` 构建器清单补 `build_query_timeout_read_sql`；「任务结束（含取消）时补调度」→「正常结束时补调度，取消路径不补」；bench docstring 补「计数器带余量进下一规模点（非从零）」。
 - 偏离 7（7 提交改 2 提交）Oracle 判「真偏离，已记；定性是执行偏离非任务书事实错误」。
 
-**验证（最终树 `abe9849`）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3822**、typecheck 228、**seekdb 16**、前端 717 @ 96.11%；`--hash-only`=`b95a7412`（792）；根 gates PASS：prose 71、assertion 241 / 10452 / 804、sync 0、todo 7、conftest-env 240/240。
+**Oracle 复审（对 `6e0532d`，84 分钟）：F1–F4 / F6 行为面全部闭合、无回归、无 P0/P1。** 真引擎实证 F1：100k 行取消 mid-ANALYZE → **+0.6 ms 完成、`cancelled()=True`、零 warning**，池内剩余连接 `ob_query_timeout` 仍 10000000（未被 60s 污染）；aiomysql 0.3.2 源码核对（`Connection.close()` 幂等 / `Pool.release` 对已关连接从 `_used` 移除不进 `_free` / `Cursor.close()` 因 `conn._result is None` 不发 I/O）。F2 MRO 确认 `BusinessException` 非 `pymysql.err.Error` 子类。F3/F4 变异按预期红。**F5 处置判定可接受**：带负载伪影基线推 PR、F5 作独立后续——`bench-scale --gate` 不在 CI 也不在根 gates；门禁是单侧上界，偏高基线只会更松；T1 守卫 `dense.seekdb.50k` 在 load 20–39 下仍 2.52× PASS。**2×P2**：修复批 `abe9849` 新增的两个分支无提交测试（变异存活）——`not cancelled` 守卫（`:488`，`FakeCursor` 在已关闭连接上照常执行，原用例只数 ANALYZE）与恢复失败的 `conn.close()`（`:492`）。收尾：`test_close_cancels_inflight` 追加「恰一条 `SET SESSION`」计数断言；新增 `test_refresh_statistics_closes_connection_when_restore_fails`；两组变异按最终形态重取均红（`assert 2 == 1` / `connection_closed is False`）。子 Agent 纠正主 Agent prompt 一处：给定写法把 `SET SESSION` / `ANALYZE TABLE ff_memory_index` 字面量放进断言节点，`prose_pin_check` 立刻红（71→73）——改为机器值形态（`== build_set_query_timeout_sql(60_000_000)` 计数 / `build_analyze_sql()` 成员），检测力等价，**不抬基线**。P3：`raises` 804→805 笔误已改。
+
+**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3823**、typecheck 228、**seekdb 16**、前端 717 @ 96.11%；`--hash-only`=`beb95d17`（792）；根 gates PASS：prose 71、assertion 241 / 10455 / 805、sync 0、todo 7、conftest-env 240/240。
 
 **T5 归因**：10k dense 修后不变（est=10k 低于自适应阈值，本就暴力扫描）——设计内，非缺陷。
 

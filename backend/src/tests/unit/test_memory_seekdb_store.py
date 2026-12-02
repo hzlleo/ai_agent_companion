@@ -381,6 +381,25 @@ async def test_refresh_statistics_restores_timeout_when_analyze_fails() -> None:
     assert (build_set_query_timeout_sql(10_000_000), None) in pool.executed
 
 
+async def test_refresh_statistics_closes_connection_when_restore_fails() -> None:
+    """统计刷新：恢复语句驱动失败 → 不抛出，脏连接关闭后归还（防污染同池）。"""
+    import pymysql
+
+    pool = FakeSeekDbPool()
+    pool.rows = [(10_000_000,)]
+    pool.error_prefixes = {
+        "SET SESSION OB_QUERY_TIMEOUT = 10000000": pymysql.err.OperationalError(
+            1105, "restore fail"
+        )
+    }
+    store = SeekDBStore(_config(), pool=pool)
+
+    await store.refresh_statistics()
+
+    assert pool.connection_closed is True
+    assert build_analyze_sql() in [sql for sql, _ in pool.executed]
+
+
 async def test_refresh_statistics_rejects_unreadable_timeout() -> None:
     """统计刷新：会话超时读数为 0 时关闭连接并抛 INTERNAL_ERROR，不发 SET / ANALYZE。"""
     pool = FakeSeekDbPool()
@@ -491,6 +510,11 @@ async def test_close_cancels_inflight_statistics_refresh() -> None:
     assert pool.closed is False
     analyses = [sql for sql, _ in pool.executed if sql.startswith("ANALYZE")]
     assert len(analyses) == 1
+    # rows 为空走 60M 回退：抬升与恢复同值，取消路径必须恰一条 SET（无恢复）。
+    raised_sets = [
+        sql for sql, _ in pool.executed if sql == build_set_query_timeout_sql(60_000_000)
+    ]
+    assert len(raised_sets) == 1
 
 
 async def test_threshold_zero_disables_write_path_refresh() -> None:
