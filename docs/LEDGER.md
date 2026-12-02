@@ -3484,7 +3484,16 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **任务书两处事实错误（子 Agent 发现）**：①「`src/conftest.py` 无需改动」——`conftest_env_check` 以生成器登记表为全量键集逐键核对，新增 Settings 字段必红（240 vs 240），子 Agent 越界加 1 行（正确）；②7 个原子提交按阶段切不可行——阶段 1 的测试引用阶段 2/3 的接口（`warm_up` / `background_manager`），硬切会制造不可运行的中间提交；改为「实现 + 文档」两个自洽提交。
 
-**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3821**、typecheck 228、**seekdb 16**、前端 717 @ 96.11%；`--hash-only`=`46fa6222`（792）；根 gates PASS：prose 71、assertion 241 / 10445 / 804、sync 0、todo 7、conftest-env 240/240、surface-check、doc-counts 13。
+**Oracle 深审（对 `d07b17b`，46 分钟，真引擎探针）：无 P0/P1，实现与任务书逐字一致**；真引擎 16 passed；变异 10 组 9 红（`_closing` 守卫存活）；7 条偏离全判定（conftest 越界**子 Agent 对**——Oracle 用去掉那行的副本实测 239/240 FAIL）。真引擎探针否定了一个初判 P1：cancel 路径的恢复语句不会阻塞到服务端 ANALYZE 结束——aiomysql 0.3.2 在取消时已自行关连接，恢复立即抛 `InterfaceError`，任务 +0 ms 完成。6×P2：
+- **F1** 取消路径的恢复语句必失败且日志失实（`finally` 先于 `except CancelledError`）→ `except` 移入游标块与 `finally` 同层，置 `cancelled` 标记后 `conn.close()`；`finally` 加 `not cancelled` 守卫。`_map_error` docstring 补 `analyze`。
+- **F2** 恢复失败 / `captured < 1`（引擎**接受** `SET ob_query_timeout = 0`——探针实证）时连接带 60s 超时回共享池 → 恢复失败 `conn.close()`；`captured < 1` 跳过 SET/ANALYZE，关连接后抛 `INTERNAL_ERROR`。
+- **F3** `_closing` 守卫（子 Agent 自加，Oracle 判定**必要且位置正确**——在 `finally` 重检处而非调度守卫序列）无测试 → `test_close_cancels_inflight` 阻塞期间再 upsert 一次使计数达阈值，close 后断言 ANALYZE 仍 1 次（变异删守卫 → `2 == 1` 红）。
+- **F4** 阻塞型单测无界等待——去触发后 `wait()` 永久挂起（`EXIT=124`）→ 两处 `wait_for(…, 5)`（变异 → `TimeoutError` 5.2s 红）。
+- **F5** bench 基线负载伪影：17 个既有键 13 个漂移 >10%（`dense.seekdb.10k` 23.1→62.7 ms +171%），load 25 时 gate FAIL、load≈10 时 PASS。**待空闲主机（load < 5）`--update` 重采并同步 `performance.md`**——修复批四次 `uptime` 全 ≥5 按规则停下未改；主 Agent 复查 load 5.8–8.5（`node` 229% / `wechat` 等外部进程），**本切片 PR 时仍待重采**。当前基线在负载 ≈10 下 gate PASS，代码正确性不受影响。
+- **F6** `docs/plans/t1-analyze.md` 四处 `item` 字面（含 Oracle 未点名的 `:192`/`:290`）→ 清零；`memory.md:22` 构建器清单补 `build_query_timeout_read_sql`；「任务结束（含取消）时补调度」→「正常结束时补调度，取消路径不补」；bench docstring 补「计数器带余量进下一规模点（非从零）」。
+- 偏离 7（7 提交改 2 提交）Oracle 判「真偏离，已记；定性是执行偏离非任务书事实错误」。
+
+**验证（最终树 `abe9849`）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS：coverage-gates 24 组 / tests **3822**、typecheck 228、**seekdb 16**、前端 717 @ 96.11%；`--hash-only`=`b95a7412`（792）；根 gates PASS：prose 71、assertion 241 / 10452 / 804、sync 0、todo 7、conftest-env 240/240。
 
 **T5 归因**：10k dense 修后不变（est=10k 低于自适应阈值，本就暴力扫描）——设计内，非缺陷。
 
