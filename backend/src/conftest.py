@@ -513,10 +513,10 @@ def _reject_xdist_relative_args(config: pytest.Config) -> None:
     """拒绝 xdist 并行下的相对路径收集参数（静默 0 收集改为显式报错）。
 
     背景机制：本 conftest 在导入期把 CWD 切到一次性 scratch 目录（见模块
-    docstring「CWD 隔离」），xdist 控制进程完成切换早于收集，命令行里的
-    相对路径参数在收集期按 scratch 目录解析——必然不存在而静默收集 0 项
-    （退出码 5，无任何错误提示）。xdist 的 worker 进程 ``numprocesses``
-    恒为 None，本守卫天然只在控制进程触发。
+    docstring「CWD 隔离」）。xdist 下控制进程不做收集；worker 以控制
+    进程切换 CWD 后的 scratch 为起始目录重新解析同一组相对参数——
+    必然不存在，静默 0 项（退出码 5）。xdist 的 worker 进程
+    ``numprocesses`` 恒为 None，本守卫天然只在控制进程触发。
 
     触发条件（三者同时满足）：
 

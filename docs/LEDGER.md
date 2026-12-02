@@ -3510,11 +3510,11 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - **数字过期**：当前串行基线 **479 文件 / 59,866 行 / 266s**（LEDGER 的 478/58k/~170s 全旧）；并行彩排 3836 passed / 113.5s / 24 组 PASS / 逐组表 diff 为空。
 - 其他：`coverage json` 隐式 combine 并删后缀文件（`--keep` 无意义）；pixi 0.82.0 行内 `VAR=val cmd` 作用域仅该命令；新增测试文件让断言棘轮红（每提交携带基线刷新）；`conftest_env_check` 只收集赋值（读不触发）；`check_chinese_comments` 对 conftest 整文件豁免但 `scripts/` 在扫描面内。
 
-**四提交**：`c6a6e00` 任务书 → `0e8a333` T7 守卫 + 9 用例 → `cdd50b2` T6 机制（`.coveragerc-xdist` / `--min-files` + 4 用例 / 四段式 pixi / 删重复注释 / `.gitignore` / 顺手修 `check_coverage_per_module.py:219` 裸 `dict`）→ `905a1b9` 文档。
+**四提交**：`c6a6e00` 任务书 → `0e8a333` T7 守卫 + 9 用例 → `cdd50b2` T6 机制（`.coveragerc-xdist` / `--min-files` + 4 用例 / 四段式 pixi / 删重复注释 / `.gitignore` / 顺手修 `check_coverage_per_module.py:219` 裸 `dict`）→ `905a1b9` 文档。提交组成偏离：`tests-all` 守卫注释落在提交 2（`cdd50b2`）而非任务书 Commit Strategy 1 所列的提交 1——零代码影响，不改写历史。
 
-**验收（31 分钟实现）**：6 次绿跑 **3836 passed / 24 组 / json 227 文件 / 22,310 语句 / 21,299 覆盖行**，与基线逐位一致；`RECORD` 命中 `a1_coverage.pth`，pth 错误行 **0 次**；pytest 段 91–104s。**四组变异**：去 `COVERAGE_PROCESS_START` → combine `No data to combine` rc 1；去 `parallel` → 同；去 `COVERAGE_FILE` → 红（**偏离预测**：controller 数据落 `backend/` 存活 → combine 拾到 36 文件 → `--min-files` 在段 4 拦，非段 2）；`source = src` → 红（**偏离预测**：36 文件上组门禁**也红**——harness/channels 76.4% / config 56.3% / core 40.2%——比矩阵预测「组门禁仍绿」更严）。
+**验收（31 分钟实现）**：6 次绿跑 **3836 passed / 24 组 / json 227 文件 / 22,310 语句 / 21,299 覆盖行**，与基线除 1 行计时抖动外一致（覆盖 21,299↔21,300；json 逐文件 diff 唯一差异 = `wecom_client.py:455`）；`RECORD` 命中 `a1_coverage.pth`，pth 错误行 **0 次**；pytest 段 91–104s。**四组变异**：去 `COVERAGE_PROCESS_START` → combine `No data to combine` rc 1；去 `parallel` → 同；去 `COVERAGE_FILE` → 红（**偏离预测**：controller 数据落 `backend/` 存活 → combine 拾到 36 文件 → `--min-files` 在段 4 拦，非段 2）；`source = src` → 红（**偏离预测**：36 文件上组门禁**也红**——harness/channels 76.4% / config 56.3% / core 40.2%——比矩阵预测「组门禁仍绿」更严）。
 
-**新发现（范围外，记台账）**：① **组表 1 行抖动**——`harness/channels` covered 4025↔4026（run3/run4 vs run1/2/5），溯源 `wecom_client.py:455` 心跳循环 stop 事件的提前 return，teardown 时刻抖动；既有测试的计时性问题（`test_app_wecom_channels_lifespan.py`），PASS 状态不变；② `verify_slice.py` 哈希根不含 `.coveragerc-xdist`；③ PEP 420 命名空间包盲区（从未导入的模块对 80% 门禁不可见）。
+**新发现（范围外，记台账）**：① **组表 1 行抖动**——`harness/channels` covered 4025↔4026（run3/run4 vs run1/2/5），溯源 `wecom_client.py:455` 心跳循环 stop 事件的提前 return，teardown 时刻抖动；既有测试的计时性问题（`test_wecom_client.py` 的 `client.run()` + `request_stop()` 生命周期用例——单独跑即翻转；lifespan 文件用 FakeWeComRunner，455 行 0/3 执行），PASS 状态不变；② `verify_slice.py` 哈希根不含 `.coveragerc-xdist`；③ PEP 420 命名空间包盲区（从未导入的模块对 80% 门禁不可见）。
 
 **验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS——**coverage-gates 首次走四段式 xdist 路径**：113.1s / `count=24 tests=3836`（两个正则在拼装输出上命中）；typecheck 228、gates、seekdb 16、前端 717 @ 96.11%；`--hash-only`=`95ea3639`（794）；墙钟 316s。
 
@@ -3550,6 +3550,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T22 | enum 顺序依赖观察 4：顶层混合类型 enum + 字符串约束——**已由 schema 编译器根修（PR#52）闭合** | — | R4-7 跟进批 | 三层切法（己/丁/戊），`type ∧ enum` 交集语义，两序一致 | ✅ 已闭合 |
 | T23 | Ollama `pull` 在 fake-ip 代理下失败（SSRF 检查拒 `198.18.0.0/15`，无开关） | P3 | R4-8 工具链 | 环境问题非代码；长期解法：代理 `fake-ip-filter` 加 `*.ollama.ai` / `*.r2.cloudflarestorage.com`；已手动导入 bge-m3 | 环境项（用户侧） |
 | T24 | `_annotation_for` 等 schema 编译器死代码 / 探针库 `/tmp/opencode/ext_probe/` 维护 | — | schema 编译器 | 已删；探针库是 Oracle 工作区，不入仓 | ✅ 已闭合 |
+| T25 | `wecom_client.py:452-455` 停机 vs 心跳休眠调度竞态（覆盖行 455 间歇缺失） | P3 | T6 Oracle 深审 | 生命周期用例改为确定性等待心跳进入休眠后再 stop（订阅状态变化再触发） | 待修 |
 
 **拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）。
 
@@ -3579,8 +3580,8 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 - **原现象**：`coverage-gates` 加 `-n auto` 后 `coverage.json` 仅 35 文件/2419 行，`check_coverage_per_module.py` 仍 PASS。
 - **闭合机制**：绕开 pytest-cov 的 xdist 集成——任务不传 `--cov`，coverage 7.17.2 **wheel 自带 `a1_coverage.pth`**（`dist-info/RECORD` 第 4 行，随 `pixi.lock` 钉死）在见到 `COVERAGE_PROCESS_START` 的每个解释器进程自动 `process_startup()`；专用 `backend/.coveragerc-xdist`（`parallel = true` + `source_pkgs = app, packages`）；`COVERAGE_FILE` 指向 `backend/.coverage-data/`；四段式任务 pytest `-n auto --maxprocesses=8` → `coverage combine` → `coverage json` → 逐组门禁 + `--min-files 200`。
-- **数据完整性守卫**：`--min-files` 是对「source 误设为目录」唯一不可替代的拦截——该形态下 json 仅 controller 的 37 文件、逐组门禁**仍绿**（Oracle 二审实测复刻）。
-- **实测**：pytest 段 266.4s → 113.5s（8 worker，比 0.43）；归类面 227 文件 / 22,310 语句 / 21,299 覆盖行与串行逐位一致；四组变异全红。
+- **数据完整性守卫**：`--min-files` 是与分组构成无关的粗粒度完整性兜底；实测「仅 controller 数据」形态归类 36 文件、6 组 <80%，逐组门禁同样红——该下限无独占拦截场景，保留为纵深防御。
+- **实测**：pytest 段 266.4s → 113.5s（8 worker，比 0.43）；归类面 227 文件 / 22,310 语句 / 21,299 覆盖行与串行除 1 行计时抖动外一致（覆盖 21,299↔21,300；json 逐文件 diff 唯一差异 = `wecom_client.py:455`）；四组变异全红。
 - **记台账（范围外，本次未修）**：① `verify_slice.py` 的 `_HASH_ROOTS` 不含 `backend/.coveragerc-xdist`——rc 改动不改 sha8；② `src/app`、`src/packages`、`src/packages/harness`、`src/tests` 全无 `__init__.py`（PEP 420），coverage 的 `find_python_files(include_namespace_packages=False)` 不进入——两种 source 形态都**只报执行过的文件**，从未导入的模块对 80% 门禁不可见；`include_namespace_packages = true` 会立刻收紧门禁（可能新红）。
 
 ## 7. 恢复指引（新会话首读）

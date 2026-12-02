@@ -31,13 +31,13 @@
 1. coverage 7.17.2 wheel 自带 `a1_coverage.pth`——解释器进程一见到 `COVERAGE_PROCESS_START` 环境变量即在启动期自动开始采集（`coverage.process_startup()`）；
 2. 任务把该变量以**行内赋值只设给 pytest 一段**：控制进程与每个 worker 各自落盘一份带进程后缀的数据文件（`backend/.coveragerc-xdist` 的 `parallel = true`），数据文件经 `COVERAGE_FILE` 固定绝对路径写入 `backend/.coverage-data/`（进程启动期固化绝对路径，conftest 的 CWD 隔离切换与 scratch 生命周期均不影响写入；任务起点 `rm -rf` 清理陈留）；
 3. `coverage combine` 合并全部后缀文件 → `coverage json -o coverage.json`（隐式合并并清空后缀文件）；
-4. `check_coverage_per_module.py --enforce --profile backend --min-files 200`：逐组 ≥80% 之外再卡**归类文件总数下限**（基线 227 个文件）——采集面残缺时（worker 数据丢失、误用目录形态 `source = src`）逐组百分比仍可能全绿，该下限按数据完整性拦截。
+4. `check_coverage_per_module.py --enforce --profile backend --min-files 200`：逐组 ≥80% 之外再卡**归类文件总数下限**（基线 227 个文件）——采集面残缺时（worker 数据丢失、误用目录形态 `source = src`）逐组百分比仍可能全绿，该下限是不依赖分组构成的兜底。
 
 环境卫生约束：`COVERAGE_PROCESS_START` / `COVERAGE_FILE` 只允许以任务行内赋值形态存在于 `pixi.toml`——pth 对**所有**见到该变量的解释器进程生效（含红探针子进程等按继承环境启动的进程），导出到 shell / activation env 会让无关进程误启动采集。
 
 ## xdist 下的相对路径约束（conftest 守卫）
 
-xdist 并行（`-n` 非 0）时禁止相对路径收集参数：本仓 `src/conftest.py` 在收集前把 CWD 切到一次性 scratch 目录（防真实配置泄漏），相对路径在收集期按 scratch 解析必然收集 0 项。conftest 的 `pytest_configure` 守卫会把这种调用变成显式 `pytest.UsageError`（退出码 4，报错文案指向绝对路径与 `pixi run tests-all`）；裸调用 `pytest -n N`（不带路径）同样被拒。串行（不加 `-n` 或 `-n 0`）不受影响；`--pyargs` 模块名形态不按路径解析、不触发。测试路径一律写绝对路径（`$PIXI_PROJECT_ROOT/...`），或直接用 `pixi run tests-all`。
+xdist 并行（`-n` 非 0）时禁止相对路径收集参数：本仓 `src/conftest.py` 在收集前把 CWD 切到一次性 scratch 目录（防真实配置泄漏），xdist 下控制进程不做收集，worker 以切换后的 scratch 为起始目录重新解析同一组相对参数——必然不存在，静默收集 0 项。conftest 的 `pytest_configure` 守卫会把这种调用变成显式 `pytest.UsageError`（退出码 4，报错文案指向绝对路径与 `pixi run tests-all`）；裸调用 `pytest -n N`（不带路径）同样被拒。串行（不加 `-n` 或 `-n 0`）不受影响；`--pyargs` 模块名形态不按路径解析、不触发。测试路径一律写绝对路径（`$PIXI_PROJECT_ROOT/...`），或直接用 `pixi run tests-all`。
 
 ## SeekDB 真引擎强制套件（src/tests/integration_seekdb/）
 

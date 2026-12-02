@@ -137,9 +137,9 @@ typecheck = { cmd = "mypy src/", description = "mypy 静态类型检查（严格
 # .coverage-data/（任务起点 rm -rf 清理陈留）：采集在进程启动期固化该
 # 绝对路径，conftest 的 CWD 隔离切换与 worker scratch 生命周期均不影响
 # 写入；combine 不加 --keep——coverage json 自带隐式合并并清空后缀文件。
-# 文件数下限 --min-files 200：归类文件基线 227（fb14297 实测，2026-12-02，
-# 范围为 app + packages，不含 tests）；采集面残缺（worker 数据丢失、误用
-# 目录形态 source）时逐组百分比仍可能全绿，该下限是唯一拦截。
+# 文件数下限 --min-files 200：归类文件基线 227（范围为 app + packages，
+# 不含 tests）；采集面残缺（worker 数据丢失、误用目录形态 source）时
+# 逐组百分比仍可能全绿，该下限是不依赖分组构成的兜底。
 # 任务名契约——根 pixi coverage-gates / CI backend-test job 委托此处。
 coverage-gates = { cmd = "rm -rf $PIXI_PROJECT_ROOT/.coverage-data && COVERAGE_PROCESS_START=$PIXI_PROJECT_ROOT/.coveragerc-xdist COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage pytest $PIXI_PROJECT_ROOT/src/tests/ $PIXI_PROJECT_ROOT/src/packages/harness/ --asyncio-mode=auto -n auto --maxprocesses=8 -q && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage combine && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage json -o $PIXI_PROJECT_ROOT/coverage.json && python ../scripts/check_coverage_per_module.py $PIXI_PROJECT_ROOT/coverage.json --enforce --profile backend --min-files 200", description = "全量并行测试（xdist 采集绕开 pytest-cov）+ 按模块覆盖率门禁（enforce 阈值 80 + 文件数下限 200）" }
 # 中文注释门禁（任务名契约——根 pixi gates 链调用）：非测试源码 docstring
