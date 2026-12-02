@@ -1,0 +1,17 @@
+# coverage 并行采集专用配置——仅 coverage-gates 任务经 COVERAGE_PROCESS_START
+# 显式引用本文件路径启动（coverage 7.17.2 wheel 自带 a1_coverage.pth，解释器
+# 进程一见到该环境变量即在启动期自动开始采集）。
+#
+# 为何用独立文件而不用 .coveragerc：coverage 的配置自动发现链会拾取
+# .coveragerc——下方 parallel = true 会泄漏进 tests-unit / tests-integration
+# 等 pytest-cov 串行任务（数据文件形态被改写）。本文件只被显式路径引用，
+# 零自动发现面。
+#
+# 为何 source 用包名（source_pkgs）而非目录路径：source 目录形态按各进程
+# 启动期 CWD 解析，pytest-xdist worker 的 CWD 是一次性 scratch 目录——目录
+# 形态会把 worker 全部测成零覆盖（正是并行覆盖率数据近乎全丢的根因形态）。
+# 包名经 import 路径解析（激活环境 PYTHONPATH 已含 src），与 CWD 无关，
+# 控制进程与每个 worker 的测量口径一致。
+[run]
+parallel = true
+source_pkgs = app, packages
