@@ -99,7 +99,7 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 **T1 SeekDB 统计刷新**（分支 `fix/t1-analyze`，任务书 `docs/plans/t1-analyze.md`，实现已提交，Oracle 审中）；后续按 §6 分片顺序 |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 审中）；后续按 §6 分片顺序 |
 
 **当前分支状态**：
 - main：`232e38e`（PR#34–#46 已并入）；R2 归档点：`e95f5fe`（R2 全部批次）/ `6b54b2a`（R2b）/ `3872504`（R2c）/ `7fe68a0`（R2-defense）/ `1305420`（logprobs）。
@@ -3499,6 +3499,25 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **T5 归因**：10k dense 修后不变（est=10k 低于自适应阈值，本就暴力扫描）——设计内，非缺陷。
 
+### 已完成切片：T6+T7 coverage-gates 接 xdist（本分支 `perf/coverage-xdist`）
+
+**起因**：技术债 T6（P2）+ T7（P3）。**前置调研**（`/tmp/opencode/plans/t6-t7-research.md`，三轮隔离实验 A/B/C + `-v` INTERNALERROR）：第 5 次尝试的 worker 静默丢测试根因 = 共享 scratch + cov 时 controller 先退出 `rmtree` → worker 的 coverage `sqlite3.connect` 在被删目录硬崩（`DataError: Couldn't use data file '/tmp/ai-companion-test-cwd-…/.coverage.…'`）；与 `--cov` 路径形态、pytest-cov `source.replace`、负载均无关。实验 D：chdir 移到 `pytest_configure` **不解决**相对路径（T7 降为守卫 + 文档）、**T6 不能靠 conftest 修**（每进程各自 scratch + configure-chdir + cov → 3823 完整但 37 文件）。
+
+**任务书** `docs/plans/t6-coverage-xdist.md`：Plan Agent（Flash）出草稿 → **Oracle 二审 32 分钟含全量彩排**，15 条修订 + 8 条遗漏：
+- **机制反转**：Plan 说「conftest 调 `coverage.process_startup()`」——Oracle 读 `coverage-7.17.2.dist-info/RECORD` 第 4 行，**wheel 自带 `a1_coverage.pth`**，env 一设就自动启动；conftest 的调用返回 `None`，是死代码，变异永绿。conftest 零 coverage 改动。
+- **Q4 Plan 最可能漏的点**：`[run] source = src` 相对进程 cwd 解析（`inorout.py:218-222` `os.path.isdir`）——worker 的 cwd 是 scratch → `source_dirs=[]` → **零覆盖**，精确复刻 T6 症状。必须 `source_pkgs = app, packages`。
+- **T7 守卫两处设计缺陷**：触发源错（裸 `pytest -n 2` 零收集但 `config.args` 无相对路径——controller `config.args=[<backend>]`，worker `[<scratch>]`；要用 `config.option.file_or_dir`）；e2e 从 scratch cwd 跑时 conftest **不加载**（`rootdir=<scratch> inifile=None`）、pytest 自身也退 4——只断退出码会假绿，断文案会永红。
+- **数字过期**：当前串行基线 **479 文件 / 59,866 行 / 266s**（LEDGER 的 478/58k/~170s 全旧）；并行彩排 3836 passed / 113.5s / 24 组 PASS / 逐组表 diff 为空。
+- 其他：`coverage json` 隐式 combine 并删后缀文件（`--keep` 无意义）；pixi 0.82.0 行内 `VAR=val cmd` 作用域仅该命令；新增测试文件让断言棘轮红（每提交携带基线刷新）；`conftest_env_check` 只收集赋值（读不触发）；`check_chinese_comments` 对 conftest 整文件豁免但 `scripts/` 在扫描面内。
+
+**四提交**：`c6a6e00` 任务书 → `0e8a333` T7 守卫 + 9 用例 → `cdd50b2` T6 机制（`.coveragerc-xdist` / `--min-files` + 4 用例 / 四段式 pixi / 删重复注释 / `.gitignore` / 顺手修 `check_coverage_per_module.py:219` 裸 `dict`）→ `905a1b9` 文档。
+
+**验收（31 分钟实现）**：6 次绿跑 **3836 passed / 24 组 / json 227 文件 / 22,310 语句 / 21,299 覆盖行**，与基线逐位一致；`RECORD` 命中 `a1_coverage.pth`，pth 错误行 **0 次**；pytest 段 91–104s。**四组变异**：去 `COVERAGE_PROCESS_START` → combine `No data to combine` rc 1；去 `parallel` → 同；去 `COVERAGE_FILE` → 红（**偏离预测**：controller 数据落 `backend/` 存活 → combine 拾到 36 文件 → `--min-files` 在段 4 拦，非段 2）；`source = src` → 红（**偏离预测**：36 文件上组门禁**也红**——harness/channels 76.4% / config 56.3% / core 40.2%——比矩阵预测「组门禁仍绿」更严）。
+
+**新发现（范围外，记台账）**：① **组表 1 行抖动**——`harness/channels` covered 4025↔4026（run3/run4 vs run1/2/5），溯源 `wecom_client.py:455` 心跳循环 stop 事件的提前 return，teardown 时刻抖动；既有测试的计时性问题（`test_app_wecom_channels_lifespan.py`），PASS 状态不变；② `verify_slice.py` 哈希根不含 `.coveragerc-xdist`；③ PEP 420 命名空间包盲区（从未导入的模块对 80% 门禁不可见）。
+
+**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS——**coverage-gates 首次走四段式 xdist 路径**：113.1s / `count=24 tests=3836`（两个正则在拼装输出上命中）；typecheck 228、gates、seekdb 16、前端 717 @ 96.11%；`--hash-only`=`95ea3639`（794）；墙钟 316s。
+
 ## 6. 遗留与部署台账（非阻塞）
 
 ### 技术债总清单（用户 2026-12-01 拍板「修正所有技术债」，Live 前完成）
@@ -3512,8 +3531,8 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T3 | SQLite 回退 keyword 100k 为 O(N)（~1.25s） | P2 | R4-8 | 回退存储加 FTS5（内置，无新依赖）；10k 以下可接受 | 待修 |
 | T4 | `_purge_persona_by_name` 对 10k 回合会话单条 DELETE 20k 行，重负载 7.3s（同一 10s 超时） | P2 | R4-8 Oracle 复审 | 按 `seq` 区间分块删除（与 `bench_scale._delete_seekdb_memory` 同形态） | 待修 |
 | T5 | `dense.seekdb.10k` 持续慢于 1k 与 100k，与 ANALYZE 无关 | P3 | R4-8 | **T1 复测结论（Oracle 二分）**：10k dense 修后**不变**——`est = 10 000` 低于 `VECTOR INDEX ADAPTIVE SCAN` 走索引的阈值（本镜像在 20k–40k 之间切换），本就走暴力扫描（热态 ~22 ms、首查 ~50 ms）。归因是自适应阈值而非 HNSW 参数，不是缺陷 | ✅ 已归因（设计内） |
-| T6 | coverage-gates 与 pytest-xdist 不兼容：pytest-cov 以 cwd 判定同机，conftest per-process scratch 使 topdir 永不等；三处叠加后覆盖率近乎全丢而门禁仍绿 | P2 | 测试提速乙 | 绕开 pytest-cov 的 xdist 集成：`COVERAGE_PROCESS_START` + `coverage process_startup()`（经 `.pth`）让 worker 独立写后缀文件，controller 手动 `coverage combine`；`.coveragerc` 的 source/data_file 须绝对路径或包名。**修前须先查明第 5 次尝试的 worker 静默丢测试原因**（3678 → 3556，xdist 吞 stderr） | 待修（独立工程） |
-| T7 | `src/conftest.py` import 期 `os.chdir` 使 xdist 下相对路径收集得 0 items | P3 | 测试提速乙 | 开发者直接 `pytest src/tests -n N` 会踩坑；任务用绝对路径不受影响。chdir 移至 `pytest_configure` + 文档说明（与 T6 的 conftest 改动一并做） | 待修（随 T6） |
+| T6 | coverage-gates 与 pytest-xdist 不兼容：pytest-cov 以 cwd 判定同机，conftest per-process scratch 使 topdir 永不等；三处叠加后覆盖率近乎全丢而门禁仍绿 | P2 | 测试提速乙 | 绕开 pytest-cov：任务不传 `--cov`，靠 coverage 7.17.2 **wheel 自带 `a1_coverage.pth`** 在 controller + 每个 worker 自动启动采集；专用 `backend/.coveragerc-xdist`（`parallel = true` + `source_pkgs = app, packages`——`source = src` 相对 worker 的 scratch cwd 解析会零覆盖）；`COVERAGE_FILE` 指向 `backend/.coverage-data/`（任务行内赋值，作用域仅 pytest 段）；四段式 pytest → combine → json → 逐组门禁 + `--min-files 200`（归类基线 227，`fb14297`）。第 5 次尝试丢测试根因已查明（共享 scratch + cov 时 controller 先退出 rmtree → worker sqlite3 硬崩）。**pytest 段 266s → 113s（比 0.43）**；6 次绿跑 3836 / 24 组 / 227 文件与串行逐位一致 | ✅ 已闭合（`perf/coverage-xdist`，§5） |
+| T7 | `src/conftest.py` import 期 `os.chdir` 使 xdist 下相对路径收集得 0 items | P3 | 测试提速乙 | ~~chdir 移至 `pytest_configure`~~（**实验 D 否证**：钩子时机无关，collection 前 cwd 已变）。实修：`pytest_configure` 守卫——`numprocesses` 为真且（`file_or_dir` 为空或任一位置参数 `::` 前路径非绝对）且非 `--pyargs` → `pytest.UsageError`（退出码 4）指向绝对路径 / `pixi run tests-all`；e2e 从 backend 根跑（scratch cwd 下 conftest 不加载、pytest 自身也退 4——只断退出码会假绿）。文档 `test-strategy/README.md` | ✅ 已闭合（`perf/coverage-xdist`，§5） |
 | T8 | 流式路径合规守卫不重试 | P2 | 缓解台账 | 有界首段缓冲（首句成稿前完成检测）或收尾时追加一次角色提醒纠偏；目标 R5-1 | 待修（R5-1） |
 | T9 | 实时语音多段转写完成序 | P2 | 缓解台账 | 携带段序并在生成入口做有界重排（超时即按完成序放行）；目标 R5-1 | 待修（R5-1） |
 | T10 | 声纹不可解析容器回落声明值（MP3/OGG/WebM/MP4） | P2 | 缓解台账 | 容器头探测（MP3 frame header / OGG page / ISO-BMFF box）或供应商元数据字段；目标 R5-2 | 待修（R5-2） |
@@ -3556,13 +3575,13 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 实时语音（R2f）遗留：AEC/移动端已由 R4-3 前置（浏览器 AEC/Worklet），残余：真实设备验证、真流式供应商连通验证（双轨默认关闭；步骤见 docs/backend/realtime-voice.md「部署侧一次性真机验证」）；实时语音轮次不注入工具面（需要搜索/沙盒走文字通道）。
 - 已知部署机注意：开发机无 NVIDIA GPU（Iris Xe）；GPU/模型项一律在 Clevo 机执行。
 
-### 已知限制：coverage-gates 与 pytest-xdist 不兼容（非阻塞，需单独立项）
+### 已闭合限制：coverage-gates 与 pytest-xdist 不兼容（T6，`perf/coverage-xdist`）
 
-- **现象**：`coverage-gates` 加 `-n auto` 后 `coverage.json` 仅 35 文件/2419 行（串行 478/58696），`check_coverage_per_module.py` 仍 PASS。
-- **根因**（三条独立偏差叠加，详见 §5 乙切片）：(1) pytest-cov 7.1 以 `Path.cwd()` 判定 controller/worker 同机，master 在 conftest 加载前取 topdir、worker 在 conftest chdir 后取 → 永不等；(2) `--cov` 路径在 worker 下失效——相对路径在 worker 的 scratch CWD 下解析为不存在目录，绝对路径被 `engine.py:382-387` 的 `replace(master_topdir, worker_topdir)` 改写，两者都让 worker 的 coverage 什么都不追踪；(3) master 的 `testnodedown` 按当时 CWD（scratch）落盘 worker 数据，`combine()` 却在 topdir（`backend/`）查找。`src/conftest.py` 的 per-process `mkdtemp` + `chdir`（隔离真实 `backend/.env`，必要）是三者共同的触发条件。
-- **影响**：verify-slice 的 `coverage-gates` 步骤（~170-200s）无法并行；其余步骤已尽。
-- **根修方向**（均超出测试提速范围）：(a) **绕开 pytest-cov 的 xdist 集成**——用 `coverage` 的进程启动钩子（`COVERAGE_PROCESS_START` + `coverage process_startup()` 经 `sitecustomize`/`.pth`）让每个 worker 独立写 `.<host>.<pid>` 后缀文件，controller 测试结束后手动 `coverage combine`。此路不依赖 pytest-cov 的同机判定、相对路径解析与 `testnodedown` 落盘，一次绕开三条根因；代价是新增 `.coveragerc` + 启动钩子文件 + `coverage-gates` 命令改为三段；且 `.coveragerc` 的 `source` / `data_file` 须用绝对路径或包名（worker 解释器继承 master 的 scratch 为 CWD，相对路径会重演根因 2 同类问题）。(b) 取消 conftest 的 chdir：`.env` 隔离改为 `env_file=None` 注入——但 pydantic-settings 的 `env_file` 是模型级配置（`models.py:209/256/320`），且 `config.yaml` 的 CWD 发现也要另处理，改动面大。(c) 继续在 conftest 层修补——**不推荐**：5 次尝试 5 种失败，且第 5 次的丢测试原因未查明。
-- **不做**：给 `coverage.json` 加「文件数 ≥ 阈值」守卫只能让错误更早暴露，不是根修；若上 (a)/(b)/(c) 任一，应同时加该守卫锁住数据完整性。
+- **原现象**：`coverage-gates` 加 `-n auto` 后 `coverage.json` 仅 35 文件/2419 行，`check_coverage_per_module.py` 仍 PASS。
+- **闭合机制**：绕开 pytest-cov 的 xdist 集成——任务不传 `--cov`，coverage 7.17.2 **wheel 自带 `a1_coverage.pth`**（`dist-info/RECORD` 第 4 行，随 `pixi.lock` 钉死）在见到 `COVERAGE_PROCESS_START` 的每个解释器进程自动 `process_startup()`；专用 `backend/.coveragerc-xdist`（`parallel = true` + `source_pkgs = app, packages`）；`COVERAGE_FILE` 指向 `backend/.coverage-data/`；四段式任务 pytest `-n auto --maxprocesses=8` → `coverage combine` → `coverage json` → 逐组门禁 + `--min-files 200`。
+- **数据完整性守卫**：`--min-files` 是对「source 误设为目录」唯一不可替代的拦截——该形态下 json 仅 controller 的 37 文件、逐组门禁**仍绿**（Oracle 二审实测复刻）。
+- **实测**：pytest 段 266.4s → 113.5s（8 worker，比 0.43）；归类面 227 文件 / 22,310 语句 / 21,299 覆盖行与串行逐位一致；四组变异全红。
+- **记台账（范围外，本次未修）**：① `verify_slice.py` 的 `_HASH_ROOTS` 不含 `backend/.coveragerc-xdist`——rc 改动不改 sha8；② `src/app`、`src/packages`、`src/packages/harness`、`src/tests` 全无 `__init__.py`（PEP 420），coverage 的 `find_python_files(include_namespace_packages=False)` 不进入——两种 source 形态都**只报执行过的文件**，从未导入的模块对 80% 门禁不可见；`include_namespace_packages = true` 会立刻收紧门禁（可能新红）。
 
 ## 7. 恢复指引（新会话首读）
 
