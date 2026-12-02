@@ -494,6 +494,8 @@ class SeekDBSettings(BaseSettings):
             embed 角色模型输出一致——默认 1024 = Qwen3-Embedding-0.6B）。
         pool_min: 连接池常驻连接数（启动期即建立）。
         pool_max: 连接池连接上限（不得小于 pool_min）。
+        analyze_row_threshold: 写路径累计变更行触发索引统计刷新的阈值
+            （0 = 仅启动刷新，写路径不触发；允许区间 0 或 1000 及以上）。
     """
 
     enabled: bool = Field(
@@ -516,6 +518,12 @@ class SeekDBSettings(BaseSettings):
     )
     pool_min: int = Field(default=1, ge=1, description="连接池常驻连接数")
     pool_max: int = Field(default=4, ge=1, description="连接池连接上限")
+    analyze_row_threshold: int = Field(
+        default=10_000,
+        ge=0,
+        le=10_000_000,
+        description="写路径累计变更行触发索引统计刷新的阈值（0 = 仅启动刷新）",
+    )
 
     model_config = SettingsConfigDict(
         env_prefix="SEEKDB_",
@@ -566,6 +574,23 @@ class SeekDBSettings(BaseSettings):
         """
         if self.pool_max < self.pool_min:
             raise ValueError(f"pool_max({self.pool_max}) 不得小于 pool_min({self.pool_min})")
+        return self
+
+    @model_validator(mode="after")
+    def _verify_analyze_threshold(self) -> SeekDBSettings:
+        """校验统计刷新阈值下限（0 或 1000 及以上——拒绝 1..999）。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: 阈值落在 1..999（低于下限时刷新开销压过收益）。
+        """
+        if 0 < self.analyze_row_threshold < 1000:
+            raise ValueError(
+                "analyze_row_threshold 须为 0 或 >= 1000"
+                f"（当前 {self.analyze_row_threshold}）"
+            )
         return self
 
 

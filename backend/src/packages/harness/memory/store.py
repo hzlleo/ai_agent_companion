@@ -16,6 +16,11 @@ MemoryStore 协议（存储选择见 ``memory.retrieval.build_memory_store``）�
     - :func:`build_upsert_sql`        —— 批量 upsert（ON DUPLICATE KEY
       UPDATE——按引用唯一键幂等覆盖）；
     - :func:`build_delete_sql`        —— 按引用删除（人格 + 类型 + 引用键）；
+    - :func:`build_analyze_sql`       —— 刷新优化器统计信息（ANALYZE）；
+    - :func:`build_query_timeout_read_sql` —— 读取会话语句超时（统计刷新的
+      捕获面）；
+    - :func:`build_set_query_timeout_sql`  —— 设置会话语句超时（统计刷新的
+      抬升 / 恢复面）；
     - :func:`build_search_sql`        —— 三模式混合检索（dense / keyword =
       Form A 单条 SQL；hybrid = Form B 官方融合引擎单语句委托）；
     - :func:`build_hybrid_search_payload` —— hybrid（Form B）的 JSON DSL
@@ -64,6 +69,9 @@ __all__ = [
     "build_ensure_schema_sql",
     "build_upsert_sql",
     "build_delete_sql",
+    "build_analyze_sql",
+    "build_query_timeout_read_sql",
+    "build_set_query_timeout_sql",
     "build_hybrid_search_payload",
     "build_search_sql",
     "encode_vector_literal",
@@ -85,7 +93,8 @@ class MemoryStore(Protocol):
           （None → ``VALIDATION_ERROR``）；keyword 必须为 None（携带向量
           → ``VALIDATION_ERROR``——模式违规面）；
         - ``delete`` 按引用唯一键 (persona_id, ref_type, ref_id) 删除；
-        - ``close`` 幂等（注入式池的实现为 no-op——生命周期归注入方）。
+        - ``close`` 幂等（注入式池的实现不关闭池——生命周期归注入方；在途
+          统计刷新任务仍先取消）。
     """
 
     @property
@@ -253,6 +262,53 @@ def build_delete_sql() -> str:
     return (
         "DELETE FROM ff_memory_index\nWHERE persona_id = %s\n  AND ref_type = %s\n  AND ref_id = %s"
     )
+
+
+def build_analyze_sql() -> str:
+    """构建索引表统计信息刷新语句（``ANALYZE TABLE``）。
+
+    引擎不会在 ``INSERT`` / ``UPDATE`` 后自动更新优化器统计信息——缺统计
+    时优化器高估扫描成本并回退全表扫描，向量检索因此退化。本语句刷新行数 /
+    选择率等优化器估计，**只修复计划成本**：全文索引的墓碑段（删除留下的
+    不可复用段）不会被回收，压缩 / 重建属于另一条路径。
+
+    Returns:
+        单条 ANALYZE 语句字符串（索引表单表，无绑定参数）。
+    """
+    return "ANALYZE TABLE ff_memory_index"
+
+
+def build_query_timeout_read_sql() -> str:
+    """构建会话语句超时读取语句（统计刷新前捕获原值，供 ``finally`` 恢复）。
+
+    Returns:
+        单列查询语句字符串（结果首行首列为当前超时微秒值）。
+    """
+    return "SELECT @@ob_query_timeout AS query_timeout_us"
+
+
+def build_set_query_timeout_sql(timeout_us: int) -> str:
+    """构建会话语句超时设置语句（统计刷新前抬升 / 完成后恢复）。
+
+    会话变量在连接归还池后仍留在该连接上，因此写入方与恢复方必须成对
+    出现；恢复失败会污染同池后续语句的超时行为。
+
+    Args:
+        timeout_us: 目标会话超时（微秒——须 >=1）。
+
+    Returns:
+        单条 SET SESSION 语句字符串。
+
+    Raises:
+        BusinessException: timeout_us < 1（``VALIDATION_ERROR``）。
+    """
+    if timeout_us < 1:
+        raise BusinessException(
+            code=ErrorCode.VALIDATION_ERROR,
+            message="会话语句超时非法（须 >=1 微秒）",
+            details={"timeout_us": timeout_us},
+        )
+    return f"SET SESSION ob_query_timeout = {timeout_us}"
 
 
 def encode_vector_literal(vector: Sequence[float]) -> str:

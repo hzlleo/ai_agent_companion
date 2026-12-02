@@ -183,6 +183,7 @@ from packages.harness.memory.retrieval import (
     MemoryIndexer,
     MemorySearchService,
     build_memory_store,
+    warm_memory_store,
 )
 from packages.harness.memory.service import (
     ChatSessionService,
@@ -309,6 +310,8 @@ async def startup_app_state(
         prompt_logprobs=settings.llm.prompt_logprobs,
     )
     app.state.memory_store = build_memory_store(settings)
+    # 存储形态无关的启动预热：SeekDB 建表 + 统计刷新，SQLite 回退 no-op。
+    await warm_memory_store(app.state.memory_store)
     _assemble_memory_services(app)
     # 官方特质库启动期预加载（读盘 / 校验下沉线程池；运行期命中缓存）。
     preset_count, component_count = await preload_official_trait_library()

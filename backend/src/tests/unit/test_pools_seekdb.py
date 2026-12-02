@@ -289,7 +289,10 @@ async def test_build_memory_store_seekdb_shared_pool_injection(
         assert isinstance(store, SeekDBStore)
         assert store._pool is fake_pool
         assert store._owns_pool is False
-        # 注入池形态：close 为 no-op（生命周期归 PoolManager）
+        from packages.harness.core.background_tasks import background_task_manager
+
+        assert store._background_manager is background_task_manager
+        # 注入池形态：close 不关闭池（生命周期归 PoolManager）
         await store.close()
         assert fake_pool.closed is False
     finally:
@@ -307,6 +310,34 @@ async def test_build_memory_store_seekdb_own_pool_without_manager() -> None:
     # 未触发任何访问——池未创建（惰性）
     assert store._pool is None
     await store.close()  # 无自持池——幂等 no-op
+
+
+async def test_build_memory_store_binds_background_manager() -> None:
+    """存储装配：自持池形态绑定全局后台任务管理器（统计刷新登记面）。"""
+    from packages.harness.core.background_tasks import background_task_manager
+
+    store = build_memory_store(_settings(enabled=True))
+    assert isinstance(store, SeekDBStore)
+    assert store._background_manager is background_task_manager
+    await store.close()
+
+
+async def test_build_memory_store_maps_analyze_threshold() -> None:
+    """存储装配：阈值经 SeekDBStoreConfig 映射到存储实例（单一真源透传）。"""
+    store = build_memory_store(_settings(enabled=True, analyze_row_threshold=2500))
+    assert isinstance(store, SeekDBStore)
+    assert store._config.analyze_row_threshold == 2500
+    await store.close()
+
+
+async def test_resolve_seekdb_config_carries_analyze_threshold() -> None:
+    """单栈解析：统计刷新阈值随连接目标一并解析（默认与显式值）。"""
+    default = seekdb_compat.resolve_seekdb_config(_settings(enabled=True))
+    assert default.analyze_row_threshold == 10_000
+    explicit = seekdb_compat.resolve_seekdb_config(
+        _settings(enabled=True, analyze_row_threshold=4000)
+    )
+    assert explicit.analyze_row_threshold == 4000
 
 
 async def test_seekdb_single_stack_invariant_rejects_split_instance() -> None:

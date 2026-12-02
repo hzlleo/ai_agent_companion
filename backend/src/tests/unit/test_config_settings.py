@@ -97,6 +97,7 @@ async def test_seekdb_settings_defaults_and_pool_bounds(monkeypatch) -> None:
         "SEEKDB_VECTOR_DIM",
         "SEEKDB_POOL_MIN",
         "SEEKDB_POOL_MAX",
+        "SEEKDB_ANALYZE_ROW_THRESHOLD",
     ):
         monkeypatch.delenv(key, raising=False)
     default = SeekDBSettings(env_file=None)
@@ -109,6 +110,7 @@ async def test_seekdb_settings_defaults_and_pool_bounds(monkeypatch) -> None:
     assert default.vector_dim == 1024
     assert default.pool_min == 1
     assert default.pool_max == 4
+    assert default.analyze_row_threshold == 10_000
 
     blank = SeekDBSettings(host="", port="", user="", password_env="", env_file=None)
     assert blank.host is None
@@ -118,6 +120,14 @@ async def test_seekdb_settings_defaults_and_pool_bounds(monkeypatch) -> None:
 
     with pytest.raises(ValidationError):
         SeekDBSettings(pool_min=4, pool_max=1, env_file=None)
+
+    assert SeekDBSettings(analyze_row_threshold=0, env_file=None).analyze_row_threshold == 0
+    assert (
+        SeekDBSettings(analyze_row_threshold=1000, env_file=None).analyze_row_threshold == 1000
+    )
+    for value in (1, 999):
+        with pytest.raises(ValidationError):
+            SeekDBSettings(analyze_row_threshold=value, env_file=None)
 
 
 async def test_build_isolated_settings_seekdb_passthrough() -> None:

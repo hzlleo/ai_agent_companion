@@ -71,6 +71,24 @@ async def test_startup_app_state_drives_real_components(isolated_settings, tmp_p
         await shutdown_app_state(app)
 
 
+async def test_startup_wires_memory_store_warm_up(
+    isolated_settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """启动装配：build_memory_store 之后调用 warm_memory_store（预热接线）。"""
+    calls: list[object] = []
+
+    async def _fake_warm(store: object) -> None:
+        calls.append(store)
+
+    monkeypatch.setattr(app_main, "warm_memory_store", _fake_warm)
+    app = create_app()
+    await startup_app_state(app, isolated_settings, config_dir=tmp_path)
+    try:
+        assert calls == [app.state.memory_store]
+    finally:
+        await shutdown_app_state(app)
+
+
 async def test_shutdown_app_state_lifo_order(
     isolated_settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

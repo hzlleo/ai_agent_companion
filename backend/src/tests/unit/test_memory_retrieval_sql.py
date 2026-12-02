@@ -30,10 +30,13 @@ from packages.harness.memory.retrieval_models import (
 )
 from packages.harness.memory.seekdb_store import SeekDBStore
 from packages.harness.memory.store import (
+    build_analyze_sql,
     build_delete_sql,
     build_ensure_schema_sql,
     build_hybrid_search_payload,
+    build_query_timeout_read_sql,
     build_search_sql,
+    build_set_query_timeout_sql,
     build_upsert_sql,
     encode_vector_literal,
 )
@@ -481,3 +484,49 @@ async def test_hybrid_execution_payload_anomalies_fail_loud() -> None:
         with pytest.raises(BusinessException) as exc_info:
             await store.search(_query(mode=MemorySearchMode.HYBRID), [0.1])
         assert exc_info.value.code == ErrorCode.INTERNAL_ERROR
+
+
+# ---------------------------------------------------------------------------
+# 统计信息维护语句构建器 + 阈值配置校验（写路径统计刷新的 SQL / 配置面）
+# ---------------------------------------------------------------------------
+
+_EXPECTED_ANALYZE_SQL = "ANALYZE TABLE ff_memory_index"
+_EXPECTED_TIMEOUT_READ_SQL = "SELECT @@ob_query_timeout AS query_timeout_us"
+_EXPECTED_TIMEOUT_SET_SQL = "SET SESSION ob_query_timeout = 60000000"
+
+
+async def test_build_analyze_sql_exact() -> None:
+    """ANALYZE 构建器：单表统计刷新语句（无绑定参数）。"""
+    assert build_analyze_sql() == _EXPECTED_ANALYZE_SQL
+
+
+async def test_build_query_timeout_read_sql_exact() -> None:
+    """超时读取构建器：单列查询（结果首行首列为微秒值）。"""
+    assert build_query_timeout_read_sql() == _EXPECTED_TIMEOUT_READ_SQL
+
+
+async def test_build_set_query_timeout_sql_exact() -> None:
+    """超时设置构建器：SET SESSION 插值微秒值（抬升 / 恢复共用）。"""
+    assert build_set_query_timeout_sql(60_000_000) == _EXPECTED_TIMEOUT_SET_SQL
+
+
+async def test_build_set_query_timeout_sql_rejects_non_positive() -> None:
+    """超时设置构建器：0 / 负数拒绝（VALIDATION_ERROR——会话超时须 >=1）。"""
+    for value in (0, -1):
+        with pytest.raises(BusinessException) as exc_info:
+            build_set_query_timeout_sql(value)
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert exc_info.value.details["timeout_us"] == value
+
+
+async def test_seekdb_store_config_analyze_threshold_bounds() -> None:
+    """存储配置阈值：默认 10000；0 / 1000 接受；1..999 拒绝。"""
+    assert SeekDBStoreConfig().analyze_row_threshold == 10_000
+    assert SeekDBStoreConfig.model_validate({"analyze_row_threshold": 0}).analyze_row_threshold == 0
+    assert (
+        SeekDBStoreConfig.model_validate({"analyze_row_threshold": 1000}).analyze_row_threshold
+        == 1000
+    )
+    for value in (1, 999):
+        with pytest.raises(ValidationError):
+            SeekDBStoreConfig.model_validate({"analyze_row_threshold": value})

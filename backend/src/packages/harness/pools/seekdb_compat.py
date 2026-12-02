@@ -19,6 +19,11 @@
 
 连接形态：autocommit（单语句自决事务）——索引层的写路径全部为单
 语句 upsert / delete / DDL，无跨语句事务需求（文档化决策）。
+
+统计刷新例外：刷新在同一连接上执行「读取会话超时 → 抬升 → ``ANALYZE`` →
+恢复」，这是会话状态而非事务。池会跨 ``acquire`` 复用连接、会话变量随之
+残留，因此恢复语句必须放在 ``finally``；任务被取消时先关闭连接再抛出，避免
+带在途结果的连接归还共享池。
 """
 
 from __future__ import annotations
@@ -63,6 +68,8 @@ class SeekDbResolvedConfig(NamedTuple):
         vector_dim: 向量维度。
         pool_min: 连接池常驻连接数。
         pool_max: 连接池连接上限。
+        analyze_row_threshold: 写路径累计变更行触发索引统计刷新的阈值
+            （0 = 仅启动刷新）。
     """
 
     host: str
@@ -73,6 +80,7 @@ class SeekDbResolvedConfig(NamedTuple):
     vector_dim: int
     pool_min: int
     pool_max: int
+    analyze_row_threshold: int
 
 
 def resolve_seekdb_config(settings: Settings) -> SeekDbResolvedConfig:
@@ -119,6 +127,7 @@ def resolve_seekdb_config(settings: Settings) -> SeekDbResolvedConfig:
         vector_dim=seekdb.vector_dim,
         pool_min=seekdb.pool_min,
         pool_max=seekdb.pool_max,
+        analyze_row_threshold=seekdb.analyze_row_threshold,
     )
 
 
@@ -159,6 +168,14 @@ class SeekDbConnectionProtocol(Protocol):
 
         Returns:
             游标异步上下文管理器（退出即关闭游标）。
+        """
+        ...
+
+    def close(self) -> None:
+        """立即关闭连接（取消在途语句后的脏连接收口）。
+
+        池的归还路径不检查在途结果；在途语句被取消时先关闭连接，避免把
+        未读完结果的连接归还给共享池。
         """
         ...
 
