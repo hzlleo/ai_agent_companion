@@ -40,6 +40,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 # ---------------------------------------------------------------------------
 # 测试配置独立化：Settings 全量 env 面逐键硬覆盖为测试专用安全值。
 # 必须在导入任何业务模块之前完成（pydantic-settings 在模块导入时读取
@@ -505,3 +507,54 @@ if _scripts_path.is_dir() and str(_scripts_path) not in sys.path:
 _TEST_CWD = tempfile.mkdtemp(prefix="ai-companion-test-cwd-")
 os.chdir(_TEST_CWD)
 atexit.register(shutil.rmtree, _TEST_CWD, ignore_errors=True)
+
+
+def _reject_xdist_relative_args(config: pytest.Config) -> None:
+    """拒绝 xdist 并行下的相对路径收集参数（静默 0 收集改为显式报错）。
+
+    背景机制：本 conftest 在导入期把 CWD 切到一次性 scratch 目录（见模块
+    docstring「CWD 隔离」），xdist 控制进程完成切换早于收集，命令行里的
+    相对路径参数在收集期按 scratch 目录解析——必然不存在而静默收集 0 项
+    （退出码 5，无任何错误提示）。xdist 的 worker 进程 ``numprocesses``
+    恒为 None，本守卫天然只在控制进程触发。
+
+    触发条件（三者同时满足）：
+
+        - ``-n/--numprocesses`` 为真（xdist 并行；``-n 0`` 与未加 ``-n``
+          的串行运行放行，相对路径在单进程下本就正常）；
+        - 未给出 ``--pyargs``（模块名形态的位置参数没有路径语义，不按
+          路径解析）；
+        - 位置参数列表为空（裸 ``pytest -n N``——控制进程的默认收集面
+          同样按切换后 CWD 解析，不可靠），或任一位置参数在 ``::`` 之前
+          的路径部分不是绝对路径。
+
+    Args:
+        config: pytest 会话配置（由 ``pytest_configure`` 委托传入）。
+
+    Raises:
+        pytest.UsageError: 命中触发条件——pytest 打印本守卫的指引文案并以
+            退出码 4 终止（错误发生在任何收集之前，无静默损耗）。
+    """
+    if not getattr(config.option, "numprocesses", None):
+        return
+    if getattr(config.option, "pyargs", False):
+        return
+    positionals = list(getattr(config.option, "file_or_dir", None) or [])
+    has_relative = not positionals or any(
+        not Path(arg.split("::", 1)[0]).is_absolute() for arg in positionals
+    )
+    if not has_relative:
+        return
+    raise pytest.UsageError(
+        "xdist 并行下的相对路径收集参数会因 CWD 隔离在收集期失效（收集 0 项）:"
+        "请把测试路径写成绝对路径，或使用 pixi run tests-all。"
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """pytest 配置钩子——在任何收集开始前委托相对路径守卫显式失败。
+
+    Args:
+        config: pytest 会话配置。
+    """
+    _reject_xdist_relative_args(config)
