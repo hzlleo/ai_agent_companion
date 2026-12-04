@@ -3544,7 +3544,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **变异（三组全红，主 Agent 与 Oracle 各跑一轮，均已复原）**：删 `_heartbeat_loop` 等待后的停机复核 → 新用例红（停机后仍记录到一条 ping）；删 `.coveragerc-xdist` 根 → `test_coverage_collection_config_is_hashed` 红；删 `backend/red_manifest.toml` 根 → `test_gate_definition_files_are_hashed` 红。
 
-**验证**：`verify-slice --with-seekdb --with-frontend --slice t6-spillover` 8/8 PASS（首树 `268b48a0`，796 文件）；coverage-gates 24 组 / **3839**（3836 + 3 个新用例）。**抖动消失**：`harness/channels` 六次运行（主 Agent 三次、Oracle 三次）均为 4149 语句 / 4026 覆盖行，两次单跑的整张分组表逐行 diff 为空，`wecom_client.py:455` 在 `executed_lines`。
+**验证**：最终树 **`844d68df`**（796 文件）上 `verify-slice --with-seekdb --with-frontend --slice t6-spillover` 8/8 PASS——coverage-gates 59.2s / 24 组 / **3839**（3836 + 3 个新用例；pytest 段 54.12s）、lint、typecheck 228、gates、seekdb 16（17.8s）、前端 717 @ 96.11%、前端 lint、build 2.71s。深审修复前的首树（`268b48a0`）同样 8/8。**抖动消失**：`harness/channels` 七次运行（主 Agent 四次、Oracle 三次）均为 4149 语句 / 4026 覆盖行，两次单跑的整张分组表逐行 diff 为空，`wecom_client.py:455` 在 `executed_lines`。
 
 **Oracle 深审（同一会话两轮，共 28 分钟）**：一审 FAIL——1 P2 + 6 P3，全在任务书措辞与守卫测试，两处修复本身被确认正确。P2：任务书把不变式写成「证据哈希覆盖门禁链读取的每个文件」，而 `frontend/tsconfig.json`（及它引用的 `tsconfig.node.json`）、`frontend/index.html`、`backend/.env.example` 与四个 lock 文件仍不在哈希根内——记为 T27 待拍板，本切片按硬约束 2.3 不擅自加根，任务书改为只声明本切片恢复的性质并列出剩余输入。P3：「行为等价」与切片自己的变异矛盾（删复核会多发一条 ping）；「几毫秒」实测每次 0.17 秒；「整棵 `src` 树无 `__init__.py`」不实（`harness/search/__init__.py` 存在）；`finally` 行号范围与提交顺序两处记述偏差；守卫 `.search` 只查第一个赋值。修复后二审 PASS（7/7 resolved，另指出 2 个 P3 措辞项，已改）。
 
