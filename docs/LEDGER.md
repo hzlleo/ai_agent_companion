@@ -9,9 +9,9 @@
 ## 1. 工程概况
 
 - 工程：`ai_agent_companion`（自建「大肥鱼」式 AI 陪伴智能体——模型无关 / 编排自持 / 多人格）
-- 本地路径：`/home/hzlleo/Documents/WorkRelated/Projects/rsi_report/ai_agent_companion`
+- 本地路径：`/home/hzlleo/Documents/Projects/自建大肥鱼/ai_agent_companion`（2026-12-04 起；原 i9-12900H 开发机已上交，其上的旧路径不再存在。交接包在同级目录 `ai_agent_companion-交接-2026-12-02/`——离线 bundle、环境重建说明、Oracle 探针库副本与验收日志）
 - 远端：`https://github.com/hzlleo/ai_agent_companion`（主分支 `main`）
-- 部署目标机：Clevo DTR（i9-9900K + 64G RAM + RTX 3080-Laptop 16GB + Kali Linux）；开发机（本机）为 i9-12900H 笔记本（无 NVIDIA dGPU——GPU 部署项归属 Clevo）
+- 部署目标机：Clevo DTR（i9-9900K + 64G RAM + RTX 3080-Laptop 16GB + Kali Linux，主机名 `LeoMobileWorkStation`）。**2026-12-04 起开发机即该机**——此前的开发机是 i9-12900H 笔记本（无 NVIDIA dGPU），GPU 部署项因此归属 Clevo；该拆分随开发机上交结束
 - 技术栈：Python 3.12 / FastAPI / SQLAlchemy async / SeekDB 1.4.0（权威 + 检索单栈，MySQL 协议 2881，aiomysql 驱动）+ SQLite 测试/ React 19 + Vite 管理台 / docker 隔离树（tool-sandbox-agent、browser-sidecar）/ pixi 管理环境 / 模型子模组（ModelScope 源：Qwen3-VL-4B-GGUF、Qwen3-Embedding-0.6B-GGUF、Qwen3-ASR-0.6B、Fun-CosyVoice3-0.5B-2512）
 - 主 LLM：远端 vLLM 0.32+（OpenAI 兼容端点，工程内仅消费不集成）
 
@@ -99,13 +99,12 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 审中）；后续按 §6 分片顺序 |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，PR 待合并）；后续按 §6 分片顺序 |
 
-**当前分支状态**：
-- main：`232e38e`（PR#34–#46 已并入）；R2 归档点：`e95f5fe`（R2 全部批次）/ `6b54b2a`（R2b）/ `3872504`（R2c）/ `7fe68a0`（R2-defense）/ `1305420`（logprobs）。
-- `feat/r3-perf`：R3-3 性能基线，已合并（PR #37），可删除。
-- R4：R4-1 ~ R4-6b 已合并（PR #43-#46）；R4-7 已合并（PR #47 + PR #48）；R4-8 在 `feat/r4-8-scale`（方案乙）。R4-8 完成即 R4 全部完成 → **暂停点**（Live 阶段 A 推迟）。
-- 历史堆叠分支（`feat/r2b-plus-intimacy` / `feat/r2f-realtime-voice` / `feat/llm-confidence-logprobs` 等）均已合入 main，可删除；工作区 clean。
+**当前分支状态**（2026-12-04 核对）：
+- main：`fb14297`（PR #55 合并点）——R1–R4 全部完成 + 技术债切片 1–3（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54）+ T1（PR #55）。
+- `perf/coverage-xdist`：T6+T7，六提交已推送，Oracle 深审已闭合（`1fe9cd6`），PR 待合并（切片记录与复验状态见第 5 节该切片）。
+- 远端除上述两支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
 
 ## 4. 全部拍板记录（原文语义）
 
@@ -191,6 +190,7 @@ cd frontend && pixi run build && pixi run bundle-check     # 体积门禁（需�
 cd docker/tool-sandbox-agent && pixi run tests-unit；cd docker/browser-sidecar && pixi run tests-unit
 根级：pixi run gen-examples（三件套再生成）、pixi run gates
 ```
+- **跑任何测试前先把 `TMPDIR` 指到 tmpfs**（2026-12-04 起，开发机 = Clevo）：本机 `/tmp` 挂在机械盘 `/dev/sdb2`（WD Blue）上，conftest 的 scratch 目录与 pytest 临时库默认都落在这里，SQLite 每条 DDL 的提交都要等盘片同步——`create_all` 95 条实测 6.7 s，全量 pytest 660 s。`mkdir -p /dev/shm/aac-tmp && export TMPDIR=/dev/shm/aac-tmp` 后同一棵树的全量 pytest 55 s；tmpfs 随重启清空，目录要重建。
 - SeekDB 本地容器：`docker run -d --name seekdb-smoke -p 2881:2881 oceanbase/seekdb:1.4.0-100000172026082615`（root 空密码；就绪约 5-60s；网络中断后需重启）。
 - DTO 契约门：`scripts/export_dto_schemas.py` + `frontend/src/test/contract/dtoSchemas.json`（当前 94 组）；改后端 wire DTO 必须 `pixi run export-dto-schemas` 再提交，改前端 types 契约测试即红。
 - 漂移门：`scripts/check_sandbox_dtos_drift.py`（53 项，三树镜像契约 byte 级；含 GUI 微信五工具结果模型与工具名 / 路径常量行）。
@@ -3516,7 +3516,17 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 
 **新发现（范围外，记台账）**：① **组表 1 行抖动**——`harness/channels` covered 4025↔4026（run3/run4 vs run1/2/5），溯源 `wecom_client.py:455` 心跳循环 stop 事件的提前 return，teardown 时刻抖动；既有测试的计时性问题（`test_wecom_client.py` 的 `client.run()` + `request_stop()` 生命周期用例——单独跑即翻转；lifespan 文件用 FakeWeComRunner，455 行 0/3 执行），PASS 状态不变；② `verify_slice.py` 哈希根不含 `.coveragerc-xdist`；③ PEP 420 命名空间包盲区（从未导入的模块对 80% 门禁不可见）。
 
-**验证（最终树）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS——**coverage-gates 首次走四段式 xdist 路径**：113.1s / `count=24 tests=3836`（两个正则在拼装输出上命中）；typecheck 228、gates、seekdb 16、前端 717 @ 96.11%；`--hash-only`=`95ea3639`（794）；墙钟 316s。
+**首次验证（深审修复前的树 `79dee7c`，i9-12900H 开发机）**：`verify-slice --with-seekdb --with-frontend` 8/8 PASS——**coverage-gates 首次走四段式 xdist 路径**：113.1s / `count=24 tests=3836`（两个正则在拼装输出上命中）；typecheck 228、gates、seekdb 16、前端 717 @ 96.11%；`--hash-only`=`95ea3639`（794）；墙钟 316s。
+
+**Oracle 深审（对象为修复前的树 `79dee7c`，44 分钟）**：机制与守卫全部落地、回归全绿；机制变异 4 组全红、守卫变异 4 组全红。1 P1 + 5 P2 全是注释 / 台账真实性，无行为变更，已在 `1fe9cd6` 修复：
+- **P1**：`coverage-gates` 任务注释带基线日期与测得基线的提交号——出处归提交信息与台账（硬约束 15.2）。
+- `--min-files` 被写成对「source 误设为目录」的唯一拦截——深审两次复刻「仅 controller 数据」形态（归类 36 文件、6 组 <80%），逐组门禁同样红；改述为不依赖分组构成的兜底。
+- 验收记录写「与串行逐位一致」而同段记着 1 行抖动——两处统一为「除 1 行计时抖动外一致」并点名 `wecom_client.py:455`；抖动的驱动用例是 `test_wecom_client.py` 的 `client.run()` + `request_stop()` 生命周期用例，不是 lifespan 用例（后者用 FakeWeComRunner，455 行 0/3 执行）；深审在 T6 之前的串行机制下单独跑 15 次缺 6 次，先于本切片存在，记为 T25。
+- 守卫 docstring 把相对路径收集写成控制进程的行为——xdist 下控制进程不收集，是 worker 以继承的 scratch 为起始目录重新解析同一组相对参数；docstring 与 README 同步，守卫逻辑与 9 个用例未动。
+- `tests-all` 守卫注释落在提交 2 而非任务书 Commit Strategy 所列的提交 1——如实记录，不改写历史。
+- 根 `pixi.toml` 头注释与任务描述仍把门禁写成单纯的 80% 检查——同步为 xdist 采集 + 文件数下限。
+
+**深审后复验**：`1fe9cd6` 改动的 `backend/pixi.toml` / 根 `pixi.toml` / `backend/src/conftest.py`（docstring）都在哈希根内，canonical 由 `95ea3639` 变为 **`7f09d6de`（794）**。复验在开发机迁到 Clevo 之后进行，命令前置 `TMPDIR=/dev/shm/aac-tmp`（原因见本节「门禁与验证命令」）：`verify-slice --with-frontend`（不含 seekdb 段）7/7 PASS——coverage-gates 60.0s / `count=24 tests=3836`（pytest 段 55.08s，combine 10 文件）、lint、typecheck 228、gates、前端 717 @ 96.11%、前端 lint、build 2.79s。**`--with-seekdb` 段尚未复跑**——本机 docker socket 对当前用户拒绝访问，seekdb 容器起不来；权限开通后在该树上补跑完整 8 步并更新此块，PR 以完整证据为准。
 
 ## 6. 遗留与部署台账（非阻塞）
 
@@ -3574,7 +3584,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 声纹（PIPL 合规）与表情包素材法律边界提示义务已随 R2d-2 交付（默认关闭，部署侧按需配置 `VOICEPRINT_*` / `STICKER_*` 并起说话人向量服务）。
 - 预算边界（R3-2 → R4-2 已分面）：LLM 日预算只计 LLM 用途行；ASR / TTS / voiceprint 各自独立预算（按 purpose 计数，见 [usage.md](backend/usage.md#分面日预算asr--tts--voiceprint)）。
 - 实时语音（R2f）遗留：AEC/移动端已由 R4-3 前置（浏览器 AEC/Worklet），残余：真实设备验证、真流式供应商连通验证（双轨默认关闭；步骤见 docs/backend/realtime-voice.md「部署侧一次性真机验证」）；实时语音轮次不注入工具面（需要搜索/沙盒走文字通道）。
-- 已知部署机注意：开发机无 NVIDIA GPU（Iris Xe）；GPU/模型项一律在 Clevo 机执行。
+- 已知部署机注意：开发机即部署机 Clevo（2026-12-04 起），GPU / 模型项在本机执行。本机 `lspci` 可见 RTX 3080 Laptop 16GB；CUDA 工具链已安装，但 NVIDIA 内核模块须重启后才接管（重启前仍是 `nouveau` 在载、无 `/dev/nvidia*` 节点、`nvidia-smi` 不在 PATH）——GPU 项开工前先确认重启后驱动已生效。
 
 ### 已闭合限制：coverage-gates 与 pytest-xdist 不兼容（T6，`perf/coverage-xdist`）
 
@@ -3590,8 +3600,9 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 > `git filter-repo` 重写。**本台账中 2026-11-30 之前记录的所有 git 短哈希
 > （形如 `` `2e2dc5c` ``、共 34 个唯一值）均已失效**——对应的提交仍在，但
 > hash 变了。按 **PR 号 + 日期 + 提交标题** 定位，不要按 hash。证据 sha8
-> （形如 `f230982e`）是源码树哈希，不受影响。旧历史的完整镜像备份在
-> `/tmp/opencode/aac-backup-mirror`（本机临时目录，不保证长期保留）。
+> （形如 `f230982e`）是源码树哈希，不受影响。旧历史的完整镜像备份在交接包
+> `ai_agent_companion-交接-2026-12-02/repo/aac-backup-mirror-pre-rewrite/`
+> （原开发机 `/tmp/opencode/aac-backup-mirror` 已随机器上交失效）。
 
 1. 读本台账第 3/4/5 节确认分支与拍板；
 2. `cd` 工程 → `git status`/`git log --oneline -5` 核对与台账一致（注意上方历史重写说明：台账里的旧 hash 对不上是预期）；
