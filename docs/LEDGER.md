@@ -99,12 +99,12 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，PR #56 未合并）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，PR #57 未合并）；后续按 §6 分片顺序 |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，**已合并 PR #56 → main `a3faf7d`**）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，PR #57 未合并，基分支已改为 main）；后续按 §6 分片顺序 |
 
 **当前分支状态**（2026-12-04 核对）：
-- main：`fb14297`（PR #55 合并点）——R1–R4 全部完成 + 技术债切片 1–3（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54）+ T1（PR #55）。
-- `perf/coverage-xdist`：T6+T7，实现六提交已推送（至 `1fe9cd6`），Oracle 深审已闭合；PR #56（基分支 `main`）未合并。切片记录与复验状态见第 5 节该切片。
-- `fix/t6-spillover`：T6 外溢第一批，叠在 `perf/coverage-xdist` 之上，已推送；PR #57（基分支 `perf/coverage-xdist`）未合并（切片记录见第 5 节）。
+- main：`a3faf7d`（PR #56 合并点）——R1–R4 全部完成 + 技术债切片 1–4（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54 / T1 PR #55 / T6+T7 PR #56）。
+- `perf/coverage-xdist`：T6+T7，已随 PR #56 合并，可删除。
+- `fix/t6-spillover`：T6 外溢第一批，已合入 main `a3faf7d`，PR #57（基分支 `main`）未合并（切片记录见第 5 节）。
 - 远端除上述三支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
 
 ## 4. 全部拍板记录（原文语义）
@@ -3527,7 +3527,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - `tests-all` 守卫注释落在提交 2 而非任务书 Commit Strategy 所列的提交 1——如实记录，不改写历史。
 - 根 `pixi.toml` 头注释与任务描述仍把门禁写成单纯的 80% 检查——同步为 xdist 采集 + 文件数下限。
 
-**深审后复验**：`1fe9cd6` 改动的 `backend/pixi.toml` / 根 `pixi.toml` / `backend/src/conftest.py`（docstring）都在哈希根内，canonical 由 `95ea3639` 变为 **`7f09d6de`（794）**。复验在开发机迁到 Clevo 之后进行，命令前置 `TMPDIR=/dev/shm/aac-tmp`（原因见本节「门禁与验证命令」）。`verify-slice --with-seekdb --with-frontend` **8/8 PASS**——coverage-gates 61.1s / `count=24 tests=3836`（pytest 段 55.82s，combine 10 文件）、lint、typecheck 228、gates、**seekdb 16**（17.6s，本机重建的 `seekdb-smoke` 容器）、前端 717 @ 96.11%、前端 lint、build 2.73s；墙钟约 203s。此前不带 seekdb 段的预跑（7/7）结论一致：coverage-gates 60.0s / 24 组 / 3836。
+**深审后复验**：`1fe9cd6` 改动的 `backend/pixi.toml` / 根 `pixi.toml` / `backend/src/conftest.py`（docstring）都在哈希根内，canonical 由 `95ea3639` 变为 **`7f09d6de`（794）**。复验在开发机迁到 Clevo 之后进行，命令前置 `TMPDIR=/dev/shm/aac-tmp`（原因见本节「门禁与验证命令」）。`verify-slice --with-seekdb --with-frontend` **8/8 PASS**——coverage-gates 61.1s / `count=24 tests=3836`（pytest 段 55.82s，combine 10 文件）、lint、typecheck 228、gates、**seekdb 16**（17.6s，本机重建的 `seekdb-smoke` 容器）、前端 717 @ 96.11%、前端 lint、build 2.73s；墙钟约 203s。此前不带 seekdb 段的预跑（7/7）结论一致：coverage-gates 60.0s / 24 组 / 3836。**合并**：PR #56 → main `a3faf7d`。
 
 ### 已完成切片：T6 外溢第一批——T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置（分支 `fix/t6-spillover`）
 
@@ -3567,8 +3567,8 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T3 | SQLite 回退 keyword 100k 为 O(N)（~1.25s） | P2 | R4-8 | 回退存储加 FTS5（内置，无新依赖）；10k 以下可接受 | 待修 |
 | T4 | `_purge_persona_by_name` 对 10k 回合会话单条 DELETE 20k 行，重负载 7.3s（同一 10s 超时） | P2 | R4-8 Oracle 复审 | 按 `seq` 区间分块删除（与 `bench_scale._delete_seekdb_memory` 同形态） | 待修 |
 | T5 | `dense.seekdb.10k` 持续慢于 1k 与 100k，与 ANALYZE 无关 | P3 | R4-8 | **T1 复测结论（Oracle 二分）**：10k dense 修后**不变**——`est = 10 000` 低于 `VECTOR INDEX ADAPTIVE SCAN` 走索引的阈值（本镜像在 20k–40k 之间切换），本就走暴力扫描（热态 ~22 ms、首查 ~50 ms）。归因是自适应阈值而非 HNSW 参数，不是缺陷 | ✅ 已归因（设计内） |
-| T6 | coverage-gates 与 pytest-xdist 不兼容：pytest-cov 以 cwd 判定同机，conftest per-process scratch 使 topdir 永不等；三处叠加后覆盖率近乎全丢而门禁仍绿 | P2 | 测试提速乙 | 绕开 pytest-cov：任务不传 `--cov`，靠 coverage 7.17.2 **wheel 自带 `a1_coverage.pth`** 在 controller + 每个 worker 自动启动采集；专用 `backend/.coveragerc-xdist`（`parallel = true` + `source_pkgs = app, packages`——`source = src` 相对 worker 的 scratch cwd 解析会零覆盖）；`COVERAGE_FILE` 指向 `backend/.coverage-data/`（任务行内赋值，作用域仅 pytest 段）；四段式 pytest → combine → json → 逐组门禁 + `--min-files 200`（归类基线 227，`fb14297`）。第 5 次尝试丢测试根因已查明（共享 scratch + cov 时 controller 先退出 rmtree → worker sqlite3 硬崩）。**pytest 段 266s → 113s（比 0.43）**；6 次绿跑 3836 / 24 组 / 227 文件与串行逐位一致 | ✅ 已闭合（`perf/coverage-xdist`，§5） |
-| T7 | `src/conftest.py` import 期 `os.chdir` 使 xdist 下相对路径收集得 0 items | P3 | 测试提速乙 | ~~chdir 移至 `pytest_configure`~~（**实验 D 否证**：钩子时机无关，collection 前 cwd 已变）。实修：`pytest_configure` 守卫——`numprocesses` 为真且（`file_or_dir` 为空或任一位置参数 `::` 前路径非绝对）且非 `--pyargs` → `pytest.UsageError`（退出码 4）指向绝对路径 / `pixi run tests-all`；e2e 从 backend 根跑（scratch cwd 下 conftest 不加载、pytest 自身也退 4——只断退出码会假绿）。文档 `test-strategy/README.md` | ✅ 已闭合（`perf/coverage-xdist`，§5） |
+| T6 | coverage-gates 与 pytest-xdist 不兼容：pytest-cov 以 cwd 判定同机，conftest per-process scratch 使 topdir 永不等；三处叠加后覆盖率近乎全丢而门禁仍绿 | P2 | 测试提速乙 | 绕开 pytest-cov：任务不传 `--cov`，靠 coverage 7.17.2 **wheel 自带 `a1_coverage.pth`** 在 controller + 每个 worker 自动启动采集；专用 `backend/.coveragerc-xdist`（`parallel = true` + `source_pkgs = app, packages`——`source = src` 相对 worker 的 scratch cwd 解析会零覆盖）；`COVERAGE_FILE` 指向 `backend/.coverage-data/`（任务行内赋值，作用域仅 pytest 段）；四段式 pytest → combine → json → 逐组门禁 + `--min-files 200`（归类基线 227，`fb14297`）。第 5 次尝试丢测试根因已查明（共享 scratch + cov 时 controller 先退出 rmtree → worker sqlite3 硬崩）。**pytest 段 266s → 113s（比 0.43）**；6 次绿跑 3836 / 24 组 / 227 文件与串行逐位一致 | ✅ 已合并（PR #56，§5） |
+| T7 | `src/conftest.py` import 期 `os.chdir` 使 xdist 下相对路径收集得 0 items | P3 | 测试提速乙 | ~~chdir 移至 `pytest_configure`~~（**实验 D 否证**：钩子时机无关，collection 前 cwd 已变）。实修：`pytest_configure` 守卫——`numprocesses` 为真且（`file_or_dir` 为空或任一位置参数 `::` 前路径非绝对）且非 `--pyargs` → `pytest.UsageError`（退出码 4）指向绝对路径 / `pixi run tests-all`；e2e 从 backend 根跑（scratch cwd 下 conftest 不加载、pytest 自身也退 4——只断退出码会假绿）。文档 `test-strategy/README.md` | ✅ 已合并（PR #56，§5） |
 | T8 | 流式路径合规守卫不重试 | P2 | 缓解台账 | 有界首段缓冲（首句成稿前完成检测）或收尾时追加一次角色提醒纠偏；目标 R5-1 | 待修（R5-1） |
 | T9 | 实时语音多段转写完成序 | P2 | 缓解台账 | 携带段序并在生成入口做有界重排（超时即按完成序放行）；目标 R5-1 | 待修（R5-1） |
 | T10 | 声纹不可解析容器回落声明值（MP3/OGG/WebM/MP4） | P2 | 缓解台账 | 容器头探测（MP3 frame header / OGG page / ISO-BMFF box）或供应商元数据字段；目标 R5-2 | 待修（R5-2） |
