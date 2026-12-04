@@ -91,7 +91,7 @@ Whether to hash them is the user's decision (LEDGER §2 constraint 2.3); this sl
 
 **Why the key set of `compute_tree_digest()` and not membership in `_HASH_ROOTS`:** the key set is what the evidence actually hashes (skip rules included), and it is a public function — the test does not touch private names. One `compute_tree_digest()` call reads about 800 files and takes about 0.17 s, so the test module computes the key set once at import and both cases share it.
 
-**Consequences:** every sha8 computed after this slice differs from earlier ones for the same source; the LEDGER states this once (main agent, commit 3).
+**Consequences:** every sha8 computed after this slice differs from earlier ones for the same source; the LEDGER states this once (main agent, last commit).
 
 **Rejected**
 
@@ -119,7 +119,7 @@ Whether to hash them is the user's decision (LEDGER §2 constraint 2.3); this sl
 - Constants: `REPO_ROOT = Path(__file__).resolve().parents[4]`, `_BACKEND_ROOT = REPO_ROOT / "backend"`, `_SCRIPT_PATH = REPO_ROOT / "scripts" / "verify_slice.py"`, `_PROJECT_ROOT_PLACEHOLDER = "$PIXI_PROJECT_ROOT"`, `_COVERAGE_CONFIG_ASSIGNMENT = re.compile(r"\bCOVERAGE_PROCESS_START=(\S+)")`.
 - `_load_script()` — same `importlib` pattern as `tests/unit/test_check_coverage_min_files.py` (module name `"verify_slice_hash_roots_under_test"`); `MODULE = _load_script()` at import.
 - `_HASHED_RELATIVE_PATHS: frozenset[str]` — `frozenset(MODULE.compute_tree_digest()[1])`, computed once at module import and shared by both cases.
-- `_coverage_config_relative_path() -> str` — parse and map as in §1.2 (task table is the top-level `[tasks]` table); a task line with no or more than one `COVERAGE_PROCESS_START=` assignment, or a value without the `$PIXI_PROJECT_ROOT/` prefix, raises `AssertionError` with the offending value in the message.
+- `_coverage_config_relative_path() -> str` — parse and map as in §1.2 (task table is the top-level `[tasks]` table); a task line with no or more than one `COVERAGE_PROCESS_START=` assignment, or a value without the `$PIXI_PROJECT_ROOT/` prefix, raises `AssertionError` — the first two with the count and the task line, the third with the offending value.
 - Both test functions are `async def`.
 
 ---
