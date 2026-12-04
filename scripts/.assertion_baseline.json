@@ -2,9 +2,9 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10467,
+    "asserts": 10471,
     "raises": 808,
-    "files": 243
+    "files": 244
   },
   "files": {
     "backend/src/tests/unit/test_admin_auth.py": {
@@ -1077,6 +1077,11 @@
       "raises": 1,
       "digest": "f74b04858d14b3ff962eb7b81fa49891d93abcb6aa9f82748808e4dfa956d837"
     },
+    "backend/src/tests/unit/test_verify_slice_hash_roots.py": {
+      "asserts": 2,
+      "raises": 0,
+      "digest": "b5a6a6d9db3c6c125e2c71dbb832160537c34e08c3233d3d79841f1240ed3da2"
+    },
     "backend/src/tests/unit/test_voice_api.py": {
       "asserts": 64,
       "raises": 1,
@@ -1183,9 +1188,9 @@
       "digest": "9fe85b3773f065c9020133d130674304aaf180b6b30bf49045fbca3f09b2dfa9"
     },
     "backend/src/tests/unit/test_wecom_client.py": {
-      "asserts": 57,
+      "asserts": 59,
       "raises": 13,
-      "digest": "ec66d78a0e1ed10f92c83eb196e8e74f0890d191c7348031e2604d23765df9bc"
+      "digest": "01a3823c21d611e7743e3e2117b40e61bccbf1eed484da9f0d3ee3f74cb456a2"
     },
     "backend/src/tests/unit/test_wecom_models.py": {
       "asserts": 87,
