@@ -3584,7 +3584,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 声纹（PIPL 合规）与表情包素材法律边界提示义务已随 R2d-2 交付（默认关闭，部署侧按需配置 `VOICEPRINT_*` / `STICKER_*` 并起说话人向量服务）。
 - 预算边界（R3-2 → R4-2 已分面）：LLM 日预算只计 LLM 用途行；ASR / TTS / voiceprint 各自独立预算（按 purpose 计数，见 [usage.md](backend/usage.md#分面日预算asr--tts--voiceprint)）。
 - 实时语音（R2f）遗留：AEC/移动端已由 R4-3 前置（浏览器 AEC/Worklet），残余：真实设备验证、真流式供应商连通验证（双轨默认关闭；步骤见 docs/backend/realtime-voice.md「部署侧一次性真机验证」）；实时语音轮次不注入工具面（需要搜索/沙盒走文字通道）。
-- 已知部署机注意：开发机即部署机 Clevo（2026-12-04 起），GPU / 模型项在本机执行。本机 `lspci` 可见 RTX 3080 Laptop 16GB，但目前**只装了 CUDA Toolkit 13.5，没有装 NVIDIA 驱动**——内核模块 `nvidia` 不存在，显示由 `nouveau` 驱动，`nvidia-smi` 未安装，`nvtop` 读不到卡（它靠驱动自带的 `libnvidia-ml`）。装法：`sudo apt install linux-headers-$(uname -r) nvidia-driver`（候选 620.70.10，来自与 CUDA 同一个 NVIDIA debian13 源，DKMS 构建；本机 Secure Boot 关闭，无需签名注册）后重启——GPU 项开工前先确认 `nvidia-smi` 出卡。
+- 已知部署机注意：开发机即部署机 Clevo（2026-12-04 起），GPU / 模型项在本机执行。本机 `lspci` 可见 RTX 3080 Laptop 16GB。驱动 `nvidia-driver` 620.70.10 已于 2026-12-04 安装（来自与 CUDA Toolkit 13.5 同一个 NVIDIA debian13 源，DKMS 已为内核 7.2.15 编译，**重启后才生效**）。它带的是**开源内核模块**——NVIDIA 现在只提供这一种内核模块，闭源内核模块已从其源和文档中移除；用户态驱动与 GSP 固件仍是同一套闭源二进制。`nvidia-smi` 二进制在 `nvidia-driver-cuda` 包里（由 `nvidia-open` 元包引入），`nvidia-driver` 本身不带；`nvtop` 靠的 `libnvidia-ml` 已随 `nvidia-driver` 装上。GPU 项开工前：先 `sudo apt install nvidia-open`，重启后确认 `nvidia-smi` 出卡。本机 Secure Boot 关闭，DKMS 模块无需签名注册。
 
 ### 已闭合限制：coverage-gates 与 pytest-xdist 不兼容（T6，`perf/coverage-xdist`）
 
