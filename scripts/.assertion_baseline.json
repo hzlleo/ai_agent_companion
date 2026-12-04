@@ -1080,7 +1080,7 @@
     "backend/src/tests/unit/test_verify_slice_hash_roots.py": {
       "asserts": 2,
       "raises": 0,
-      "digest": "3531922a5890ccc09135d865b2438eed01c3f9d5329d3489a8f6e3947bd81b2d"
+      "digest": "b5a6a6d9db3c6c125e2c71dbb832160537c34e08c3233d3d79841f1240ed3da2"
     },
     "backend/src/tests/unit/test_voice_api.py": {
       "asserts": 64,

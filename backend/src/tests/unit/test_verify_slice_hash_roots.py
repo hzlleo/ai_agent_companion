@@ -13,7 +13,8 @@
 配置路径从 ``backend/pixi.toml`` 的任务行解析而非写死：守卫必须在任务被指向
 哈希根之外的配置文件时变红，写死路径只能钉住当前取值。判定面取
 ``compute_tree_digest()`` 返回的文件哈希表的键集合——它才是证据实际哈希到
-的文件（跳过规则生效后的结果）。
+的文件（跳过规则生效后的结果）；该键集合在模块导入时计算一次，两个用例共用
+同一份结果。
 """
 
 from __future__ import annotations
@@ -60,15 +61,10 @@ def _load_script() -> ModuleType:
 
 MODULE = _load_script()
 
-
-def _hashed_relative_paths() -> set[str]:
-    """取证据哈希实际覆盖的仓库相对路径集合。
-
-    Returns:
-        ``compute_tree_digest()`` 返回的文件级哈希表的键集合。
-    """
-    _, file_hashes = MODULE.compute_tree_digest()
-    return set(file_hashes)
+#: 证据哈希实际覆盖的仓库相对路径集合（``compute_tree_digest()`` 返回的文件级
+#: 哈希表的键集合）。一次 ``compute_tree_digest()`` 调用要读取约 800 个文件、
+#: 耗时约 0.17 秒，故该集合只在模块导入时计算一次，两个用例共用同一份结果。
+_HASHED_RELATIVE_PATHS: frozenset[str] = frozenset(MODULE.compute_tree_digest()[1])
 
 
 def _coverage_config_relative_path() -> str:
@@ -76,22 +72,27 @@ def _coverage_config_relative_path() -> str:
 
     任务定义在 ``pixi.toml`` 顶层 ``[tasks]`` 表；其 ``cmd`` 以行内赋值
     ``COVERAGE_PROCESS_START=$PIXI_PROJECT_ROOT/<文件>`` 指向采集配置，占位符
-    代表后端工程根，故映射为仓库相对路径 ``backend/<文件>``。
+    代表后端工程根，故映射为仓库相对路径 ``backend/<文件>``。任务行内该赋值
+    必须恰好一个，否则无法确定门禁实际读取的是哪一份配置。
 
     Returns:
         形如 ``backend/<文件>`` 的仓库相对路径。
 
     Raises:
-        AssertionError: 任务行缺少 ``COVERAGE_PROCESS_START=`` 赋值，或其取值
-            不以 ``$PIXI_PROJECT_ROOT/`` 开头（消息携带违规取值）。
+        AssertionError: 任务行内 ``COVERAGE_PROCESS_START=`` 赋值的个数不是恰好
+            一个（消息携带实际个数与任务行）；或该唯一赋值的取值不以
+            ``$PIXI_PROJECT_ROOT/`` 开头（消息携带违规取值）。
     """
     with (_BACKEND_ROOT / "pixi.toml").open("rb") as handle:
         manifest = tomllib.load(handle)
     command: str = manifest["tasks"]["coverage-gates"]["cmd"]
-    match = _COVERAGE_CONFIG_ASSIGNMENT.search(command)
-    if match is None:
-        raise AssertionError(f"coverage-gates 任务行缺少 COVERAGE_PROCESS_START 赋值: {command!r}")
-    value = match.group(1)
+    values = _COVERAGE_CONFIG_ASSIGNMENT.findall(command)
+    if len(values) != 1:
+        raise AssertionError(
+            f"coverage-gates 任务行内 COVERAGE_PROCESS_START 赋值"
+            f"应有且仅有 1 个，实际 {len(values)} 个: {command!r}"
+        )
+    value = values[0]
     prefix = f"{_PROJECT_ROOT_PLACEHOLDER}/"
     if not value.startswith(prefix):
         raise AssertionError(f"COVERAGE_PROCESS_START 取值不以 {prefix} 开头: {value!r}")
@@ -105,7 +106,7 @@ async def test_coverage_collection_config_is_hashed() -> None:
     变红，否则同一哈希证明不了两次验收用的是同一份采集口径。
     """
     config_path = _coverage_config_relative_path()
-    assert config_path in _hashed_relative_paths()
+    assert config_path in _HASHED_RELATIVE_PATHS
 
 
 async def test_gate_definition_files_are_hashed() -> None:
@@ -115,4 +116,4 @@ async def test_gate_definition_files_are_hashed() -> None:
         "backend/pyproject.toml",
         "backend/red_manifest.toml",
         "scripts/verify_slice.py",
-    } <= _hashed_relative_paths()
+    } <= _HASHED_RELATIVE_PATHS
