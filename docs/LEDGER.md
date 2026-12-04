@@ -3526,7 +3526,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - `tests-all` 守卫注释落在提交 2 而非任务书 Commit Strategy 所列的提交 1——如实记录，不改写历史。
 - 根 `pixi.toml` 头注释与任务描述仍把门禁写成单纯的 80% 检查——同步为 xdist 采集 + 文件数下限。
 
-**深审后复验**：`1fe9cd6` 改动的 `backend/pixi.toml` / 根 `pixi.toml` / `backend/src/conftest.py`（docstring）都在哈希根内，canonical 由 `95ea3639` 变为 **`7f09d6de`（794）**。复验在开发机迁到 Clevo 之后进行，命令前置 `TMPDIR=/dev/shm/aac-tmp`（原因见本节「门禁与验证命令」）：`verify-slice --with-frontend`（不含 seekdb 段）7/7 PASS——coverage-gates 60.0s / `count=24 tests=3836`（pytest 段 55.08s，combine 10 文件）、lint、typecheck 228、gates、前端 717 @ 96.11%、前端 lint、build 2.79s。**`--with-seekdb` 段尚未复跑**——本机 docker socket 对当前用户拒绝访问，seekdb 容器起不来；权限开通后在该树上补跑完整 8 步并更新此块，PR 以完整证据为准。
+**深审后复验**：`1fe9cd6` 改动的 `backend/pixi.toml` / 根 `pixi.toml` / `backend/src/conftest.py`（docstring）都在哈希根内，canonical 由 `95ea3639` 变为 **`7f09d6de`（794）**。复验在开发机迁到 Clevo 之后进行，命令前置 `TMPDIR=/dev/shm/aac-tmp`（原因见本节「门禁与验证命令」）。`verify-slice --with-seekdb --with-frontend` **8/8 PASS**——coverage-gates 61.1s / `count=24 tests=3836`（pytest 段 55.82s，combine 10 文件）、lint、typecheck 228、gates、**seekdb 16**（17.6s，本机重建的 `seekdb-smoke` 容器）、前端 717 @ 96.11%、前端 lint、build 2.73s；墙钟约 203s。此前不带 seekdb 段的预跑（7/7）结论一致：coverage-gates 60.0s / 24 组 / 3836。
 
 ## 6. 遗留与部署台账（非阻塞）
 
