@@ -36,6 +36,8 @@ backend/src/packages/__init__.py
 **/coverage/
 **/.coverage
 **/.coverage.*
+# coverage-gates 并行采集数据目录（任务起点整目录清理，见 backend/pixi.toml）
+**/.coverage-data/
 **/coverage.xml
 **/coverage.json
 **/lcov

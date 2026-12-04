@@ -26,15 +26,22 @@
     - ``--report``（默认）——打印逐组覆盖率表，恒退出 0；
     - ``--enforce``——任一低于 ``--threshold``（默认 80）即打印缺口并退出 1。
 
+enforce 模式另支持文件数完整性下限 ``--min-files``：覆盖率采集面残缺时
+（如并行采集只落了单进程数据）逐组百分比仍可能全部达标——以归类文件
+总数对照下限拦截这种「组门禁结构性失明」形态，低于下限即退出 1。
+
 Args（CLI）:
     coverage_json: coverage.json 路径（相对 CWD 或绝对路径）。
     --profile: ``auto``（按文件路径自动识别）/ ``backend`` / ``tool-sandbox``
         / ``browser-sidecar`` / ``wechat-gui``。
     --threshold: 门禁阈值百分比，默认 80。
+    --min-files: 归类文件总数下限（int，默认 None = 关闭）。仅 ``--enforce``
+        生效：归类文件总数低于该值即退出 1（coverage 数据完整性守卫）。
     --enforce: 强制模式（缺省为 report 模式）。
 
 Raises:
-    SystemExit: ``--enforce`` 下存在低于阈值的模块组（退出码 1）；
+    SystemExit: ``--enforce`` 下存在低于阈值的模块组或归类文件总数低于
+        ``--min-files``（退出码 1）；
         coverage.json 缺失 / 剖面无法识别 / 无可分组文件（退出码 2）。
 """
 
@@ -45,6 +52,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 #: coverage.json 内文件键为 POSIX 风格相对路径；据此归一。
 _HARNESS_PREFIX = "src/packages/harness/"
@@ -209,7 +217,7 @@ def detect_profile(file_keys: list[str]) -> str:
     raise SystemExit(2)
 
 
-def group_coverage(files: dict, classify: Callable[[PurePosixPath], str | None]) -> dict[str, dict[str, int]]:
+def group_coverage(files: dict[str, Any], classify: Callable[[PurePosixPath], str | None]) -> dict[str, dict[str, int]]:
     """把 coverage.json 的 files 段聚合为逐组行覆盖统计。
 
     Args:
@@ -270,6 +278,12 @@ def main(argv: list[str] | None = None) -> int:
         help="报告模式：打印逐组覆盖率表并退出 0（默认行为，显式声明便于与 --enforce 对举）",
     )
     parser.add_argument(
+        "--min-files",
+        type=int,
+        default=None,
+        help="归类文件总数下限（coverage 数据完整性守卫；低于即退出 1，默认关闭）",
+    )
+    parser.add_argument(
         "--enforce",
         action="store_true",
         help="强制模式：低于阈值即退出 1（与 --report 同给时以 --enforce 为准）",
@@ -301,6 +315,17 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+
+    if args.enforce and args.min_files is not None:
+        total_files = sum(bucket["files"] for bucket in grouped.values())
+        if total_files < args.min_files:
+            print(
+                f"[check_coverage_per_module] 归类文件总数 {total_files} 低于"
+                f"完整性下限 {args.min_files}——coverage 数据不完整"
+                "（并行采集时检查全部 worker 是否落盘）",
+                file=sys.stderr,
+            )
+            return 1
 
     name_width = max(len(g) for g in grouped)
     header = (

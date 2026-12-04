@@ -85,24 +85,19 @@ tests-integration = { cmd = "pytest src/tests/integration/ -v --asyncio-mode=aut
 # 仅旗标类参数（-x / -q / --no-cov）可安全追加。
 # 路径必须用 $PIXI_PROJECT_ROOT 绝对形态：src/conftest.py 在收集期即 chdir
 # 至 scratch 目录（CWD 隔离），相对路径在该时点之后不可靠——xdist 下
-# controller 加载 conftest 后 CWD 已变，相对参数会收集到 0 项。
+# controller 加载 conftest 后 CWD 已变，相对参数会收集到 0 项。xdist 加
+# 相对路径（或裸调用不带路径）会被 conftest 的 pytest_configure 守卫以
+# UsageError（退出码 4）显式拒绝，不再静默收集 0 项。
 # pytest-xdist 并行：-n auto 按可用 CPU 数取 worker（未装 psutil 时取逻辑核数），
 # --maxprocesses=8 封顶。空载实测 3678 用例：串行 75s → 8 worker 34-37s（约
 # -55%）；-n 1 与串行持平，进程开销可忽略。
-# 带 --cov 的任务一律保持单进程，不加 xdist：
-#   - tests-unit / tests-integration：带 --cov=src/packages/harness，与下方
-#     coverage-gates 同根因；并行会让 worker 覆盖率数据静默丢失。
-#   - coverage-gates：pytest-cov 7.1 的 xdist 集成与本仓 conftest 的
-#     per-process scratch 目录冲突——它以 CWD 判定 controller/worker 同机、
-#     非同机时把 --cov 路径里的 master topdir 改写为 worker topdir（相对
-#     路径与绝对路径同样失效）、master 的 testnodedown 按当时 CWD 落盘而
-#     combine 按 topdir 查找；三处叠加后覆盖率数据近乎全丢而逐模块门禁仍
-#     PASS。根修方向见 LEDGER §6「已知限制」。
-#   - coverage-gates：pytest-cov 7.1 的 xdist 集成与本仓 conftest 的
-#     per-process scratch 目录冲突——它以 CWD 判定 controller/worker 同机、
-#     以相对 --cov 路径在各自 CWD 下解析、master 的 testnodedown 按当时
-#     CWD 落盘而 combine 按 topdir 查找；三次独立偏差叠加后覆盖率数据
-#     近乎全丢而逐模块门禁仍 PASS。根修方向见 LEDGER §6「已知限制」。
+# 带 --cov 的任务一律保持单进程，不加 xdist（coverage-gates 除外——它已
+# 绕开 pytest-cov 的 xdist 集成，机制见下方任务注释）：
+#   - tests-unit / tests-integration：带 --cov=src/packages/harness——
+#     pytest-cov 的 xdist 集成与本仓 conftest 的 per-process scratch 目录
+#     冲突（以 CWD 判定 controller/worker 同机、非同机时把 --cov 路径里的
+#     master topdir 改写为 worker topdir、testnodedown 落盘与 combine 查找
+#     按 topdir 错位），并行会让 worker 覆盖率数据静默丢失。
 #   - tests-seekdb：15 个迁移链 / 并发不变式用例共享同一 SeekDB 库，
 #     并行会互踩（实测 1 failed / 11 errors）。
 # 不含 SeekDB 真引擎套件（src/tests/integration_seekdb/ 经 pyproject
@@ -125,13 +120,28 @@ lint = { cmd = "ruff check src/", description = "ruff 静态检查（仅 backend
 format = { cmd = "ruff format src/", description = "ruff 格式化" }
 # 类型检查：mypy over src/（任务名契约——根 pixi typecheck / CI typecheck job 委托此处）
 typecheck = { cmd = "mypy src/", description = "mypy 静态类型检查（严格模式）" }
-# 按模块覆盖率门禁（每模块 ≥80%，禁止聚合偷懒）：全量单 session 测试 +
-# 覆盖率采集 → coverage.json → 根 scripts/check_coverage_per_module.py 逐组
-# 强制 ≥80%（backend 剖面：harness 子包包级分组；任一组缺口即退出 1）。
-# coverage.json 用 $PIXI_PROJECT_ROOT 绝对路径落盘：src/conftest.py 在收集期
-# chdir 至 scratch 目录（CWD 隔离防真实配置泄漏），相对路径会落到 scratch。
+# 按模块覆盖率门禁（每模块 ≥80%，禁止聚合偷懒）：全量并行测试（xdist，
+# 采集绕开 pytest-cov）→ coverage combine 合并 → coverage.json → 根
+# scripts/check_coverage_per_module.py 逐组强制 ≥80% + 文件数完整性下限
+# （backend 剖面：harness 子包包级分组；任一组缺口即退出 1）。
+# 机制：coverage 7.17.2 wheel 自带 a1_coverage.pth——解释器进程见到
+# COVERAGE_PROCESS_START 即在启动期自动开始采集。本任务把该变量以行内
+# 赋值只设给 pytest 一段：控制进程与每个 xdist worker 各自落盘一份带进程
+# 后缀的数据文件（.coveragerc-xdist 的 parallel = true），再合并出报告——
+# 全程不传 --cov，pytest-cov 的三处 xdist 失效机制（CWD 判同机 / topdir
+# 改写 / 落盘与合并错位）全部不再参与。为何 env 只在任务行内设：pth 对
+# 所有见到该变量的解释器进程都生效（红探针子进程按 env=dict(os.environ)
+# 继承进程环境）——行内赋值作用域仅 pytest 一段，combine / json 与其余
+# 任务进程不会误启动采集。
+# 数据文件 COVERAGE_FILE 用 $PIXI_PROJECT_ROOT 绝对路径固定落盘到
+# .coverage-data/（任务起点 rm -rf 清理陈留）：采集在进程启动期固化该
+# 绝对路径，conftest 的 CWD 隔离切换与 worker scratch 生命周期均不影响
+# 写入；combine 不加 --keep——coverage json 自带隐式合并并清空后缀文件。
+# 文件数下限 --min-files 200：归类文件基线 227（范围为 app + packages，
+# 不含 tests）；采集面残缺（worker 数据丢失、误用目录形态 source）时
+# 逐组百分比仍可能全绿，该下限是不依赖分组构成的兜底。
 # 任务名契约——根 pixi coverage-gates / CI backend-test job 委托此处。
-coverage-gates = { cmd = "pytest $PIXI_PROJECT_ROOT/src/tests/ $PIXI_PROJECT_ROOT/src/packages/harness/ --asyncio-mode=auto --cov=src --cov-report=json:$PIXI_PROJECT_ROOT/coverage.json -q && python ../scripts/check_coverage_per_module.py $PIXI_PROJECT_ROOT/coverage.json --enforce --profile backend", description = "全量测试 + 按模块覆盖率门禁（enforce 模式，阈值 80，显式 backend 剖面防 auto-detect 漂移）" }
+coverage-gates = { cmd = "rm -rf $PIXI_PROJECT_ROOT/.coverage-data && COVERAGE_PROCESS_START=$PIXI_PROJECT_ROOT/.coveragerc-xdist COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage pytest $PIXI_PROJECT_ROOT/src/tests/ $PIXI_PROJECT_ROOT/src/packages/harness/ --asyncio-mode=auto -n auto --maxprocesses=8 -q && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage combine && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage json -o $PIXI_PROJECT_ROOT/coverage.json && python ../scripts/check_coverage_per_module.py $PIXI_PROJECT_ROOT/coverage.json --enforce --profile backend --min-files 200", description = "全量并行测试（xdist 采集绕开 pytest-cov）+ 按模块覆盖率门禁（enforce 阈值 80 + 文件数下限 200）" }
 # 中文注释门禁（任务名契约——根 pixi gates 链调用）：非测试源码 docstring
 # 存在性 + 中文 + Google 段落报告（脚本扫描 backend/src + 根 scripts/）。
 comment-gates = { cmd = "python ../scripts/check_chinese_comments.py", description = "中文注释门禁（docstring 存在性 + 中文；Google 段落缺口以 hints 报告）" }

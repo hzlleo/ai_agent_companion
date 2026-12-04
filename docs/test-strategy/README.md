@@ -19,8 +19,25 @@
 | noqa 冻结 | `pixi run noqa-freeze` | `# noqa` / `# type: ignore` 只减不增，基线 0 = 零容忍 |
 | 沙盒 DTO 漂移门 | `pixi run sandbox-drift` | 沙盒 wire 契约 16 项文本镜像比对（backend `sandbox_models.py` ↔ `docker/tool-sandbox-agent` 树定义块——8 模型块 + 8 常量行，任一侧漂移即红） |
 | DTO schema fixture 门 | 后端 `test_dto_schema_fixture.py` + 前端 `dtoContract.test.ts` | 49 组共享 wire 契约双侧比对（fixture 经 `pixi run export-dto-schemas` 再生，后端改动未重导出 / 前端类型漂移均即红） |
-| 覆盖率门 | `pixi run coverage-gates` | 按模块 ≥80% enforce |
+| 覆盖率门 | `pixi run coverage-gates` | 按模块 ≥80% enforce + 归类文件总数 ≥200（数据完整性下限） |
 | SeekDB 真引擎套件 | CI 专用步骤 `pixi run pytest src/tests/integration_seekdb -v --asyncio-mode=auto`（本地 `pixi run tests-seekdb`） | 16 用例：迁移链 round-trip + 并发不变式 + 混合检索往返 + 写路径统计刷新可观测——真引擎强制（缺 env 即 `pytest.fail`，不跳过） |
+
+## coverage-gates 的 xdist 机制（并行覆盖率采集）
+
+`coverage-gates` 以 pytest-xdist 并行跑全量测试，但覆盖率采集**完全绕开 pytest-cov**（任务全程不传 `--cov`）——pytest-cov 的 xdist 集成与本仓 conftest 的 per-process scratch 目录冲突（按 CWD 判定 controller/worker 同机、非同机时改写 master topdir、落盘与合并按 topdir 错位），并行时覆盖率数据近乎全丢而逐模块门禁仍 PASS。
+
+现行机制（四段式任务，见 `backend/pixi.toml` 的 `coverage-gates` 注释）：
+
+1. coverage 7.17.2 wheel 自带 `a1_coverage.pth`——解释器进程一见到 `COVERAGE_PROCESS_START` 环境变量即在启动期自动开始采集（`coverage.process_startup()`）；
+2. 任务把该变量以**行内赋值只设给 pytest 一段**：控制进程与每个 worker 各自落盘一份带进程后缀的数据文件（`backend/.coveragerc-xdist` 的 `parallel = true`），数据文件经 `COVERAGE_FILE` 固定绝对路径写入 `backend/.coverage-data/`（进程启动期固化绝对路径，conftest 的 CWD 隔离切换与 scratch 生命周期均不影响写入；任务起点 `rm -rf` 清理陈留）；
+3. `coverage combine` 合并全部后缀文件 → `coverage json -o coverage.json`（隐式合并并清空后缀文件）；
+4. `check_coverage_per_module.py --enforce --profile backend --min-files 200`：逐组 ≥80% 之外再卡**归类文件总数下限**（基线 227 个文件）——采集面残缺时（worker 数据丢失、误用目录形态 `source = src`）逐组百分比仍可能全绿，该下限是不依赖分组构成的兜底。
+
+环境卫生约束：`COVERAGE_PROCESS_START` / `COVERAGE_FILE` 只允许以任务行内赋值形态存在于 `pixi.toml`——pth 对**所有**见到该变量的解释器进程生效（含红探针子进程等按继承环境启动的进程），导出到 shell / activation env 会让无关进程误启动采集。
+
+## xdist 下的相对路径约束（conftest 守卫）
+
+xdist 并行（`-n` 非 0）时禁止相对路径收集参数：本仓 `src/conftest.py` 在收集前把 CWD 切到一次性 scratch 目录（防真实配置泄漏），xdist 下控制进程不做收集，worker 以切换后的 scratch 为起始目录重新解析同一组相对参数——必然不存在，静默收集 0 项。conftest 的 `pytest_configure` 守卫会把这种调用变成显式 `pytest.UsageError`（退出码 4，报错文案指向绝对路径与 `pixi run tests-all`）；裸调用 `pytest -n N`（不带路径）同样被拒。串行（不加 `-n` 或 `-n 0`）不受影响；`--pyargs` 模块名形态不按路径解析、不触发。测试路径一律写绝对路径（`$PIXI_PROJECT_ROOT/...`），或直接用 `pixi run tests-all`。
 
 ## SeekDB 真引擎强制套件（src/tests/integration_seekdb/）
 
