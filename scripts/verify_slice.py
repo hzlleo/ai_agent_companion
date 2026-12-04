@@ -65,6 +65,9 @@ _TAIL_WINDOW = 4000
 
 #: 参与源码树哈希的文件 / 目录根（相对仓库根；目录递归，跳过构建产物）。
 _HASH_ROOTS: tuple[str, ...] = (
+    # 覆盖率采集配置决定覆盖率门禁测量什么：改动它必须推动证据哈希变化，
+    # 否则同一 sha8 证明不了两次验收用的是同一份采集口径。
+    "backend/.coveragerc-xdist",
     "backend/alembic",
     "backend/src",
     "backend/pixi.toml",
