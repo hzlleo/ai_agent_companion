@@ -99,13 +99,13 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，PR 未开——本机尚无 GitHub 凭据）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，PR 未开）；后续按 §6 分片顺序 |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，PR #56 未合并）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，PR #57 未合并）；后续按 §6 分片顺序 |
 
 **当前分支状态**（2026-12-04 核对）：
 - main：`fb14297`（PR #55 合并点）——R1–R4 全部完成 + 技术债切片 1–3（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54）+ T1（PR #55）。
-- `perf/coverage-xdist`：T6+T7 实现六提交已推送（至 `1fe9cd6`），Oracle 深审已闭合；其上 5 个台账提交在本地未推送（至 `448e724`，本机无 GitHub 凭据）；PR 未开。切片记录与复验状态见第 5 节该切片。
-- `fix/t6-spillover`：T6 外溢第一批，叠在 `perf/coverage-xdist` 之上，本地未推送，PR 未开（切片记录见第 5 节）。
-- 远端除上述两支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
+- `perf/coverage-xdist`：T6+T7，实现六提交已推送（至 `1fe9cd6`），Oracle 深审已闭合；PR #56（基分支 `main`）未合并。切片记录与复验状态见第 5 节该切片。
+- `fix/t6-spillover`：T6 外溢第一批，叠在 `perf/coverage-xdist` 之上，已推送；PR #57（基分支 `perf/coverage-xdist`）未合并（切片记录见第 5 节）。
+- 远端除上述三支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
 
 ## 4. 全部拍板记录（原文语义）
 
