@@ -4,7 +4,8 @@
 
     - 构造期校验（BotID 必填 / 密钥环境变量缺失 fail loud / 密钥本值不落配置树）；
     - 订阅链路（wire 形状 / 订阅被拒 fail fast / 单连接不变式——重复 run 被忽略）；
-    - 心跳（应用层 ping 间隔与应答超时判定——超时即关闭连接交 supervisor 重连）；
+    - 心跳（应用层 ping 间隔与应答超时判定——超时即关闭连接交 supervisor 重连；
+      等待期内收到停机请求则循环直接结束、不再发 ping）；
     - 退避重连（指数增长 + 抖动区间 + 成功订阅复位）；
     - 被踢下线（disconnected_event → KICKED 且停止重连）；
     - 命令面（应答超时 / 平台拒绝 / 未就绪 / 断连拒绝在途请求）；
@@ -235,6 +236,31 @@ class TestHeartbeat:
             sleep.release_once()
             await asyncio.wait_for(first_connection.closed_event.wait(), timeout=5.0)
             assert first_connection.commands_for(WECOM_CMD_PING)
+        finally:
+            client.request_stop()
+            await asyncio.wait_for(task, timeout=2.0)
+
+    async def test_heartbeat_stop_during_wait_skips_ping(self) -> None:
+        """停机请求落在心跳等待期内——等待结束后循环直接退出，不发 ping。
+
+        规则：心跳等待被停机事件唤醒后，循环先复核停机事件再决定是否发 ping；
+        停机后不得再向平台发送命令。
+
+        为何确定：闸门式休眠替身把心跳间隔（``30.0`` 秒）记录后即冻结在等待内，
+        测试等到该延时被记录后才请求停机，停机因此必然落在心跳等待期内，而不是
+        落在两次心跳之间；全程以状态收敛与有界超时同步，不依赖墙钟。
+        """
+        connector = FakeWeComConnector()
+        sleep = RecordingSleep(gated=True)
+        client = _client(connector=connector, sleep=sleep)
+        task = asyncio.create_task(client.run())
+        try:
+            await wait_until(lambda: client.state is WeComConnectionState.READY)
+            await wait_until(lambda: 30.0 in sleep.delays)
+            client.request_stop()
+            await asyncio.wait_for(task, timeout=2.0)
+            assert connector.connections[0].commands_for(WECOM_CMD_PING) == []
+            assert client.state is WeComConnectionState.STOPPED
         finally:
             client.request_stop()
             await asyncio.wait_for(task, timeout=2.0)
