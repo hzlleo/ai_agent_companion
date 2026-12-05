@@ -412,6 +412,6 @@ Verdict **PASS**: 0 P0, 0 P1, 0 P2, 1 P3; the reviewer stated that the tree coul
 
 The reviewer's optional note — the T35 row should mention that the throttled batch partials of the next segment are suppressed while the stale handshake is in flight — is applied to the LEDGER row.
 
-### Oracle review, round 4
+### Oracle review, round 4 — `45e5cab..a3bd628` (6 minutes, read-only, narrow)
 
-Recorded when it happens.
+Verdict **PASS**: 0 P0, 0 P1, 0 P2, 0 P3. The reviewer confirmed that the docstring fix is true to the class, that the round-3 record and the extended T35 row match what was measured (it re-measured the stale-handshake window: zero partial transcriptions of the next segment while a stale handshake is in flight, against three in a control without the stale handshake), and that the tree is behaviourally identical to the one that passed round 3 (the only non-documentation change is one docstring; targeted suite 100 passed, full suite 3878 passed, `harness/voice` 93.1 %). Its statement: the tree may ship unchanged; what remains is the closing documentation — this record and the LEDGER slice record.
