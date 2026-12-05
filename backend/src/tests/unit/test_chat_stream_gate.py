@@ -55,7 +55,8 @@ class GateScriptedGateway:
 
     Attributes:
         calls: 流式调用记录（逐调用：消息 / 参数 / 关键字参数 / 该调用的
-            生成器被拉取的分块个数——提前关停时小于脚本分块总数）。
+            生成器被拉取的分块个数——提前关停时小于脚本分块总数；``closed``：
+            该调用的生成器已被关闭——读完或被上层关停）。
         chat_calls: 非流式调用记录（门路径不应发生——供零调用断言）。
     """
 
@@ -84,11 +85,15 @@ class GateScriptedGateway:
             "params": params,
             "kwargs": kwargs,
             "pulled": 0,
+            "closed": False,
         }
         self.calls.append(record)
-        for part in plan:
-            record["pulled"] += 1
-            yield ChatStreamChunkModel(content=part)
+        try:
+            for part in plan:
+                record["pulled"] += 1
+                yield ChatStreamChunkModel(content=part)
+        finally:
+            record["closed"] = True
 
     async def chat_by_role(
         self,
@@ -277,6 +282,7 @@ async def test_clean_opening_is_released_at_the_first_sentence() -> None:
 
     assert pieces == ["今天过得怎么样？", "想你了"]
     assert len(gateway.calls) == 1
+    assert gateway.calls[0]["closed"] is True
     assert gateway.calls[0]["messages"][-1].content != render_compliance_nudge("大肥鱼")
     assert gateway.calls[0]["params"] is None
     assert state.pending_compliance_nudge is False
@@ -287,8 +293,10 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
 ) -> None:
     """违规首段：首流在放行任何文本前被关闭，带提醒块与提升温度重开一次。
 
-    会话经真实关系摘要派生携带亲近等级（2）：两条流的路由输入一致且非
-    None——``persona_id`` / ``purpose`` 同样原样透传，不换通道。
+    首流在第 2/3 个分块处被门关停（生成器随 ``aclose()`` 同步关闭——断言
+    在事件循环进一步迭代前运行）。会话经真实关系摘要派生携带亲近等级
+    （2）：两条流的路由输入一致且非 None——``persona_id`` / ``purpose``
+    同样原样透传，不换通道。
     """
     db_session, persona = persisted_env
     gateway = GateScriptedGateway(
@@ -309,6 +317,8 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     first_call, retry_call = gateway.calls
     assert first_call["pulled"] == 2
     assert retry_call["pulled"] == 2
+    assert first_call["closed"] is True
+    assert retry_call["closed"] is True
     assert retry_call["messages"][-1].role == ChatMessageRole.SYSTEM
     assert retry_call["messages"][-1].content == render_compliance_nudge("大肥鱼")
     assert retry_call["params"] is not None
@@ -348,6 +358,7 @@ async def test_disabled_guard_holds_nothing() -> None:
 
     assert pieces == ["作为", "一个AI", "，你好。"]
     assert len(gateway.calls) == 1
+    assert gateway.calls[0]["closed"] is True
     assert warnings == []
     assert state.pending_compliance_nudge is False
 

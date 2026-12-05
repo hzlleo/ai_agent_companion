@@ -296,6 +296,7 @@ purpose="chat"、persona_id 显式参数直传（网关用量面直接携带；�
 
 from __future__ import annotations
 
+import inspect
 import json
 import random
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
@@ -1671,7 +1672,9 @@ class ChatService:
         """单条流式请求的可见文本增量（标签剥离——首段门两条流共用）。
 
         返回类型是生成器形态（而非宽化的 ``AsyncIterator``）：首段门在
-        命中重试时须对首条流调用 ``aclose()`` 关停在途生成器。
+        命中重试时须对首条流调用 ``aclose()`` 关停在途生成器。网关流在
+        包装生成器被关停或读完时即时关闭（``finally`` 释放底层响应——
+        不等解释器的异步生成器终结钩子兜底）。
 
         Args:
             messages: 请求消息序列。
@@ -1684,23 +1687,31 @@ class ChatService:
             经 flush 产出）。
         """
         stripper = StreamTagStripper()
-        async for chunk in self._gateway.stream_by_role(
+        stream = self._gateway.stream_by_role(
             ModelRole.CHAT,
             messages,
             params,
             persona_id=persona_id,
             purpose=CHAT_PURPOSE,
             intimacy_level=intimacy_level,
-        ):
-            if not chunk.content:
-                continue
-            emitted = stripper.feed(chunk.content)
-            if not emitted:
-                continue
-            yield emitted
-        tail = stripper.flush()
-        if tail:
-            yield tail
+        )
+        try:
+            async for chunk in stream:
+                if not chunk.content:
+                    continue
+                emitted = stripper.feed(chunk.content)
+                if not emitted:
+                    continue
+                yield emitted
+            tail = stripper.flush()
+            if tail:
+                yield tail
+        finally:
+            # 网关 ``stream_by_role`` 的注解是宽化的 ``AsyncIterator``，运行时对象
+            # 是异步生成器：包装生成器被关停或读完时在此即时关闭底层流——立即
+            # 释放底层响应，不等解释器的异步生成器终结钩子兜底。
+            if inspect.isasyncgen(stream):
+                await stream.aclose()
 
     async def _stream_with_gate(
         self,
@@ -1718,12 +1729,13 @@ class ChatService:
         （命中判定随文本增长单调——提前命中即提前关流，放行时机不受
         影响）。缓冲出现句末边界或达字符帽时判定一次：未命中（或
         ``max_retries=0``）→ 缓冲整体作为首个增量放行，其后增量照常逐块
-        透传；命中且可重试 → 记 warning、置 ``outcome.retried``、关闭首流，
-        重开一条带【角色提醒】块与提升温度的流并**无条件**放行到其结束
-        （重试流不二次检测）。首流在放行任何文本之前结束的（整条回复即
-        首段），按同一规则判定——命中走重试（消费方还什么都没看到），收尾
-        提醒不适用。待发角色提醒在本方法开头为首次尝试消费（首流消息末尾
-        恰一个提醒块）；重试基底取未拼接的组装消息，提醒块不会出现两次。
+        透传；命中且可重试 → 记 warning、置 ``outcome.retried``、关闭首流
+        （底层网关流随之关闭），重开一条带【角色提醒】块与提升温度的流并
+        **无条件**放行到其结束（重试流不二次检测）。首流在放行任何文本之前
+        结束的（整条回复即首段），按同一规则判定——命中走重试（消费方还
+        什么都没看到），收尾提醒不适用。待发角色提醒在本方法开头为首次
+        尝试消费（首流消息末尾恰一个提醒块）；重试基底取未拼接的组装消息，
+        提醒块不会出现两次。
 
         Args:
             messages: 未拼接的组装消息序列（待发角色提醒在本方法开头为
