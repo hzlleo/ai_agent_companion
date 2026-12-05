@@ -9,7 +9,7 @@
 7. Test fakes gain per-filename ASR gates / texts / errors and a controllable sleep face (`SteppedSleeper`) — the existing instant sleeper would spin the watchdog, so it cannot drive a timeout test deterministically.
 8. Commits as landed: task book first; then the implementer's changes with the regenerated artifacts and the refreshed assertion baseline; then this final version of the task book; review fixes (each followed by another Oracle review, until an Oracle review passes a tree that is then not changed); LEDGER last.
 9. Baseline on `45dde56`: the four realtime test files give 83 passed.
-10. Seventeen new cases and one updated case are specified in §3; the sixteen rows of the mutation matrix in §3.3 were all observed red by the main agent.
+10. Seventeen new cases and one updated case are specified in §3; the rows of the mutation matrix in §3.3 (sixteen after the implementation, three after the first review round, one after the second) were all observed red by the main agent.
 
 ---
 
@@ -17,7 +17,7 @@
 
 ### §0.1 Why these are root fixes
 
-- **T14.** Broken invariant: *the final transcript of a segment contains the whole utterance on both transcription paths.* The batch path keeps the debounce candidates in the VAD segment buffer; the streaming path drops them, because they arrive before the handshake buffer exists. The fix removes the cause — the candidates travel on the `SPEECH_START` event and seed the handshake buffer, ahead of the confirming frame. A second, older cause of the same symptom — a stream handshake of an earlier segment that is still in flight when the next speech starts — is out of this slice and recorded as ledger T35.
+- **T14.** Broken invariant: *the final transcript of a segment contains the whole utterance on both transcription paths.* The batch path keeps the debounce candidates in the VAD segment buffer; the streaming path drops them, because they arrive before the handshake buffer exists. The fix removes the cause — the candidates travel on the `SPEECH_START` event and seed the handshake buffer, ahead of the confirming frame. A second, older defect on the same path is out of this slice and recorded as ledger T35: a stream handshake of an earlier segment that is still in flight when the next speech starts — the next segment then never gets a stream connection of its own, silently falls back to batch transcription (its final transcript stays complete) and loses the true-increment partials.
 - **T9.** Broken invariant: *replies are generated in the order the segments were spoken.* The pending channel is a list of texts appended in transcription-completion order; the segment sequence exists (`_segment_seq`) but is only embedded in the `seg-N` string. The fix carries `(era, sequence)` into the channel and releases in that order, with a bound so that a segment which never produces a transcript cannot stall the conversation.
 
 ### §0.2 Measured facts (main agent; tree `45dde56`; all line numbers are of that tree)
@@ -88,7 +88,7 @@ and one `Attributes` line in its docstring, in the same wording.
 
 and creates the buffer as `self._stream_asr_pending = list(preroll_frames)[-_STREAM_CONNECT_BUFFER_FRAMES:]` — the newest 50 frames at most, the same drop-oldest bound the appends enforce. `_handle_vad_event` passes `preroll_frames=event.preroll_frames`.
 
-**Why this shape:** the confirming frame is appended by the `_feed_stream_asr(frame)` call that follows in the same loop iteration (§0.2), so the stream receives candidate frames, confirming frame, handshake-window frames — each exactly once; the connection is still opened only after confirmation; the batch path and every degradation path are untouched.
+**Why this shape:** the confirming frame is appended by the `_feed_stream_asr(frame)` call that follows in the same loop iteration (§0.2), so the stream receives candidate frames, confirming frame, handshake-window frames — each exactly once while no earlier stream handshake is still in flight; the connection is still opened only after confirmation; the batch path and every degradation path are untouched.
 
 **Rejected**
 
@@ -139,7 +139,7 @@ The three-way condition is what lets strict mypy narrow the three locals; there 
 
 - `_on_transcribe_done(task, key)`: discards the task from `_transcribe_tasks` and the key from `_transcribing`, then calls `_try_start_next_turn()`.
 - `_enqueue_utterance(utterance)`: appends, sorts by `(-interrupt_seq, segment_seq)` (newest era first, then speech order), then calls `_try_start_next_turn()`. `_deliver_transcript` calls it instead of `_request_generation`.
-- `_try_start_next_turn()`: returns when a turn is active, the session is closing, or the buffer is empty. `head` is the first utterance. When `head` is not the utterance recorded in `_reorder_wait_head`, it becomes the recorded one and `_reorder_wait_started_ms` is set to `self._clock()` — the bound is measured from the moment the head first blocked a free slot. `blocked` is true when some `(era, seq)` in `_transcribing` has the same era as `head` and a lower sequence. If `blocked` and `clock - started < segment_reorder_timeout_ms`: `_ensure_reorder_waiter(deadline_ms=started + timeout)` and return. If `blocked`, the bound is over and the bound is greater than 0: one warning that names the released segment (with a bound of 0 nothing waited, so nothing is logged). Then: `_cancel_reorder_waiter()`, `_reorder_wait_head = None`, pop the head, `_begin_turn(head.text)`.
+- `_try_start_next_turn()`: returns when a turn is active, the session is closing, or the buffer is empty. `head` is the first utterance. When `head` is not the utterance recorded in `_reorder_wait_head`, it becomes the recorded one and `_reorder_wait_started_ms` is set to `self._clock()` — the bound is measured from the moment the head first blocked a free slot. `blocked` is true when some `(era, seq)` in `_transcribing` has the same era as `head` and a lower sequence. If `blocked` and `clock - started < segment_reorder_timeout_ms`: `_ensure_reorder_waiter(deadline_ms=started + timeout, segment_id=head.segment_id)` and return. If `blocked`, the bound is over and the bound is greater than 0: one warning that names the released segment (with a bound of 0 nothing waited, so nothing is logged). Then: `_cancel_reorder_waiter()`, `_reorder_wait_head = None`, pop the head, `_begin_turn(head.text)`.
 - `_ensure_reorder_waiter(deadline_ms, segment_id)`: cancels a previous waiter that is still running; when no waiter was running, one info line (session id, the `segment_id` passed in — the caller passes `head.segment_id` — and the bound in milliseconds); spawns `_reorder_wait_timeout(deadline_ms)` through `_spawn`.
 - `_reorder_wait_timeout(deadline_ms)`: `remaining_ms = deadline_ms - self._clock()`; when positive, `await self._sleeper(remaining_ms / 1000)`; sets `_reorder_wait_task = None` and calls `_try_start_next_turn()`.
 - `_cancel_reorder_waiter()`: drops and cancels the waiter when it is still running (no await — the task is registered by `_spawn`, so its completion is retrieved by the done callback).
@@ -179,7 +179,7 @@ plus one `Attributes` line (`segment_reorder_timeout_ms: 生成入口重排等�
 
 **Decision:** `FakeVoiceService` gains three keyword lookups — `asr_gates: dict[str, asyncio.Event]`, `asr_texts: dict[str, str]`, `asr_errors: dict[str, BusinessException]` — keyed by the `filename` argument; a per-filename value wins over the shared knob, and the shared knobs keep their meaning for every existing case. (Lookup tables keyed by a runtime value are the special case the no-bare-dict rule allows.)
 
-**Decision:** `SteppedSleeper` — every sleep call parks on a future; `fire(advance_ms=...)` (default 0) advances the fake clock by that amount and releases every parked call; the `pending` property is the number of calls still parked (a call whose sleeping task was cancelled no longer counts); `requested` is the list of every requested duration in call order, so a case can pin what a sleeper user asked for. It wakes the reorder waiter without real time and without spinning the watchdog.
+**Decision:** `SteppedSleeper` — every sleep call parks on a future; `fire(advance_ms=...)` (default 0) advances the fake clock by that amount and releases every parked call; the `pending` property is the number of calls still parked — only futures that are neither released nor cancelled are counted, so a wait for a re-park after a `fire` is real; `requested` is the list of every requested duration in call order, so a case can pin what a sleeper user asked for. It wakes the reorder waiter without real time and without spinning the watchdog.
 
 ### §1.5 Docs
 
@@ -188,7 +188,7 @@ All edits are replacements of the cited text (LEDGER 15.3-15.4).
 1. `docs/backend/realtime-voice.md`:
    - line 62 → `多段转写可并行；转写完成的文本带着语段序号进入待生成通道（单会话同一时刻只有一个活跃轮次，其余按语段序号排队依次消费）。轮次收尾、新的最终转写到达或前序转写结束时，若轮次空闲则按语段序号开轮：前序语段仍在转写时最多等待 \`REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS\`（默认 2000 毫秒，0 = 不等待），前序语段提前完成则按序放行，超时或前序语段转写失败（无最终稿）则立即放行当前语段。打断了在途轮次的话语先于打断前已排队的旧话语生成（既有语义不变），更早一轮打断之前的在途转写也不会拖住之后的话语；客户端以 \`segment_id\` 对齐 final_transcript 与对应轮次。`
    - row 250: `多段转写可并行，结果按完成序进入生成请求通道` → `多段转写可并行，结果按语段序号进入生成请求通道（前序语段在途时有界等待，见「链路顺序」）`;
-   - line 364: the sentence from `多段转写可并行，转写结果按完成序进入生成队列` to the end of the paragraph → `多段转写可并行，生成入口按语段序号有界重排（见「链路顺序」）——同一轮打断之内且在上限内完成转写时，回复顺序与说话顺序一致；到限放行与打断的例外见该节。`
+   - line 365: the sentence from `多段转写可并行，转写结果按完成序进入生成队列` to the end of the paragraph → `多段转写可并行，生成入口按语段序号有界重排（见「链路顺序」）——同一轮打断之内且在上限内完成转写时，回复顺序与说话顺序一致；到限放行与打断的例外见该节。`
    - row 203: `起说（候选帧并入语段缓冲，不丢前导音）` → `起说（候选帧并入语段缓冲，并作为前导帧进入流式识别的握手缓冲——批量与流式两条路径都不丢起说前导音）`;
    - line 11, streaming cell: `语段起点后台握手、握手窗口音频有界缓冲回放` → `语段起点后台握手、起说候选帧与握手窗口音频有界缓冲回放`;
    - config table: after the `REALTIME_VOICE_PARTIAL_MIN_SPEECH_MS` row add `| \`REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS\` | \`2000\` | 生成入口重排等待上限（前序语段在途时最多等待；0 = 不等待） |`;
@@ -263,8 +263,8 @@ T9, `tests/unit/test_realtime_session.py` (`SessionHarness`; segment N is produc
 | Case | Arrangement and action | Expected |
 |---|---|---|
 | `test_later_segment_waits_for_earlier_segment_still_transcribing` | gate on `seg-1.wav`; texts 第一句 / 第二句; segment 2's `final_transcript` arrives first (its speech start registers a phase-reset interruption and leaves the era unchanged) | `chat.calls == []` while segment 1 is held; after the gate opens `chat.calls == ["第一句", "第二句"]`; `active_task_count == 0` after `request_end()` |
-| `test_reorder_wait_releases_held_segment_when_bound_passes` | `SteppedSleeper`; gate on `seg-1.wav`; segment 2 held; `wait_until(pending >= 2)`; `fire(advance_ms=2500)` | `chat.calls == ["第二句"]` before the gate opens; `sleeper.requested.count(2.0) == 1` (the waiter asked for the full bound exactly once); exactly one WARNING record issued by `_try_start_next_turn` (the release after the bound); after the gate and the first turn's reply, `chat.calls == ["第二句", "第一句"]` |
-| `test_reorder_wait_releases_exactly_at_the_bound` | as above, but first `fire(advance_ms=1999)` — the waiter re-parks with a one-millisecond request — then `fire(advance_ms=1)` | `chat.calls == []` after the first `fire`; `chat.calls == ["第二句"]` after the second; `sleeper.requested.count(2.0) == 1` |
+| `test_reorder_wait_releases_held_segment_when_bound_passes` | `SteppedSleeper`; gate on `seg-1.wav`; segment 2 held; `wait_until(pending >= 2)`; `fire(advance_ms=2500)` | `chat.calls == ["第二句"]` before the gate opens; `sleeper.requested.count(2.0) >= 1` (the waiter asked for the full bound at least once — a transcription that ends during the hold re-creates the waiter, so it can be requested twice); exactly one WARNING record issued by `_try_start_next_turn` (the release after the bound); after the gate and the first turn's reply, `chat.calls == ["第二句", "第一句"]` |
+| `test_reorder_wait_releases_exactly_at_the_bound` | as above, but first `fire(advance_ms=1999)` — the waiter wakes, asks for the remaining one millisecond and parks again; the case waits for that re-park (`pending` counts only calls still parked) — then `fire(advance_ms=1)` | after the first `fire`: `chat.calls == []` and `sleeper.requested.count(0.001) == 1`; after the second: `chat.calls == ["第二句"]` and `sleeper.requested.count(2.0) >= 1` |
 | `test_earlier_segment_transcription_failure_releases_held_segment_at_once` | gate and `asr_failure()` on `seg-1.wav`; segment 2 held; gate opened | exactly one recoverable `error`, one `final_transcript`; `chat.calls == ["第二句"]` with no time passing |
 | `test_zero_bound_keeps_completion_order` | `SessionHarness(segment_reorder_timeout_ms=0)`; gate on `seg-1.wav`; segment 2's transcript arrives | `chat.calls == ["第二句"]` before the gate opens, and no WARNING record from `_try_start_next_turn` (nothing waited, so nothing is logged) |
 | `test_utterance_that_interrupts_a_turn_is_answered_before_older_pending` | gates on `seg-1.wav` and `seg-2.wav`; both segments spoken back to back; gate 1 opened → turn 1 (`第一句`); gate 2 opened → segment 2's transcript is queued behind turn 1; segment 3 spoken → its speech start interrupts turn 1; its transcript follows | `chat.calls == ["第一句"]` while turn 1 runs; then `chat.calls == ["第一句", "第三句"]` at once; after one reply `["第一句", "第三句", "第二句"]` |
@@ -284,7 +284,7 @@ Assertions name `chat.calls` texts, message types, counts and closed reasons onl
 
 ### §3.3 Mutation matrix (observed by the main agent, then reverted)
 
-Rows 1-16 were observed on the tree of the implementation commit `96bba3c`; the reviewer of the first round re-observed rows 2, 7, 10, 12 and 13 on `0bcda42` with the same result. Rows 17-19 were added after the first review round and observed on the tree of commit `06477a0`, where rows 4, 12 and 17 gave the same result as before. Rows 1-14 run the §3.1 command (100 cases); row 15 runs `cd backend && pixi run conftest-env`; row 16 runs `cd backend && pixi run docs-truth`. Each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row.
+Rows 1-16 were observed on the tree of the implementation commit `96bba3c`; the reviewer of the first round re-observed all sixteen on `0bcda42` with the same result. Rows 17-19 were added after the first review round and observed on the tree of commit `06477a0`, where rows 4 and 12 were re-run with the same result as before. Row 20 was added after the second review round and observed on the tree of commit `c179606`, where rows 12 and 17-19 were re-run with the same result. Rows 1-14 run the §3.1 command (100 cases); row 15 runs `cd backend && pixi run conftest-env`; row 16 runs `cd backend && pixi run docs-truth`. Each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row.
 
 | # | Mutation | Observed |
 |---|---|---|
@@ -307,6 +307,7 @@ Rows 1-16 were observed on the tree of the implementation commit `96bba3c`; the 
 | 17 | the waiter sleeps `remaining_ms` seconds instead of `remaining_ms / 1000` | 2 failed, 98 passed: both bound cases (`sleeper.requested.count(2.0) == 1`) |
 | 18 | the timeout warning is emitted regardless of the bound (`if blocked:`) | 1 failed, 99 passed: `test_zero_bound_keeps_completion_order` — one WARNING record where none is allowed |
 | 19 | the timeout warning is never emitted (`if False:`) | 1 failed, 99 passed: `test_reorder_wait_releases_held_segment_when_bound_passes` |
+| 20 | the bound releases one millisecond early (`waited_ms + 1 < timeout_ms`) | 1 failed, 99 passed: `test_reorder_wait_releases_exactly_at_the_bound` — the mutation the second review used to show that the one-millisecond-short step was vacuous before the fix |
 
 ---
 
@@ -387,6 +388,20 @@ Verdict **PASS**: 0 P0, 0 P1, 2 P2, 10 P3, plus four observations outside the sl
 
 Observations outside the slice, recorded in the LEDGER for the user's decision (constraint 2.3): O1 — after a manual barge-in, or an interrupting speech that the VAD discards, queued utterances stay queued until the next transcript arrives, and an `end` sent meanwhile spins the drain loop until the idle timeout closes the session without them (ledger T36); O2 is F2's defect (T35); O3 — the doc sentence that the client aligns by `segment_id` predates the slice and stays; O4 — `_ensure_reorder_waiter` re-creates a live waiter when the head has not changed, which is harmless (the deadline can change only with the head).
 
-### Oracle review, round 2
+### Oracle review, round 2 — `0bcda42..31e9674` (37 minutes, read-only)
+
+Verdict **PASS**: 0 P0, 0 P1, 2 P2, 3 P3. The reviewer re-ran the suite, lint, typecheck, the root gates and the coverage gate, re-observed rows 17-19 (and 4, 12) with byte-exact restores, and probed the sleep face and the stale-handshake path.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P2 | The one-millisecond-short step of `test_reorder_wait_releases_exactly_at_the_bound` was vacuous: `SteppedSleeper.pending` counted released calls until their coroutines resumed, so the wait after the first `fire` returned at once and the second `fire` landed before the waiter woke — the waiter never saw 1999, and a mutation that releases one millisecond early still passed | Fixed: `pending` counts only futures that are neither released nor cancelled; the case asserts the one-millisecond request and waits for the real re-park (§1.4, §3.2); matrix row 20 |
+| P2 | The record overstated T35: the later segment is not cut short — it never gets a stream connection of its own, falls back to batch (complete transcript) and loses the streaming partials without a counted degradation | Fixed in the LEDGER row and in §0.1; the candidate fix gained its missing half |
+| P3 | `requested.count(2.0) == 1` held only by event-loop order: a transcription that ends during the hold re-creates the waiter, so the bound can be requested twice | Fixed: `>= 1` |
+| P3 | The module docstring of `realtime_session.py` still said a turn starts "when the slot is free" | Fixed: it carries the trigger sentence of the documentation |
+| P3 | Task book nits — the matrix size in Summary 10, the list of rows the first reviewer re-observed, "same result as before" for a row that had no before, one line number, a pseudo-call without `segment_id`, the unqualified "each exactly once" of §1.1 | Each fixed |
+
+The reviewer judged the disposition of F2 (not repaired here, recorded as T35 for the user) correct under constraints 20 and 2.3. On the count of round 1: its "10 P3" lists nine rows because F11 merged two nits.
+
+### Oracle review, round 3
 
 Recorded when it happens.
