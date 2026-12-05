@@ -1530,23 +1530,23 @@ class ChatService:
                 message="模型流式回复为空",
                 details={"persona_id": state.persona_id},
             )
-        # 流式收尾检测（已交付文本不撤回——命中只把下一轮纠正面挂在会话态）。
-        if (
-            self._compliance_settings.enabled
-            and self._compliance_settings.max_retries >= 1
-            and not gate_outcome.retried
-        ):
+        # 流式收尾检测（已交付文本不撤回）：命中时允许重试则把下一轮纠正面
+        # 挂在会话态，重试被禁用则与 reply 在同一配置下一样只记日志。
+        if self._compliance_settings.enabled and not gate_outcome.retried:
             closing = detect_assistant_violation(
                 content, threshold=self._compliance_settings.threshold
             )
             if closing.violated:
+                reminders_enabled = self._compliance_settings.max_retries >= 1
                 logger.warning(
-                    "人格输出失守（流式收尾），下一轮追加角色提醒: persona_id={}, score={:.2f}, kinds={}",
+                    "人格输出失守（流式收尾），{}: persona_id={}, score={:.2f}, kinds={}",
+                    "下一轮追加角色提醒" if reminders_enabled else "重试已禁用，仅记日志",
                     state.persona_id,
                     closing.score,
                     [reason.kind.value for reason in closing.reasons],
                 )
-                state.pending_compliance_nudge = True
+                if reminders_enabled:
+                    state.pending_compliance_nudge = True
         assistant_turn = state.append_turn(ChatMessageRole.ASSISTANT, content)
         await self._persist_turn(state, assistant_turn)
         await self._record_episode(state, assistant_turn)

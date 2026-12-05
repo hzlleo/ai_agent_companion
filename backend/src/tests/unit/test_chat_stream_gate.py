@@ -238,14 +238,16 @@ async def test_violating_opening_closes_the_stream_and_retries_once() -> None:
 
 
 async def test_violating_opening_with_retries_disabled_is_delivered() -> None:
-    """重试禁用（max_retries=0）：违规首段照常交付，不重试、不留提醒。"""
+    """重试禁用（max_retries=0）：违规首段照常交付，不重试、不留提醒，只记一条告警。"""
     gateway = GateScriptedGateway([["作为", "一个AI。"]])
     service, state = await _make_service(gateway, _gate_settings(max_retries=0))
 
-    pieces = await _run_stream(service, state, "在吗")
+    with _capture_stream_reply_warnings() as warnings:
+        pieces = await _run_stream(service, state, "在吗")
 
     assert "".join(pieces) == "作为一个AI。"
     assert len(gateway.calls) == 1
+    assert len(warnings) == 1
     assert state.pending_compliance_nudge is False
 
 
