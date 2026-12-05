@@ -57,6 +57,8 @@ class GateScriptedGateway:
         calls: 流式调用记录（逐调用：消息 / 参数 / 关键字参数 / 该调用的
             生成器被拉取的分块个数——提前关停时小于脚本分块总数；``closed``：
             该调用的生成器已被关闭——读完或被上层关停）。
+        events: 调用与关闭的先后顺序记录（逐条 ``("call", 序号)`` /
+            ``("closed", 序号)``——关闭先于重试开流的时序证明面）。
         chat_calls: 非流式调用记录（门路径不应发生——供零调用断言）。
     """
 
@@ -70,6 +72,7 @@ class GateScriptedGateway:
         self._plans: list[list[str]] = [list(plan) for plan in plans] or [[]]
         self.calls: list[dict[str, Any]] = []
         self.chat_calls: list[dict[str, Any]] = []
+        self.events: list[tuple[str, int]] = []
 
     async def stream_by_role(
         self,
@@ -78,7 +81,7 @@ class GateScriptedGateway:
         params: Any = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatStreamChunkModel]:
-        """记录流式请求并按当前调用的分块脚本逐块产出。"""
+        """记录流式请求并按当前调用的分块脚本逐块产出（调用 / 关闭事件入 ``events``）。"""
         plan = self._plans[min(len(self.calls), len(self._plans) - 1)]
         record: dict[str, Any] = {
             "messages": list(messages),
@@ -88,12 +91,15 @@ class GateScriptedGateway:
             "closed": False,
         }
         self.calls.append(record)
+        call_index = len(self.calls) - 1
+        self.events.append(("call", call_index))
         try:
             for part in plan:
                 record["pulled"] += 1
                 yield ChatStreamChunkModel(content=part)
         finally:
             record["closed"] = True
+            self.events.append(("closed", call_index))
 
     async def chat_by_role(
         self,
@@ -283,6 +289,7 @@ async def test_clean_opening_is_released_at_the_first_sentence() -> None:
     assert pieces == ["今天过得怎么样？", "想你了"]
     assert len(gateway.calls) == 1
     assert gateway.calls[0]["closed"] is True
+    assert gateway.events.index(("closed", 0)) == len(gateway.events) - 1
     assert gateway.calls[0]["messages"][-1].content != render_compliance_nudge("大肥鱼")
     assert gateway.calls[0]["params"] is None
     assert state.pending_compliance_nudge is False
@@ -294,9 +301,11 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     """违规首段：首流在放行任何文本前被关闭，带提醒块与提升温度重开一次。
 
     首流在第 2/3 个分块处被门关停（生成器随 ``aclose()`` 同步关闭——断言
-    在事件循环进一步迭代前运行）。会话经真实关系摘要派生携带亲近等级
-    （2）：两条流的路由输入一致且非 None——``persona_id`` / ``purpose``
-    同样原样透传，不换通道。
+    在事件循环进一步迭代前运行）。时序断言是真正的证明：``closed`` 标记
+    只证明「最终关闭」——门的即时关停若缺席，解释器的异步生成器终结钩子
+    会在 ``stream_reply`` 后续 await 期间补关底层流，标记同样会变真。
+    会话经真实关系摘要派生携带亲近等级（2）：两条流的路由输入一致且非
+    None——``persona_id`` / ``purpose`` 同样原样透传，不换通道。
     """
     db_session, persona = persisted_env
     gateway = GateScriptedGateway(
@@ -319,6 +328,7 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     assert retry_call["pulled"] == 2
     assert first_call["closed"] is True
     assert retry_call["closed"] is True
+    assert gateway.events.index(("closed", 0)) < gateway.events.index(("call", 1))
     assert retry_call["messages"][-1].role == ChatMessageRole.SYSTEM
     assert retry_call["messages"][-1].content == render_compliance_nudge("大肥鱼")
     assert retry_call["params"] is not None
@@ -359,6 +369,7 @@ async def test_disabled_guard_holds_nothing() -> None:
     assert pieces == ["作为", "一个AI", "，你好。"]
     assert len(gateway.calls) == 1
     assert gateway.calls[0]["closed"] is True
+    assert gateway.events.index(("closed", 0)) == len(gateway.events) - 1
     assert warnings == []
     assert state.pending_compliance_nudge is False
 
