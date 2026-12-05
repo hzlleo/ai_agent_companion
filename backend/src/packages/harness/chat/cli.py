@@ -14,7 +14,7 @@
 REPL 命令面：``/quit`` 退出（码 0）/ ``/clear`` 清空会话历史 / ``/history``
 查看回合 / ``/new`` 新建持久化会话 / ``/sessions`` 列出最近会话 /
 ``/resume <id>`` 恢复历史会话 / ``/help`` 帮助；其余输入经
-:class:`ChatService` 流式回复（放行的增量直写 stdout——首段成稿前由合规首段门
+:class:`ChatService` 流式回复（放行的增量直写 stdout——未命中的首段成稿前由合规首段门
 扣留）。回车 / EOF
 （Ctrl-D）等效 ``/quit``。
 

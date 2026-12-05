@@ -237,7 +237,7 @@ opening(state)                       首条人格消息（first_mes 优先，空
 reply(state, user_text)              非流式：追加用户回合 → compose → chat_by_role
 stream_reply(state, user_text)       流式：追加用户回合 → compose → stream_by_role
     （compose 含世界书选择 + 回合状态回存——冷却时钟每次组装 +1）
-    → 首段成稿前扣留、其后逐块 yield 增量；流自然结束后聚合全文追加 assistant 回合
+    → 未命中的首段成稿前扣留、其后逐块 yield 增量；流自然结束后聚合全文追加 assistant 回合
 clear_history(state) / history(state)   /clear 与 /history 命令面
 ```
 
