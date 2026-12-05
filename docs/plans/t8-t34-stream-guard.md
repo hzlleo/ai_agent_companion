@@ -249,7 +249,7 @@ All edits replace the cited text; the implementer reads the whole section first 
 
 ### §3.1 Targeted command (the implementer runs this, `cd backend && pixi run lint` and `cd backend && pixi run typecheck` — nothing else)
 
-`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_chat_cli.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0; the final count is stated in §7 after the first delivery.
+`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_chat_cli.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0, 144 passed (118 of the seven original files, the cases of `test_chat_cli.py`, and 17 new: four boundary, nine gate, two reminder and two swipe cases; the rewritten stream case replaces its predecessor).
 
 ### §3.2 Cases
 
@@ -304,25 +304,27 @@ Four existing cases change their delivery assertion:
 
 `tests/unit/test_realtime_sentence.py`, `tests/unit/test_realtime_session_streaming.py` and every other case of `test_chat_service.py` / `test_chat_emotion.py`: unchanged and green.
 
-### §3.3 Mutation matrix (observed by the main agent, then reverted)
+### §3.3 Mutation matrix (observed by the main agent on the tree of `30744fc`, then reverted)
 
-| # | Mutation | Expected red |
+Every row runs the §3.1 command (144 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 3-8 and 10-14 and 16 failed exactly the case named, one case each.
+
+| # | Mutation | Observed |
 |---|---|---|
-| 1 | the gate yields every chunk at once (buffering removed) | `test_violating_opening_closes_the_stream_and_retries_once`, `test_clean_opening_is_released_at_the_first_sentence`, `test_opening_without_terminator_is_released_at_the_cap` |
-| 2 | the gate never retries (a violating opening is delivered) | `test_violating_opening_closes_the_stream_and_retries_once`, `test_whole_reply_held_at_stream_end_is_judged_whole` |
-| 3 | the retry stream carries no reminder block | the same two cases |
+| 1 | the gate yields every chunk at once (buffering removed) | 10 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_clean_opening_is_released_at_the_first_sentence`, `test_opening_without_terminator_is_released_at_the_cap`, `test_whole_reply_held_at_stream_end_is_judged_whole`, `test_retried_stream_is_not_checked_again`, `test_stream_reply_retries_a_violating_opening`, the two delivery-contract cases of `test_chat_service.py`, `test_chat_persistence.py::test_persistence_off_behavior_unchanged` and `test_chat_cli.py::test_cli_full_chat_flow_with_commands` |
+| 2 | the gate never retries (a violating opening is delivered) | 4 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_whole_reply_held_at_stream_end_is_judged_whole`, `test_retried_stream_is_not_checked_again`, `test_stream_reply_retries_a_violating_opening` |
+| 3 | the retry stream carries no reminder block | `test_violating_opening_closes_the_stream_and_retries_once` |
 | 4 | the retry stream passes `params=None` | `test_violating_opening_closes_the_stream_and_retries_once` |
 | 5 | the first stream is not closed on a violation | the same case (the closure count) |
 | 6 | the cap is ignored | `test_opening_without_terminator_is_released_at_the_cap` |
 | 7 | the disabled guard still gates | `test_disabled_guard_holds_nothing` |
 | 8 | `max_retries=0` retries anyway | `test_violating_opening_with_retries_disabled_is_delivered` |
-| 9 | the closing check is removed | `test_clean_opening_with_violating_rest_leaves_a_reminder` |
+| 9 | the closing check is removed | 2 failed: `test_violating_opening_with_retries_disabled_is_delivered` (it counts the warning the closing check writes) and `test_clean_opening_with_violating_rest_leaves_a_reminder` |
 | 10 | the retried stream is checked again | `test_retried_stream_is_not_checked_again` |
 | 11 | the pending reminder is not consumed by `stream_reply` | `test_pending_reminder_is_added_to_the_next_stream_once` |
 | 12 | the pending reminder is not consumed by `reply` | `test_pending_reminder_is_added_to_the_next_reply_once` |
 | 13 | `_apply_compliance_retry` receives the first-attempt messages instead of the base | `test_pending_reminder_is_not_duplicated_on_retry` |
 | 14 | swipe does not retry | `test_regenerate_retries_a_violating_candidate_once` |
-| 15 | `find_sentence_boundary` ignores closers | `test_boundary_skips_closers_and_repeated_terminators` and the splitter cases |
+| 15 | `find_sentence_boundary` ignores closers | `test_boundary_skips_closers_and_repeated_terminators` only — `split_assistant_sentences` keeps its own closer handling, and the accumulator cases feed no closer, so the splitter cases stay green under this mutation |
 | 16 | `find_sentence_boundary` treats a pause mark as a boundary | `test_boundary_ignores_pause_marks` |
 
 ---
