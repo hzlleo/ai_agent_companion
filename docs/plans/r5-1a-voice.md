@@ -402,6 +402,16 @@ Verdict **PASS**: 0 P0, 0 P1, 2 P2, 3 P3. The reviewer re-ran the suite, lint, t
 
 The reviewer judged the disposition of F2 (not repaired here, recorded as T35 for the user) correct under constraints 20 and 2.3. On the count of round 1: its "10 P3" lists nine rows because F11 merged two nits.
 
-### Oracle review, round 3
+### Oracle review, round 3 — `31e9674..45e5cab` (24 minutes, read-only)
+
+Verdict **PASS**: 0 P0, 0 P1, 0 P2, 1 P3; the reviewer stated that the tree could ship as it was. The reviewer traced the one-millisecond-short step on the event loop (eight identical runs), audited all five `pending >= 2` waits (each returns where exactly two calls are parked), re-observed rows 20, 17 and 12, re-measured the stale-handshake defect on this tree and on a copy of `ee1295f`, and checked the assertion baseline file by file (246 files, 10565 asserts — not inflated).
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | The class docstring of `SteppedSleeper` still described `pending` as excluding only cancelled calls — the reading behind the vacuous step of round 2 — while the property and §1.4 already said that released calls are not counted either | Fixed: the class docstring now says so and adds that after a `fire` one has to wait for `pending` to rise again to have waited for the re-park |
+
+The reviewer's optional note — the T35 row should mention that the throttled batch partials of the next segment are suppressed while the stale handshake is in flight — is applied to the LEDGER row.
+
+### Oracle review, round 4
 
 Recorded when it happens.
