@@ -22,7 +22,8 @@ Python 标准库，经 backend pixi 环境的 python 执行；基线与允许清
 | 入口 | 作用 | 命令 |
 |---|---|---|
 | `scripts/red_probe.py` + `backend/red_manifest.toml` | 红探针：临时副本 AST 源码体替换后跑登记的 node id，要求至少一红；门禁模式要求新源文件被 probe 覆盖或在冻结基线，且冻结条目数不高于 manifest `[metadata].grandfathered_baseline`（只降不升）；清单外符号可用 `--tests` 走一次性探针（不写清单，`errors>0 且 failed==0` 会标注「疑似导入期假红」） | `cd backend && pixi run red-probe --symbol <module:attr>`（追加 `--tests <nodeid>`）/ `pixi run red-probe-gate` |
-| `scripts/verify_slice.py` | 切片验收证据包：coverage-gates（含全量 pytest）/ lint / typecheck / gates 逐步校验退出码与尾部摘要，用例计数从覆盖率步骤的 pytest / vitest 摘要解析，日志与 JSON 落 `docs/evidence/`；哈希剔除 `.egg-info` / 缓存 / 依赖目录，干净副本可复算同一 sha8 | `cd backend && pixi run verify-slice -- --slice <slice>` |
+| `scripts/verify_slice.py` | 切片验收证据包：coverage-gates（含全量 pytest）/ lint / typecheck / gates 逐步校验退出码与尾部摘要，用例计数从覆盖率步骤的 pytest / vitest 摘要解析，日志与 JSON 落 `docs/evidence/`；哈希根覆盖 git 跟踪的全部常规文件（闭集由 `check_hash_roots.py` 校验），剔除 `.egg-info` / 缓存 / 依赖目录与本地证据目录 `docs/evidence/`，干净副本与装好依赖的副本复算同一 sha8 | `cd backend && pixi run verify-slice -- --slice <slice>` |
+| `scripts/check_hash_roots.py` | 证据哈希根闭集门：git 跟踪的每个常规文件都必须在 `verify_slice.py` 的哈希文件集合内，被哈希的文件也必须被 git 跟踪——两个集合不等即红并列出差集（子模组指针不算文件） | `cd backend && pixi run hash-roots`（根 `gates` 链内） |
 | `scripts/generate_examples_env.py` | `.env.example` 生成 + `docs/backend/config.md` env 分节表同步 / 漂移校验 | `--sync-docs` / `--check-docs`（经 `pixi run docs-truth`） |
 | `scripts/todo_freeze_check.py` | docs 未完成标记（TODO / 待办 / 待定 / 暂未）只降不升棘轮 | `cd backend && pixi run docs-truth` |
 | `scripts/check_doc_counts.py` | 文档数字真相：从注入规则表 / 红队模板表 / 生成器登记表派生计数，校验 `defense.md` / `chat.md` / `config.md` 内数字字面；解析失败或数字不一致即红 | `cd backend && pixi run doc-counts` |
@@ -34,7 +35,7 @@ Python 标准库，经 backend pixi 环境的 python 执行；基线与允许清
 | `scripts/conftest_env_check.py` + `scripts/.conftest_allowlist.json` | conftest env 硬覆盖完整性：生成器登记表全量键逐键核对 conftest 硬赋值，缺口即红并列出缺失键；允许清单每项须带 reason | `cd backend && pixi run conftest-env` |
 | `scripts/check_sandbox_dtos_drift.py` | 沙盒 / 浏览器 sidecar wire 契约文本镜像漂移 | `cd backend && pixi run sandbox-drift` |
 | `scripts/check_chinese_comments.py` | 注释门（docstring 存在性 + 中文 + 切片/拍板编号残留 + Google 段落提示） | `cd backend && pixi run comment-gates` |
-| `scripts/check_coverage_per_module.py` | 按模块覆盖率门禁（≥80% enforce） | `cd backend && pixi run coverage-gates` |
+| `scripts/check_coverage_per_module.py` | 按模块覆盖率门禁（≥80% enforce）+ 归类文件总数下限（`--min-files`）+ 磁盘-报告完整性（`--source-root`，目录下的 Python 源文件必须全部出现在报告中） | `cd backend && pixi run coverage-gates` |
 | `scripts/export_dto_schemas.py` | 后端 DTO JSON Schema fixture 导出（前端契约漂移门数据源） | `cd backend && pixi run export-dto-schemas` |
 | `scripts/bench_core.py` + `scripts/.bench_baseline.json` | 纯本地微基准：门控 / 关系摘要 / 句切 / VAD / 关系块渲染的 median / p95 基线；`--self-check` 只校验注册表与基线键集，`--gate` 按 median × 10 判红，`--update` 重建基线 | `cd backend && pixi run bench-core` / `--self-check` / `--gate` / `--update` |
 | `scripts/api_smoke.py` + `scripts/.api_smoke_baseline.json` | ASGI 进程内只读端点冒烟（隔离 Settings + 临时 SQLite）：四端点 p50 / p95 基线；`--self-check` 只校验端点与基线键集，`--gate` 按 p95 × 10 判红，`--update` 重建基线；`--gate` 建议在部署机手动跑 | `cd backend && pixi run api-smoke` / `--self-check` / `--gate` / `--update` |

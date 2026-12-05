@@ -5,7 +5,7 @@
 #
 # 用法（本工程约定，全部质量命令经 pixi 执行）：
 #   cd frontend && pixi install        # 安装 Node.js 22 环境
-#   cd frontend && pixi run install    # npm install（生成/更新 package-lock.json）
+#   cd frontend && pixi run install    # npm ci（按 package-lock.json 精确安装，不写锁文件）
 #   cd frontend && pixi run dev        # 启动 Vite 开发服务（端口 5173）
 #   cd frontend && pixi run build      # 生产构建（tsc + vite build）
 #   cd frontend && pixi run bundle-check  # 构建体积门禁（需先 build）
@@ -29,8 +29,8 @@ nodejs = { version = ">=22,<23", channel = "https://mirrors.tuna.tsinghua.edu.cn
 # Tasks — 前端全部质量命令（经 pixi 调用，保证环境一致）
 # ═══════════════════════════════════════════════════════════════════════════════
 [tasks]
-# 安装前端 npm 依赖
-install = { cmd = "npm install", description = "安装前端 npm 依赖" }
+# 安装前端 npm 依赖（npm ci 按 package-lock.json 精确安装且不改写它：锁文件参与证据哈希，安装过的树必须与干净检出算出同一标识；增删依赖时手动 npm install 后提交锁文件）
+install = { cmd = "npm ci", description = "安装前端 npm 依赖（npm ci，按锁文件精确安装）" }
 # Vite 开发服务（端口 5173；后端 CORS 已放行该来源）
 dev = { cmd = "npm run dev", description = "启动 Vite 开发服务" }
 # 构建生产包（tsc + vite build）

@@ -7,11 +7,22 @@
 # 等 pytest-cov 串行任务（数据文件形态被改写）。本文件只被显式路径引用，
 # 零自动发现面。
 #
-# 为何 source 用包名（source_pkgs）而非目录路径：source 目录形态按各进程
-# 启动期 CWD 解析，pytest-xdist worker 的 CWD 是一次性 scratch 目录——目录
-# 形态会把 worker 全部测成零覆盖（正是并行覆盖率数据近乎全丢的根因形态）。
-# 包名经 import 路径解析（激活环境 PYTHONPATH 已含 src），与 CWD 无关，
-# 控制进程与每个 worker 的测量口径一致。
+# source 用目录形态且必须是绝对路径：目录按各进程启动期 CWD 解析，而
+# pytest-xdist worker 的 CWD 是一次性 scratch 目录——相对路径或指向不存在
+# 位置的路径会被 coverage 当成包名，worker 全部测成零覆盖。绝对路径经
+# ${COVERAGE_SOURCE_ROOT} 由任务行注入（配置读取时做环境变量替换），控制
+# 进程与每个 worker 的测量口径一致。
+#
+# 为何不用包名（source_pkgs）：app 与 packages 是 PEP 420 命名空间包
+# （无 __init__.py，导入后 __file__ 为空），包名形态下 coverage 不发现
+# 「从未被执行的文件」——从未被测试导入的模块不进报告，对逐组 80% 门禁
+# 不可见。目录形态会发现这些文件并按 0% 计入所在分组；发现时的目录遍历
+# 默认跳过无 __init__.py 的子目录，故在下方 report 段打开
+# include_namespace_packages（该项只在 report 段被识别，写在 run 段会被
+# 忽略并告警）。
 [run]
 parallel = true
-source_pkgs = app, packages
+source = ${COVERAGE_SOURCE_ROOT}/app, ${COVERAGE_SOURCE_ROOT}/packages
+
+[report]
+include_namespace_packages = true

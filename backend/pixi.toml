@@ -17,13 +17,14 @@
 #   cd backend && pixi run tests-seekdb           # SeekDB 真引擎强制套件（前置：本地 seekdb 容器）
 #   cd backend && pixi run lint                   # ruff 静态检查
 #   cd backend && pixi run typecheck              # mypy 类型检查
-#   cd backend && pixi run coverage-gates         # 按模块覆盖率门禁（≥80% enforce）
+#   cd backend && pixi run coverage-gates         # 按模块覆盖率门禁（≥80% enforce + 完整性下限 + 磁盘-报告完整性）
 #   cd backend && pixi run gen-examples           # 再生成三件套示例模板
 #   cd backend && pixi run setup                  # 交互式配置向导
 #
 # 任务名契约：tests-unit / tests-integration / tests-all / lint / typecheck /
-# coverage-gates / comment-gates / sync-test-ratchet / noqa-freeze 为跨树契约
-# （根 pixi.toml 与 .github/workflows/ci.yml 按名委托）——严禁更名。
+# coverage-gates / comment-gates / sync-test-ratchet / noqa-freeze / hash-roots
+# 为跨树契约（根 pixi.toml 与 .github/workflows/ci.yml 按名委托其余各项；
+# tests-unit / tests-integration 由文档与任务依赖引用）——严禁更名。
 
 [workspace]
 name = "ai-agent-companion-backend"
@@ -123,25 +124,39 @@ typecheck = { cmd = "mypy src/", description = "mypy 静态类型检查（严格
 # 按模块覆盖率门禁（每模块 ≥80%，禁止聚合偷懒）：全量并行测试（xdist，
 # 采集绕开 pytest-cov）→ coverage combine 合并 → coverage.json → 根
 # scripts/check_coverage_per_module.py 逐组强制 ≥80% + 文件数完整性下限
-# （backend 剖面：harness 子包包级分组；任一组缺口即退出 1）。
+# + 磁盘-报告完整性检查（backend 剖面：harness 子包包级分组；任一组缺口或
+# 任一完整性检查不过即退出 1）。
 # 机制：coverage 7.17.2 wheel 自带 a1_coverage.pth——解释器进程见到
-# COVERAGE_PROCESS_START 即在启动期自动开始采集。本任务把该变量以行内
-# 赋值只设给 pytest 一段：控制进程与每个 xdist worker 各自落盘一份带进程
-# 后缀的数据文件（.coveragerc-xdist 的 parallel = true），再合并出报告——
-# 全程不传 --cov，pytest-cov 的三处 xdist 失效机制（CWD 判同机 / topdir
-# 改写 / 落盘与合并错位）全部不再参与。为何 env 只在任务行内设：pth 对
-# 所有见到该变量的解释器进程都生效（红探针子进程按 env=dict(os.environ)
-# 继承进程环境）——行内赋值作用域仅 pytest 一段，combine / json 与其余
-# 任务进程不会误启动采集。
+# COVERAGE_PROCESS_START 即在启动期自动开始采集。本任务把采集配置及其
+# 目录前缀两个变量以行内赋值只设给 pytest 一段：控制进程与每个 xdist
+# worker 各自落盘一份带进程后缀的数据文件（.coveragerc-xdist 的
+# parallel = true），再合并出报告——全程不传 --cov，pytest-cov 的三处
+# xdist 失效机制（CWD 判同机 / topdir 改写 / 落盘与合并错位）全部不再
+# 参与。为何 env 只在任务行内设：pth 对所有见到 COVERAGE_PROCESS_START
+# 的解释器进程都生效（红探针子进程按 env=dict(os.environ) 继承进程
+# 环境）——行内赋值作用域仅 pytest 一段，combine / json 与其余任务进程
+# 不会误启动采集。
+# - COVERAGE_PROCESS_START 指向采集配置。
+# - COVERAGE_SOURCE_ROOT 是采集配置里 source 目录的绝对路径前缀（配置经
+#   ${COVERAGE_SOURCE_ROOT} 替换得到 app 与 packages 两个目录）。目录按
+#   各进程启动期 CWD 解析，worker 的 CWD 是一次性 scratch 目录，相对路径
+#   会把 worker 测成零覆盖；目录形态还让从未被导入的模块按 0% 进报告
+#   （包名形态对 PEP 420 命名空间包不发现这类文件，机制见配置文件注释）。
 # 数据文件 COVERAGE_FILE 用 $PIXI_PROJECT_ROOT 绝对路径固定落盘到
 # .coverage-data/（任务起点 rm -rf 清理陈留）：采集在进程启动期固化该
 # 绝对路径，conftest 的 CWD 隔离切换与 worker scratch 生命周期均不影响
 # 写入；combine 不加 --keep——coverage json 自带隐式合并并清空后缀文件。
 # 文件数下限 --min-files 200：归类文件基线 227（范围为 app + packages，
-# 不含 tests）；采集面残缺（worker 数据丢失、误用目录形态 source）时
+# 不含 tests）；采集面残缺（worker 数据丢失、source 目录解析失败）时
 # 逐组百分比仍可能全绿，该下限是不依赖分组构成的兜底。
+# 磁盘-报告完整性 --source-root（app 与 packages 各一个，与采集配置的
+# source 目录一一对应）：目录下的每个 Python 源文件都必须出现在
+# coverage.json 里，缺出的文件被点名并退出 1。从未导入的模块落在已有
+# 分组里时只拉低该组百分比、未必跌破 80%，逐组门禁不足以暴露它；该检查
+# 不依赖 coverage 自身的文件发现逻辑，发现开关被关掉或 coverage 升级
+# 改变发现行为时仍会报缺。
 # 任务名契约——根 pixi coverage-gates / CI backend-test job 委托此处。
-coverage-gates = { cmd = "rm -rf $PIXI_PROJECT_ROOT/.coverage-data && COVERAGE_PROCESS_START=$PIXI_PROJECT_ROOT/.coveragerc-xdist COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage pytest $PIXI_PROJECT_ROOT/src/tests/ $PIXI_PROJECT_ROOT/src/packages/harness/ --asyncio-mode=auto -n auto --maxprocesses=8 -q && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage combine && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage json -o $PIXI_PROJECT_ROOT/coverage.json && python ../scripts/check_coverage_per_module.py $PIXI_PROJECT_ROOT/coverage.json --enforce --profile backend --min-files 200", description = "全量并行测试（xdist 采集绕开 pytest-cov）+ 按模块覆盖率门禁（enforce 阈值 80 + 文件数下限 200）" }
+coverage-gates = { cmd = "rm -rf $PIXI_PROJECT_ROOT/.coverage-data && COVERAGE_PROCESS_START=$PIXI_PROJECT_ROOT/.coveragerc-xdist COVERAGE_SOURCE_ROOT=$PIXI_PROJECT_ROOT/src COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage pytest $PIXI_PROJECT_ROOT/src/tests/ $PIXI_PROJECT_ROOT/src/packages/harness/ --asyncio-mode=auto -n auto --maxprocesses=8 -q && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage combine && COVERAGE_FILE=$PIXI_PROJECT_ROOT/.coverage-data/.coverage coverage json -o $PIXI_PROJECT_ROOT/coverage.json && python ../scripts/check_coverage_per_module.py $PIXI_PROJECT_ROOT/coverage.json --enforce --profile backend --min-files 200 --source-root $PIXI_PROJECT_ROOT/src/app --source-root $PIXI_PROJECT_ROOT/src/packages", description = "全量并行测试（xdist 采集绕开 pytest-cov）+ 按模块覆盖率门禁（enforce 阈值 80 + 文件数下限 200 + 磁盘-报告完整性）" }
 # 中文注释门禁（任务名契约——根 pixi gates 链调用）：非测试源码 docstring
 # 存在性 + 中文 + Google 段落报告（脚本扫描 backend/src + 根 scripts/）。
 comment-gates = { cmd = "python ../scripts/check_chinese_comments.py", description = "中文注释门禁（docstring 存在性 + 中文；Google 段落缺口以 hints 报告）" }
@@ -176,6 +191,9 @@ assertion-freeze = { cmd = "python ../scripts/assertion_freeze.py --enforce", de
 # 导出面完整性门：app/api wire 模型必须登记导出或允许清单留 reason；
 # 允许清单带 max_entries 规模棘轮（超限即红，--update 同步抬高）。
 surface-check = { cmd = "python ../scripts/surface_check.py --enforce", description = "HTTP wire 模型导出面完整性门（含豁免规模棘轮与 .env.example 键面复核）" }
+# 证据哈希根闭集门（任务名契约——根 gates 链在 prose-pin 之前调用）：git
+# 已跟踪的常规文件集合与 verify_slice 哈希的文件集合必须相等，差集即红。
+hash-roots = { cmd = "python ../scripts/check_hash_roots.py", description = "证据哈希根闭集门（git 已跟踪文件与哈希文件集合必须相等）" }
 # prose-pin 棘轮门禁（门禁链尾标记由此输出）：当前 prose 计数不得高于
 # scripts/.prose_pin_baseline.json；清偿后经评审 --update 下调基线。
 prose-pin = { cmd = "python ../scripts/prose_pin_check.py --gate", description = "prose-pin 报告 + prose 计数棘轮门禁（只降不升）" }

@@ -30,6 +30,12 @@ enforce 模式另支持文件数完整性下限 ``--min-files``：覆盖率采�
 （如并行采集只落了单进程数据）逐组百分比仍可能全部达标——以归类文件
 总数对照下限拦截这种「组门禁结构性失明」形态，低于下限即退出 1。
 
+enforce 模式另支持磁盘-报告完整性检查 ``--source-root``（可重复）：源
+目录下的每个 Python 源文件都必须出现在报告中，缺出的文件被点名并退出
+1——从未被测试导入的模块对逐组门禁不可见，该检查把磁盘与报告直接对照，
+不依赖 coverage 自身的文件发现逻辑。报告键相对报告所在目录（coverage.json
+的父目录）或为绝对路径；两侧统一解析为绝对路径后比较。
+
 Args（CLI）:
     coverage_json: coverage.json 路径（相对 CWD 或绝对路径）。
     --profile: ``auto``（按文件路径自动识别）/ ``backend`` / ``tool-sandbox``
@@ -37,12 +43,16 @@ Args（CLI）:
     --threshold: 门禁阈值百分比，默认 80。
     --min-files: 归类文件总数下限（int，默认 None = 关闭）。仅 ``--enforce``
         生效：归类文件总数低于该值即退出 1（coverage 数据完整性守卫）。
+    --source-root: 磁盘-报告完整性检查的源目录（Path，可重复传，默认
+        None = 关闭）。仅 ``--enforce`` 生效：目录下每个 Python 源文件都
+        必须出现在报告中，缺出的文件被点名并退出 1。
     --enforce: 强制模式（缺省为 report 模式）。
 
 Raises:
-    SystemExit: ``--enforce`` 下存在低于阈值的模块组或归类文件总数低于
-        ``--min-files``（退出码 1）；
-        coverage.json 缺失 / 剖面无法识别 / 无可分组文件（退出码 2）。
+    SystemExit: ``--enforce`` 下存在低于阈值的模块组、归类文件总数低于
+        ``--min-files`` 或磁盘源文件未出现在覆盖率报告中（退出码 1）；
+        coverage.json 缺失 / 剖面无法识别 / 无可分组文件 /
+        ``--source-root`` 不是目录（退出码 2）。
 """
 
 from __future__ import annotations
@@ -50,7 +60,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -72,6 +82,12 @@ _WECHAT_GUI_PKG_PREFIX = "src/wechat_gui_poc/"
 
 #: 不参与分组计数的路径片段。
 _SKIP_SEGMENTS = frozenset({"tests", "__pycache__"})
+
+#: 磁盘-报告完整性检查视为 Python 源文件的后缀集合。
+_SOURCE_FILE_SUFFIXES = frozenset({".py", ".pyw"})
+
+#: 磁盘-报告完整性检查不进入的目录名集合（字节码缓存）。
+_SOURCE_SKIP_DIRECTORIES = frozenset({"__pycache__"})
 
 
 def _is_skippable(rel_path: PurePosixPath) -> bool:
@@ -243,6 +259,66 @@ def group_coverage(files: dict[str, Any], classify: Callable[[PurePosixPath], st
     return grouped
 
 
+def iter_source_files(root: Path) -> Iterator[Path]:
+    """按排序顺序枚举目录下的全部 Python 源文件（递归）。
+
+    目录无需 ``__init__.py``（PEP 420 命名空间包形态同样计入）；名为
+    ``__pycache__`` 的子目录不进入——字节码缓存不是源文件。
+
+    Args:
+        root: 源目录（应存在且为目录；调用方先行校验）。
+
+    Yields:
+        后缀为 ``.py`` / ``.pyw`` 的文件路径，按完整路径排序输出。
+    """
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix not in _SOURCE_FILE_SUFFIXES:
+            continue
+        if any(part in _SOURCE_SKIP_DIRECTORIES for part in path.parts):
+            continue
+        yield path
+
+
+def find_unreported_source_files(
+    source_roots: Sequence[Path], reported_keys: Iterable[str], report_root: Path
+) -> tuple[int, list[str]]:
+    """对照磁盘源文件与覆盖率报告键，找出未进报告的磁盘文件。
+
+    报告键相对报告所在目录或为绝对路径；磁盘文件与报告键统一解析为绝对
+    路径后比较，杜绝相对 / 绝对形态差异造成的漏判。
+
+    Args:
+        source_roots: 源目录列表（每个都必须是存在的目录）。
+        reported_keys: coverage.json ``files`` 段的键（相对报告目录或绝对）。
+        report_root: 报告键的基准目录（coverage.json 所在目录）。
+
+    Returns:
+        ``(checked, missing)``——``checked`` 为各源目录下找到的 Python 源
+        文件总数；``missing`` 为未出现在报告中的磁盘文件，显示为相对
+        ``report_root`` 的 POSIX 路径（无法相对时用绝对 POSIX 路径），已排序。
+    """
+    report_base = report_root.resolve()
+    reported: set[Path] = set()
+    for key in reported_keys:
+        candidate = Path(key)
+        resolved = candidate if candidate.is_absolute() else report_base / candidate
+        reported.add(resolved.resolve())
+    checked = 0
+    missing: list[str] = []
+    for root in source_roots:
+        for path in iter_source_files(root):
+            checked += 1
+            resolved = path.resolve()
+            if resolved in reported:
+                continue
+            try:
+                shown = resolved.relative_to(report_base).as_posix()
+            except ValueError:
+                shown = resolved.as_posix()
+            missing.append(shown)
+    return checked, sorted(missing)
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口。
 
@@ -282,6 +358,16 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=None,
         help="归类文件总数下限（coverage 数据完整性守卫；低于即退出 1，默认关闭）",
+    )
+    parser.add_argument(
+        "--source-root",
+        type=Path,
+        action="append",
+        metavar="DIR",
+        default=None,
+        help="磁盘-报告完整性检查的源目录（可重复传；仅 --enforce 生效：目录"
+             "下每个 Python 源文件都必须出现在报告中，缺出的文件退出 1，默认"
+             "关闭）",
     )
     parser.add_argument(
         "--enforce",
@@ -326,6 +412,29 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+
+    if args.enforce and args.source_root:
+        report_root = args.coverage_json.resolve().parent
+        for root in args.source_root:
+            if not root.is_dir():
+                print(
+                    f"[check_coverage_per_module] --source-root 不是目录: {root}",
+                    file=sys.stderr,
+                )
+                return 2
+        checked, missing = find_unreported_source_files(
+            args.source_root, files.keys(), report_root
+        )
+        if missing:
+            print(
+                f"[check_coverage_per_module] 有 {len(missing)} 个磁盘源文件"
+                "未出现在覆盖率报告中——从未被导入的模块对逐组门禁不可见:",
+                file=sys.stderr,
+            )
+            for path in missing:
+                print(f"  - {path}", file=sys.stderr)
+            return 1
+        print(f"[check_coverage_per_module] 磁盘源文件 {checked} 个全部出现在覆盖率报告中")
 
     name_width = max(len(g) for g in grouped)
     header = (

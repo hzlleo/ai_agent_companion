@@ -20,12 +20,14 @@
     - ``docs/evidence/<slice>-<sha8>.json``：命令、退出码、解析计数、源码
       树文件级 sha256 与聚合哈希、逐步状态。
 
-``sha8`` 由源码树内容哈希计算（文件级 sha256 → 排序聚合），不依赖 git；
-构建产物目录（``.egg-info`` / 缓存 / 依赖）不参与哈希——editable 安装会在
-源码树里生成 ``*.egg-info`` 且其内容随安装环境漂移，剔除后同一份源码在
-任何机器上复算得到同一标识（与 ``red_probe.py`` 复制副本时的忽略口径
-一致）。CI / 审查者可用 ``--hash-only`` 复算同一标识。脚本只读源码，不改
-任何仓库状态（coverage.json / 前端 coverage 目录属工具产物，不在哈希根内）。
+``sha8`` 由源码树内容哈希计算（文件级 sha256 → 排序聚合），不依赖 git；哈希
+根覆盖 git 跟踪的全部常规文件（闭集由 ``scripts/check_hash_roots.py`` 在根
+``gates`` 链里校验——该门需要 git，哈希本身不需要），构建产物目录
+（``.egg-info`` / 缓存 / 依赖）与本地证据目录 ``docs/evidence/`` 不参与
+哈希——editable 安装会在源码树里生成 ``*.egg-info`` 且其内容随安装环境漂移，
+剔除后同一份源码在任何机器上复算得到同一标识。CI / 审查者可用 ``--hash-only``
+复算同一标识。脚本只读源码，不改任何仓库状态（coverage.json / 前端 coverage
+目录属工具产物，不在哈希根内）。
 
 用法::
 
@@ -65,34 +67,93 @@ _TAIL_WINDOW = 4000
 
 #: 参与源码树哈希的文件 / 目录根（相对仓库根；目录递归，跳过构建产物）。
 _HASH_ROOTS: tuple[str, ...] = (
-    # 覆盖率采集配置决定覆盖率门禁测量什么：改动它必须推动证据哈希变化，
-    # 否则同一 sha8 证明不了两次验收用的是同一份采集口径。
+    # 采集配置决定覆盖率门禁测量什么：改动它必须推动证据哈希变化，否则同一
+    # sha8 证明不了两次验收用的是同一份采集口径。
     "backend/.coveragerc-xdist",
     "backend/alembic",
+    "backend/alembic.ini",
     "backend/src",
     "backend/pixi.toml",
     "backend/pyproject.toml",
+    "backend/pixi.lock",
     "backend/red_manifest.toml",
+    "backend/config.example.yaml",
+    "backend/extensions_config.example.json",
+    # 导出面门复核键面时读取的示例模板：改动它等于改动该门的输入。
+    "backend/.env.example",
     "scripts",
+    # 三个沙盒树：源码、入口、各自的工程清单 / 锁文件 / 镜像构建定义 / 说明，
+    # 以及 compose 编排文件。
     "docker/tool-sandbox-agent/src",
     "docker/tool-sandbox-agent/server.py",
+    "docker/tool-sandbox-agent/pixi.toml",
+    "docker/tool-sandbox-agent/pyproject.toml",
+    "docker/tool-sandbox-agent/pixi.lock",
+    "docker/tool-sandbox-agent/Dockerfile",
+    "docker/tool-sandbox-agent/README.md",
     "docker/browser-sidecar/src",
     "docker/browser-sidecar/server.py",
+    "docker/browser-sidecar/pixi.toml",
+    "docker/browser-sidecar/pyproject.toml",
+    "docker/browser-sidecar/pixi.lock",
+    "docker/browser-sidecar/Dockerfile",
+    "docker/browser-sidecar/README.md",
     "docker/wechat-gui/src",
     "docker/wechat-gui/entrypoint.sh",
+    "docker/wechat-gui/pixi.toml",
+    "docker/wechat-gui/pyproject.toml",
+    "docker/wechat-gui/pixi.lock",
+    "docker/wechat-gui/Dockerfile",
+    "docker/wechat-gui/.dockerignore",
+    "docker/wechat-gui/agent.token.default",
+    "docker/wechat-gui/vnc.pass.default",
+    "docker/wechat-gui/README.md",
+    "docker/wechat-gui/poc/run_stack_poc.sh",
+    "docker/wechat-gui/udev/90-wechat-gui-ignore.rules",
+    "docker/docker-compose.yml",
+    "docker/docker-compose.wechat-gui.yml",
+    # 前端：源码、脚本、工程与工具链配置、类型检查与构建入口、依赖锁文件。
     "frontend/scripts",
     "frontend/src",
     "frontend/package.json",
     "frontend/pixi.toml",
+    "frontend/pixi.lock",
+    "frontend/package-lock.json",
     "frontend/eslint.config.js",
     "frontend/vite.config.ts",
     "frontend/vitest.config.ts",
+    "frontend/tsconfig.json",
+    "frontend/tsconfig.node.json",
+    "frontend/index.html",
+    "frontend/.npmrc",
+    "frontend/.env.example",
+    "frontend/.gitignore",
+    "frontend/README.md",
+    # 文档：文档门（文档数字真相 / 未完成标记棘轮 / env 分节表）读取它们。
+    # 本地产物目录 docs/evidence 按 _SKIP_PARTS 的 evidence 段剔除。
+    "docs",
+    # 仓库根与 CI 定义。根列表是手工维护的，闭集门 scripts/check_hash_roots.py
+    # 在根 gates 链里校验「git 已跟踪文件 = 哈希文件」——漏登记即红。
+    ".github",
     "pixi.toml",
+    "pixi.lock",
+    ".gitignore",
+    ".gitmodules",
+    "LICENSE",
+    "README.md",
 )
 
-#: 哈希时跳过的路径段（构建产物 / 依赖 / 缓存）。
+#: 哈希时跳过的路径段（构建产物 / 依赖 / 缓存 / 本地证据产物目录）。
 _SKIP_PARTS = frozenset(
-    {"__pycache__", ".pixi", "node_modules", ".mypy_cache", ".pytest_cache", "coverage"}
+    {
+        "__pycache__",
+        ".pixi",
+        "node_modules",
+        ".mypy_cache",
+        ".pytest_cache",
+        "coverage",
+        "evidence",
+    }
 )
 
 #: 哈希时跳过的目录名前缀（``*.egg-info`` 由 editable 安装生成，内容随环境漂移）。
@@ -185,7 +246,7 @@ def _base_steps() -> list[SliceStep]:
             cwd=".",
             argv=("pixi", "run", "gates"),
             summary_regex=r"\[prose_pin_check\] 报告完成",
-            description="根工程门禁链（注释 / 棘轮 / noqa / 漂移 / 红探针 / 文档真相 / 断言棘轮 / 导出面 / 性能基线（bench self-check+gate / api-smoke self-check） / prose pin）",
+            description="根工程门禁链（注释 / 棘轮 / noqa / 漂移 / 红探针 / 文档真相 / 断言棘轮 / 导出面 / 性能基线（bench self-check+gate / api-smoke self-check） / 哈希根闭集 / prose pin）",
         ),
     ]
 
@@ -270,7 +331,11 @@ def compute_tree_digest() -> tuple[str, dict[str, str]]:
         file_hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     aggregate = hashlib.sha256()
     for rel in sorted(file_hashes):
-        aggregate.update(f"{file_hashes[rel]}  {rel}\n".encode())
+        # 路径名可能含非 UTF-8 字节（以代理转义形态进入 str）：按原字节参与
+        # 聚合，与闭集门对 git 输出的解码口径一致；全 UTF-8 树的结果不变。
+        aggregate.update(
+            f"{file_hashes[rel]}  {rel}\n".encode("utf-8", errors="surrogateescape")
+        )
     return aggregate.hexdigest()[:8], file_hashes
 
 
@@ -411,7 +476,7 @@ def _write_evidence(
             "aggregate_sha256": hashlib.sha256(
                 "".join(
                     f"{before_hashes[rel]}  {rel}\n" for rel in sorted(before_hashes)
-                ).encode()
+                ).encode("utf-8", errors="surrogateescape")
             ).hexdigest(),
         },
         "file_hashes": before_hashes,
