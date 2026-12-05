@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from loguru import logger
 from pydantic import ValidationError
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
@@ -1087,6 +1090,23 @@ async def _speak_segment(harness: SessionHarness, start_seq: int) -> None:
     )
 
 
+@contextlib.contextmanager
+def _capture_turn_warnings() -> Iterator[list[object]]:
+    """收集生成入口放行函数发出的 WARNING 日志记录（按级别与来源函数过滤，不看文案）。"""
+    records: list[object] = []
+    handler_id = logger.add(
+        lambda message: records.append(message.record)
+        if message.record["level"].name == "WARNING"
+        and message.record["function"] == "_try_start_next_turn"
+        else None,
+        level="WARNING",
+    )
+    try:
+        yield records
+    finally:
+        logger.remove(handler_id)
+
+
 async def test_later_segment_waits_for_earlier_segment_still_transcribing() -> None:
     """前序语段在途时后语段按序等待：门开前不开轮，开门后按语段序生成。"""
     harness = SessionHarness()
@@ -1121,24 +1141,28 @@ async def test_later_segment_waits_for_earlier_segment_still_transcribing() -> N
 
 
 async def test_reorder_wait_releases_held_segment_when_bound_passes() -> None:
-    """有界等待超时：按可用顺序放行队首，前序完成后按语段序补轮。"""
+    """有界等待超时：按可用顺序放行队首，前序完成后按语段序补轮；到限放行恰落一条超时告警。"""
     harness = SessionHarness()
     sleeper = SteppedSleeper(harness.clock)
     gate = asyncio.Event()
     harness.voice.asr_gates = {"seg-1.wav": gate}
     harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
-    await harness.boot(sleeper=sleeper)
-    await _speak_segment(harness, 0)
-    await wait_until(
-        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
-    )
-    await _speak_segment(harness, 10)
-    await harness.wait_for_type("final_transcript")
-    await wait_until(lambda: sleeper.pending >= 2, description="重排等待挂起")
-    assert harness.chat.calls == []
-    sleeper.fire(advance_ms=2500)
-    await wait_until(lambda: harness.chat.calls == ["第二句"], description="超时放行")
+    with _capture_turn_warnings() as warnings:
+        await harness.boot(sleeper=sleeper)
+        await _speak_segment(harness, 0)
+        await wait_until(
+            lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+        )
+        await _speak_segment(harness, 10)
+        await harness.wait_for_type("final_transcript")
+        await wait_until(lambda: sleeper.pending >= 2, description="重排等待挂起")
+        assert harness.chat.calls == []
+        sleeper.fire(advance_ms=2500)
+        await wait_until(
+            lambda: harness.chat.calls == ["第二句"], description="超时放行"
+        )
     assert sleeper.requested.count(2.0) == 1
+    assert len(warnings) == 1
     gate.set()
     await harness.wait_for_type("final_transcript", count=2)
     await harness.finish_chat(["好。"])
@@ -1222,21 +1246,23 @@ async def test_earlier_segment_transcription_failure_releases_held_segment_at_on
 
 
 async def test_zero_bound_keeps_completion_order() -> None:
-    """上限为 0：不等待，按转写完成序直接开轮。"""
+    """上限为 0：不等待，按转写完成序直接开轮；未等待的放行不落超时告警。"""
     harness = SessionHarness(segment_reorder_timeout_ms=0)
     gate = asyncio.Event()
     harness.voice.asr_gates = {"seg-1.wav": gate}
     harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
-    await harness.boot()
-    await _speak_segment(harness, 0)
-    await wait_until(
-        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
-    )
-    await _speak_segment(harness, 10)
-    await harness.wait_for_type("final_transcript")
-    await wait_until(
-        lambda: harness.chat.calls == ["第二句"], description="零上限直接放行"
-    )
+    with _capture_turn_warnings() as warnings:
+        await harness.boot()
+        await _speak_segment(harness, 0)
+        await wait_until(
+            lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+        )
+        await _speak_segment(harness, 10)
+        await harness.wait_for_type("final_transcript")
+        await wait_until(
+            lambda: harness.chat.calls == ["第二句"], description="零上限直接放行"
+        )
+    assert warnings == []
     gate.set()
     await harness.wait_for_type("final_transcript", count=2)
     await harness.finish_chat(["好。"])
