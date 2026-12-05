@@ -189,7 +189,13 @@
 | 乙 门禁脚本加磁盘-报告完整性检查 | 不依赖 coverage 自身的发现逻辑：配置回退、coverage 升级改变发现行为时，仍会点名缺出的文件 | 只能发现「报告里缺文件」，不改变测量口径；任务行多一个选项 | **选定（与甲并用）** |
 | 丙 记为例外 | 零改动 | 盲区长期存在：新模块若从未被测试导入，门禁对它不可见 | 非选定 |
 
-**T27 门禁链读取的文件 = 全部纳入证据哈希根**：`frontend/tsconfig.json`、`frontend/tsconfig.node.json`、`frontend/index.html`、`backend/.env.example` 与四个 lock 文件（`pixi.lock` / `backend/pixi.lock` / `frontend/pixi.lock` / `frontend/package-lock.json`）。三案：全部纳入（同一 sha8 覆盖门禁的全部输入，代价是改 lock 也改 sha8）/ 只纳入配置与入口文件而 lock 记为有意排除（sha8 不钉工具版本——采集机制依赖 coverage wheel 的启动钩子，lock 升级可改门禁行为）/ 记为例外。**选定全部纳入**。连带事实：`frontend` 的 `npm install` 会给已提交的 `package-lock.json` 补写根包的 `engines` 元数据（3 行），当前提交态不是该命令的不动点——lock 入哈希根的前提是把规整后的 lock 提交进仓，使装过依赖的树与干净检出算出同一 sha8。
+**T27 门禁链读取的文件 = 全部纳入证据哈希根**（同日两次拍板）：
+
+- 第一次：`frontend/tsconfig.json`、`frontend/tsconfig.node.json`、`frontend/index.html`、`backend/.env.example` 与四个 lock 文件（`pixi.lock` / `backend/pixi.lock` / `frontend/pixi.lock` / `frontend/package-lock.json`）。三案：全部纳入（同一 sha8 覆盖门禁的全部输入，代价是改 lock 也改 sha8）/ 只纳入配置与入口文件而 lock 记为有意排除（sha8 不钉工具版本——采集机制依赖 coverage wheel 的启动钩子，lock 升级可改门禁行为）/ 记为例外。**选定全部纳入**。
+- 第二次：调研另发现四类已跟踪、但不在首批八个文件里的门禁链输入——`backend/alembic.ini`（迁移测试读）、`docs/**`（文档门读）、`frontend/.npmrc`（npm 安装时读）、三个沙盒树的 `pixi.toml` / `pyproject.toml` / `pixi.lock` / `Dockerfile`。三案：只补 `alembic.ini`（与已入根的 `alembic/` 目录同性质，文档类输入继续在外）/ 全部补齐，含 docs（sha8 真正覆盖门禁链读到的每个文件，代价是每次改台账都改哈希）/ 都不补，记为例外。**选定全部补齐**。
+- 落地口径（切片 `fix/t26-t27-gate-inputs`）：证据哈希从此覆盖 git 跟踪的全部常规文件（本地产物目录 `docs/evidence/` 除外）；新增根 `gates` 链内的闭集门 `scripts/check_hash_roots.py` 校验「已跟踪文件 = 哈希文件」，根列表漏登记或本地产物混入均即红。连带变化：哈希根含 `docs/` 之后，记录证据的台账提交本身会改变 sha8——证据 sha8 标识的是该台账提交之前那个提交的树，复核时在台账点名的提交上复算（`docs/ACCEPTANCE_SOP.md` 步骤一同步）。
+
+**前端安装任务 = `npm ci`**：`npm install` 会给已提交的 `package-lock.json` 补写根包的 `engines` 元数据（3 行），提交态不是它的不动点，而锁文件已入哈希根——装过依赖的树与干净检出必须算出同一 sha8。三案：提交 `npm install` 写出的锁文件 / 安装任务改 `npm ci`（按锁文件精确安装，从不写锁文件；`package.json` 与锁文件不一致时直接失败）/ 不处理。**选定 `npm ci`**（实测 7 秒完成，工作区保持干净）。
 
 **企微心跳循环的两套停机机制**：未拍板。用户要求先由 Oracle 深度评估能否抽出共享 Helper 或抽象基建、或有更优根修（允许推翻抽共享），结论出来后再定（台账 T28）。
 
@@ -3605,7 +3611,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T24 | `_annotation_for` 等 schema 编译器死代码 / 探针库 `/tmp/opencode/ext_probe/` 维护 | — | schema 编译器 | 已删；探针库是 Oracle 工作区，不入仓 | ✅ 已闭合 |
 | T25 | `wecom_client.py:452-455` 停机 vs 心跳休眠调度竞态（覆盖行 455 间歇缺失） | P3 | T6 Oracle 深审 | 新增确定性用例：闸门式休眠把心跳停在等待内之后再请求停机，该退出路径每次执行；既有生命周期用例与生产代码均未动 | ✅ 已闭合（`fix/t6-spillover`，§5） |
 | T26 | coverage 发现不了从未被导入的模块：`app` / `packages` 是 PEP 420 命名空间包，`source_pkgs` 形态下未执行文件的发现不运行；`include_namespace_packages` 在该形态下无效（且该项只在 `[report]` 段被识别，写在 `[run]` 段会被忽略并告警）。现状影响为零（227 个模块全部被导入） | P3 | T6 Oracle 深审 | 2026-12-05 拍板乙 + 甲。甲：`.coveragerc-xdist` 改目录形态 `source = ${COVERAGE_SOURCE_ROOT}/app, ${COVERAGE_SOURCE_ROOT}/packages`（任务行注入绝对路径）+ `[report] include_namespace_packages = true`，从未导入的模块按 0% 计入所在分组；乙：`check_coverage_per_module.py` 加 `--source-root` 磁盘-报告完整性检查（缺文件即退出 1 并列出） | 待修（切片 `fix/t26-t27-gate-inputs`） |
-| T27 | 证据哈希根仍缺门禁链会读取的文件：`frontend/tsconfig.json`（及 `tsconfig.node.json`，决定 tsc 门的严格度）、`frontend/index.html`（vite 构建入口）、`backend/.env.example`（surface-check 读）、四个 lock 文件 | P3 | T6 外溢 Oracle 深审 | 2026-12-05 拍板全部纳入 `_HASH_ROOTS`（上列八个文件）；并把 `frontend/package-lock.json` 提交为 `npm install` 的不动点（补 3 行 `engines` 元数据），否则装过依赖的树与干净检出的 sha8 不同。纳入即改变此后所有 sha8 | 待修（切片 `fix/t26-t27-gate-inputs`） |
+| T27 | 证据哈希根仍缺门禁链会读取的文件：`frontend/tsconfig.json`（及 `tsconfig.node.json`，决定 tsc 门的严格度）、`frontend/index.html`（vite 构建入口）、`backend/.env.example`（surface-check 读）、四个 lock 文件 | P3 | T6 外溢 Oracle 深审 | 2026-12-05 两次拍板（§4「技术债清零拍板」）：哈希根覆盖 git 跟踪的全部常规文件——首批八个文件之外再补 `backend/alembic.ini`、`frontend/.npmrc`、三个沙盒树的清单 / 锁文件 / Dockerfile 及其余已跟踪文件、`docs/**`、CI 定义与仓库根元数据文件；新增根 `gates` 链内的闭集门 `scripts/check_hash_roots.py`（已跟踪文件 = 哈希文件，不等即红）；前端安装任务改 `npm ci`（不写锁文件）。纳入即改变此后所有 sha8，且记录证据的台账提交本身会改变 sha8 | 待修（切片 `fix/t26-t27-gate-inputs`） |
 | T28 | 企微长连接 `_heartbeat_loop` 同时带两套停机机制（停机事件 + 任务取消）：对终止而言停机事件那套冗余，唯一效用是压掉停机请求之后、取消送达之前窗口里的一条 ping；全仓 8 个通道 runner 的「可被停机打断的等待」至少三种写法并存 | P3 | T6 外溢切片观察 | 用户要求 Oracle 先深度评估：能否抽共享 Helper / 抽象基建，或有更优根修（允许推翻抽共享）；结论出来后拍板 | 待拍板（Oracle 评估后） |
 
 **拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）、T28（企微心跳循环的两套停机机制——Oracle 评估共享基建 / 更优根修后拍板）。T26 与 T27 已于 2026-12-05 拍板（§4「技术债清零拍板」）。
