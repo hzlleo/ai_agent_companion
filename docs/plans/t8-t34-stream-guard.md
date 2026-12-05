@@ -308,9 +308,9 @@ Four existing cases change their delivery assertion:
 
 `tests/unit/test_realtime_sentence.py`, `tests/unit/test_realtime_session_streaming.py` and every other case of `test_chat_service.py` / `test_chat_emotion.py`: unchanged and green.
 
-### §3.3 Mutation matrix (observed by the main agent on the tree of `aa8fc03`, then reverted)
+### §3.3 Mutation matrix (observed by the main agent on the tree of `a21bfa4`, then reverted)
 
-Every row runs the §3.1 command (147 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 5, 6, 7, 8, 10, 14, 15, 16, 17, 18, 19, 20 and 21 failed exactly the case named, one case each; rows 3, 9, 11, 12, 13 and 22 failed two cases; row 2 five; row 1 thirteen — twenty-two rows in all. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more, and row 22 after the fourth review named a mutant that had survived since the first delivery.
+Every row runs the §3.1 command (147 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 5, 6, 7, 8, 10, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24 and 25 failed exactly the case named, one case each; rows 3, 9, 11, 12, 13 and 22 failed two cases; row 2 five; row 1 thirteen — twenty-five rows in all. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more; row 22 after the fourth review named a mutant that had survived since the first delivery; rows 23–25 after the fifth review named three release clauses no case pinned.
 
 | # | Mutation | Observed |
 |---|---|---|
@@ -336,6 +336,9 @@ Every row runs the §3.1 command (147 cases); each run was made from a backup co
 | 20 | the retry stream drops its route input (`intimacy_level=None`) | `test_violating_opening_closes_the_stream_and_retries_once` — it survived once, when the case's session had no relationship summary and both levels were `None` (§7) |
 | 21 | the wrapper does not close the gateway's stream | `test_violating_opening_closes_the_stream_and_retries_once` (the same event order) |
 | 22 | with retries disabled the gate is bypassed entirely (the path of a disabled guard) | 2 failed: `test_violating_opening_with_retries_disabled_is_delivered` (the first increment's shape) and `test_retries_disabled_clean_opening_is_still_held_until_complete` — a mutant of this shape had survived since the first delivery; the fourth review found it |
+| 23 | a clean release is truncated at the sentence end, dropping the tail of the chunk that crosses it | `test_clean_opening_is_released_at_the_first_sentence` |
+| 24 | with retries disabled a violating buffer is held until the end of the stream instead of being released at the violating chunk | `test_violating_opening_with_retries_disabled_is_delivered` |
+| 25 | with retries disabled the chunks after the release are gated again | the same case |
 
 ---
 
@@ -460,6 +463,20 @@ Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 3 P3 — two imprecise doc sentences and one
 | P3 | `README.md:19` said a clean opening is released at the first sentence, without the cap | Fixed |
 | P3 | The retries-disabled branch of the gate's contract was not pinned: its case asserted only the joined text, and a mutant that sends `max_retries < 1` down the disabled-guard path kept 146 cases green — it had survived since the first delivery and none of the 21 rows covered it | The case asserts the piece's shape (the whole buffer as one increment); a second case pins that a clean opening is still held until complete with retries disabled; matrix row 22 added (`aa8fc03`) |
 
-#### Oracle review, round 5
+#### Oracle review, round 5 — `46d2b76..861f830` (31 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — the logic and the gates raised nothing new; all four were leftovers of forms earlier rounds had already named. The reviewer re-ran the targeted suite (147 passed), lint, typecheck and the red-probe gate; re-observed rows 22, 8 and 1 with sha256 restores and an empty tree after each; confirmed that both new cases fail for the right reason and that "zero warnings" matches the code path (the gate's only warning sits in the retry branch; the closing check logs only on a hit); confirmed 147 = 118 + 3 + 2 + 4 + 11 + 9, the §1.5 quotations, the signatures of §1.1/§1.2/§1.4 and that the code and `docs/backend` carry no process metadata.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | Two release clauses were pinned by no case: every clean script put its sentence end at a chunk's end, and the only retries-disabled violating script ended with the violating chunk. Three mutants survived — a clean release truncated at the sentence end; a retries-disabled violating buffer held until the end of the stream; the chunks after a retries-disabled release gated again | The clean-opening case's second chunk now crosses the sentence end; the retries-disabled case continues with two more chunks; rows 23–25 of §3.3 |
+| P3 | "The first increment is the complete first sentence" is untrue for a chunk that crosses the sentence end — the whole buffer up to that chunk is released, its tail included | Fixed in `service.py`, `chat.md` (two places), the case's docstring and this book's §1.5 and §3.2 |
+| P3 | Statements that still described the stream at the old granularity: the chain-order diagram of `chat.md`; three comments of `chat/cli.py` — outside the slice's whitelist and made untrue by the slice; the docstring of `RecordingOutput`; and a sentence whose subject had become the stream retry although the stream path runs no output protocol | Fixed; `cli.py` added to the whitelist (§6); prescribed by §1.5 item 4 |
+| P3 | Drift around the retries-disabled branch: the test module's coverage list and the `chat.md` test index named ten and nine entries for eleven cases, labelled the configuration "直通" — the very reading the new case refutes — and one entry was split across lines; the `pending_compliance_nudge` description said the flag is set on a closing hit, unconditionally | Fixed |
+| P3 | Three inconsistencies of this book: the new-case count summed to nineteen (there are eleven gate cases); §3.3's introduction enumerated twenty of twenty-two rows; contract point 6 was unconditional | Fixed |
+
+After this round's fixes the measured line coverage of `harness/chat` is 96.4 % (two case scripts changed); `chat.md` states the new value.
+
+#### Oracle review, round 6
 
 Recorded when it happens.

@@ -904,4 +904,4 @@ lifespan                                          上述函数对的 asynccontex
 - `tests/unit/test_chat_persistence.py`——持久化集成：落库 / 网关失败保留用户回合 / resume 全链路（全部历史 user 逐条包裹 + 当轮包裹边界）/ 持久化关闭兼容纯内存形态 / CLI `/new` `/sessions` `/resume` 命令（真实启动栈 + tmp SQLite + 假网关）；
 - `tests/unit/test_chat_cli.py`——注入式 I/O 驱动全流程（真实启动栈 + tmp SQLite + 假网关，never real stdin）：命令面 / 无主人格指引（退出码 1）/ 业务异常不崩 REPL / main 入口；
 - `tests/unit/test_app_main.py`——create_app 路由注册 / startup-shutdown 函数对（真实组件 + LIFO 追踪）/ health 与 personas 经 ASGITransport 走真实 app / lifespan 全周期 / 外部引擎治理；
-- 门禁：`harness/chat` ≥80%（实测 96.5%）、`app/main.py` ≥80%（实测 100%）、`app/api` ≥80%（实测 100%）。
+- 门禁：`harness/chat` ≥80%（实测 96.4%）、`app/main.py` ≥80%（实测 100%）、`app/api` ≥80%（实测 100%）。
