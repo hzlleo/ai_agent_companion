@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10507,
-    "raises": 808,
+    "asserts": 10558,
+    "raises": 809,
     "files": 246
   },
   "files": {
@@ -868,9 +868,9 @@
       "digest": "bb83cea515f10afed00b33488e38f1310e2fa55ab26579b40cb90939e19c924d"
     },
     "backend/src/tests/unit/test_realtime_models.py": {
-      "asserts": 37,
-      "raises": 13,
-      "digest": "73b7b83f2812d17b759bf28cb8b6ff36f5ddfc289abdfe864353a2c2a06d92d6"
+      "asserts": 40,
+      "raises": 14,
+      "digest": "3540719c0a72a482acc6cd248bc076486d0a4710fb05b9786a782df5f997c342"
     },
     "backend/src/tests/unit/test_realtime_sentence.py": {
       "asserts": 24,
@@ -878,14 +878,14 @@
       "digest": "cb1717d6c5289982f992015ddceb03037d455db0c0aa8505b07d0b91e62a643c"
     },
     "backend/src/tests/unit/test_realtime_session.py": {
-      "asserts": 174,
+      "asserts": 207,
       "raises": 2,
-      "digest": "7926042098346f4c242a250b55a0eb1c4081e9af2cf768b8444b25949d61314f"
+      "digest": "98d347ecc830b79b6c396155030fd81f4ef34fa60b9d1d26450a6b01b10f39c5"
     },
     "backend/src/tests/unit/test_realtime_session_streaming.py": {
-      "asserts": 93,
+      "asserts": 98,
       "raises": 1,
-      "digest": "d66d93875f2944329ccfd33de5e871a42afe7f1d78f4cb491ae07572d6047d17"
+      "digest": "422fc55fa98f37fef968c09d532fafd036cfa36dc99f7ba4e3c574cbd09cd5d5"
     },
     "backend/src/tests/unit/test_realtime_state.py": {
       "asserts": 25,
@@ -893,9 +893,9 @@
       "digest": "fc30202bda969d2e21bdf014413537d84f3c3ba63b01eba803fae0ae582b8a7f"
     },
     "backend/src/tests/unit/test_realtime_vad.py": {
-      "asserts": 39,
+      "asserts": 49,
       "raises": 0,
-      "digest": "2bc2e86431b86f5dd602ff9d0b00e4add00acac148bf3ee5cdea30055e81655c"
+      "digest": "20348c9a19d7c4cfa3df993a24516fcc9743d1d3aff5d3970c0272a715cd5c66"
     },
     "backend/src/tests/unit/test_relationship_summary.py": {
       "asserts": 52,

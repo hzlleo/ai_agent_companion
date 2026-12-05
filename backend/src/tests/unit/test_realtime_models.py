@@ -263,3 +263,20 @@ async def test_session_metrics_defaults_and_closed_reason() -> None:
     assert metrics.closed_reason is None
     metrics = metrics.model_copy(update={"closed_reason": RealtimeCloseReason.IDLE_TIMEOUT})
     assert metrics.closed_reason is RealtimeCloseReason.IDLE_TIMEOUT
+
+
+async def test_segment_reorder_timeout_defaults_to_two_seconds() -> None:
+    """缺省配置：生成入口重排等待上限与文档一致（2000 毫秒）。"""
+    config = RealtimeVoiceSettings()
+    assert config.segment_reorder_timeout_ms == 2000
+
+
+async def test_segment_reorder_timeout_bounds() -> None:
+    """重排等待上限边界：0（不等待）与 30000 接受；越界拒绝。"""
+    assert realtime_settings(segment_reorder_timeout_ms=0).segment_reorder_timeout_ms == 0
+    assert (
+        realtime_settings(segment_reorder_timeout_ms=30_000).segment_reorder_timeout_ms
+        == 30_000
+    )
+    with pytest.raises(ValidationError):
+        realtime_settings(segment_reorder_timeout_ms=30_001)

@@ -40,6 +40,8 @@ from tests.realtime_fakes import (
     FakeRealtimeTransport,
     FakeVoiceService,
     ScriptedChatStream,
+    SteppedSleeper,
+    asr_failure,
     audio_message,
     instant_sleeper,
     loud_frame,
@@ -50,6 +52,7 @@ from tests.realtime_fakes import (
     start_message,
     tts_failure,
     voice_settings,
+    wait_until,
 )
 
 #: 测试等待预算秒数（只用于兜底，不参与业务时序）。
@@ -414,8 +417,12 @@ async def test_transcribe_segment_tolerates_empty_and_short_pcm() -> None:
     await harness.boot()
     assert harness.session is not None
     before = len(harness.messages("error"))
-    await harness.session._transcribe_segment("seg-empty", b"", 0)
-    await harness.session._transcribe_segment("seg-short", b"\x01", 0)
+    await harness.session._transcribe_segment(
+        "seg-empty", b"", 0, interrupt_seq=1, segment_seq=1
+    )
+    await harness.session._transcribe_segment(
+        "seg-short", b"\x01", 0, interrupt_seq=1, segment_seq=1
+    )
     errors = harness.messages("error")[before:]
     assert len(errors) == 2
     assert all(error["code"] == "INTERNAL_ERROR" for error in errors)
@@ -1066,3 +1073,344 @@ async def test_tts_queue_max_rejects_zero() -> None:
     """配置边界：tts_queue_max 必须 ≥ 1（加载期拒绝）。"""
     with pytest.raises(ValidationError):
         realtime_settings(tts_queue_max=0)
+
+
+# ---------------------------------------------------------------------------
+# 生成入口重排（纪元 + 语段序号）
+# ---------------------------------------------------------------------------
+
+
+async def _speak_segment(harness: SessionHarness, start_seq: int) -> None:
+    """投递一个完整语段的帧序列（两帧高声 + 一帧静音——切段并送转写）。"""
+    await harness.push_frames(
+        [loud_frame(), loud_frame(), silence_frame()], start_seq
+    )
+
+
+async def test_later_segment_waits_for_earlier_segment_still_transcribing() -> None:
+    """前序语段在途时后语段按序等待：门开前不开轮，开门后按语段序生成。"""
+    harness = SessionHarness()
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1, description="后语段入队"
+    )
+    assert harness.chat.calls == []
+    gate.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await wait_until(lambda: harness.chat.calls == ["第一句"], description="队首开轮")
+    await harness.finish_chat(["好。"])
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第二句"], description="次轮接续"
+    )
+    await harness.finish_chat(["好。"])
+    await _wait_state(harness, "listening")
+    await harness.request_end()
+    assert session.active_task_count == 0
+
+
+async def test_reorder_wait_releases_held_segment_when_bound_passes() -> None:
+    """有界等待超时：按可用顺序放行队首，前序完成后按语段序补轮。"""
+    harness = SessionHarness()
+    sleeper = SteppedSleeper(harness.clock)
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
+    await harness.boot(sleeper=sleeper)
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(lambda: sleeper.pending >= 2, description="重排等待挂起")
+    assert harness.chat.calls == []
+    sleeper.fire(advance_ms=2500)
+    await wait_until(lambda: harness.chat.calls == ["第二句"], description="超时放行")
+    gate.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await harness.finish_chat(["好。"])
+    await wait_until(
+        lambda: harness.chat.calls == ["第二句", "第一句"], description="前序补轮"
+    )
+    await harness.finish_chat(["好。"])
+    await _wait_state(harness, "listening")
+    await harness.request_end()
+    assert harness.session is not None
+    assert harness.session.active_task_count == 0
+
+
+async def test_reorder_wait_releases_exactly_at_the_bound() -> None:
+    """有界等待恰好到限：到达上限即放行（严格小于才继续等待）。"""
+    harness = SessionHarness()
+    sleeper = SteppedSleeper(harness.clock)
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
+    await harness.boot(sleeper=sleeper)
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(lambda: sleeper.pending >= 2, description="重排等待挂起")
+    sleeper.fire(advance_ms=2000)
+    await wait_until(lambda: harness.chat.calls == ["第二句"], description="到限放行")
+    gate.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await harness.finish_chat(["好。"])
+    await wait_until(
+        lambda: harness.chat.calls == ["第二句", "第一句"], description="前序补轮"
+    )
+    await harness.finish_chat(["好。"])
+    await _wait_state(harness, "listening")
+    await harness.request_end()
+    assert harness.session is not None
+    assert harness.session.active_task_count == 0
+
+
+async def test_earlier_segment_transcription_failure_releases_held_segment_at_once() -> None:
+    """前序转写失败（无最终稿）：可恢复 error 一次 + 被压队首立即放行。"""
+    harness = SessionHarness()
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_errors = {"seg-1.wav": asr_failure()}
+    harness.voice.asr_texts = {"seg-2.wav": "第二句"}
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1, description="后语段入队"
+    )
+    assert harness.chat.calls == []
+    gate.set()
+    await harness.wait_for_type("error")
+    await wait_until(lambda: harness.chat.calls == ["第二句"], description="失败即放行")
+    assert len(harness.messages("final_transcript")) == 1
+    assert all(message["recoverable"] for message in harness.messages("error"))
+    await harness.finish_chat(["好。"])
+    await _wait_state(harness, "listening")
+    await harness.request_end()
+    assert session.active_task_count == 0
+
+
+async def test_zero_bound_keeps_completion_order() -> None:
+    """上限为 0：不等待，按转写完成序直接开轮。"""
+    harness = SessionHarness(segment_reorder_timeout_ms=0)
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
+    await harness.boot()
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(
+        lambda: harness.chat.calls == ["第二句"], description="零上限直接放行"
+    )
+    gate.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await harness.finish_chat(["好。"])
+    await wait_until(
+        lambda: harness.chat.calls == ["第二句", "第一句"], description="前序补轮"
+    )
+    await harness.finish_chat(["好。"])
+    await _wait_state(harness, "listening")
+    await harness.request_end()
+    assert harness.session is not None
+    assert harness.session.active_task_count == 0
+
+
+async def test_utterance_that_interrupts_a_turn_is_answered_before_older_pending() -> None:
+    """打断在途轮次的话语先于打断前已排队话语：纪元排序 + 即时开轮。"""
+    harness = SessionHarness()
+    gate_1 = asyncio.Event()
+    gate_2 = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate_1, "seg-2.wav": gate_2}
+    harness.voice.asr_texts = {
+        "seg-1.wav": "第一句",
+        "seg-2.wav": "第二句",
+        "seg-3.wav": "第三句",
+    }
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await _speak_segment(harness, 0)
+    await _speak_segment(harness, 10)
+    await wait_until(
+        lambda: harness.voice.asr_calls == ["seg-1.wav", "seg-2.wav"],
+        description="两段转写挂起",
+    )
+    gate_1.set()
+    await harness.wait_for_type("final_transcript")
+    await wait_until(lambda: harness.chat.calls == ["第一句"], description="队首开轮")
+    gate_2.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1, description="次段排队"
+    )
+    await _speak_segment(harness, 20)
+    await harness.wait_for_type("interrupted")
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第三句"],
+        description="打断话语即时开轮",
+    )
+    await harness.finish_chat(["好。"])
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第三句", "第二句"],
+        description="旧排队话语按序接续",
+    )
+    await harness.finish_chat(["好。"])
+    await _wait_state(harness, "listening")
+    await harness.request_end()
+    assert session.active_task_count == 0
+
+
+async def test_newer_era_utterance_is_not_held_by_older_era_transcription() -> None:
+    """更早纪元的在途转写不拖住新纪元话语：旧纪元队首不再阻塞新纪元。"""
+    harness = SessionHarness()
+    sleeper = SteppedSleeper(harness.clock)
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {
+        "seg-1.wav": "第一句",
+        "seg-2.wav": "第二句",
+        "seg-3.wav": "第三句",
+    }
+    await harness.boot(sleeper=sleeper)
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(lambda: sleeper.pending >= 2, description="重排等待挂起")
+    sleeper.fire(advance_ms=2500)
+    await wait_until(lambda: harness.chat.calls == ["第二句"], description="超时放行")
+    await _speak_segment(harness, 20)
+    await wait_until(
+        lambda: harness.chat.calls == ["第二句", "第三句"],
+        description="新纪元话语不再等待旧纪元转写",
+    )
+    await harness.finish_chat(["好。"])
+    gate.set()
+    await harness.wait_for_type("final_transcript", count=3)
+    await wait_until(
+        lambda: harness.chat.calls == ["第二句", "第三句", "第一句"],
+        description="旧纪元话语最后补轮",
+    )
+    await harness.finish_chat(["好。"])
+    await _wait_state(harness, "listening")
+    await harness.request_end()
+    assert harness.session is not None
+    assert harness.session.active_task_count == 0
+
+
+async def test_close_during_reorder_wait_leaks_no_tasks() -> None:
+    """重排等待中断开连接：等待任务取消、任务集合清零、不产生回复。"""
+    harness = SessionHarness()
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {"seg-2.wav": "第二句"}
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1
+        and session._reorder_wait_task is not None,
+        description="重排等待就位",
+    )
+    await harness.transport.push_disconnect()
+    await harness.await_close()
+    assert harness.messages("closed")[0]["reason"] == "transport_closed"
+    assert harness.chat.calls == []
+    assert session.active_task_count == 0
+
+
+async def test_close_preemption_during_reorder_wait_leaks_no_tasks() -> None:
+    """end 排空被空闲超时抢占：丢弃待生成通道、取消等待任务、零残留。"""
+    harness = SessionHarness(
+        idle_timeout_ms=1000, max_session_ms=2000, segment_reorder_timeout_ms=10_000
+    )
+    sleeper = SteppedSleeper(harness.clock)
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {"seg-2.wav": "第二句"}
+    await harness.boot(sleeper=sleeper)
+    session = harness.session
+    assert session is not None
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1
+        and session._reorder_wait_task is not None,
+        description="重排等待就位",
+    )
+    await harness.push({"type": "end", "ts_ms": 0})
+    await wait_until(
+        lambda: sleeper.pending >= 2, description="看门狗与重排等待挂起"
+    )
+    sleeper.fire(advance_ms=2500)
+    await harness.await_close()
+    assert harness.messages("closed")[0]["reason"] == "idle_timeout"
+    assert harness.chat.calls == []
+    assert session.active_task_count == 0
+    assert session._pending_utterances == []
+
+
+async def test_end_drain_generates_in_segment_order() -> None:
+    """end 排空：被压队首在前序转写完成后按序生成，关闭原因 client_end。"""
+    harness = SessionHarness()
+    gate = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate}
+    harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
+    await harness.boot()
+    await _speak_segment(harness, 0)
+    await wait_until(
+        lambda: harness.voice.asr_started.is_set(), description="前序转写挂起"
+    )
+    await _speak_segment(harness, 10)
+    await harness.wait_for_type("final_transcript")
+    await harness.push({"type": "end", "ts_ms": 0})
+    gate.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await harness.finish_chat(["好。"])
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第二句"], description="排空按序生成"
+    )
+    await harness.finish_chat(["好。"])
+    assert harness.task is not None
+    await asyncio.wait_for(harness.task, timeout=_WAIT_TIMEOUT)
+    assert harness.messages("closed")[0]["reason"] == "client_end"
+    assert harness.chat.calls == ["第一句", "第二句"]
+    assert harness.session is not None
+    assert harness.session.active_task_count == 0

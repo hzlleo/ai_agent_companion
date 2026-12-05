@@ -552,6 +552,8 @@ class RealtimeVoiceSettings(BaseSettings):
             转写；批量为主、流式双轨可开（默认关闭）——开启时中途结果为
             真增量，关闭时由节流的中途批量转写产生）。
         partial_min_speech_ms: 中途转写的最短已积累语音（低于不送）。
+        segment_reorder_timeout_ms: 生成入口重排等待上限（前序语段仍在
+            转写时最多等这么久，超时按可用顺序放行；0 = 不等待）。
         sentence_max_chars: 助手文本单句上限（超过在标点 / 空格处硬切）。
         tts_chunk_bytes: 下行 TTS 音频分片字节数（WAV 字节流分片）。
         tts_queue_max: 逐句 TTS 队列上限（溢出策略：丢最旧句并计数）。
@@ -596,6 +598,12 @@ class RealtimeVoiceSettings(BaseSettings):
     )
     partial_min_speech_ms: int = Field(
         default=600, ge=100, le=600000, description="中途转写最短已积累语音（毫秒）"
+    )
+    segment_reorder_timeout_ms: int = Field(
+        default=2000,
+        ge=0,
+        le=30000,
+        description="生成入口重排等待上限（毫秒；0 = 不等待，按转写完成序生成）",
     )
     sentence_max_chars: int = Field(
         default=80, ge=10, le=500, description="助手单句字符上限"

@@ -363,6 +363,7 @@ os.environ["REALTIME_VOICE_HEARTBEAT_INTERVAL_MS"] = "15000"
 os.environ["REALTIME_VOICE_BARGE_IN_ENABLED"] = "true"
 os.environ["REALTIME_VOICE_AEC_ENABLED"] = "true"
 os.environ["REALTIME_VOICE_MAX_SESSIONS"] = "2"
+os.environ["REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS"] = "2000"
 
 # --- 联网搜索（SEARCH_ 前缀 → WebSearchSettings；默认关闭 → 测试零真实
 #     连接（搜索 provider 为外部 API）；S3 硬覆盖模式——开发者 shell
