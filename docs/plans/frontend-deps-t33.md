@@ -21,7 +21,7 @@ The advisories live in third-party code the repository cannot patch; the root fi
 - `cd frontend && pixi run npm audit` → `7 vulnerabilities (6 moderate, 1 critical)`. All seven carry `fixAvailable: true` without a Semver-major change: the `@typescript-eslint/eslint-plugin` / `parser` 8.72.2 chain (five entries, all through `minimatch` 10.2.6) and `cross-spawn` 7.0.6 under `eslint`.
 - `npm audit fix --dry-run` reports "added 88, changed 13" — the added count is dry-run bookkeeping. The real change was measured on a scratch copy of `package.json` + `package-lock.json` outside the repository (`npm audit fix --package-lock-only --ignore-scripts --no-fund`):
   - `package.json`: byte-identical afterwards.
-  - `package-lock.json`: thirteen entries change version — `@typescript-eslint/*` (ten entries: eslint-plugin, parser, project-service, scope-manager, tsconfig-utils, type-utils, types, typescript-estree, utils, visitor-keys) 8.72.2 → 8.74.0; `brace-expansion` 5.0.13 → 5.1.2; `cross-spawn` 7.0.6 → 7.1.2; `minimatch` 10.2.6 → 11.0.10 — one entry is added (`@isaacs/nonrecursive-glob-match` 1.1.0), none is removed.
+  - `package-lock.json`: thirteen entries change version — `@typescript-eslint/*` (ten entries: eslint-plugin, parser, project-service, scope-manager, tsconfig-utils, type-utils, types, typescript-estree, utils, visitor-keys) 8.72.2 → 8.74.0; `brace-expansion` 5.0.13 → 5.1.2; `cross-spawn` 7.0.6 → 7.1.2; `minimatch` 10.2.6 → 11.0.10 — one entry is added (`@isaacs/nonrecursive-glob-match` 1.1.0), none is removed. The root entry (`packages[""]`) gains the `engines` metadata npm always writes (`{"node": ">=22 <23"}`, the value in `package.json`) — the scratch probe compared versions only and missed it; the committed lock is thereby the fixed point of npm's own writers, which the install task (`npm ci`) never touches.
   - `npm audit` on the result → `0 vulnerabilities`.
 - `frontend/pixi.toml:32-33`: `install = { cmd = "npm ci", … }` with the comment that names the manual `npm install` for dependency changes. CI installs with the same task (`.github/workflows/ci.yml:144-145`) and caches `~/.npm`.
 - `frontend/README.md:107` documents the install task: ``| `pixi run install` | `npm ci`（按 `package-lock.json` 精确安装，不改写锁文件；增删依赖时手动 `npm install <包>` 后把锁文件一并提交） |``.
@@ -75,7 +75,7 @@ Everything else in `frontend/`; the other three lock files (`pixi.lock` of the t
 | Check | Expected |
 |---|---|
 | `package.json` | unchanged |
-| `package-lock.json` | exactly the change of §0.2: thirteen entries at the new versions, one entry added, none removed |
+| `package-lock.json` | exactly the change of §0.2: thirteen entries at the new versions, one entry added, none removed, and the root entry's `engines` metadata |
 | audit | `found 0 vulnerabilities` |
 | lint / coverage / build | clean / 717 passed at ≥ 96 % / exit 0 |
 
