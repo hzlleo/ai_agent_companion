@@ -151,7 +151,7 @@ which runs one `stream_by_role` call through a fresh `StreamTagStripper` and yie
     ) -> AsyncIterator[str]:
 ```
 
-with `StreamGateOutcomeModel` (a small model in `chat/chat_models.py`, one field `retried: bool = False`). Its contract:
+with `StreamGateOutcomeModel` (a small model in `chat/chat_models.py`, two fields: `retried: bool = False` and `opening_violated: bool = False`). Its contract:
 
 1. Guard disabled → every chunk of the first stream is yielded at once and nothing is held.
 2. Otherwise the visible chunks of the first stream are collected in a buffer. While the buffer is neither judged violating nor complete — complete means it has a sentence end (`find_sentence_boundary(buffer)` is not `None`) or has reached `STREAM_GATE_MAX_CHARS` — nothing is yielded.
@@ -213,12 +213,12 @@ tests = [
 All edits replace the cited text; the implementer reads the whole section first (LEDGER 15.3-15.4).
 
 1. `docs/backend/chat.md`
-   - 281-286: `；\`stream_reply\` 不重试。` becomes `；\`stream_reply\` 先扣住首段逐块检测（未命中的缓冲到首句成稿或达 120 字才放行），命中即关掉首条流、带同一套提醒与温度重开一次，重试结果无条件采用；已放行之后的违规在流结束时检测，命中则给下一轮追加一次角色提醒。`
+   - 281-286: `；\`stream_reply\` 不重试。` becomes `；\`stream_reply\` 先扣住首段逐块检测（未命中的缓冲到首句成稿或达 120 字才放行），命中即关掉首条流、带同一套提醒与温度重开一次，重试结果无条件采用；已放行之后的违规在流结束时检测，命中时可重试则给下一轮追加一次角色提醒，重试禁用则只记一条日志；`COMPLIANCE_MAX_RETRIES=0` 时失守的首段照常交付：门在命中时记一条日志、不置待发提醒（收尾检测不对该流运行）。`
    - 363: the heading becomes `### 强化重试（\`reply\` / 换一变体共用同一单元）`, and the section's first sentence states the truth: `reply` and the swipe surface call the same unit `chat_with_compliance_retry`; the stream first-segment gate carries its own retry with the same semantics because it yields and has to close the abandoned stream. (The first version of this line said all three surfaces call the same unit — untrue, and the first review found the six places that repeated it.)
-   - 396-401 `### 流式边界（锁定）`: `\`stream_reply\` **不重试**：增量块已经逐块交给消费方，无法回头重说一遍，检测面因此只覆盖非流式 \`reply\`；` becomes `\`stream_reply\` 的重试面是**首段**：首段逐块检测，未命中的缓冲到首句成稿（或达 120 字）才放行，命中助手腔时消费方还什么都没看到，于是关掉首条流、带提醒块与提升温度重开一次；放行点全表——首句成稿（首个增量是截至成稿那一块的缓冲整体）/ 缓冲触及 120 字（整段放行，不截断）/ 首流结束（无句末边界的短回复一次交付）/ 重试禁用且命中（截至命中块的缓冲整体即刻放行）；首段放行之后的增量照常逐块交付，流结束时再检测全文，命中只给下一轮追加一次角色提醒（已交付的文本不撤回、不改写）；`
+   - 396-401 `### 流式边界（锁定）`: `\`stream_reply\` **不重试**：增量块已经逐块交给消费方，无法回头重说一遍，检测面因此只覆盖非流式 \`reply\`；` becomes `\`stream_reply\` 的重试面是**首段**：首段逐块检测，未命中的缓冲到首句成稿（或达 120 字）才放行，命中助手腔时消费方还什么都没看到，于是关掉首条流、带提醒块与提升温度重开一次；放行点全表——首句成稿（首个增量是截至成稿那一块的缓冲整体）/ 缓冲触及 120 字（整段放行，不截断）/ 首流结束（无句末边界的短回复一次交付）/ 重试禁用且命中（截至命中块的缓冲整体即刻放行）；首段放行之后的增量照常逐块交付，流结束时再检测全文，命中时可重试则给下一轮追加一次角色提醒，重试禁用则只记一条日志（已交付的文本不撤回、不改写）；`COMPLIANCE_MAX_RETRIES=0` 时失守的首段照常交付：门在命中时记一条日志、不置待发提醒（收尾检测不对该流运行）；`
    - 465-471 `### stream_reply 边界`: after `落库正文 = 已放行（客户端实际可见）文本。` add `首段成稿前不交付（放行点全表见「流式边界」）——第一个增量是截至首句成稿那一块的缓冲整体（无句末边界时放行缓冲触及 120 字的整段——不截断：119 字缓冲后接 7 字增量即一次放行 126 字；重试禁用且命中时，截至命中块的缓冲整体即刻放行），其后的增量照常；带待发角色提醒的会话，其首条流的消息末尾多一个提醒 system 块（一次性，不落回合）。`
    - the swipes section (622 onward): one sentence — every candidate passes the same compliance guard as `reply`; a violating candidate is regenerated once with the reminder block.
-2. `docs/backend/realtime-voice.md` 51-54 and 372: the sentence that says the stream path has no retry becomes: the stream path retries on its first segment and leaves a reminder for the next turn for the rest; the session's own sentence buffering is unaffected.
+2. `docs/backend/realtime-voice.md` 51-54 and 372: the sentence that says the stream path has no retry becomes: the stream path retries on its first segment and, for the rest, leaves a reminder for the next turn when retries are enabled and only logs a warning when they are disabled; the session's own sentence buffering is unaffected.
 3. `docs/backend/README.md:19`: the same clause in its summary row.
 4. Statements the fifth review found still describing the stream at the old granularity or without their condition — they were not in the first prescription and are part of the contract: the chain-order diagram of `chat.md` (a buffer that is not judged violating is held until the first sentence is complete, then the chunks are yielded one by one); the three comments of `chat/cli.py` — which also say that only such a buffer is held before the first sentence is complete — and the docstring of `RecordingOutput` in `test_chat_cli.py` (the delivered increments are written one by one — not "token granularity"); the sentence about the retry text being parsed by the output protocol names its subject, the non-streaming `reply` (the stream path runs no protocol); the `pending_compliance_nudge` entry in `chat_models.py` says the flag is set only when retries are allowed; the test index of `chat.md` names every case of `test_chat_stream_gate.py`.
 
@@ -323,7 +323,7 @@ Every row runs the §3.1 command (148 cases); each run was made from a backup co
 | 6 | the cap is ignored | `test_opening_without_terminator_is_released_at_the_cap` |
 | 7 | the disabled guard still gates | `test_disabled_guard_holds_nothing` |
 | 8 | `max_retries=0` retries anyway | 2 failed: `test_violating_opening_with_retries_disabled_is_delivered`, `test_opening_violation_is_logged_even_when_the_full_text_no_longer_matches` |
-| 9 | the closing check is removed | 2 failed: `test_violating_opening_with_retries_disabled_is_delivered` (it counts the warning the closing check writes) and `test_clean_opening_with_violating_rest_leaves_a_reminder` |
+| 9 | the closing check is removed | `test_clean_opening_with_violating_rest_leaves_a_reminder` — only this case since the gate logs a violating opening itself; before that fix the retries-disabled case counted the closing check's warning too |
 | 10 | the retried stream is checked again | `test_retried_stream_is_not_checked_again` |
 | 11 | the gate does not consume the pending reminder for its first stream | 2 failed: `test_pending_reminder_is_added_to_the_next_stream_once`, `test_pending_reminder_is_not_duplicated_on_stream_retry` |
 | 12 | `reply` does not consume the pending reminder | 2 failed: `test_pending_reminder_is_added_to_the_next_reply_once`, `test_pending_reminder_reaches_the_tool_loop_first_attempt` |

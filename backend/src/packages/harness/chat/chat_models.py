@@ -199,12 +199,12 @@ class StreamGateOutcomeModel(BaseModel):
     Attributes:
         retried: 首段命中后是否已关流重试（True = 消费方收到的全部来自
             重试流——收尾不再对全文做二次检测）。
-        opening_violated: 首段已判失守（重试禁用时由门在命中处记日志——
-            收尾检测跳过该流）。
+        opening_violated: 首段命中且重试禁用（门在命中处记日志——收尾检测
+            跳过该流；可重试时置位的是 ``retried``）。
     """
 
     retried: bool = Field(default=False, description="首段命中后是否已关流重试")
     opening_violated: bool = Field(
         default=False,
-        description="首段已判失守：重试禁用时由门在命中处记日志，收尾检测跳过该流",
+        description="首段命中且重试禁用：门在命中处记日志，收尾检测跳过该流（可重试时置位的是 retried）",
     )
