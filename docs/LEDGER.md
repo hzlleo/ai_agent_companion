@@ -99,13 +99,14 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，**已合并 PR #56 → main `a3faf7d`**）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，PR #57 未合并，基分支已改为 main）；后续按 §6 分片顺序 |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，**已合并 PR #56 → main `a3faf7d`**）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，8 步复验证据 `844d68df`，**已合并 PR #57 → main `63ddf34`**）；切片 5 **T26+T27 门禁输入完整性**（coverage 命名空间包盲区 + 证据哈希根补全，分支 `fix/t26-t27-gate-inputs`，任务书 `docs/plans/t26-t27-coverage-completeness.md`，进行中）；后续按 §6 分片顺序 |
 
-**当前分支状态**（2026-12-04 核对）：
-- main：`a3faf7d`（PR #56 合并点）——R1–R4 全部完成 + 技术债切片 1–4（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54 / T1 PR #55 / T6+T7 PR #56）。
-- `perf/coverage-xdist`：T6+T7，已随 PR #56 合并，可删除。
-- `fix/t6-spillover`：T6 外溢第一批，已合入 main `a3faf7d`，PR #57（基分支 `main`）未合并（切片记录见第 5 节）。
-- 远端除上述三支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
+**当前分支状态**（2026-12-05 核对）：
+- main：`63ddf34`（PR #57 合并点）——R1–R4 全部完成 + 技术债切片 1–4（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54 / T1 PR #55 / T6+T7 PR #56）+ 切片 4b T6 外溢第一批（PR #57）。
+- `perf/coverage-xdist`：T6+T7，已随 PR #56 合并，远端分支仍在，可删除。
+- `fix/t6-spillover`：T6 外溢第一批，已随 PR #57 合并到 main `63ddf34`，远端分支仍在，可删除（切片记录见第 5 节）。
+- `fix/t26-t27-gate-inputs`：T26+T27，进行中（任务书 `docs/plans/t26-t27-coverage-completeness.md`）。
+- 远端除 main 与上述三支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
 
 ## 4. 全部拍板记录（原文语义）
 
@@ -177,6 +178,22 @@
 - 通道扩展：SmsForwarder + WhatsApp Cloud API。
 - 前端/Canvas：路由级 lazy split，超过 1MB 触发拆分与体积门。
 - 平台化（R4-7）具体面：多角色模型路由与外部工具扩展注册，为本轮拟稿；如与实际预期不符可再拍板。
+
+### 技术债清零拍板（用户，2026-12-05）
+
+**T26 coverage 命名空间包盲区 = 乙 + 甲**（两者都做，同一切片 `fix/t26-t27-gate-inputs`）：
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| 甲 目录形态 source | 测量层面的根修：从未被导入的模块按 0% 进入报告与所在分组，覆盖率数字不再虚高 | 采集口径改变，须重跑 T6 变异矩阵；配置多一个环境变量与一个 `[report]` 段选项 | **选定（与乙并用）** |
+| 乙 门禁脚本加磁盘-报告完整性检查 | 不依赖 coverage 自身的发现逻辑：配置回退、coverage 升级改变发现行为时，仍会点名缺出的文件 | 只能发现「报告里缺文件」，不改变测量口径；任务行多一个选项 | **选定（与甲并用）** |
+| 丙 记为例外 | 零改动 | 盲区长期存在：新模块若从未被测试导入，门禁对它不可见 | 非选定 |
+
+**T27 门禁链读取的文件 = 全部纳入证据哈希根**：`frontend/tsconfig.json`、`frontend/tsconfig.node.json`、`frontend/index.html`、`backend/.env.example` 与四个 lock 文件（`pixi.lock` / `backend/pixi.lock` / `frontend/pixi.lock` / `frontend/package-lock.json`）。三案：全部纳入（同一 sha8 覆盖门禁的全部输入，代价是改 lock 也改 sha8）/ 只纳入配置与入口文件而 lock 记为有意排除（sha8 不钉工具版本——采集机制依赖 coverage wheel 的启动钩子，lock 升级可改门禁行为）/ 记为例外。**选定全部纳入**。连带事实：`frontend` 的 `npm install` 会给已提交的 `package-lock.json` 补写根包的 `engines` 元数据（3 行），当前提交态不是该命令的不动点——lock 入哈希根的前提是把规整后的 lock 提交进仓，使装过依赖的树与干净检出算出同一 sha8。
+
+**企微心跳循环的两套停机机制**：未拍板。用户要求先由 Oracle 深度评估能否抽出共享 Helper 或抽象基建、或有更优根修（允许推翻抽共享），结论出来后再定（台账 T28）。
+
+**分片顺序**：T26+T27 先做，完成后再进 R5-1 批（T8/T9/T11/T14/T12）。
 
 ## 5. 工程实现事实（恢复续跑所需）
 
@@ -3587,12 +3604,13 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T23 | Ollama `pull` 在 fake-ip 代理下失败（SSRF 检查拒 `198.18.0.0/15`，无开关） | P3 | R4-8 工具链 | 环境问题非代码；长期解法：代理 `fake-ip-filter` 加 `*.ollama.ai` / `*.r2.cloudflarestorage.com`；已手动导入 bge-m3 | 环境项（用户侧） |
 | T24 | `_annotation_for` 等 schema 编译器死代码 / 探针库 `/tmp/opencode/ext_probe/` 维护 | — | schema 编译器 | 已删；探针库是 Oracle 工作区，不入仓 | ✅ 已闭合 |
 | T25 | `wecom_client.py:452-455` 停机 vs 心跳休眠调度竞态（覆盖行 455 间歇缺失） | P3 | T6 Oracle 深审 | 新增确定性用例：闸门式休眠把心跳停在等待内之后再请求停机，该退出路径每次执行；既有生命周期用例与生产代码均未动 | ✅ 已闭合（`fix/t6-spillover`，§5） |
-| T26 | coverage 发现不了从未被导入的模块：`app` / `packages` 是 PEP 420 命名空间包，`source_pkgs` 形态下未执行文件的发现不运行；台账原记的 `include_namespace_packages = true` 实测无效（探针模块不进 `coverage.json`）。现状影响为零（227 个模块全部被导入） | P3 | T6 Oracle 深审 | 三方案待拍板：甲 目录形态 source（经 coverage 配置的 `${VAR}` 替换注入绝对路径 + `include_namespace_packages = true`，从未导入的模块按 0% 计入分组，须重跑 T6 变异矩阵）；乙 `check_coverage_per_module.py` 加磁盘-报告完整性检查（缺文件即退出 1 并列出）；丙 记为例外 | 待拍板 |
-| T27 | 证据哈希根仍缺门禁链会读取的文件：`frontend/tsconfig.json`（及 `tsconfig.node.json`，决定 tsc 门的严格度）、`frontend/index.html`（vite 构建入口）、`backend/.env.example`（surface-check 读）、四个 lock 文件 | P3 | T6 外溢 Oracle 深审 | 待拍板：全部纳入 `_HASH_ROOTS` / 只纳入配置与入口文件而 lock 文件记为有意排除 / 记为例外。纳入即改变此后所有 sha8 | 待拍板 |
+| T26 | coverage 发现不了从未被导入的模块：`app` / `packages` 是 PEP 420 命名空间包，`source_pkgs` 形态下未执行文件的发现不运行；`include_namespace_packages` 在该形态下无效（且该项只在 `[report]` 段被识别，写在 `[run]` 段会被忽略并告警）。现状影响为零（227 个模块全部被导入） | P3 | T6 Oracle 深审 | 2026-12-05 拍板乙 + 甲。甲：`.coveragerc-xdist` 改目录形态 `source = ${COVERAGE_SOURCE_ROOT}/app, ${COVERAGE_SOURCE_ROOT}/packages`（任务行注入绝对路径）+ `[report] include_namespace_packages = true`，从未导入的模块按 0% 计入所在分组；乙：`check_coverage_per_module.py` 加 `--source-root` 磁盘-报告完整性检查（缺文件即退出 1 并列出） | 待修（切片 `fix/t26-t27-gate-inputs`） |
+| T27 | 证据哈希根仍缺门禁链会读取的文件：`frontend/tsconfig.json`（及 `tsconfig.node.json`，决定 tsc 门的严格度）、`frontend/index.html`（vite 构建入口）、`backend/.env.example`（surface-check 读）、四个 lock 文件 | P3 | T6 外溢 Oracle 深审 | 2026-12-05 拍板全部纳入 `_HASH_ROOTS`（上列八个文件）；并把 `frontend/package-lock.json` 提交为 `npm install` 的不动点（补 3 行 `engines` 元数据），否则装过依赖的树与干净检出的 sha8 不同。纳入即改变此后所有 sha8 | 待修（切片 `fix/t26-t27-gate-inputs`） |
+| T28 | 企微长连接 `_heartbeat_loop` 同时带两套停机机制（停机事件 + 任务取消）：对终止而言停机事件那套冗余，唯一效用是压掉停机请求之后、取消送达之前窗口里的一条 ping；全仓 8 个通道 runner 的「可被停机打断的等待」至少三种写法并存 | P3 | T6 外溢切片观察 | 用户要求 Oracle 先深度评估：能否抽共享 Helper / 抽象基建，或有更优根修（允许推翻抽共享）；结论出来后拍板 | 待拍板（Oracle 评估后） |
 
-**拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）、T26（coverage 命名空间包盲区——三方案）、T27（门禁链读取的文件是否入证据哈希根）。
+**拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）、T28（企微心跳循环的两套停机机制——Oracle 评估共享基建 / 更优根修后拍板）。T26 与 T27 已于 2026-12-05 拍板（§4「技术债清零拍板」）。
 
-**建议分片顺序**（Live 前置）：① T1（P1，修法明确）→ ② T6+T7（独立工程，收益 verify-slice ~170s；先查丢测试原因）→ ③ T8/T9/T11/T14/T12（R5-1 同批次，语音/合规面）→ ④ T10（R5-2）→ ⑤ T2/T3/T4（R4-8 遗留，有 bench 验收）→ ⑥ T16/T17/E2-E4（注册表 API，同一切片）→ ⑦ T13/T18/T19/T20/T21（待拍板后）。
+**建议分片顺序**（Live 前置）：① T1（P1，已完成）→ ② T6+T7（已完成）→ ③ T6 外溢第一批 T25（已完成）→ ④ T26+T27（已拍板，先于 R5-1）→ ⑤ T8/T9/T11/T14/T12（R5-1 同批次，语音/合规面）→ ⑥ T10（R5-2）→ ⑦ T2/T3/T4（R4-8 遗留，有 bench 验收）→ ⑧ T16/T17/E2-E4（注册表 API，同一切片）→ ⑨ T13/T18/T19/T20/T21（待拍板后）。T28 随 Oracle 评估结论另行排期。
 
 ### 缓解台账（非根修，已排期）
 
@@ -3620,7 +3638,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - **闭合机制**：绕开 pytest-cov 的 xdist 集成——任务不传 `--cov`，coverage 7.17.2 **wheel 自带 `a1_coverage.pth`**（`dist-info/RECORD` 第 4 行，随 `pixi.lock` 钉死）在见到 `COVERAGE_PROCESS_START` 的每个解释器进程自动 `process_startup()`；专用 `backend/.coveragerc-xdist`（`parallel = true` + `source_pkgs = app, packages`）；`COVERAGE_FILE` 指向 `backend/.coverage-data/`；四段式任务 pytest `-n auto --maxprocesses=8` → `coverage combine` → `coverage json` → 逐组门禁 + `--min-files 200`。
 - **数据完整性守卫**：`--min-files` 是与分组构成无关的粗粒度完整性兜底；实测「仅 controller 数据」形态归类 36 文件、6 组 <80%，逐组门禁同样红——该下限无独占拦截场景，保留为纵深防御。
 - **实测**：pytest 段 266.4s → 113.5s（8 worker，比 0.43）；归类面 227 文件 / 22,310 语句 / 21,299 覆盖行与串行除 1 行计时抖动外一致（覆盖 21,299↔21,300；json 逐文件 diff 唯一差异 = `wecom_client.py:455`）；四组变异全红。
-- **记台账（范围外）**：① `verify_slice.py` 的 `_HASH_ROOTS` 不含 `backend/.coveragerc-xdist`——**已闭合**（`fix/t6-spillover`，§5：根已纳入，并有从任务行解析路径的守卫测试）；② `src/app`、`src/packages`、`src/packages/harness`、`src/tests` 全无 `__init__.py`（PEP 420），两种 source 形态都**只报执行过的文件**，从未导入的模块对 80% 门禁不可见——台账原记的 `include_namespace_packages = true` **实测无效**（命名空间包作 `source_pkgs` 时未执行文件的发现不运行），现状影响为零，三方案待拍板（T26）。
+- **记台账（范围外）**：① `verify_slice.py` 的 `_HASH_ROOTS` 不含 `backend/.coveragerc-xdist`——**已闭合**（`fix/t6-spillover`，§5：根已纳入，并有从任务行解析路径的守卫测试）；② `src/app`、`src/packages`、`src/packages/harness`、`src/tests` 全无 `__init__.py`（PEP 420），两种 source 形态都**只报执行过的文件**，从未导入的模块对 80% 门禁不可见——台账原记的 `include_namespace_packages = true` **实测无效**（命名空间包作 `source_pkgs` 时未执行文件的发现不运行），现状影响为零；2026-12-05 拍板乙 + 甲，由切片 `fix/t26-t27-gate-inputs` 修复（T26）。
 
 ## 7. 恢复指引（新会话首读）
 
