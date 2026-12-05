@@ -9,11 +9,16 @@
 ### 步骤一：无证据包不审
 
 1. 打开 `docs/evidence/<slice>-<sha8>.json`；缺失即停止复核，退回执行者。
-2. 复算源码树标识：`cd backend && pixi run verify-slice -- --hash-only`，
-   与证据包 `sha8` / `source_tree.aggregate_sha256` 对照——不一致说明证据
-   对应的是另一份源码。哈希口径剔除 `.egg-info` / 缓存 / 依赖目录（与红
-   探针副本的忽略口径一致），所以把源码拷到干净副本（不含 `*.egg-info`）
-   复算应得同一 sha8；自己装过 editable 包也不会改变标识。
+2. 复算源码树标识：先检出 LEDGER 切片记录里点名的提交——哈希根含
+   `docs/`，记录证据的台账提交晚于被验证的树，在合并后的分支头上复算
+   得到的是另一个标识——再执行 `cd backend && pixi run verify-slice --
+   --hash-only`，与证据包 `sha8` / `source_tree.aggregate_sha256` 对照——
+   不一致说明证据对应的是另一份源码。哈希口径覆盖 git 跟踪的全部常规
+   文件（闭集由 `scripts/check_hash_roots.py` 在 `pixi run gates` 里
+   校验），剔除 `.egg-info` / 缓存 / 依赖目录与本地证据目录
+   `docs/evidence/`（与红探针副本的忽略口径一致），所以把源码拷到干净
+   副本（不含 `*.egg-info`）复算应得同一 sha8；自己装过 editable 包、
+   跑过 `npm ci` 也不会改变标识。
 3. 检查 `result=pass`、`failed_steps=[]`，且每个步骤 `summary_matched=true`
    （退出码 0 但摘要缺失在 `verify_slice` 里已判失败；手工复核同样口径）。
 4. 抽查 `docs/evidence/logs/` 中 coverage-gates / gates 两份日志的尾部摘要与
@@ -65,7 +70,7 @@
 - 本次 diff（由主 Agent 提供；你自己不跑 git）
 
 必须完成的检查：
-1. 证据自洽：sha8 与当前源码树复算一致；每步 summary_matched=true；
+1. 证据自洽：sha8 与 LEDGER 点名的提交的源码树复算一致；每步 summary_matched=true；
    日志尾部摘要与 JSON 计数一致。任一处对不上就判 FAIL。
 2. 删实现会红：对至少 2 个本次新增/修改的符号执行
    `pixi run red-probe --symbol <module:attr>`，必须见 RED。
