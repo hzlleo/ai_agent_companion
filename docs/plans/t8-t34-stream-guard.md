@@ -496,6 +496,19 @@ The conditions for the closing documentation remain those of rounds 3–5; the r
 
 The reviewer's session stopped after a tool call and delivered no verdict; the working tree was untouched (HEAD `d724591`, an empty `git status --short`). Its probe directory held one script, which asked: with retries disabled, is exactly one warning always logged? The main agent ran it. Three of its five scenarios logged no warning at all: an opening that violates on the hedge rule — `总的来说需要说明的是`, `抱歉，不过其实`, `有什么可以帮你，不过其实` — followed by 320 characters. The hedge rule applies only to texts of at most 300 characters, so the gate saw the violation and released the buffer at the hit, and the closing check over the whole text found nothing. The book and the docs had promised one logged warning. Disposition: the gate logs a violating opening at the hit with retries disabled and marks the outcome, and the closing check skips a stream whose opening was already logged (§1.3, §3.2, rows 26–27 of §3.3).
 
-#### Oracle review, round 7
+#### Oracle review, round 7 — `0f6eaf8..5d9f467` (the first session ended without a report; the rerun took 16 minutes; read-only)
+
+Verdict of the rerun **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — all wording; the behaviour, the tests and the gates raised nothing. The reviewer ran the predecessor's probe on both trees (five scenarios with one warning each on `5d9f467`; none for three of them on `0f6eaf8`) and seventeen scenarios of its own — a violating opening with retries enabled and with retries disabled; a clean opening with a later violation under both settings; the guard disabled; a retried stream that is itself violating; a stream that ends before the gate opens (three shapes); a consumer that breaks off (two shapes); an empty retry stream; a clean stream — and found exactly one warning for every violating stream, carrying the score and kinds of the signal detected at the hit; judged the skip condition keyed on the right object (`_stream_with_gate` is called once, with the same outcome) and judged it acceptable that a later violation of another kind is not logged again once the opening was logged (under the same setting `reply` also logs once); re-observed rows 26, 27, 8, 24 and 25 with the results recorded in §3.3; confirmed 148 = 118 + 9 + 4 + 12 + 3 + 2, the helper's default behaviour for the unchanged cases, and that the added lines carry no metadata.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | The rewrite of the fix dropped one cell of the truth: with retries disabled, a clean opening and a violation after the release, the closing check logs one line and leaves no reminder. The module docstring and two passages of `chat.md` had narrowed the `MAX_RETRIES=0` clause to a violating opening; `realtime-voice.md` still said a closing hit always leaves a reminder | Fixed in the four places (`3122776`); both outcomes are stated |
+| P3 | The gate docstring's sentence about a stream that ends before the gate opened still said "a hit is a retry", unconditionally — the twin in code of the sixth review's third finding | Fixed |
+| P3 | In this book, §1.3 still described the outcome model with one field, and §3.3's row 9 still attributed the retries-disabled log to the closing check | Fixed |
+| P3 | The flag's description said "the opening was judged violated" as its setting condition; it is set only when a hit meets disabled retries | Fixed |
+
+The conditions for the closing documentation remain those of rounds 3–6; this FAIL is to be copied as written.
+
+#### Oracle review, round 8
 
 Recorded when it happens.
