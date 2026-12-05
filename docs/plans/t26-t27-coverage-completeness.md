@@ -12,7 +12,7 @@
 10. Commits as landed: task book first; then one commit carrying the implementer's changes, the task book corrections found at verification and the refreshed assertion baseline (the assertion gate is red for a commit that adds a test file without the baseline); review fixes follow (round 1 is recorded in §7); the slice's own LEDGER record is last — other ledger decisions may land in between. Branch `fix/t26-t27-gate-inputs` on `main` `63ddf34`; slice name `t26-t27`.
 11. Canonical hash consequence: 796 → 880 files (= every tracked regular file: the 877 of the census plus the three files this slice adds), so every sha8 computed after this slice differs from the ones recorded before it; earlier values stay valid as identifiers of their own trees.
 12. The evidence sha8 of this slice identifies the tree of the last commit before the slice's own LEDGER record (line 8) — not of any other ledger commit.
-13. Oracle deep review, round 1, on the tree of `3963cc8`: PASS, 0 P0 / 0 P1 / 3 P2 / 7 P3. Every P2 and the P3 items listed in §7 were fixed before the evidence run; §7 is the record, and where a fix changes a statement of §1-§3 the statement was updated in place and marked with the finding's id.
+13. Oracle deep review, round 1, on the tree of `3963cc8`: PASS, 0 P0 / 0 P1 / 3 P2 / 7 P3. Every P2 and the P3 findings listed in §7 were fixed before the evidence run; §7 is the record, and where a fix changes a statement of §1-§3 the statement was updated in place and marked with the finding's id.
 
 ---
 
