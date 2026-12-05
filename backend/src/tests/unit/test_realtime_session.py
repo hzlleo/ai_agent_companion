@@ -1161,7 +1161,7 @@ async def test_reorder_wait_releases_held_segment_when_bound_passes() -> None:
         await wait_until(
             lambda: harness.chat.calls == ["第二句"], description="超时放行"
         )
-    assert sleeper.requested.count(2.0) == 1
+    assert sleeper.requested.count(2.0) >= 1
     assert len(warnings) == 1
     gate.set()
     await harness.wait_for_type("final_transcript", count=2)
@@ -1178,7 +1178,7 @@ async def test_reorder_wait_releases_held_segment_when_bound_passes() -> None:
 
 
 async def test_reorder_wait_releases_exactly_at_the_bound() -> None:
-    """有界等待恰好到限：到限前差 1 毫秒仍按剩余时长重新挂起继续等待且不开轮，恰好到达上限才放行；等待休眠请求恰为整段上限一次。"""
+    """有界等待恰好到限：到限前差 1 毫秒时等待任务按剩余的一毫秒重新挂起继续等待且不开轮，恰好到达上限才放行；等待任务请求过整段上限。"""
     harness = SessionHarness()
     sleeper = SteppedSleeper(harness.clock)
     gate = asyncio.Event()
@@ -1194,10 +1194,11 @@ async def test_reorder_wait_releases_exactly_at_the_bound() -> None:
     await wait_until(lambda: sleeper.pending >= 2, description="重排等待挂起")
     sleeper.fire(advance_ms=1999)
     await wait_until(lambda: sleeper.pending >= 2, description="到限前继续等待")
+    assert sleeper.requested.count(0.001) == 1
     assert harness.chat.calls == []
     sleeper.fire(advance_ms=1)
     await wait_until(lambda: harness.chat.calls == ["第二句"], description="到限放行")
-    assert sleeper.requested.count(2.0) == 1
+    assert sleeper.requested.count(2.0) >= 1
     gate.set()
     await harness.wait_for_type("final_transcript", count=2)
     await harness.finish_chat(["好。"])

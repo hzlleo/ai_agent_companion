@@ -527,8 +527,8 @@ class SteppedSleeper:
 
     @property
     def pending(self) -> int:
-        """仍在挂起的休眠调用数（取消后的调用不计）。"""
-        return len(self._futures)
+        """仍在挂起的休眠调用数（已放行或已取消的调用不计）。"""
+        return sum(1 for future in self._futures if not future.done())
 
     async def __call__(self, seconds: float) -> None:
         """挂起直到下一次 ``fire``（或调用方任务取消）。"""
