@@ -20,7 +20,7 @@
 | 沙盒 DTO 漂移门 | `pixi run sandbox-drift` | 沙盒 wire 契约 16 项文本镜像比对（backend `sandbox_models.py` ↔ `docker/tool-sandbox-agent` 树定义块——8 模型块 + 8 常量行，任一侧漂移即红） |
 | DTO schema fixture 门 | 后端 `test_dto_schema_fixture.py` + 前端 `dtoContract.test.ts` | 49 组共享 wire 契约双侧比对（fixture 经 `pixi run export-dto-schemas` 再生，后端改动未重导出 / 前端类型漂移均即红） |
 | 覆盖率门 | `pixi run coverage-gates` | 按模块 ≥80% enforce + 归类文件总数 ≥200（数据完整性下限）+ 磁盘-报告完整性（`--source-root`：`src/app` 与 `src/packages` 下每个 Python 源文件都必须出现在报告中） |
-| 哈希根闭集门 | `pixi run hash-roots` | git 已跟踪的常规文件与切片证据哈希的文件集合必须相等（漏登记 / 本地产物混入均即红；子模组指针不算文件） |
+| 哈希根闭集门 | `pixi run hash-roots` | git 已跟踪的常规文件与切片证据哈希的文件集合必须相等（漏登记 / 本地产物混入均即红；子模组指针不算文件）；该校验同时是全量 pytest 里的一个用例——哈希根下出现任何未跟踪文件，`tests-all` / `coverage-gates` 即红 |
 | SeekDB 真引擎套件 | CI 专用步骤 `pixi run pytest src/tests/integration_seekdb -v --asyncio-mode=auto`（本地 `pixi run tests-seekdb`） | 16 用例：迁移链 round-trip + 并发不变式 + 混合检索往返 + 写路径统计刷新可观测——真引擎强制（缺 env 即 `pytest.fail`，不跳过） |
 
 ## coverage-gates 的 xdist 机制（并行覆盖率采集）

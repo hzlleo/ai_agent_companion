@@ -1,9 +1,8 @@
-"""切片证据哈希根的守卫测试——覆盖率采集配置与门禁定义文件必须参与源码树哈希。
+"""切片证据哈希根的守卫测试——采集配置、门禁定义文件与前端安装命令。
 
 证据哈希（``scripts/verify_slice.py`` 的 ``compute_tree_digest``）只枚举手工
-维护的哈希根列表内的文件；根列表与门禁链实际读取的文件之间没有自动绑定，
-漏登记的文件被改动时哈希不变，「同一哈希」就证明不了两次验收用的是同一份
-门禁定义。本文件钉住三件事：
+维护的哈希根列表内的文件；根列表与 git 跟踪文件集合的绑定由闭集门
+``scripts/check_hash_roots.py`` 负责。本文件钉住三件事：
 
     - ``coverage-gates`` 任务行内 ``COVERAGE_PROCESS_START=`` 指向的覆盖率
       采集配置在哈希文件集合内；
@@ -68,8 +67,8 @@ def _load_script() -> ModuleType:
 MODULE = _load_script()
 
 #: 证据哈希实际覆盖的仓库相对路径集合（``compute_tree_digest()`` 返回的文件级
-#: 哈希表的键集合）。一次 ``compute_tree_digest()`` 调用要读取约 800 个文件、
-#: 耗时约 0.17 秒，故该集合只在模块导入时计算一次，两个用例共用同一份结果。
+#: 哈希表的键集合）。一次 ``compute_tree_digest()`` 调用要读取全部已跟踪文件，
+#: 故该集合只在模块导入时计算一次，三个用例共用同一份结果。
 _HASHED_RELATIVE_PATHS: frozenset[str] = frozenset(MODULE.compute_tree_digest()[1])
 
 

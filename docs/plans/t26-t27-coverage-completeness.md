@@ -1,4 +1,4 @@
-## Summary (12 lines)
+## Summary (13 lines)
 
 1. Scope: ledger T26 (coverage never reports a module that no test imports) and T27 (the evidence hash misses inputs the gate chain reads). Three user decisions of 2026-12-05 (LEDGER §4 "技术债清零拍板"): T26 = both remedies — directory-form sources **and** a disk-to-report completeness check; T27 = everything is hashed — every file git tracks; the `frontend` install task runs `npm ci`. No production code changes: gate tooling, tests and docs only.
 2. T26, measurement (甲): `backend/.coveragerc-xdist` switches from `source_pkgs = app, packages` to directory sources `source = ${COVERAGE_SOURCE_ROOT}/app, ${COVERAGE_SOURCE_ROOT}/packages` plus `[report] include_namespace_packages = true`; the `coverage-gates` task line sets `COVERAGE_SOURCE_ROOT=$PIXI_PROJECT_ROOT/src` on the pytest segment. A module that no test imports is then reported with 0 % and counted in its group (measured, §0.2 experiment C).
@@ -9,9 +9,10 @@
 7. T27, install task: `frontend` installs with `npm ci`. `npm install` rewrites the committed lock file (three lines); `npm ci` never writes it (measured), so an installed tree and a clean checkout hash the same. One guard case pins the command.
 8. Consequence of hashing `docs/`: the commit that records a sha8 in the LEDGER always moves the hash. The slice record names the commit whose tree was verified, and `docs/ACCEPTANCE_SOP.md` says to recompute at that commit.
 9. New unit test files → the assertion baseline is refreshed by the main agent, never by the implementer.
-10. Commits as landed: task book first; then one commit carrying the implementer's changes, the task book corrections found at verification and the refreshed assertion baseline (the assertion gate is red for a commit that adds a test file without the baseline); review fixes follow; LEDGER last. Branch `fix/t26-t27-gate-inputs` on `main` `63ddf34`; slice name `t26-t27`.
+10. Commits as landed: task book first; then one commit carrying the implementer's changes, the task book corrections found at verification and the refreshed assertion baseline (the assertion gate is red for a commit that adds a test file without the baseline); review fixes follow (round 1 is recorded in §7); the slice's own LEDGER record is last — other ledger decisions may land in between. Branch `fix/t26-t27-gate-inputs` on `main` `63ddf34`; slice name `t26-t27`.
 11. Canonical hash consequence: 796 → 880 files (= every tracked regular file: the 877 of the census plus the three files this slice adds), so every sha8 computed after this slice differs from the ones recorded before it; earlier values stay valid as identifiers of their own trees.
-12. The evidence sha8 of this slice identifies the tree of the last commit before the LEDGER record (line 8).
+12. The evidence sha8 of this slice identifies the tree of the last commit before the slice's own LEDGER record (line 8) — not of any other ledger commit.
+13. Oracle deep review, round 1, on the tree of `3963cc8`: PASS, 0 P0 / 0 P1 / 3 P2 / 7 P3. Every P2 and the P3 items listed in §7 were fixed before the evidence run; §7 is the record, and where a fix changes a statement of §1-§3 the statement was updated in place and marked with the finding's id.
 
 ---
 
@@ -52,7 +53,7 @@ Repository facts on `63ddf34`:
 - `scripts/verify_slice.py`: module docstring 1-38 (the hash is described at 23-28); `_HASH_ROOTS` 67-91 (21 entries); `_SKIP_PARTS` 94-96 (`__pycache__`, `.pixi`, `node_modules`, `.mypy_cache`, `.pytest_cache`, `coverage`); `_iter_hash_files` 237-258 accepts single files and directories; `compute_tree_digest` 261-274; the `gates` step description at line 188; `python3 scripts/verify_slice.py --hash-only` on `63ddf34` reports 796 files.
 - Tracked-file census (`git ls-files --stage`, taken on this branch with the present task book included): 881 entries — 875 with mode `100644`, 2 with `100755` (`docker/wechat-gui/entrypoint.sh`, `docker/wechat-gui/poc/run_stack_poc.sh`), 4 with `160000` (the `models/*` submodule pointers). After the roots of §1.4 every `100644` / `100755` entry is inside a root; no tracked path has a directory segment named `coverage` or `evidence`; `docs/` holds 39 tracked Markdown files and nothing else; the only ignored path under `docs/` is `docs/evidence/` (27 local files on this machine at the time of writing).
 - `scripts/surface_check.py:67-74`: the precedent for a script importing a sibling — the scripts directory goes onto `sys.path`, then a plain module-level import.
-- Root `pixi.toml`: line 20 lists the gates; lines 68-69 state that `prose-pin` stays last (its completion marker is the tail summary of the `gates` step); line 70 is the `gates` chain.
+- Root `pixi.toml`: line 20 lists the gates; line 68 states that `prose-pin` stays last (its completion marker is the tail summary of the `gates` step) and line 69 is the note that puts `doc-counts` right after `docs-truth`; line 70 is the `gates` chain.
 - On disk: 227 `.py` files under `backend/src/app` + `backend/src/packages`, no `tests` directory, no `conftest.py`, no `.pyw` — the same number as the report and as the classified count.
 - Gates that apply: `count_sync_tests.py` baseline 0; `assertion_freeze.py --enforce` is red for a new unit test file until the baseline is refreshed; `prose_pin_check.py --gate` forbids new string-literal assertions on message prose; `check_chinese_comments.py` scans `scripts/`; `red-probe-gate` registers source files only.
 
@@ -134,7 +135,7 @@ The task `description` becomes `"全量并行测试（xdist 采集绕开 pytest-
 
 1. `--source-root DIR` — `argparse` with `action="append"`, `type=Path`, `metavar="DIR"`, default `None`; help text states: repeatable, enforce mode only, every Python source file under the directory must appear in the report, a missing file exits 1.
 2. `iter_source_files(root: Path) -> Iterator[Path]` — walks `root` recursively in sorted order and yields the files whose suffix is `.py` or `.pyw`; files under a directory named `__pycache__` are skipped; no directory needs an `__init__.py`. Two module-level frozen constants hold the suffix set and the skipped-directory set.
-3. `find_unreported_source_files(source_roots: Sequence[Path], reported_keys: Iterable[str], report_root: Path) -> tuple[int, list[str]]` — returns `(checked, missing)`. `checked` is the number of Python source files found under all roots. A report key is mapped to an absolute path — used as is when absolute, otherwise `report_root / key` — and resolved; a disk file is resolved the same way. `missing` holds the disk files whose resolved path is not among the reported ones, each shown as a POSIX path relative to `report_root` when possible and as an absolute POSIX path otherwise, sorted.
+3. `find_unreported_source_files(source_roots: Sequence[Path], reported_keys: Iterable[str], report_root: Path) -> tuple[int, list[str]]` — returns `(checked, missing)`. `checked` is the number of Python source files found under all roots. A report key is mapped to an absolute path — used as is when absolute, otherwise `report_base / key` with `report_base = report_root.resolve()` — and resolved; a disk file is resolved the same way; the set of reported paths holds `Path` objects. `missing` holds the disk files whose resolved path is not among the reported ones, each shown as a POSIX path relative to `report_base` when possible and as an absolute POSIX path otherwise, sorted. (Review fixes P2-1 and P3-4: the annotation of the set and the resolving of `report_root` inside the function.)
 4. In `main`, after the `--min-files` check and before the table, when `args.enforce` and `args.source_root` are both truthy:
    - `report_root = args.coverage_json.resolve().parent`;
    - a root that is not a directory prints `[check_coverage_per_module] --source-root 不是目录: <root>` to stderr and returns 2;
@@ -255,11 +256,12 @@ _HASH_ROOTS: tuple[str, ...] = (
 ``gates`` 链里校验——该门需要 git，哈希本身不需要），构建产物目录
 （``.egg-info`` / 缓存 / 依赖）与本地证据目录 ``docs/evidence/`` 不参与
 哈希——editable 安装会在源码树里生成 ``*.egg-info`` 且其内容随安装环境漂移，
-剔除后同一份源码在任何机器上复算得到同一标识（与 ``red_probe.py`` 复制副本
-时的忽略口径一致）。
+剔除后同一份源码在任何机器上复算得到同一标识。CI / 审查者可用 ``--hash-only``
+复算同一标识。脚本只读源码，不改任何仓库状态（coverage.json / 前端 coverage
+目录属工具产物，不在哈希根内）。
 ```
 
-The two sentences that follow (``--hash-only``; the script only reads) stay as they are.
+The whole paragraph takes this form. The first version of this slice kept the parenthetical that equated the skip rules with the ignore list of the red-probe copies and left the two closing sentences as they were; review finding P3-5 showed the claim no longer holds (the skip rules now also cover `docs/evidence/`, which `red_probe.py` never copies), so the parenthetical is gone and the closing sentences are only re-wrapped.
 
 **Why the whole tracked tree and not "the files the chain reads":** "read by a gate" has no crisp boundary — the wording scan of `check_doc_counts.py` reads almost every text file in the repository. "Every tracked regular file" has one, it is what a reviewer means by "the same tree", and it makes the rule of the next section possible.
 
@@ -279,11 +281,11 @@ Module docstring (Chinese): what the gate guarantees — the hashed file set of 
 
 Functions:
 
-1. `parse_tracked_paths(ls_files_output: str) -> list[str]` — parses the output of `git ls-files -z --stage`: entries separated by NUL, each `<mode> <object> <stage>\t<path>`; entries with mode `160000` (submodule pointers) are dropped; returns the paths sorted.
+1. `parse_tracked_paths(ls_files_output: str) -> list[str]` — parses the output of `git ls-files -z --stage`: entries separated by NUL, each `<mode> <object> <stage>\t<path>`; entries with mode `160000` (submodule pointers) are dropped; a path that appears more than once (merge-conflict stages 1 / 2 / 3) is kept once; returns the paths sorted. (Review fix P3-1.)
 2. `diff_hashed_against_tracked(hashed: Iterable[str], tracked: Iterable[str]) -> tuple[list[str], list[str]]` — `(missing, extra)`: tracked paths that are not hashed, and hashed paths that are not tracked; both sorted.
 3. `run_check(tracked: list[str], hashed: list[str]) -> int` — on equality prints `[hash_roots] 已跟踪文件与哈希文件集合一致: <N>` to stdout and returns 0; otherwise prints to stderr one block per non-empty difference — `[hash_roots] 未入哈希根的已跟踪文件（N）——scripts/verify_slice.py 的 _HASH_ROOTS 漏登记:` and `[hash_roots] 被哈希但未被 git 跟踪的文件（N）——本地产物混入哈希会让标识随机器漂移:`, each followed by one `  - <path>` line — and returns 1.
-4. `main(argv: list[str] | None = None) -> int` — runs `git ls-files -z --stage` with `cwd=REPO_ROOT` through `subprocess.run` (`capture_output=True`, `text=True`, no exception on a non-zero code); a non-zero code prints `[hash_roots] git ls-files 失败（本门需要在 git 工作区内运行）:` and the captured stderr to stderr and returns 2; loads the sibling `verify_slice` the way `scripts/surface_check.py` loads `generate_examples_env` (scripts directory on `sys.path`, module-level import) and takes the keys of `compute_tree_digest()[1]`; returns `run_check(tracked, hashed)`.
-5. Exit codes in the docstring: 0 equal; 1 differences; 2 git failed.
+4. `main(argv: list[str] | None = None) -> int` — runs `git ls-files -z --stage` with `cwd=REPO_ROOT` through `subprocess.run` (`capture_output=True`, no `text`, no exception on a non-zero code); an `OSError` while starting git prints `[hash_roots] 无法执行 git ls-files（本门需要在带 git 的 git 工作区内运行）: <error>` to stderr and returns 2; a non-zero code prints `[hash_roots] git ls-files 失败（本门需要在 git 工作区内运行）:` and the captured stderr to stderr and returns 2; stdout and stderr are decoded as UTF-8 with surrogate escapes — the form `os.walk` yields for a path that is not UTF-8, so both sides of the comparison are encoded the same way; loads the sibling `verify_slice` the way `scripts/surface_check.py` loads `generate_examples_env` (scripts directory on `sys.path`, module-level import) and takes the keys of `compute_tree_digest()[1]`; returns `run_check(tracked, hashed)`. (Review fix P3-1: the first version used `text=True` and had no `OSError` branch.)
+5. Exit codes in the docstring: 0 equal; 1 differences; 2 git could not be run or failed.
 
 Wiring:
 
@@ -297,7 +299,7 @@ Wiring:
 
 **Decision:** `frontend/pixi.toml` — line 8 ends with `# npm ci（按 package-lock.json 精确安装，不写锁文件）`; the comment above the task becomes `# 安装前端 npm 依赖（npm ci 按 package-lock.json 精确安装且不改写它：锁文件参与证据哈希，安装过的树必须与干净检出算出同一标识；增删依赖时手动 npm install 后提交锁文件）`; the task becomes `install = { cmd = "npm ci", description = "安装前端 npm 依赖（npm ci，按锁文件精确安装）" }`. `frontend/README.md` line 107 becomes ``| `pixi run install` | `npm ci`（按 `package-lock.json` 精确安装，不改写锁文件；增删依赖时手动 `npm install <包>` 后把锁文件一并提交） |``. `.github/workflows/ci.yml` calls `pixi run install` and is unchanged.
 
-**Decision:** one guard case in `backend/src/tests/unit/test_verify_slice_hash_roots.py`, `test_frontend_install_does_not_rewrite_hashed_files`: loads `frontend/pixi.toml` with `tomllib` and asserts `manifest["tasks"]["install"]["cmd"] == "npm ci"`. The module docstring changes from two pinned things to three and names the third: the frontend lock file is hashed, so the install command must be the one that never writes it; the sentence that says how many cases share the computed key set follows the count. The two existing cases are untouched.
+**Decision:** one guard case in `backend/src/tests/unit/test_verify_slice_hash_roots.py`, `test_frontend_install_does_not_rewrite_hashed_files`: loads `frontend/pixi.toml` with `tomllib` and asserts `manifest["tasks"]["install"]["cmd"] == "npm ci"`. The module docstring changes from two pinned things to three and names the third: the frontend lock file is hashed, so the install command must be the one that never writes it; the sentence that says how many cases share the computed key set follows the count. The two existing cases are untouched. (Review fix P2-3: the opening paragraph of the module docstring is rewritten as well — the root list is hand-maintained and its binding to the tracked file set is the closed-set gate's job — and the `#:` comment above `_HASHED_RELATIVE_PATHS` says three cases and quotes neither a file count nor a duration.)
 
 **Why `npm ci` and not committing the rewritten lock file:** user decision after both were offered; `npm ci` also fails loudly when `package.json` and the lock file disagree, where `npm install` would silently rewrite the lock.
 
@@ -305,7 +307,7 @@ Wiring:
 
 All edits are replacements of the cited text; the implementer reads the whole surrounding paragraph before editing (LEDGER 15.3-15.4).
 
-1. `backend/pixi.toml` — the `coverage-gates` comment block at lines 123-143 is replaced by the text below; line 20 ends with `# 按模块覆盖率门禁（≥80% enforce + 完整性下限 + 磁盘-报告完整性）`.
+1. `backend/pixi.toml` — the `coverage-gates` comment block at lines 123-143 is replaced by the text below; line 20 ends with `# 按模块覆盖率门禁（≥80% enforce + 完整性下限 + 磁盘-报告完整性）`; the task-name contract comment (lines 24-26) ends with `为跨树契约（根 pixi.toml 按名委托；.github/workflows/ci.yml 直接或经根 gates 链委托）——严禁更名。` (review fix P3-5: `hash-roots` is delegated by name only through the root `gates` chain).
 
 ```
 # 按模块覆盖率门禁（每模块 ≥80%，禁止聚合偷懒）：全量并行测试（xdist，
@@ -345,11 +347,11 @@ All edits are replacements of the cited text; the implementer reads the whole su
 # 任务名契约——根 pixi coverage-gates / CI backend-test job 委托此处。
 ```
 
-2. Root `pixi.toml` — lines 18 and 55: `另卡归类文件总数 ≥200` becomes `另卡归类文件总数 ≥200 与磁盘-报告完整性`; the `gates` edits of §1.5.
+2. Root `pixi.toml` — lines 18 and 55: `另卡归类文件总数 ≥200` becomes `另卡归类文件总数 ≥200 与磁盘-报告完整性`; the `gates` edits of §1.5. Root `README.md` line 39: `/导出面/prose-pin）` becomes `/导出面/哈希根闭集/prose-pin）` (review fix P3-5).
 3. `docs/test-strategy/README.md`:
    - rule 4 (line 8) ends with `；归类文件总数下限与磁盘-报告完整性另由同一脚本把关（见下文 coverage-gates 机制）。` instead of the full stop;
    - the `覆盖率门` row (line 22): `按模块 ≥80% enforce + 归类文件总数 ≥200（数据完整性下限）+ 磁盘-报告完整性（`--source-root`：`src/app` 与 `src/packages` 下每个 Python 源文件都必须出现在报告中）`;
-   - a new gate-table row after `覆盖率门`: `| 哈希根闭集门 | `pixi run hash-roots` | git 已跟踪的常规文件与切片证据哈希的文件集合必须相等（漏登记 / 本地产物混入均即红；子模组指针不算文件） |`;
+   - a new gate-table row after `覆盖率门`: `| 哈希根闭集门 | `pixi run hash-roots` | git 已跟踪的常规文件与切片证据哈希的文件集合必须相等（漏登记 / 本地产物混入均即红；子模组指针不算文件）；该校验同时是全量 pytest 里的一个用例——哈希根下出现任何未跟踪文件，`tests-all` / `coverage-gates` 即红 |` (the second clause was added as review fix P3-5);
    - mechanism step 2 (line 32) starts with `2. 任务把该变量与 `COVERAGE_SOURCE_ROOT`（采集配置里 source 目录的绝对路径前缀）以**行内赋值只设给 pytest 一段**：` — the rest of the step is unchanged;
    - mechanism step 4 (line 34): `（worker 数据丢失、误用目录形态 `source = src`）` becomes `（worker 数据丢失、source 目录解析失败）`;
    - a new step 5 after it: `5. 同一命令的 `--source-root`（`src/app` 与 `src/packages` 各一个，与采集配置的 `source` 目录一一对应）卡**磁盘-报告完整性**：目录下每个 Python 源文件都必须出现在 `coverage.json` 里，缺出的文件被点名并退出 1。`;
@@ -369,11 +371,11 @@ All edits are replacements of the cited text; the implementer reads the whole su
         不一致说明证据对应的是另一份源码。哈希口径覆盖 git 跟踪的全部常规
         文件（闭集由 `scripts/check_hash_roots.py` 在 `pixi run gates` 里
         校验），剔除 `.egg-info` / 缓存 / 依赖目录与本地证据目录
-        `docs/evidence/`（与红探针副本的忽略口径一致），所以把源码拷到干净
-        副本（不含 `*.egg-info`）复算应得同一 sha8；自己装过 editable 包、
-        跑过 `npm ci` 也不会改变标识。
+        `docs/evidence/`，所以把源码拷到干净副本（不含 `*.egg-info`）复算应得
+        同一 sha8；自己装过 editable 包、跑过 `npm ci` 也不会改变标识。
      ```
    - line 68: `sha8 与当前源码树复算一致` becomes `sha8 与 LEDGER 点名的提交的源码树复算一致`.
+   - Review fix P3-5: the first version of step 1.2 carried the parenthetical `（与红探针副本的忽略口径一致）` after `docs/evidence/`; it was dropped because the skip rules are wider than the ignore list of the red-probe copies.
 
 ---
 
@@ -398,7 +400,7 @@ All edits are replacements of the cited text; the implementer reads the whole su
 - `REPO_ROOT`, `_SCRIPT_PATH`, `_BACKEND_ROOT`, `_COLLECTION_CONFIG_PATH` (= `REPO_ROOT / "backend" / ".coveragerc-xdist"`), `_load_script()`, `MODULE`; `_SOURCE_ROOT_ASSIGNMENT = re.compile(r"\bCOVERAGE_SOURCE_ROOT=(\S+)")`, `_PROJECT_ROOT_PLACEHOLDER = "$PIXI_PROJECT_ROOT"`.
 - Fixture helpers: `_write_source_tree(base: Path) -> list[str]` creates `src/app/main.py`, `src/packages/harness/core/a.py`, `src/packages/harness/llm/b.py` (no `__init__.py` anywhere) and returns their paths relative to `base` in POSIX form; `_write_coverage_json(path: Path, file_keys: list[str]) -> Path` writes a report with 10 statements and 10 covered lines per key.
 - Helpers of §1.3.
-- Eight cases, all `async def`, in this order:
+- Ten cases, all `async def`, in this order:
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
@@ -406,9 +408,11 @@ All edits are replacements of the cited text; the implementer reads the whole su
 | `test_enforce_passes_when_every_source_file_is_reported` | report lists all three keys; same arguments | exit 0 |
 | `test_source_root_is_disabled_by_default` | report lists one key; `--enforce --profile backend` without `--source-root` | exit 0 |
 | `test_report_mode_ignores_source_root` | as the first case without `--enforce` | exit 0 |
-| `test_non_python_files_and_bytecode_caches_are_ignored` | tree plus `src/app/README.md`, `src/app/notes.pyc`, `src/app/__pycache__/main.cpython-312.pyc`; report lists the three keys | exit 0 |
+| `test_non_python_files_and_bytecode_caches_are_ignored` | tree plus `src/app/README.md`, `src/app/notes.pyc`, `src/app/__pycache__/main.cpython-312.pyc` and `src/app/__pycache__/stray.py` — a `.py` inside the cache directory, without which the directory rule has no failing test (review fix P2-2); report lists the three keys | exit 0 |
+| `test_pyw_files_count_as_source_files` | tree plus `src/app/gui.pyw`; report lists the three keys; `--enforce --profile backend --source-root <tmp>/src/app --source-root <tmp>/src/packages` (review fix P3-3) | exit 1; stderr names `src/app/gui.pyw` |
 | `test_missing_source_root_directory_is_an_input_error` | `--enforce --profile backend --source-root <tmp_path>/absent` | exit 2; stderr contains `absent` |
 | `test_find_unreported_source_files_counts_and_lists_missing_paths` | direct call: roots `<tmp>/src/app`, `<tmp>/src/packages`; reported keys `["src/app/main.py", "<tmp>/src/packages/harness/llm/b.py"]` (second one absolute); `report_root=<tmp>` | `(3, ["src/packages/harness/core/a.py"])` |
+| `test_missing_files_outside_report_root_are_shown_as_absolute_paths` | direct call: source root `<tmp>/elsewhere` holding `x.py`; no reported keys; `report_root=<tmp>/report` (review fix P3-3) | `(1, ["<tmp>/elsewhere/x.py"])`, the path in resolved absolute POSIX form |
 | `test_gate_task_checks_every_configured_source_directory` | `command = _coverage_gates_command()` | `sorted(_configured_source_directories(command)) == sorted(_task_source_root_values(command))` |
 
 - Assertions name exit codes, paths and counts only — no message prose (prose-pin ratchet).
@@ -425,16 +429,19 @@ All edits are replacements of the cited text; the implementer reads the whole su
 ### §2.7 `scripts/check_hash_roots.py` (new) and `backend/src/tests/unit/test_check_hash_roots.py` (new)
 
 - The script of §1.5.
-- The test file loads the script with `importlib` (`_load_script`, module name `"check_hash_roots_under_test"`), and has seven cases, all `async def`, in this order:
+- The test file loads the script with `importlib` (`_load_script`, module name `"check_hash_roots_under_test"`), and has ten cases, all `async def`, in this order:
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
 | `test_parse_tracked_paths_drops_submodule_pointers` | input `100644 <a> 0\tbackend/pixi.toml\0`, `160000 <b> 0\tmodels/Qwen3-ASR-0.6B\0`, `100755 <c> 0\tdocker/wechat-gui/entrypoint.sh\0` (object ids are placeholders) | `["backend/pixi.toml", "docker/wechat-gui/entrypoint.sh"]` |
+| `test_parse_tracked_paths_deduplicates_conflict_stages` | input `100644 <a> 1\tsrc/a.py\0`, `100644 <b> 2\tsrc/a.py\0` (review fix P3-1) | `["src/a.py"]` |
 | `test_diff_lists_missing_and_extra_in_sorted_order` | hashed `["b.py", "c.py"]`, tracked `["c.py", "a.py"]` | `(["a.py"], ["b.py"])` |
 | `test_equal_sets_pass` | the same paths in a different order | `([], [])` |
 | `test_run_check_exits_one_for_unhashed_tracked_file` | `run_check(["src/a.py"], [])` | exit 1; stderr names `src/a.py` |
 | `test_run_check_exits_one_for_untracked_hashed_file` | `run_check([], ["docs/x.md"])` | exit 1; stderr names `docs/x.md` |
 | `test_run_check_passes_on_equal_sets` | `run_check(["a.py"], ["a.py"])` | exit 0 |
+| `test_main_exits_two_when_git_fails` | `subprocess.run` replaced through `monkeypatch` by one that returns return code 128 with stderr `fatal: not a git repository`; `MODULE.main([])` (review fix P3-3) | exit 2; stderr carries git's message |
+| `test_main_exits_two_when_git_is_missing` | `subprocess.run` replaced through `monkeypatch` by one that raises `FileNotFoundError("No such file or directory: 'git'")`; `MODULE.main([])` (review fix P3-3) | exit 2; stderr carries the message |
 | `test_repository_hashes_every_tracked_file_and_nothing_else` | `MODULE.main([])` on the real repository | exit 0 |
 
 ### §2.8 Docs
@@ -447,9 +454,9 @@ All edits are replacements of the cited text; the implementer reads the whole su
 
 ### §3.1 Targeted command (implementer runs only this)
 
-`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_check_coverage_source_completeness.py src/tests/unit/test_check_hash_roots.py src/tests/unit/test_verify_slice_hash_roots.py src/tests/unit/test_check_coverage_min_files.py -q --asyncio-mode=auto` → before the main agent has added the new files to git: exit 1, `1 failed, 21 passed` (22 collected: 8 + 7 + 3 + 4), and the one failure is `test_repository_hashes_every_tracked_file_and_nothing_else`, whose stderr names exactly the three new files of this slice as hashed-but-untracked. That is the gate working as designed (§1.5, §5 risk 3): the files are not tracked until the main agent adds them. After the main agent has added them (`git add -N` is enough): exit 0, 22 passed.
+`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_check_coverage_source_completeness.py src/tests/unit/test_check_hash_roots.py src/tests/unit/test_verify_slice_hash_roots.py src/tests/unit/test_check_coverage_min_files.py -q --asyncio-mode=auto` → before the main agent has added the new files to git: exit 1, `1 failed, 26 passed` (27 collected: 10 + 10 + 3 + 4; at implementer time the two new files held eight and seven cases, so the shape was `1 failed, 21 passed`), and the one failure is `test_repository_hashes_every_tracked_file_and_nothing_else`, whose stderr names exactly the three new files of this slice as hashed-but-untracked. That is the gate working as designed (§1.5, §5 risk 3): the files are not tracked until the main agent adds them. After the main agent has added them (`git add -N` is enough): exit 0, 27 passed.
 
-Note for the implementer: run the command last, after every other whitelist change is in place. `1 failed, 21 passed` with those three paths is the expected result at that point — do not weaken the gate or the test to turn it green.
+Note for the implementer: run the command last, after every other whitelist change is in place. `1 failed` with those three paths is the expected result at that point — do not weaken the gate or the test to turn it green.
 
 ### §3.2 Mutation matrix (observed by the main agent on the tree of the implementation commit, then reverted)
 
@@ -484,9 +491,9 @@ One more observation from the first attempt at rows 5 and 6, made before the pro
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1, after the new files are added to git | exit 0, 22 passed |
+| Unit (targeted) | §3.1, after the new files are added to git | exit 0, 27 passed |
 | Closed-set gate | `cd backend && pixi run hash-roots` | exit 0; `已跟踪文件与哈希文件集合一致: 880` |
-| Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0; 3855 passed (3839 before this slice plus its 16 cases); the line `磁盘源文件 227 个全部出现在覆盖率报告中`; 24 groups; `harness/channels` 4149 / 4026 |
+| Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0; 3860 passed (3839 before this slice plus its 21 cases); the line `磁盘源文件 227 个全部出现在覆盖率报告中`; 24 groups; `harness/channels` 4149 / 4026 |
 | Report shape | compare `backend/coverage.json` with `/tmp/opencode/t26probe/baseline.json` | 227 files, 22,310 / 21,300, zero per-file differences |
 | Mutations | §3.2 | every row red for the stated reason; probe removed; `git status` clean |
 | Install leaves the tree alone | `cd frontend && pixi run install` twice, then `git status --short` | no output after both runs |

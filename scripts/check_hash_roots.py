@@ -11,7 +11,7 @@
 
 Exit:
     0 = 两个集合相等；1 = 存在差集（已跟踪文件漏登记 / 本地产物混入）；
-    2 = ``git ls-files`` 失败（本门需要在 git 工作区内运行）。
+    2 = ``git ls-files`` 无法执行或失败（本门需要在带 git 的 git 工作区内运行）。
 """
 
 from __future__ import annotations
@@ -37,15 +37,15 @@ def parse_tracked_paths(ls_files_output: str) -> list[str]:
 
     输出条目以 NUL 分隔，每条为 ``<mode> <object> <stage>``，其后是制表符
     与路径；模式 ``160000`` 的条目是子模组指针（不是本树的文件），直接
-    丢弃。
+    丢弃。合并冲突态下同一路径按 stage 1 / 2 / 3 出现多条，去重后排序。
 
     Args:
         ls_files_output: ``git ls-files -z --stage`` 的原始输出。
 
     Returns:
-        已跟踪常规文件的仓库相对路径，已排序。
+        已跟踪常规文件的仓库相对路径，去重并已排序。
     """
-    paths: list[str] = []
+    paths: set[str] = set()
     for entry in ls_files_output.split("\0"):
         if not entry:
             continue
@@ -53,7 +53,7 @@ def parse_tracked_paths(ls_files_output: str) -> list[str]:
         mode = meta.split(" ")[0]
         if mode == _SUBMODULE_MODE:
             continue
-        paths.append(path)
+        paths.add(path)
     return sorted(paths)
 
 
@@ -117,23 +117,35 @@ def main(argv: list[str] | None = None) -> int:
             的入口形态）。
 
     Returns:
-        进程退出码：0 = 集合相等；1 = 存在差集；2 = git ls-files 失败。
+        进程退出码：0 = 集合相等；1 = 存在差集；2 = git ls-files 无法执行或失败。
     """
-    completed = subprocess.run(
-        ["git", "ls-files", "-z", "--stage"],
-        cwd=verify_slice.REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            ["git", "ls-files", "-z", "--stage"],
+            cwd=verify_slice.REPO_ROOT,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        print(
+            "[hash_roots] 无法执行 git ls-files（本门需要在带 git 的 git 工作区"
+            f"内运行）: {exc}",
+            file=sys.stderr,
+        )
+        return 2
     if completed.returncode != 0:
         print(
             "[hash_roots] git ls-files 失败（本门需要在 git 工作区内运行）:",
             file=sys.stderr,
         )
-        print(completed.stderr, file=sys.stderr)
+        print(
+            completed.stderr.decode("utf-8", errors="surrogateescape"),
+            file=sys.stderr,
+        )
         return 2
-    tracked = parse_tracked_paths(completed.stdout)
+    tracked = parse_tracked_paths(
+        completed.stdout.decode("utf-8", errors="surrogateescape")
+    )
     hashed = list(verify_slice.compute_tree_digest()[1])
     return run_check(tracked, hashed)
 

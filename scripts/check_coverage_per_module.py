@@ -297,10 +297,11 @@ def find_unreported_source_files(
         文件总数；``missing`` 为未出现在报告中的磁盘文件，显示为相对
         ``report_root`` 的 POSIX 路径（无法相对时用绝对 POSIX 路径），已排序。
     """
-    reported: set[str] = set()
+    report_base = report_root.resolve()
+    reported: set[Path] = set()
     for key in reported_keys:
         candidate = Path(key)
-        resolved = candidate if candidate.is_absolute() else report_root / candidate
+        resolved = candidate if candidate.is_absolute() else report_base / candidate
         reported.add(resolved.resolve())
     checked = 0
     missing: list[str] = []
@@ -311,7 +312,7 @@ def find_unreported_source_files(
             if resolved in reported:
                 continue
             try:
-                shown = resolved.relative_to(report_root).as_posix()
+                shown = resolved.relative_to(report_base).as_posix()
             except ValueError:
                 shown = resolved.as_posix()
             missing.append(shown)

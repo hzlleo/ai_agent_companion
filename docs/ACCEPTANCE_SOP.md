@@ -16,9 +16,8 @@
    不一致说明证据对应的是另一份源码。哈希口径覆盖 git 跟踪的全部常规
    文件（闭集由 `scripts/check_hash_roots.py` 在 `pixi run gates` 里
    校验），剔除 `.egg-info` / 缓存 / 依赖目录与本地证据目录
-   `docs/evidence/`（与红探针副本的忽略口径一致），所以把源码拷到干净
-   副本（不含 `*.egg-info`）复算应得同一 sha8；自己装过 editable 包、
-   跑过 `npm ci` 也不会改变标识。
+   `docs/evidence/`，所以把源码拷到干净副本（不含 `*.egg-info`）复算应得
+   同一 sha8；自己装过 editable 包、跑过 `npm ci` 也不会改变标识。
 3. 检查 `result=pass`、`failed_steps=[]`，且每个步骤 `summary_matched=true`
    （退出码 0 但摘要缺失在 `verify_slice` 里已判失败；手工复核同样口径）。
 4. 抽查 `docs/evidence/logs/` 中 coverage-gates / gates 两份日志的尾部摘要与
