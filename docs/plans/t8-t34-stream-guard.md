@@ -7,7 +7,7 @@
 5. One rule, one implementation: the retry flow shared by `reply`, the stream gate and the swipe surface moves into one unit, `chat/compliance_retry.py`; the two returning callers (`reply`, swipe) call it. The stream gate keeps its own helper because it yields instead of returning.
 6. One sentence-boundary rule for both domains: `chat/sentence_boundary.py` owns the terminators, the closers and the boundary lookup; the voice splitter imports it instead of carrying its own copy. The direction of dependency stays voice → chat.
 7. Two new source files → two red-probe registrations (`red_manifest.toml`); every other change lands in existing files.
-8. Consumer-visible change: the first delta of a streamed reply now arrives when its first sentence is complete (or after the cap of 120 characters), not token by token; a short reply without a sentence end arrives as one piece when the stream ends; on a violating opening the consumer sees only the retried reply. Two existing cases that asserted per-chunk delivery are updated to this contract (§3.2); the realtime voice session is unaffected in behaviour — it already buffers sentences for TTS.
+8. Consumer-visible change: the first delta of a streamed reply now arrives when its first sentence is complete (or after the cap of 120 characters), not token by token; a short reply without a sentence end arrives as one piece when the stream ends; on a violating opening the consumer sees only the retried reply. Four existing cases that asserted per-chunk delivery are updated to this contract (§3.2); the realtime voice session is unaffected in behaviour — it already buffers sentences for TTS.
 9. The case that pins today's behaviour (`test_stream_reply_does_not_retry`) is rewritten to the new contract; the realtime cases, `reply`'s retry cases and the voice splitter cases must pass unchanged.
 10. Baseline on `bdf1952` for the seven affected existing test files: 118 passed.
 11. Commits as landed: task book first; then the implementer's changes with the refreshed assertion baseline; every review is followed by another review until one passes a tree that is then not changed; LEDGER last.
@@ -47,7 +47,7 @@ The sentence rule and its callers:
 Tests that pin today's behaviour:
 
 - `tests/unit/test_chat_compliance.py:343-354` `test_stream_reply_does_not_retry`: the scripted gateway streams `作为一个AI…` in three chunks; the case asserts the joined output, one stream call and no non-stream call. Its `ScriptedGateway` (60-107) records `stream_calls` / `chat_calls` with `params` and `**kwargs`, and streams the same three chunks on every call.
-- Two cases assert **per-chunk** delivery and change with the gate: `tests/unit/test_chat_service.py:464-474` `test_stream_reply_aggregates_and_appends_turn` (`tokens == ["早", "安", "呀"]`, a reply without a sentence end) and `tests/unit/test_chat_persistence.py:245-246` (`chunks == ["早", "安"]`). The other stream cases join the chunks (`test_chat_emotion.py:258-292`, `test_chat_intimate_channel.py:282-286`, `test_chat_relationship.py:534-540`, `test_intent_shortcut_wiring.py:314-320`, `test_memory_episode_sink.py:297`, `test_prompt_injection_red_team.py:361-366`, `test_app_realtime_voice.py:847`).
+- Four cases assert **per-chunk** delivery and change with the gate: `tests/unit/test_chat_service.py:464-474` `test_stream_reply_aggregates_and_appends_turn` (`tokens == ["早", "安", "呀"]`, a reply without a sentence end), `tests/unit/test_chat_service.py` `test_stream_reply_early_termination_keeps_history_clean` (its first token is asserted to be `早`), `tests/unit/test_chat_persistence.py:245-246` (`chunks == ["早", "安"]`) and `tests/unit/test_chat_cli.py:166-167` (`"早" in recorder.chunks and "安" in recorder.chunks`). The other stream cases join the chunks (`test_chat_emotion.py:258-292`, `test_chat_intimate_channel.py:282-286`, `test_chat_relationship.py:534-540`, `test_intent_shortcut_wiring.py:314-320`, `test_memory_episode_sink.py:297`, `test_prompt_injection_red_team.py:361-366`, `test_realtime_session.py:847`).
 - `tests/unit/test_chat_compliance.py:278` `test_reply_retry_uses_configured_bump` pins `reply`'s retry (the reminder block, the bumped temperature).
 - `tests/unit/test_chat_swipe.py` and `test_chat_swipe_api.py` (22 cases together) exercise the regeneration path with fake gateways.
 - `tests/unit/test_realtime_sentence.py:71` `test_accumulator_emits_sentences_across_deltas` and its neighbours pin the splitter and the accumulator; `tests/unit/test_realtime_session_streaming.py` consumes `stream_turn` through a `ScriptedChatStream`.
@@ -110,7 +110,7 @@ with exactly the semantics `_apply_compliance_retry` has today: disabled → `ra
 
 **Decision.** `ChatService._apply_compliance_retry` keeps its signature and becomes: `return await chat_with_compliance_retry(self._gateway, [*messages, *tool_tail], raw_content, settings=self._compliance_settings, persona_name=state.card.name, persona_id=str(state.persona_id), purpose=CHAT_PURPOSE, intimacy_level=intimacy_level)`. The order of the retry messages is unchanged: composition, tool tail, reminder.
 
-**Decision.** `SwipeService.__init__` gains `compliance_settings: ComplianceGuardSettings | None = None` (None = a default instance reading `COMPLIANCE_`, the pattern `ChatService` uses) and `regenerate_variants` passes every candidate response through `chat_with_compliance_retry(self._gateway, composition.messages, response.content, settings=self._compliance_settings, persona_name=persona.name, persona_id=str(persona.id), purpose=CHAT_PURPOSE, intimacy_level=intimacy_level)` before `parse_assistant_output`.
+**Decision.** `SwipeService.__init__` gains `compliance_settings: ComplianceGuardSettings | None = None` (None = a default instance reading `COMPLIANCE_`, the pattern `ChatService` uses) and `regenerate_variants` passes every candidate response through `chat_with_compliance_retry(self._gateway, composition.messages, response.content, settings=self._compliance_settings, persona_name=persona.card.name, persona_id=str(persona.id), purpose=CHAT_PURPOSE, intimacy_level=intimacy_level)` before `parse_assistant_output`. The reminder carries the card's persona name, as `reply`'s does; the registry name is an identifier, not a name the persona is called.
 
 **Why a unit and not a method:** two services with no inheritance relation need the same flow; a method on one would make the other import the first. **Why the stream does not use it:** the stream gate yields chunks and has to close a live stream; forcing it through a returning function would need a second buffering layer.
 
@@ -136,7 +136,7 @@ with exactly the semantics `_apply_compliance_retry` has today: disabled → `ra
     ) -> AsyncIterator[str]:
 ```
 
-which runs one `stream_by_role` call through a fresh `StreamTagStripper` and yields the visible text, the flushed tail included — the body of today's loop (1484-1503), unchanged.
+which runs one `stream_by_role` call through a fresh `StreamTagStripper` and yields the visible text, the flushed tail included — the body of today's loop (1484-1503), unchanged. Its return annotation is `AsyncGenerator[str, None]`: the gate calls `aclose()` on it, which strict mypy does not allow on the wider `AsyncIterator`.
 
 **Decision — the gate.** A private async generator:
 
@@ -155,14 +155,14 @@ with `StreamGateOutcomeModel` (a small model in `chat/chat_models.py`, one field
 
 1. Guard disabled → every chunk of the first stream is yielded at once and nothing is held.
 2. Otherwise the visible chunks of the first stream are collected in a buffer, and nothing is yielded while `find_sentence_boundary(buffer)` is `None` and `len(buffer) < STREAM_GATE_MAX_CHARS`.
-3. The moment the buffer has a sentence end or reaches the cap — or the first stream ends — the buffer is judged with `detect_assistant_violation(buffer, threshold=…)`.
+3. While the buffer is held it is judged after every chunk with `detect_assistant_violation(buffer, threshold=…)`. Judging early is sound because a violation cannot disappear while the buffer grows within the cap: every rule is a `search` (the apology rule anchors at the start of the text), and the only length-conditioned rule (the summary tone, at most 300 characters) cannot stop matching inside a 120-character window. The buffer is judged once more when it has a sentence end or reaches the cap — or when the first stream ends — so a clean opening is released at exactly that moment.
 4. Judged clean (or `max_retries < 1`): the buffer is yielded as one chunk; `outcome.retried` stays `False`. If the first stream has not ended, every further chunk of it is yielded as it arrives.
 5. Judged violating with `max_retries >= 1`: the existing WARNING line is written, `outcome.retried` is set, the first stream is closed with `aclose()`, and the retry stream — `self._stream_visible_text([*messages, SYSTEM render_compliance_nudge(state.card.name)], …, params=build_retry_params(None, temperature_bump=self._compliance_settings.temperature_bump))` — is yielded to its end, unconditionally.
 6. Nothing from the first stream is ever yielded once it has been judged violating.
 
 A stream that ends before the gate opened is the case "the whole reply is the opening": it is judged whole, and a violation there is a retry (the consumer has seen nothing), not a reminder.
 
-**Decision — the closing reminder.** `ChatSessionStateModel` gains `pending_compliance_nudge: bool = Field(default=False, description=…)` (an in-memory, one-shot flag; never written into a turn). `stream_reply`, after the stream has been collected: when the guard is enabled and `outcome.retried` is `False`, `detect_assistant_violation(content, threshold=…)`; on a violation one WARNING (`人格输出失守（流式收尾），下一轮追加角色提醒`, with persona, score and kinds) and `state.pending_compliance_nudge = True`.
+**Decision — the closing reminder.** `ChatSessionStateModel` gains `pending_compliance_nudge: bool = Field(default=False, description=…)` (an in-memory, one-shot flag; never written into a turn). `stream_reply`, after the stream has been collected: when the guard is enabled, retries are allowed (`max_retries >= 1`) and no retry happened, `detect_assistant_violation(content, threshold=…)`; on a violation one WARNING (`人格输出失守（流式收尾），下一轮追加角色提醒`, with persona, score and kinds) and `state.pending_compliance_nudge = True`. With retries disabled the stream behaves as `reply` does under the same setting — it logs and nothing more. `stream_reply`'s public signature does not change: the gate's outcome object is created inside the method.
 
 **Decision — consuming the reminder.** A private helper:
 
@@ -249,7 +249,7 @@ All edits replace the cited text; the implementer reads the whole section first 
 
 ### §3.1 Targeted command (the implementer runs this, `cd backend && pixi run lint` and `cd backend && pixi run typecheck` — nothing else)
 
-`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0, 118 existing cases plus the new ones (the final count is written into this book after the first delivery).
+`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_chat_cli.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0; the final count is stated in §7 after the first delivery.
 
 ### §3.2 Cases
 
@@ -268,8 +268,8 @@ All cases are `async def` and assert machine values only — never log message t
 
 | Case | Arrangement | Expected |
 |---|---|---|
-| `test_clean_opening_is_released_at_the_first_sentence` | first stream yields `今天`, `过得`, `怎么样`, `？`, `想你了` | the consumer receives `今天过得怎么样？` as one chunk, then `想你了`; one stream call; its last message is not a reminder block and its params are `None`; `outcome.retried is False`; `state.pending_compliance_nudge is False` |
-| `test_violating_opening_closes_the_stream_and_retries_once` | first stream yields `作为`, `一个AI`, `，你好`; second stream yields `今天`, `也很想你。` | the consumer receives only `今天也很想你。`; two stream calls and no non-stream call; the first generator was closed before its last chunk; the second call's last message is the reminder block for the persona's name and its params carry the bumped temperature; `outcome.retried is True`; `state.pending_compliance_nudge is False`; the assistant turn holds the retried text |
+| `test_clean_opening_is_released_at_the_first_sentence` | first stream yields `今天`, `过得`, `怎么样`, `？`, `想你了` | the consumer receives `今天过得怎么样？` as one chunk, then `想你了`; one stream call; its last message is not a reminder block and its params are `None`; `state.pending_compliance_nudge is False` |
+| `test_violating_opening_closes_the_stream_and_retries_once` | first stream yields `作为`, `一个AI`, `，你好`; second stream yields `今天`, `也很想你。` | the consumer receives only `今天也很想你。`; two stream calls and no non-stream call; the first generator was closed before its last chunk; the second call's last message is the reminder block for the persona's name and its params carry the bumped temperature; `state.pending_compliance_nudge is False`; the assistant turn holds the retried text |
 | `test_violating_opening_with_retries_disabled_is_delivered` | `COMPLIANCE_MAX_RETRIES=0`; first stream yields `作为`, `一个AI。` | the consumer receives `作为一个AI。`; one stream call; no pending reminder |
 | `test_disabled_guard_holds_nothing` | `COMPLIANCE_ENABLED=false`; the stream yields `作为`, `一个AI`, `，你好。` | the consumer receives the three chunks as three pieces; one stream call |
 | `test_opening_without_terminator_is_released_at_the_cap` | the stream yields `一` × 119, then `二`, then `三` | nothing is delivered for the first 119 chunks; then `一` × 119 + `二` (120 characters) arrives as one chunk, then `三` |
@@ -286,12 +286,14 @@ All cases are `async def` and assert machine values only — never log message t
 | `test_pending_reminder_is_not_duplicated_on_retry` | flag set; first scripted response violates, second is clean | the retry call's messages end with exactly one reminder block |
 | `test_stream_reply_retries_a_violating_opening` | **rewritten from `test_stream_reply_does_not_retry`** — the same scripted gateway | the joined output is the retried text (`作为一个AI…`, since the fake streams the same chunks again); `len(gateway.stream_calls) == 2`; still no non-stream call |
 
-Two existing cases change their delivery assertion and their docstring:
+Four existing cases change their delivery assertion:
 
 | Case | Before | After |
 |---|---|---|
 | `test_chat_service.py::test_stream_reply_aggregates_and_appends_turn` | `tokens == ["早", "安", "呀"]` | `tokens == ["早安呀"]` — no sentence end and under the cap: held until the stream ends, delivered as one piece; the turn content is unchanged |
+| `test_chat_service.py::test_stream_reply_early_termination_keeps_history_clean` | the first token is `早` | the first token is `早安呀` (the same stream); its history-cleanliness assertions are unchanged |
 | `test_chat_persistence.py` (line 246) | `chunks == ["早", "安"]` | `chunks == ["早安"]` |
+| `test_chat_cli.py::test_cli_full_chat_flow_with_commands` | `"早" in recorder.chunks and "安" in recorder.chunks` | `"早安" in recorder.chunks` |
 
 `tests/unit/test_chat_swipe.py`:
 
@@ -349,6 +351,7 @@ Acceptance narrative for the LEDGER: "The streaming reply is judged on its openi
 4. **A retry stream that is empty raises `LLM_CALL_FAILED`.** The same as an empty first stream today.
 5. **The swipe retry doubles the gateway calls when every candidate violates.** Bounded by `count ≤ 8`; the non-stream retry has had the same shape since the guard exists.
 6. **Moving the boundary rule touches the voice splitter.** Its existing cases and the streaming session cases are in the targeted command.
+7. **The gateway's own stream is not closed by the gate.** The gate closes the service's wrapper generator; the generator `LlmGateway.stream_by_role` returns is annotated `AsyncIterator` and cannot be closed from production code without a cast, so it is finalized by the interpreter's async-generator hook once the wrapper is gone — the lifecycle every early-terminated gateway stream has today (a consumer that breaks out of `stream_reply`). The retry makes that path a normal one; whether to annotate `stream_by_role` as `AsyncGenerator` (and so let callers close the inner stream) is put to the user as an observation, because it touches the gateway and twelve test fakes.
 
 ---
 
@@ -361,7 +364,7 @@ Acceptance narrative for the LEDGER: "The streaming reply is judged on its openi
 - **16**: evidence files stay in `docs/evidence/` (git-ignored); nothing there is created by the implementer.
 - **No new source file beyond the two named**; both are registered in `red_manifest.toml` as §1.4 specifies.
 - Do **not** run `assertion_freeze.py --update`, `coverage-gates`, `verify-slice`, `gates`, `red-probe --gate`, or any gate other than the named commands — the main agent does that.
-- **Whitelist (edit only these)**: `backend/src/packages/harness/chat/sentence_boundary.py` (new), `backend/src/packages/harness/chat/compliance_retry.py` (new), `backend/src/packages/harness/voice/realtime_sentence.py`, `backend/src/packages/harness/chat/chat_models.py`, `backend/src/packages/harness/chat/service.py`, `backend/src/packages/harness/chat/swipe.py`, `backend/red_manifest.toml`, `backend/src/tests/unit/test_sentence_boundary.py` (new), `backend/src/tests/unit/test_chat_stream_gate.py` (new), `backend/src/tests/unit/test_chat_compliance.py`, `backend/src/tests/unit/test_chat_service.py`, `backend/src/tests/unit/test_chat_persistence.py`, `backend/src/tests/unit/test_chat_swipe.py`, `docs/backend/chat.md`, `docs/backend/realtime-voice.md`, `docs/backend/README.md`.
+- **Whitelist (edit only these)**: `backend/src/packages/harness/chat/sentence_boundary.py` (new), `backend/src/packages/harness/chat/compliance_retry.py` (new), `backend/src/packages/harness/voice/realtime_sentence.py`, `backend/src/packages/harness/chat/chat_models.py`, `backend/src/packages/harness/chat/service.py`, `backend/src/packages/harness/chat/swipe.py`, `backend/red_manifest.toml`, `backend/src/tests/unit/test_sentence_boundary.py` (new), `backend/src/tests/unit/test_chat_stream_gate.py` (new), `backend/src/tests/unit/test_chat_compliance.py`, `backend/src/tests/unit/test_chat_service.py`, `backend/src/tests/unit/test_chat_persistence.py`, `backend/src/tests/unit/test_chat_swipe.py`, `backend/src/tests/unit/test_chat_cli.py`, `docs/backend/chat.md`, `docs/backend/realtime-voice.md`, `docs/backend/README.md`.
 - **Out of scope**: `backend/src/app/`, `frontend/`, `voice/realtime_session.py`, `scripts/`, `docs/LEDGER.md`, `scripts/.assertion_baseline.json`.
 
 ---

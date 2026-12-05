@@ -243,7 +243,7 @@ async def test_persistence_off_behavior_unchanged(persist_env: tuple) -> None:
     assert await _count_rows(db_session, ChatMessageRow) == 0
 
     chunks = [token async for token in service.stream_reply(state, "流式也照常")]
-    assert chunks == ["早", "安"]
+    assert chunks == ["早安"]
     assert await _count_rows(db_session, ChatMessageRow) == 0
 
 

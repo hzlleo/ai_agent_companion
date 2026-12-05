@@ -19,7 +19,10 @@
       裁决包裹 / 标签 / 提示——``INJECTION_`` 配置对变体路径同样生效；
       无来源分级信息时标签取 ``UNTRUSTED_LABEL_DEFAULT``，见
       docs/backend/defense.md；
-    - **协议面**：每个候选独立经 ``parse_assistant_output`` 解析——可见
+    - **协议面**：每个候选先经 ``chat.compliance_retry`` 的共享合规守卫
+      （命中助手腔即带提醒块与提升温度重试一次——重试结果无条件采用，
+      与 ``reply`` / 流式首段门同一实现），再独立经
+      ``parse_assistant_output`` 解析——可见
       正文落变体行 content，心声 / 情绪增量落 meta（附 ``variant_index``）；
       变体情绪增量**不推进共享 M 态**（swipes 是探索面——只有选定变体经
       select-variant 时推进；文档化边界）；
@@ -44,6 +47,8 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
+from packages.harness.chat.compliance_models import ComplianceGuardSettings
+from packages.harness.chat.compliance_retry import chat_with_compliance_retry
 from packages.harness.chat.injection_models import InjectionGuardSettings
 from packages.harness.chat.output_protocol import parse_assistant_output
 from packages.harness.chat.service import (
@@ -91,6 +96,7 @@ class SwipeService:
         facts_reader: FactsReaderFace | None = None,
         relationship_thresholds: RelationshipThresholdsModel | None = None,
         injection_settings: InjectionGuardSettings | None = None,
+        compliance_settings: ComplianceGuardSettings | None = None,
     ) -> None:
         """初始化服务。
 
@@ -106,6 +112,9 @@ class SwipeService:
             injection_settings: 注入防御配置（None = 现场构造默认实例——
                 读 ``INJECTION_`` env；与 ``ChatService`` 同形态，变体路径
                 的包裹 / 检测 / 提示完全按该配置生效）。
+            compliance_settings: 人格输出合规守卫配置（None = 现场构造
+                默认实例——读 ``COMPLIANCE_`` env；每个候选命中即带提醒块
+                重试一次，与 ``ChatService`` 同形态）。
         """
         self._gateway = gateway
         self._session_service = session_service
@@ -120,6 +129,9 @@ class SwipeService:
         )
         self._injection_settings = (
             injection_settings if injection_settings is not None else InjectionGuardSettings()
+        )
+        self._compliance_settings = (
+            compliance_settings if compliance_settings is not None else ComplianceGuardSettings()
         )
 
     # ------------------------------------------------------------------
@@ -139,7 +151,9 @@ class SwipeService:
 
         组装上下文 = 父回合之前的正典对话链（seq 升序、变体不参与）+
         当前人格卡片 / 世界书 / 情绪摘要；同一组装结果重复调用网关
-        ``count`` 次（同上下文多采样）。全部候选生成成功后才逐条落库；
+        ``count`` 次（同上下文多采样），每个候选响应先过共享合规守卫
+        （``chat_with_compliance_retry``——命中助手腔即带提醒块与提升温度
+        重试一次，与 ``reply`` 同一实现）。全部候选生成成功后才逐条落库；
         任一次网关异常或空正文即整体失败（零变体行残留——用户回合与
         父回合不受影响）。
 
@@ -232,7 +246,17 @@ class SwipeService:
                 purpose=CHAT_PURPOSE,
                 intimacy_level=intimacy_level,
             )
-            parsed = parse_assistant_output(response.content)
+            guarded_content = await chat_with_compliance_retry(
+                self._gateway,
+                composition.messages,
+                response.content,
+                settings=self._compliance_settings,
+                persona_name=persona.card.name,
+                persona_id=str(persona.id),
+                purpose=CHAT_PURPOSE,
+                intimacy_level=intimacy_level,
+            )
+            parsed = parse_assistant_output(guarded_content)
             if not parsed.visible_text:
                 raise BusinessException(
                     code=ErrorCode.LLM_CALL_FAILED,

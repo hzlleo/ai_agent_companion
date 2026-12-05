@@ -5,7 +5,8 @@
 variant_index 续编 / meta 协议数据 / 快照恒 None）/ 上下文只回放正典脊柱
 （父回合之后回合与既有变体不进入组装）/ 关系进展摘要与亲密通道路由
 输入（高亲密事实 → 关系块 + intimacy_level）/ 父回合语义校验（非 assistant /
-变体 / 他会话）/ 空正文整体失败零残留 / 选定提升（正文替换 + 单次 M 态
+变体 / 他会话）/ 空正文整体失败零残留 / 合规守卫（违规候选带提醒块重试
+一次 / 合规候选单次直通）/ 选定提升（正文替换 + 单次 M 态
 推进 + selected_variant_id 注记 + 变体行保留）/ 会话详情 include_variants
 嵌套与默认排除 / 引擎停用零推进。
 """
@@ -21,8 +22,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入
+from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.injection_models import InjectionGuardSettings
-from packages.harness.chat.prompts import UNTRUSTED_LABEL_DEFAULT
+from packages.harness.chat.prompts import UNTRUSTED_LABEL_DEFAULT, render_compliance_nudge
 from packages.harness.chat.swipe import SwipeService
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatMessageRole, ChatResponseModel
@@ -95,9 +97,11 @@ class ScriptedGateway:
     async def chat_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
     ) -> ChatResponseModel:
-        """非流式假调用（记录组装消息；按序返回脚本原文）。"""
+        """非流式假调用（记录组装消息与采样参数；按序返回脚本原文）。"""
         index = min(len(self.chat_calls), len(self._contents) - 1)
-        self.chat_calls.append({"role": role, "messages": list(messages), **kwargs})
+        self.chat_calls.append(
+            {"role": role, "messages": list(messages), "params": params, **kwargs}
+        )
         return ChatResponseModel(content=self._contents[index])
 
 
@@ -481,6 +485,62 @@ async def test_regenerate_empty_reply_leaves_zero_variant_rows(swipe_env: SwipeE
         )
     assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
     assert await _variant_rows(swipe_env) == []
+
+
+async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv) -> None:
+    """违规候选：带提醒块与提升温度重试一次，重试文本无条件成为变体。"""
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+            "作为一个AI，我建议你早点休息。",
+            "候选二",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+        compliance_settings=ComplianceGuardSettings(_env_file=None),
+    )
+    created = await service.regenerate_variants(
+        swipe_env.db_session,
+        session_id=swipe_env.session_id,
+        parent_message_id=swipe_env.parent_id,
+        persona=swipe_env.persona,
+        count=2,
+    )
+    assert [item.content for item in created] == ["候选一", "候选二"]
+    assert len(gateway.chat_calls) == 4
+    nudge = render_compliance_nudge(swipe_env.persona.card.name)
+    for retry_call in (gateway.chat_calls[1], gateway.chat_calls[3]):
+        assert retry_call["messages"][-1].content == nudge
+        assert retry_call["params"] is not None
+        assert retry_call["params"].temperature == pytest.approx(1.0)
+
+
+async def test_regenerate_keeps_a_clean_candidate_on_one_call(swipe_env: SwipeEnv) -> None:
+    """合规候选：单次调用直通（无提醒块、无重试）。"""
+    gateway = ScriptedGateway(["候选一", "候选二"])
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+        compliance_settings=ComplianceGuardSettings(_env_file=None),
+    )
+    created = await service.regenerate_variants(
+        swipe_env.db_session,
+        session_id=swipe_env.session_id,
+        parent_message_id=swipe_env.parent_id,
+        persona=swipe_env.persona,
+        count=2,
+    )
+    assert [item.content for item in created] == ["候选一", "候选二"]
+    assert len(gateway.chat_calls) == 2
+    nudge = render_compliance_nudge(swipe_env.persona.card.name)
+    for call in gateway.chat_calls:
+        assert all(message.content != nudge for message in call["messages"])
+        assert call["params"] is None
 
 
 async def test_regenerate_rejects_non_assistant_or_variant_parent(swipe_env: SwipeEnv) -> None:

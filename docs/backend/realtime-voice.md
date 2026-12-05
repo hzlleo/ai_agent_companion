@@ -48,8 +48,8 @@ EnergyVad（起说防抖 / 语音态 / 静音窗 / 单段上限）
     │    ↓ 切段 → handle.finish → final_transcript
     └─ 流式关 / 失败回退：VoiceService.transcribe → Qwen3-ASR（批量端点）
          ↓ final_transcript（中途 partial 由节流批量转写产生）
-ChatService.stream_reply（人格正典 / 宪章 / 注入防御 / 关系进展 / 情绪块 / 合规守卫配置）
-    ↓ assistant_text 增量（下行）
+ChatService.stream_reply（人格正典 / 宪章 / 注入防御 / 关系进展 / 情绪块 / 合规守卫：首段扣留判定 + 收尾检测）
+    ↓ assistant_text 增量（下行——首段成稿前零交付）
 SentenceAccumulator（标点 / 收尾符号 / 长度上限）
     ↓ 已闭合句
 VoiceService.synthesize_stream → CosyVoice 流式（PCM16 分片→整句 WAV 封装）
@@ -369,4 +369,4 @@ R4-3 增补：`test_voice_stream_clients.py`（协议编解码 / 事件映射 / 
 - **ASR / TTS 真流式**：需部署侧启用流式端点并开启开关（默认关闭）；开关关闭 / 握手失败时回退节流中途批量转写与整句 WAV 分片（与 R2f 一致）。
 - **真实供应商验证**：部署侧一次性执行（见上节与 [voice.md](voice.md#部署探测脚本流式通道一次性连通性验证不入门禁)）。
 - **工具调用**：实时语音轮次不注入工具面（低延迟优先）；需要工具（搜索 / 沙盒）的场景走文字通道。
-- **合规强化重试**：流式路径沿用既有「流式不重试」边界（助手腔检测与重试只发生在非流式 `reply`）。
+- **合规强化重试**：流式路径的重试面是首段——首句成稿（或达 120 字）前不放行，命中助手腔即关掉首条流、带提醒块与提升温度重开一次；放行之后的违规在流结束时检测，命中给下一轮追加一次角色提醒；会话自身的逐句缓冲（SentenceAccumulator）不受影响——它拿到的是门放行后的文本，整句成稿的时机不变（详见 [chat.md](chat.md)「流式边界」）。

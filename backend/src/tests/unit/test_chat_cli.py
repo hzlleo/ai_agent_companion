@@ -163,8 +163,8 @@ async def test_cli_full_chat_flow_with_commands(tmp_path: Path) -> None:
     assert exit_code == 0
     assert "已连接人格：大肥鱼（注册名 cli-feiyu）" in recorder.text
     assert "大肥鱼> 你回来啦！" in recorder.text
-    # 流式增量直写（token 粒度）。
-    assert "早" in recorder.chunks and "安" in recorder.chunks
+    # 流式增量直写（首段成稿前扣留——无句末标点时流结束整体交付）。
+    assert "早安" in recorder.chunks
     # 网关直通：persona_id / purpose / 组装消息含 system 首块。
     assert len(gateway.calls) == 1
     assert gateway.calls[0]["persona_id"] == str(persona_id)

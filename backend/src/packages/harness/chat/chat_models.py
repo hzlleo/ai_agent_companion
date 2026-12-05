@@ -34,6 +34,7 @@ __all__ = [
     "ChatSessionStateModel",
     "MessageCompositionResult",
     "ToolLoopResultModel",
+    "StreamGateOutcomeModel",
 ]
 
 
@@ -73,6 +74,10 @@ class ChatSessionStateModel(BaseModel):
         world_book_state: 世界书回合状态（冷却判定的组装计数 + 注入
             追踪；会话作用域内存态——**无持久化**，重启即复位；由
             ``ChatService`` 在每次组装后回存功能式推进结果）。
+        pending_compliance_nudge: 待发角色提醒标记（流式收尾合规检测命中
+            时置位的一次性内存态——下一轮 ``reply`` / ``stream_reply`` 的
+            首次尝试消费：消息末尾追加一次【角色提醒】块；**从不写入
+            回合 / 落库**，进程结束即消失）。
     """
 
     persona_id: int = Field(gt=0, description="绑定人格主键")
@@ -88,6 +93,10 @@ class ChatSessionStateModel(BaseModel):
     world_book_state: WorldBookTurnStateModel = Field(
         default_factory=WorldBookTurnStateModel,
         description="世界书回合状态（冷却追踪——会话作用域内存态）",
+    )
+    pending_compliance_nudge: bool = Field(
+        default=False,
+        description="待发角色提醒（流式收尾检测命中的一次性标记——下一轮生成消费）",
     )
 
     def append_turn(self, role: ChatMessageRole, content: str) -> ChatTurnModel:
@@ -181,3 +190,14 @@ class ToolLoopResultModel(BaseModel):
     tail_messages: list[ChatMessageModel] = Field(
         default_factory=list, description="assistant 工具调用轮 + 已包裹 tool 反馈轮"
     )
+
+
+class StreamGateOutcomeModel(BaseModel):
+    """流式首段门的结果（门与调用方之间的回传面）。
+
+    Attributes:
+        retried: 首段命中后是否已关流重试（True = 消费方收到的全部来自
+            重试流——收尾不再对全文做二次检测）。
+    """
+
+    retried: bool = Field(default=False, description="首段命中后是否已关流重试")

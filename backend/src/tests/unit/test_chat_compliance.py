@@ -11,7 +11,9 @@
     - 协议面：重试文本照常经输出协议解析（心声不入可见正文与回合）；
     - 工具循环分支：重试请求保留 assistant 工具调用轮与已包裹 tool 轮、
       不携带工具面（不重跑工具）；
-    - 流式：stream_reply 不重试（单次流式调用，零非流式调用）。
+    - 流式：违规首段关流重试一次（重试流无条件采用——单次流式重开，零
+      非流式调用），重试文本不二次检测；
+    - 待发提醒：reply 首次尝试一次性消费（重试基底不含它——不双重提醒）。
 """
 
 from __future__ import annotations
@@ -340,8 +342,47 @@ async def test_tool_loop_retry_keeps_tool_evidence_without_tool_surface() -> Non
     assert retry["params"].temperature == pytest.approx(1.0)
 
 
-async def test_stream_reply_does_not_retry() -> None:
-    """流式路径：不重试（单次流式调用，零非流式调用）。"""
+async def test_pending_reminder_is_added_to_the_next_reply_once() -> None:
+    """待发角色提醒：reply 首次尝试携带一次，消费后下一次不再携带。"""
+    gateway = ScriptedGateway([ChatResponseModel(content=_COMPLIANT_TEXT)])
+    service, state = await _make_state(gateway)
+    state.pending_compliance_nudge = True
+
+    await service.reply(state, "今天好累呀")
+
+    assert gateway.chat_calls[0]["messages"][-1].content == render_compliance_nudge("大肥鱼")
+    assert state.pending_compliance_nudge is False
+
+    await service.reply(state, "又聊了一句")
+
+    assert gateway.chat_calls[1]["messages"][-1].content != render_compliance_nudge("大肥鱼")
+
+
+async def test_pending_reminder_is_not_duplicated_on_retry() -> None:
+    """待发提醒 + 强化重试：重试基底不含首次尝试的提醒（恰一个提醒块）。"""
+    gateway = ScriptedGateway(
+        [
+            ChatResponseModel(content=_VIOLATING_TEXT),
+            ChatResponseModel(content=_COMPLIANT_TEXT),
+        ]
+    )
+    service, state = await _make_state(gateway)
+    state.pending_compliance_nudge = True
+
+    content = await service.reply(state, "今天好累呀")
+
+    assert content == _COMPLIANT_TEXT
+    retry_messages = gateway.chat_calls[1]["messages"]
+    assert retry_messages[-1].content == render_compliance_nudge("大肥鱼")
+    assert sum(
+        1
+        for message in retry_messages
+        if message.content == render_compliance_nudge("大肥鱼")
+    ) == 1
+
+
+async def test_stream_reply_retries_a_violating_opening() -> None:
+    """流式首段门：违规首段关流重开一次，重试流照旧产出被无条件采用。"""
     gateway = ScriptedGateway([ChatResponseModel(content=_VIOLATING_TEXT)])
     service, state = await _make_state(gateway)
 
@@ -350,5 +391,5 @@ async def test_stream_reply_does_not_retry() -> None:
         parts.append(chunk)
 
     assert "".join(parts) == "作为一个AI…"
-    assert len(gateway.stream_calls) == 1
+    assert len(gateway.stream_calls) == 2
     assert gateway.chat_calls == []
