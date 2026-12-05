@@ -99,15 +99,17 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，**已合并 PR #56 → main `a3faf7d`**）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，8 步复验证据 `844d68df`，**已合并 PR #57 → main `63ddf34`**）；切片 5 **T26+T27 门禁输入完整性**（coverage 命名空间包盲区 + 证据哈希覆盖全部已跟踪文件 + 闭集门，分支 `fix/t26-t27-gate-inputs`，任务书 `docs/plans/t26-t27-coverage-completeness.md`，Oracle 深审两轮 PASS，8 步复验证据 `98901645`，**已合并 PR #58 → main `ee1295f`**）；切片 6 **R5-1a 语音单元**（T14 流式起点回放候选帧 + T9 回复按说话顺序，分支 `fix/r5-1a-voice-order`，任务书 `docs/plans/r5-1a-voice.md`，Oracle 深审四轮 PASS，8 步复验证据 `d494b179`，**PR #59 待合并**）；后续按 §6 分片顺序（停机路径小修 → 前端依赖 → T8 + 换一换 → T11 → T12，均已拍板） |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，**已合并 PR #56 → main `a3faf7d`**）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，8 步复验证据 `844d68df`，**已合并 PR #57 → main `63ddf34`**）；切片 5 **T26+T27 门禁输入完整性**（coverage 命名空间包盲区 + 证据哈希覆盖全部已跟踪文件 + 闭集门，分支 `fix/t26-t27-gate-inputs`，任务书 `docs/plans/t26-t27-coverage-completeness.md`，Oracle 深审两轮 PASS，8 步复验证据 `98901645`，**已合并 PR #58 → main `ee1295f`**）；切片 6 **R5-1a 语音单元**（T14 流式起点回放候选帧 + T9 回复按说话顺序，分支 `fix/r5-1a-voice-order`，任务书 `docs/plans/r5-1a-voice.md`，Oracle 深审四轮 PASS，8 步复验证据 `d494b179`，**已合并 PR #59 → main `2f10c16`**）；切片 7 **停机路径小修**（T29–T32，本地分支 `fix/stop-path-t29-t32`，实现已提交未推送；Oracle 二审 FAIL——T30 所选修法无法兑现，待用户在 §4「T30 停机收尾修法」三案中重新拍板）；切片 8 **前端依赖漏洞**（T33，分支 `chore/frontend-deps-t33`，任务书 `docs/plans/frontend-deps-t33.md`，Oracle 两轮 PASS，8 步复验证据 `89a2a109`，**PR #60 待合并**）；后续按 §6 分片顺序（T8 + 换一换 → T11 → T12，均已拍板） |
 
 **当前分支状态**（2026-12-05 核对）：
-- main：`ee1295f`（PR #58 合并点）——R1–R4 全部完成 + 技术债切片 1–5（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54 / T1 PR #55 / T6+T7 PR #56 / T6 外溢第一批 PR #57 / T26+T27 PR #58）。
+- main：`2f10c16`（PR #59 合并点）——R1–R4 全部完成 + 技术债切片 1–6（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54 / T1 PR #55 / T6+T7 PR #56 / T6 外溢第一批 PR #57 / T26+T27 PR #58 / R5-1a 语音单元 PR #59）。
 - `perf/coverage-xdist`：T6+T7，已随 PR #56 合并，远端分支仍在，可删除。
 - `fix/t6-spillover`：T6 外溢第一批，已随 PR #57 合并到 main `63ddf34`，远端分支仍在，可删除（切片记录见第 5 节）。
 - `fix/t26-t27-gate-inputs`：T26+T27，已随 PR #58 合并到 main `ee1295f`，远端分支仍在，可删除（切片记录见第 5 节）。
-- `fix/r5-1a-voice-order`：R5-1a 语音单元（T14+T9），基于 `45dde56`（已在 main 的历史里），PR #59（基分支 `main`）待合并，切片记录见第 5 节。
-- 远端除 main、上述已合并的三支与语音分支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
+- `fix/r5-1a-voice-order`：R5-1a 语音单元（T14+T9），已随 PR #59 合并到 main `2f10c16`，远端分支仍在，可删除（切片记录见第 5 节）。
+- `chore/frontend-deps-t33`：前端依赖漏洞（T33），基于 main `2f10c16`，PR #60（基分支 `main`）待合并（切片记录见第 5 节）。
+- `fix/stop-path-t29-t32`：停机路径小修（T29–T32），**仅在本地、未推送**；T30 修法待用户重新拍板（§4）。
+- 远端除 main、上述已合并的四支与前端依赖分支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main。
 
 ## 4. 全部拍板记录（原文语义）
 
@@ -196,7 +198,7 @@
 - 第二次：调研另发现四类已跟踪、但不在首批八个文件里的门禁链输入——`backend/alembic.ini`（迁移测试读）、`docs/**`（文档门读）、`frontend/.npmrc`（npm 安装时读）、三个沙盒树的 `pixi.toml` / `pyproject.toml` / `pixi.lock` / `Dockerfile`。三案：只补 `alembic.ini`（与已入根的 `alembic/` 目录同性质，文档类输入继续在外）/ 全部补齐，含 docs（sha8 真正覆盖门禁链读到的每个文件，代价是每次改台账都改哈希）/ 都不补，记为例外。**选定全部补齐**。
 - 落地口径（切片 `fix/t26-t27-gate-inputs`）：证据哈希从此覆盖 git 跟踪的全部常规文件（本地产物目录 `docs/evidence/` 除外）；新增根 `gates` 链内的闭集门 `scripts/check_hash_roots.py` 校验「已跟踪文件 = 哈希文件」，根列表漏登记或本地产物混入均即红。连带变化：哈希根含 `docs/` 之后，记录证据的台账提交本身会改变 sha8——证据 sha8 标识的是该台账提交之前那个提交的树，复核时在台账点名的提交上复算（`docs/ACCEPTANCE_SOP.md` 步骤一同步）。
 
-**前端安装任务 = `npm ci`**：`npm install` 会给已提交的 `package-lock.json` 补写根包的 `engines` 元数据（3 行），提交态不是它的不动点，而锁文件已入哈希根——装过依赖的树与干净检出必须算出同一 sha8。三案：提交 `npm install` 写出的锁文件 / 安装任务改 `npm ci`（按锁文件精确安装，从不写锁文件；`package.json` 与锁文件不一致时直接失败）/ 不处理。**选定 `npm ci`**（实测 7 秒完成，工作区保持干净）。
+**前端安装任务 = `npm ci`**：`npm install` 会给已提交的 `package-lock.json` 补写根包的 `engines` 元数据（3 行），提交态不是它的不动点，而锁文件已入哈希根——装过依赖的树与干净检出必须算出同一 sha8。三案：提交 `npm install` 写出的锁文件 / 安装任务改 `npm ci`（按锁文件精确安装，从不写锁文件；`package.json` 与锁文件不一致时直接失败）/ 不处理。**选定 `npm ci`**（实测 7 秒完成，工作区保持干净）。自 T33 起提交态已带根包 `engines` 三行——依据是 arborist 写入逻辑的源码阅读，未做二次运行。
 
 **企微心跳循环的两套停机机制（T28）= 先不动**（Oracle 只读评估后拍板）。评估结论：不建议抽共享停机基建——7 个通道 runner 加企微长连接客户端，停机原语的差异主要是需求不同（可打断 recv 只有企微需要；whatsapp / qq / sms 是纯事件等待；轮询者是循环条件），真正重复的只有三份「可打断 sleep」合计约 26 行；抽成共享单元不修任何缺陷，却要新增源文件（红探针登记）、新测试文件（断言基线）并改 9 个生产文件，既有 30 多条用例依赖注入的假 sleep。两套机制对终止而言事件路径冗余（实测心跳在第 5 次让出自行返回，`finally` 的 `cancel()` 落空），唯一效用是压掉停机后那一条 ping，本身不是缺陷。三案：A 维持现状 / B 心跳取消唯一（约 −3 行生产改动，T25 断言不动仍通过；极罕见交错下多发一条对平台无副作用的 ping）/ C 加守卫（握手返回后检查停机 + `_execute` 拒绝停机后命令）。**选定 A**。T25 的确定性论证经复核成立。
 
@@ -3643,7 +3645,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 **观察（未改，供决定）**：
 - `_iter_hash_files` 对悬空或重复的单文件根静默跳过，闭集门不报：改名会被门按「缺」点名；删除后留下的死条目不影响哈希。
 - `verify-slice` 的证据写出（`json.dumps(ensure_ascii=False)` 写 UTF-8 文件）对非 UTF-8 路径名仍会失败；本仓无此类路径。
-- `npm audit` 报 7 个漏洞（6 moderate 在直接依赖 `typescript-eslint` 6.16.0，1 critical 在间接依赖 `cross-spawn` 7.0.x），均为开发 / 构建期工具链——见 §6 T33。
+- `npm audit` 报 7 个漏洞：6 个 moderate 是 `minimatch` 10.2.6 加依赖它的五个 `@typescript-eslint/*` 8.72.2（`eslint-plugin` / `parser` / `typescript-estree` / `type-utils` / `utils`），`6.16.0 - 8.72.2` 是受影响区间；critical 是 `cross-spawn` 7.0.6。均为开发 / 构建期工具链——见 §6 T33。
 
 ### 已完成切片：R5-1a 语音单元——流式起点不丢句首 + 回复按说话顺序（分支 `fix/r5-1a-voice-order`，PR #59）
 
@@ -3673,6 +3675,24 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - 实现子 Agent 的会话在其报告后约十分钟被回收，续接会失败——每轮修正带完整上下文新开任务。
 
 **观察（未改，供决定）**：T35、T36 两个既有实时语音缺陷（§6），是否入 Plan 待用户定。
+
+### 已完成切片：前端依赖漏洞——锁文件升级到 npm audit 清零（分支 `chore/frontend-deps-t33`，PR #60）
+
+**范围与拍板**：T33，用户选单独微片（升级依赖、提交锁文件、审计清零）。任务书 `docs/plans/frontend-deps-t33.md`（§7 两轮评审记录）。没有源码改动。
+
+**机制**：安装任务是 `npm ci`（从不写锁文件），所以用 `npm audit fix --package-lock-only` 显式生成新锁并提交。变化：13 个条目换版本——`@typescript-eslint/*` 十个包 8.72.2 → 8.74.0、`brace-expansion` 5.0.13 → 5.1.2、`cross-spawn` 7.0.6 → 7.1.2、`minimatch` 10.2.6 → 11.0.10；新增 `@isaacs/nonrecursive-glob-match` 1.1.0；删除 0 个；根条目带上 npm 自己写的 `engines` 元数据（`{"node": ">=22 <23"}`）。`package.json` 一字未动，直接依赖无 Semver-major 变更（`minimatch` 的 major 变更在 `typescript-estree` 自己声明的 `^11.0.1` 内）。七条告警是七个受影响的包，追溯到五条上游公告：`cross-spawn` 三条（Windows 上的命令 / 参数注入），`minimatch` 两条（一个拒绝服务、一个 `minimatch.escape()` 的正确性问题）。`frontend/README.md` 的安装任务行补上修告警的做法。
+
+**提交**（自 `2f10c16` 起 6 个，含本条台账）：`b72b875` 任务书 → `c31bd20` 锁文件与 README → `9e77db1` / `6eeb3b4` / `8ea22fa` 任务书（根条目说明、一审修正与记录、二审修正与记录）→ 本条台账。
+
+**验收（`9e77db1`，树 `89a2a109`，882 文件）**：`verify-slice --with-seekdb --with-frontend` **8/8 PASS**——coverage-gates 24 组 / 3878、lint、typecheck 228、gates、seekdb 16、前端 717 @ 96.11%、前端 lint、build 2.67s；墙钟约 202s。`npm audit` 7 → 0；受影响版本从解析后的依赖树里消失（不只是 audit 不报）；仓库内无任何压制手段；升级后的 lint 预设新增 1 条规则、改 3 条，本仓零违例、零禁用。
+
+**Oracle 审查两轮**（每轮修正后都回 Oracle）：一审（`2f10c16..9e77db1`，13 分钟）PASS——0 个阻断项、3 条措辞 P3（告警性质的归类不全对；条目计数口径前后不一；台账早期两处把 moderate 写成直接依赖 `typescript-eslint` 6.16.0）→ 全部修正。二审（只审文档修正，8 分钟）**PASS**——另 3 条措辞 P3（差一的条目总数；一审记录三处说得比审查报告宽；七条与「三加二」的关系），并明确授权收尾批按其给定的文字与范围完成、不再开第三轮。审查者另指出 `eslint` 9.39.5 已被上游弃用（记为 T37，待用户定）。
+
+**教训（记入流程）**：
+- 「条目数」要写明数的是什么：按版本数、按键数、含不含根条目——同一个切片里两种口径都被写成"thirteen / fourteen"，两轮审查各纠一次。
+- 转述审查报告时不得加宽：没读到的文件就是没读到，"可发 PR"不等于"可发"。
+
+**观察（未改，供决定）**：T37（`eslint` 升到 10 与否）。
 
 ## 6. 遗留与部署台账（非阻塞）
 
@@ -3714,12 +3734,13 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T30 | `wecom_runner.py` `_shutdown_workers` 的 docstring 写「哨兵优先；超时 cancel 兜底」，代码放完哨兵即 cancel 全部 worker，在途回复被立即打断，哨兵残留队列 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：真正实现哨兵优先加有界等待再 cancel，在途回复获得收尾时间 | 待修（停机路径小修，语音单元之后） |
 | T31 | `core/background_tasks.py` `shutdown` 把宽限期内以异常终止的后台任务静默吞掉，无日志 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：`register()` 统一挂终态日志回调（与 app 层 `_log_channel_task_termination` 同形） | 待修（停机路径小修，语音单元之后） |
 | T32 | `core/background_tasks.py` `shutdown` 超时分支的日志恒为「仍有 0 个任务未退出，强制 cancel」——真正的取消由 gather 在超时瞬间发出，该分支只对 drain 期间新注册的任务有效 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：保留分支处理新注册任务，日志如实 | 待修（停机路径小修，语音单元之后） |
-| T33 | 前端依赖审计：`npm audit` 报 7 个漏洞——6 个 moderate 在直接依赖 `typescript-eslint` 6.16.0，1 个 critical 在间接依赖 `cross-spawn` 7.0.x；均为开发 / 构建期工具链，不进前端产物 | P3 | T26+T27 切片（`npm ci` 的输出） | 2026-12-05 拍板甲（§4「R5-1 拆片与修法拍板」）：单独微片——升级依赖、提交锁文件 | 待修（停机路径小修之后） |
+| T33 | 前端依赖审计：`npm audit` 报 7 个漏洞——6 个 moderate 是 `minimatch` 10.2.6 加依赖它的五个 `@typescript-eslint/*` 8.72.2（`eslint-plugin` / `parser` / `typescript-estree` / `type-utils` / `utils`），`6.16.0 - 8.72.2` 是受影响区间；critical 是 `cross-spawn` 7.0.6；均为开发 / 构建期工具链，不进前端产物 | P3 | T26+T27 切片（`npm ci` 的输出） | 2026-12-05 拍板甲（§4「R5-1 拆片与修法拍板」）：单独微片——升级依赖、提交锁文件；已落地：`npm audit fix --package-lock-only`，13 个条目换版本 / 1 新增 / 0 删除，`package.json` 不动，审计清零 | ✅ 已闭合（`chore/frontend-deps-t33`，§5） |
 | T34 | 「换一换」重生成路径不跑合规守卫：`chat/swipe.py` 直接调用网关生成，是流式路径之外第二个无守卫的生成面 | P2 | R5-1 调研（2026-12-05） | 2026-12-05 拍板甲：并入 T8 一起修（换一换是非流式，接上既有重试即可） | 待修（并入 T8） |
 | T35 | 前一语段的流式识别握手仍在途时下一段起说：`_start_stream_asr_if_available` 因握手缓冲已存在而早退（早退发生在前导帧播种之前），下一段拿不到自己的流式连接——唯一的连接是前一段的握手句柄，完成后因语段已切被取消（零帧）；下一段静默退回批量转写（终稿完整），但失去真增量 partial，残留握手在途期间下一段的节流批量 partial 也被抑制（该窗口内下一段没有任何中途字幕），且降级不计数、不告警。基线 main `ee1295f` 即存在（Oracle 探针在两棵树上结果相同） | P2（严重度可按真实后果重判——终稿不缺） | R5-1a 语音单元 Oracle 深审（2026-12-05） | 候选修法：下一段起说时播种自己的前导帧并起自己的握手；先完成的握手不得清掉属于别的语段的握手缓冲；补一条握手重叠用例 | 待拍板（约束 2.3：是否入 Plan） |
 | T36 | 打断之后排队话语停滞：客户端手动打断、或打断在途轮次的语音被 VAD 丢弃（过短）且其后没有新语音时，待生成通道里的话语没有任何开轮触发点；此时客户端发 `end`，排空循环空转到空闲超时，以 `idle_timeout` 关闭并丢弃排队话语。基线 main `ee1295f` 即存在 | P2 | R5-1a 语音单元 Oracle 深审（2026-12-05） | 候选修法：`_trigger_barge_in` 的保留队列分支末尾补一次生成入口放行尝试，并给排空循环加「槽位空闲、通道非空却无人开轮」的守卫 | 待拍板（约束 2.3：是否入 Plan） |
+| T37 | 前端的 `eslint` 9.39.5 已被上游标记为不再支持（安装时打一行弃用警告；最新 10.16.0）。不是安全告警（审计已清零）；升到 10 是 Semver-major，可能要改 eslint 配置与插件 | P3 | T33 切片 Oracle 审查 | 三案：甲 单独一片升到 10 / 乙 留在 9.x 只升小版本（整体已不再支持，只是推后）/ 丙 不处理（每次安装一条弃用警告，工具链停留在无支持版本） | 待拍板 |
 
-**拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）。T26、T27、T28–T34 与 R5-1 的修法、排期已于 2026-12-05 拍板（§4「技术债清零拍板」「R5-1 拆片与修法拍板」）。T35、T36（R5-1a 语音单元 Oracle 深审发现的两个既有缺陷）是否入 Plan 待用户定（约束 2.3）。
+**拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）。T26、T27、T28–T34 与 R5-1 的修法、排期已于 2026-12-05 拍板（§4「技术债清零拍板」「R5-1 拆片与修法拍板」）。T35、T36（R5-1a 语音单元 Oracle 深审发现的两个既有缺陷）是否入 Plan 待用户定（约束 2.3）。T37（`eslint` 升到 10 与否）待用户定（约束 2.3）。T30 的停机收尾修法待用户在三案中重新拍板（§4「T30 停机收尾修法」）。
 
 **建议分片顺序**（Live 前置）：① T1（已完成）→ ② T6+T7（已完成）→ ③ T6 外溢第一批 T25（已完成）→ ④ T26+T27（已合并 PR #58）→ ⑤ R5-1a 语音单元 T14+T9（PR #59）→ ⑥ T29–T32 停机路径小修 → ⑦ T33 前端依赖微片 → ⑧ T8 + T34 → ⑨ T11 → ⑩ T12 → ⑪ T10（R5-2）→ ⑫ T2/T3/T4（R4-8 遗留，有 bench 验收）→ ⑬ T16/T17/E2-E4（注册表 API，同一切片）→ ⑭ T13/T18/T19/T20/T21（待拍板后）。⑤–⑩ 各自一个 PR（2026-12-05 拍板）。
 

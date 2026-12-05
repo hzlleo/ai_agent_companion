@@ -104,7 +104,7 @@ frontend/
 | 命令 | 说明 |
 | --- | --- |
 | `pixi install` | 安装 Node.js 22 环境（Pixi 侧） |
-| `pixi run install` | `npm ci`（按 `package-lock.json` 精确安装，不改写锁文件；增删依赖时手动 `npm install <包>` 后把锁文件一并提交） |
+| `pixi run install` | `npm ci`（按 `package-lock.json` 精确安装，不改写锁文件；增删依赖时手动 `npm install <包>`、修安全告警时手动 `npm audit fix --package-lock-only`，都把锁文件一并提交） |
 | `pixi run dev` | 启动 Vite 开发服务（端口 5173） |
 | `pixi run build` | 生产构建（`tsc && vite build`） |
 | `pixi run bundle-check` | 构建体积门禁（需先 `pixi run build`；初始 JS ≤1 MB 且 ≥3 动态 chunk） |
