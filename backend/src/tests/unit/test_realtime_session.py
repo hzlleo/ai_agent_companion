@@ -1113,8 +1113,9 @@ async def test_later_segment_waits_for_earlier_segment_still_transcribing() -> N
     await wait_until(
         lambda: harness.chat.calls == ["第一句", "第二句"], description="次轮接续"
     )
+    mark = _mark(harness)
     await harness.finish_chat(["好。"])
-    await _wait_state(harness, "listening")
+    await _wait_state_after(harness, "listening", mark)
     await harness.request_end()
     assert session.active_task_count == 0
 
@@ -1137,21 +1138,23 @@ async def test_reorder_wait_releases_held_segment_when_bound_passes() -> None:
     assert harness.chat.calls == []
     sleeper.fire(advance_ms=2500)
     await wait_until(lambda: harness.chat.calls == ["第二句"], description="超时放行")
+    assert sleeper.requested.count(2.0) == 1
     gate.set()
     await harness.wait_for_type("final_transcript", count=2)
     await harness.finish_chat(["好。"])
     await wait_until(
         lambda: harness.chat.calls == ["第二句", "第一句"], description="前序补轮"
     )
+    mark = _mark(harness)
     await harness.finish_chat(["好。"])
-    await _wait_state(harness, "listening")
+    await _wait_state_after(harness, "listening", mark)
     await harness.request_end()
     assert harness.session is not None
     assert harness.session.active_task_count == 0
 
 
 async def test_reorder_wait_releases_exactly_at_the_bound() -> None:
-    """有界等待恰好到限：到达上限即放行（严格小于才继续等待）。"""
+    """有界等待恰好到限：到限前差 1 毫秒仍按剩余时长重新挂起继续等待且不开轮，恰好到达上限才放行；等待休眠请求恰为整段上限一次。"""
     harness = SessionHarness()
     sleeper = SteppedSleeper(harness.clock)
     gate = asyncio.Event()
@@ -1165,16 +1168,21 @@ async def test_reorder_wait_releases_exactly_at_the_bound() -> None:
     await _speak_segment(harness, 10)
     await harness.wait_for_type("final_transcript")
     await wait_until(lambda: sleeper.pending >= 2, description="重排等待挂起")
-    sleeper.fire(advance_ms=2000)
+    sleeper.fire(advance_ms=1999)
+    await wait_until(lambda: sleeper.pending >= 2, description="到限前继续等待")
+    assert harness.chat.calls == []
+    sleeper.fire(advance_ms=1)
     await wait_until(lambda: harness.chat.calls == ["第二句"], description="到限放行")
+    assert sleeper.requested.count(2.0) == 1
     gate.set()
     await harness.wait_for_type("final_transcript", count=2)
     await harness.finish_chat(["好。"])
     await wait_until(
         lambda: harness.chat.calls == ["第二句", "第一句"], description="前序补轮"
     )
+    mark = _mark(harness)
     await harness.finish_chat(["好。"])
-    await _wait_state(harness, "listening")
+    await _wait_state_after(harness, "listening", mark)
     await harness.request_end()
     assert harness.session is not None
     assert harness.session.active_task_count == 0
@@ -1204,9 +1212,11 @@ async def test_earlier_segment_transcription_failure_releases_held_segment_at_on
     await harness.wait_for_type("error")
     await wait_until(lambda: harness.chat.calls == ["第二句"], description="失败即放行")
     assert len(harness.messages("final_transcript")) == 1
+    assert len(harness.messages("error")) == 1
     assert all(message["recoverable"] for message in harness.messages("error"))
+    mark = _mark(harness)
     await harness.finish_chat(["好。"])
-    await _wait_state(harness, "listening")
+    await _wait_state_after(harness, "listening", mark)
     await harness.request_end()
     assert session.active_task_count == 0
 
@@ -1233,8 +1243,9 @@ async def test_zero_bound_keeps_completion_order() -> None:
     await wait_until(
         lambda: harness.chat.calls == ["第二句", "第一句"], description="前序补轮"
     )
+    mark = _mark(harness)
     await harness.finish_chat(["好。"])
-    await _wait_state(harness, "listening")
+    await _wait_state_after(harness, "listening", mark)
     await harness.request_end()
     assert harness.session is not None
     assert harness.session.active_task_count == 0
@@ -1279,8 +1290,9 @@ async def test_utterance_that_interrupts_a_turn_is_answered_before_older_pending
         lambda: harness.chat.calls == ["第一句", "第三句", "第二句"],
         description="旧排队话语按序接续",
     )
+    mark = _mark(harness)
     await harness.finish_chat(["好。"])
-    await _wait_state(harness, "listening")
+    await _wait_state_after(harness, "listening", mark)
     await harness.request_end()
     assert session.active_task_count == 0
 
@@ -1318,8 +1330,9 @@ async def test_newer_era_utterance_is_not_held_by_older_era_transcription() -> N
         lambda: harness.chat.calls == ["第二句", "第三句", "第一句"],
         description="旧纪元话语最后补轮",
     )
+    mark = _mark(harness)
     await harness.finish_chat(["好。"])
-    await _wait_state(harness, "listening")
+    await _wait_state_after(harness, "listening", mark)
     await harness.request_end()
     assert harness.session is not None
     assert harness.session.active_task_count == 0

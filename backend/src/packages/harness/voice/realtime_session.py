@@ -953,10 +953,11 @@ class RealtimeVoiceSession:
     ) -> None:
         """语段起点拉起流式识别握手（后台任务——音频工人不阻塞）。
 
-        起说候选帧作为前导帧先于握手窗口回放进入有界缓冲
+        起说候选帧先于握手窗口音频播种进有界缓冲
         （``_STREAM_CONNECT_BUFFER_FRAMES``，超出丢弃最旧）；其后的确认帧
-        由同轮循环的 ``_feed_stream_asr`` 追加——流式通道按时间序收到候选
-        帧、确认帧与握手窗口帧，各恰一次。握手成功后按序回放；握手失败 /
+        由同轮循环的 ``_feed_stream_asr`` 追加——前一流式握手不在途时，
+        流式通道按时间序收到候选帧、确认帧与握手窗口帧，各恰一次。
+        握手成功后按序回放；握手失败 /
         超时的音频仍由 VAD 语段缓冲承载，切段后走既有批量转写。
 
         Args:
@@ -1300,9 +1301,10 @@ class RealtimeVoiceSession:
         """轮次槽位空闲时按重排规则开轮（同纪元前序转写在途时有界等待）。
 
         队首话语与已记录等待头不一致时重新起算界限（自队首首次阻塞空闲
-        槽位起计量）；同纪元更低序号仍在转写且未超上限则登记 / 续期等待
-        任务并返回；超过 ``segment_reorder_timeout_ms`` 按可用顺序放行
-        （告警一次，指名被放行语段）；上限为 0 表示不等待。
+        槽位起计量）；同纪元更低序号仍在转写且未达上限则登记 / 续期等待
+        任务并返回；等待达到或超过 ``segment_reorder_timeout_ms`` 即按
+        可用顺序放行（上限大于 0 时告警一次，指名被放行语段）；上限为 0
+        表示不等待。
         """
         if (
             self._current_turn_id is not None
@@ -1322,7 +1324,8 @@ class RealtimeVoiceSession:
         timeout_ms = self._settings.segment_reorder_timeout_ms
         if blocked and waited_ms < timeout_ms:
             self._ensure_reorder_waiter(
-                deadline_ms=self._reorder_wait_started_ms + timeout_ms
+                deadline_ms=self._reorder_wait_started_ms + timeout_ms,
+                segment_id=head.segment_id,
             )
             return
         if blocked and timeout_ms > 0:
@@ -1338,22 +1341,22 @@ class RealtimeVoiceSession:
         self._pending_utterances.pop(0)
         self._begin_turn(head.text)
 
-    def _ensure_reorder_waiter(self, *, deadline_ms: int) -> None:
+    def _ensure_reorder_waiter(self, *, deadline_ms: int, segment_id: str) -> None:
         """确保重排等待任务在期（已在等待则重设期限；首次登记落一条 info）。
 
         Args:
             deadline_ms: 等待期限（epoch 毫秒——队首起算时刻 + 上限）。
+            segment_id: 等待头语段标识（info 日志指名在等谁）。
         """
         waiter = self._reorder_wait_task
         if waiter is not None and not waiter.done():
             self._cancel_reorder_waiter()
         else:
-            held = self._reorder_wait_head
             logger.info(
                 "实时语音生成入口按语段序等待前序转写: session_id={}, "
                 "segment_id={}, timeout_ms={}",
                 self._session_id,
-                held.segment_id if held is not None else "",
+                segment_id,
                 self._settings.segment_reorder_timeout_ms,
             )
         self._reorder_wait_task = self._spawn(self._reorder_wait_timeout(deadline_ms))

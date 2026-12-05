@@ -512,8 +512,9 @@ class SteppedSleeper:
 
     以真实期限睡眠的逻辑（如重排等待）由它驱动：``fire`` 推进一次时钟
     并释放全部挂起调用（含看门狗节拍）；``pending`` 为仍在挂起的调用数
-    （调用方任务被取消的调用不再计数）。即时休眠面会空转看门狗、挂起型
-    休眠面永不返回——需要「睡到指定期限再醒来」的用例用本面。
+    （调用方任务被取消的调用不再计数）；``requested`` 按调用顺序记录
+    每次请求的休眠时长（秒）。即时休眠面会空转看门狗、挂起型休眠面
+    永不返回——需要「睡到指定期限再醒来」的用例用本面。
 
     Args:
         clock: 伪时钟（``fire`` 的推进目标）。
@@ -522,14 +523,16 @@ class SteppedSleeper:
     def __init__(self, clock: FakeClock) -> None:
         self._clock = clock
         self._futures: set[asyncio.Future[None]] = set()
+        self.requested: list[float] = []
 
     @property
     def pending(self) -> int:
         """仍在挂起的休眠调用数（取消后的调用不计）。"""
         return len(self._futures)
 
-    async def __call__(self, _seconds: float) -> None:
+    async def __call__(self, seconds: float) -> None:
         """挂起直到下一次 ``fire``（或调用方任务取消）。"""
+        self.requested.append(seconds)
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._futures.add(future)
         try:
