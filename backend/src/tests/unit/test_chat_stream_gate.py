@@ -3,7 +3,9 @@
 测试策略：门专用脚本化网关（每次 ``stream_by_role`` 调用按预设分块产出，
 记录消息 / 参数 / 关键字与该调用生成器被拉取的分块个数——零真实网络）；
 直供人格记录建会话；WARNING 观测经 loguru sink（按级别与来源函数过滤，
-不看文案）。覆盖：首句成稿整体放行 / 违规首段关流重试一次 / 重试禁用
+不看文案）。违规首段重试用例以真实持久化会话 + 脚本化关系事实读面验证
+路由输入一致（亲近等级 2）——其余用例纯内存形态。覆盖：首句成稿整体放行 /
+违规首段关流重试一次 / 重试禁用
 直通 / 守卫停用不扣留 / 120 字符帽放行 / 短违规回复（无句末边界）重试 /
 放行后违规留下一轮提醒 / 重试流不二次检测 / 待发提醒一次性消费 /
 待发提醒在重试中不双重出现。
@@ -17,18 +19,32 @@ from typing import Any
 
 import pytest
 from loguru import logger
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.prompts import render_compliance_nudge
 from packages.harness.chat.service import ChatService
+from packages.harness.core.dtos import PageResponse
+from packages.harness.core.time_utils import now_ms
+from packages.harness.database.engine import db_engine_holder
 from packages.harness.llm.llm_models import (
     ChatMessageRole,
     ChatResponseModel,
     ChatStreamChunkModel,
 )
+from packages.harness.memory.models import MemoryProvenance
+from packages.harness.memory.service import ChatSessionService
 from packages.harness.persona.chara_card import CharaCardModel
-from packages.harness.persona.dtos import PersonaRecordDTO
+from packages.harness.persona.dtos import PersonaCreateDTO, PersonaRecordDTO
+from packages.harness.persona.facts_models import (
+    FactQueryDTO,
+    FactRecordDTO,
+    PersonaFactCategory,
+    PersonaFactSource,
+    PersonaFactStatus,
+)
+from packages.harness.persona.service import PersonaService
 
 #: 门用例统一阈值（1.0——单权重信号「道歉开场」即可命中，用例不依赖叠加）。
 _GATE_THRESHOLD: float = 1.0
@@ -88,6 +104,45 @@ class GateScriptedGateway:
         return ChatResponseModel(content="")
 
 
+class GateRelationshipLookup:
+    """脚本化关系事实读面——两条满置信近期事实（亲近，等级 2）。
+
+    服务端派生确定性给出 ``intimacy_level == 2``（得分 20：亲近下限
+    10 之上、亲密下限 24 之下）——流式路由输入一致性用例的摘要源。
+    """
+
+    async def top_facts_for_compose(self, session: AsyncSession) -> list[str]:
+        """人物事实注入行（门用例不关心——空列表）。"""
+        return []
+
+    async def list_facts(
+        self, session: AsyncSession, query: FactQueryDTO
+    ) -> PageResponse[FactRecordDTO]:
+        """返回脚本分页（两条满置信现行关系事实——读取面不触库）。"""
+        ts = now_ms()
+        facts = [
+            FactRecordDTO(
+                id=fact_id,
+                category=PersonaFactCategory.RELATIONSHIP,
+                content=content,
+                confidence=1.0,
+                status=PersonaFactStatus.ACTIVE,
+                provenance=MemoryProvenance.OWNER,
+                source=PersonaFactSource.MANUAL,
+                evidence=[],
+                superseded_by_id=None,
+                version=1,
+                created_at=ts,
+                updated_at=ts,
+            )
+            for fact_id, content in (
+                (1, "主人开始叫我小鱼"),
+                (2, "我们约定难过的时候要先抱一下"),
+            )
+        ]
+        return PageResponse(items=facts, total=-1, page_size=query.limit)
+
+
 def _card() -> CharaCardModel:
     """组装测试人格卡片（门用例共用）。"""
     return CharaCardModel.model_validate(
@@ -120,16 +175,67 @@ def _gate_settings(**overrides: Any) -> ComplianceGuardSettings:
     return ComplianceGuardSettings(_env_file=None, threshold=_GATE_THRESHOLD, **overrides)
 
 
+@pytest.fixture
+async def persisted_env(
+    shared_db_engine: AsyncEngine,
+) -> AsyncIterator[tuple[AsyncSession, PersonaRecordDTO]]:
+    """持久化注入环境（共享引擎外部安装到 holder；人格铺底）。
+
+    门用例缺省纯内存形态；需要真实关系摘要派生的用例经此环境落库人格，
+    满足关系读取面的运行判定（持久化会话 + 读取面已接线）。
+    """
+    db_engine_holder.async_engine = shared_db_engine
+    db_engine_holder.session_factory = async_sessionmaker(
+        bind=shared_db_engine, expire_on_commit=False
+    )
+    db_engine_holder.owner_token = None
+    async with async_sessionmaker(bind=shared_db_engine, expire_on_commit=False)() as db_session:
+        persona = await PersonaService().create(
+            db_session,
+            PersonaCreateDTO.model_validate(
+                {
+                    "name": "gate-rel",
+                    "status": "active",
+                    "card": {"name": "大肥鱼", "first_mes": "你回来啦！"},
+                }
+            ),
+        )
+        yield db_session, persona
+    db_engine_holder.reset()
+
+
 async def _make_service(
     gateway: GateScriptedGateway,
     settings: ComplianceGuardSettings | None = None,
+    relationship_lookup: GateRelationshipLookup | None = None,
+    *,
+    db_session: AsyncSession | None = None,
+    persona: PersonaRecordDTO | None = None,
 ) -> tuple[ChatService, ChatSessionStateModel]:
-    """按给定网关构造服务与会话状态（守卫配置显式注入）。"""
+    """按给定网关构造服务与会话状态（守卫配置 / 关系读面显式注入）。
+
+    Args:
+        gateway: 门专用脚本化网关。
+        settings: 合规守卫配置（None = 阈值 1.0 基座）。
+        relationship_lookup: 关系事实读面（None = 不接线——路由输入为
+            None，既有形态；传入时关系摘要经真实读取面派生）。
+        db_session: 持久化会话（与 ``relationship_lookup`` 成对传入——
+            关系摘要派生的运行判定要求会话已落库）。
+        persona: 已落库人格记录（与 ``relationship_lookup`` 成对传入）。
+
+    Returns:
+        服务与会话状态。
+    """
     service = ChatService(
         gateway=gateway,
         compliance_settings=settings if settings is not None else _gate_settings(),
+        session_service=ChatSessionService() if relationship_lookup is not None else None,
+        facts_reader=relationship_lookup,
     )
-    state = await service.create_session(persona=_record())
+    if db_session is not None and persona is not None:
+        state = await service.create_session(persona=persona, db_session=db_session)
+    else:
+        state = await service.create_session(persona=_record())
     return service, state
 
 
@@ -176,12 +282,24 @@ async def test_clean_opening_is_released_at_the_first_sentence() -> None:
     assert state.pending_compliance_nudge is False
 
 
-async def test_violating_opening_closes_the_stream_and_retries_once() -> None:
-    """违规首段：首流在放行任何文本前被关闭，带提醒块与提升温度重开一次。"""
+async def test_violating_opening_closes_the_stream_and_retries_once(
+    persisted_env: tuple[AsyncSession, PersonaRecordDTO],
+) -> None:
+    """违规首段：首流在放行任何文本前被关闭，带提醒块与提升温度重开一次。
+
+    会话经真实关系摘要派生携带亲近等级（2）：两条流的路由输入一致且非
+    None——``persona_id`` / ``purpose`` 同样原样透传，不换通道。
+    """
+    db_session, persona = persisted_env
     gateway = GateScriptedGateway(
         [["作为", "一个AI", "，你好"], ["今天", "也很想你。"]]
     )
-    service, state = await _make_service(gateway)
+    service, state = await _make_service(
+        gateway,
+        relationship_lookup=GateRelationshipLookup(),
+        db_session=db_session,
+        persona=persona,
+    )
 
     pieces = await _run_stream(service, state, "在吗")
 
@@ -197,7 +315,8 @@ async def test_violating_opening_closes_the_stream_and_retries_once() -> None:
     assert retry_call["params"].temperature == pytest.approx(1.0)
     first_kwargs = first_call["kwargs"]
     retry_kwargs = retry_call["kwargs"]
-    assert retry_kwargs["intimacy_level"] == first_kwargs["intimacy_level"]
+    assert first_kwargs["intimacy_level"] == 2
+    assert retry_kwargs["intimacy_level"] == 2
     assert retry_kwargs["persona_id"] == first_kwargs["persona_id"]
     assert retry_kwargs["purpose"] == first_kwargs["purpose"]
     assert state.pending_compliance_nudge is False
