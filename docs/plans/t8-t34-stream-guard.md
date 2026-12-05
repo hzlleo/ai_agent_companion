@@ -7,7 +7,7 @@
 5. One implementation for the returning callers: the retry flow that `reply` and the swipe surface share moves into one unit, `chat/compliance_retry.py`. The stream gate carries its own retry with the same semantics, because it yields and has to close the abandoned stream.
 6. One sentence-boundary rule for both domains: `chat/sentence_boundary.py` owns the terminators, the closers and the boundary lookup; the voice splitter imports it instead of carrying its own copy. The direction of dependency stays voice → chat.
 7. Two new source files → two red-probe registrations (`red_manifest.toml`); every other change lands in existing files.
-8. Consumer-visible change: the first delta of a clean streamed reply now arrives when its first sentence is complete (or after the cap of 120 characters), not token by token; a short reply without a sentence end arrives as one piece when the stream ends; on a violating opening with retries enabled the consumer sees only the retried reply, and with retries disabled it sees the violating chunk's buffer as the first delta. Four existing cases that asserted per-chunk delivery are updated to this contract (§3.2); the realtime voice session is unaffected in behaviour — it already buffers sentences for TTS.
+8. Consumer-visible change: the first delta of a clean streamed reply now arrives when its first sentence is complete (or after the cap of 120 characters), not token by token; a short reply without a sentence end arrives as one piece when the stream ends; on a violating opening with retries enabled the consumer sees only the retried reply, and with retries disabled it sees the whole buffer up to the violating chunk as the first delta. Four existing cases that asserted per-chunk delivery are updated to this contract (§3.2); the realtime voice session is unaffected in behaviour — it already buffers sentences for TTS.
 9. The case that pins today's behaviour (`test_stream_reply_does_not_retry`) is rewritten to the new contract; the realtime cases, `reply`'s retry cases and the voice splitter cases must pass unchanged.
 10. Baseline on `bdf1952` for the seven affected existing test files: 118 passed.
 11. Commits as landed: task book first; then the implementer's changes with the refreshed assertion baseline; every review is followed by another review until one passes a tree that is then not changed; LEDGER last.
@@ -307,13 +307,13 @@ Four existing cases change their delivery assertion:
 
 `tests/unit/test_realtime_sentence.py`, `tests/unit/test_realtime_session_streaming.py` and every other case of `test_chat_service.py` / `test_chat_emotion.py`: unchanged and green.
 
-### §3.3 Mutation matrix (observed by the main agent on the tree of `43a88ae`, then reverted)
+### §3.3 Mutation matrix (observed by the main agent on the tree of `aa8fc03`, then reverted)
 
-Every row runs the §3.1 command (146 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 6, 7, 8, 10, 14, 15, 16, 17, 18, 19, 20 and 21 failed exactly the case named, one case each. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more.
+Every row runs the §3.1 command (147 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 6, 7, 8, 10, 14, 15, 16, 17, 18, 19, 20 and 21 failed exactly the case named, one case each; rows 3, 9, 11, 13 and 22 failed two cases; row 2 five; row 1 thirteen. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more, and row 22 after the fourth review named a mutant that had survived since the first delivery.
 
 | # | Mutation | Observed |
 |---|---|---|
-| 1 | the gate yields every chunk at once (buffering removed) | 11 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_clean_opening_is_released_at_the_first_sentence`, `test_opening_without_terminator_is_released_at_the_cap`, `test_short_violating_reply_without_sentence_end_is_retried`, `test_retried_stream_is_not_checked_again`, `test_pending_reminder_is_not_duplicated_on_stream_retry`, `test_stream_reply_retries_a_violating_opening`, the two delivery-contract cases of `test_chat_service.py`, `test_chat_persistence.py::test_persistence_off_behavior_unchanged` and `test_chat_cli.py::test_cli_full_chat_flow_with_commands` |
+| 1 | the gate yields every chunk at once (buffering removed) | 13 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_clean_opening_is_released_at_the_first_sentence`, `test_violating_opening_with_retries_disabled_is_delivered`, `test_retries_disabled_clean_opening_is_still_held_until_complete`, `test_opening_without_terminator_is_released_at_the_cap`, `test_short_violating_reply_without_sentence_end_is_retried`, `test_retried_stream_is_not_checked_again`, `test_pending_reminder_is_not_duplicated_on_stream_retry`, `test_stream_reply_retries_a_violating_opening`, the two delivery-contract cases of `test_chat_service.py`, `test_chat_persistence.py::test_persistence_off_behavior_unchanged` and `test_chat_cli.py::test_cli_full_chat_flow_with_commands` |
 | 2 | the gate never retries (a violating opening is delivered) | 5 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_short_violating_reply_without_sentence_end_is_retried`, `test_retried_stream_is_not_checked_again`, `test_pending_reminder_is_not_duplicated_on_stream_retry`, `test_stream_reply_retries_a_violating_opening` |
 | 3 | the retry stream carries no reminder block | 2 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_pending_reminder_is_not_duplicated_on_stream_retry` |
 | 4 | the retry stream passes `params=None` | `test_violating_opening_closes_the_stream_and_retries_once` |
@@ -449,6 +449,16 @@ Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 3 P3 — wording only; the logic, the tests 
 
 The reviewer's conditions for documentation that closes the slice after a pass: only the LEDGER slice record and its mitigation row and this book's record of the passing round may change; rounds and verdicts are copied as the reviewer wrote them, this FAIL included; the mechanism sentence is synonymous with the wrapper's docstring; the evidence hash is recomputed on the passing tree and its commit named; any other change to `backend/src`, `frontend/`, `docs/backend` or this book means another review.
 
-#### Oracle review, round 4
+#### Oracle review, round 4 — `aa54a14..46d2b76` (16 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 3 P3 — two imprecise doc sentences and one contract no case pinned; nothing new on the logic or the gates. The reviewer confirmed the round-3 dispositions, verified against the code that a buffer not judged violating is released only at a sentence end, the cap or the end of the first stream, confirmed that the task book's other changes match the code (including "one warning is logged", which its probe counted), that every quotation of earlier wording is marked as superseded, that the code carries no process metadata, and that 146 = 118 + 9 + 19; re-ran lint, typecheck and the targeted suite.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | Two doc sentences (and this book's prescriptions for them) said the violating chunk is released at once; what is released is the whole buffer up to the violating chunk, as one first increment (the reviewer's probe: `作为一个AI。`, `后面`, `还有。`) | Fixed in `chat.md` (two places) and in the §1.5 prescriptions, which are now quoted verbatim from the tree |
+| P3 | `README.md:19` said a clean opening is released at the first sentence, without the cap | Fixed |
+| P3 | The retries-disabled branch of the gate's contract was not pinned: its case asserted only the joined text, and a mutant that sends `max_retries < 1` down the disabled-guard path kept 146 cases green — it had survived since the first delivery and none of the 21 rows covered it | The case asserts the piece's shape (the whole buffer as one increment); a second case pins that a clean opening is still held until complete with retries disabled; matrix row 22 added (`aa8fc03`) |
+
+#### Oracle review, round 5
 
 Recorded when it happens.
