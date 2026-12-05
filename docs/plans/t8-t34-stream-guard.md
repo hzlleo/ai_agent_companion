@@ -373,4 +373,24 @@ Acceptance narrative for the LEDGER: "The streaming reply is judged on its openi
 
 ## §7 Review record
 
-Recorded as it happens.
+### Main-agent review before Oracle (on the implementer's first delivery and its correction round)
+
+The implementer reported nine points; each was judged against the code before any gate ran, and the full suite was run once to find fallout outside the targeted command.
+
+| Point | What it was | Disposition |
+|---|---|---|
+| a | The gate judges the held buffer after every chunk, not only at a sentence end, the cap or the end of the stream — a case of §3.2 demanded a closure before the last chunk of a stream that has no sentence end, which the first version of §1.3 made impossible | Accepted and made the task book's rule (§1.3): sound because a violation cannot disappear while the buffer grows within the 120-character window; a clean opening is still released exactly at the sentence end or the cap |
+| b | The gate fixture uses a detection threshold of 1.0, because `抱歉打扰了` scores 1.0 and cannot violate at the default 2.0 | Accepted — a fixture detail the book had left open |
+| c | The closing reminder is set only when retries are enabled, satisfying §3.2's retries-disabled case against §1.3's first wording | Accepted; the review then found the gap the implementer's reading left: with retries disabled a violating stream was delivered in silence, while `reply` logs under the same setting. The closing check now logs in both cases and sets the flag only when retries are enabled, and the retries-disabled case counts that warning (`30744fc`) |
+| d | `_stream_visible_text` is annotated `AsyncGenerator[str, None]`: strict mypy does not allow `aclose()` on `AsyncIterator` | Accepted (§1.3) |
+| e | The gate closes the service's wrapper generator; the gateway's own generator is annotated `AsyncIterator` in `gateway.py` (outside the whitelist) and cannot be closed from production code without a cast, so it is finalized by the interpreter's async-generator hook | Accepted as a limitation and put to the user as an observation (§5.7) — the lifecycle every early-terminated gateway stream has today |
+| f | `stream_reply` gained an optional `outcome` parameter so tests could read `retried` | Returned — a public signature does not change for a test; the tests infer a retry from the gateway's call count |
+| g | A third existing case asserted a per-chunk first token (`test_stream_reply_early_termination_keeps_history_clean`) — the book's enumeration had missed it | Accepted (§0.2, §3.2) |
+| h | `test_chat_cli.py::test_cli_full_chat_flow_with_commands` asserts per-chunk delivery and is outside the whitelist; the full suite confirmed it red | Fixed after the whitelist was widened (§3.2) |
+| i | The swipe reminder carried the registry name, as the book's §1.2 quoted; `reply` carries the card's persona name | The book was wrong: §1.2 now quotes the card name and the code follows |
+
+The full suite on the first delivery showed one more red that was no defect: the closed-set gate reported the four new files as hashed-but-untracked until they were added to git.
+
+### Oracle reviews
+
+Recorded as they happen.
