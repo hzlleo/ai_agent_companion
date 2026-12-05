@@ -1,11 +1,11 @@
 ## Summary (7 lines)
 
-1. Scope: ledger T33 — `npm audit` reports seven advisories in the frontend's development toolchain: six moderate (`minimatch` 7.0.0–11.0.7, pulled in by `@typescript-eslint/typescript-estree` 8.72.2) and one critical (`cross-spawn` 7.0.0–7.1.0, a dependency of `eslint` 9.39.5; the advisories concern Windows only). The user chose a separate micro slice: upgrade the dependencies, commit the lock file, bring the audit to zero. Branch `chore/frontend-deps-t33` on main `2f10c16`; slice name `frontend-deps`.
-2. The fix is one command on the lock file: `npm audit fix --package-lock-only` — thirteen lock entries change, one is added, none is removed, and `frontend/package.json` does not change (measured in §0.2). No source file changes.
+1. Scope: ledger T33 — `npm audit` reports seven advisories in the frontend's development toolchain: six moderate (`minimatch` 7.0.0–11.0.7, pulled in by `@typescript-eslint/typescript-estree` 8.72.2) and one critical (`cross-spawn` 7.0.0–7.1.0, a dependency of `eslint` 9.39.5; its three advisories concern Windows only). The user chose a separate micro slice: upgrade the dependencies, commit the lock file, bring the audit to zero. Branch `chore/frontend-deps-t33` on main `2f10c16`; slice name `frontend-deps`.
+2. The fix is one command on the lock file: `npm audit fix --package-lock-only` — thirteen lock entries change version, one is added, none is removed, the root entry gains the `engines` metadata, and `frontend/package.json` does not change (measured in §0.2). No source file changes.
 3. The install task is `npm ci`, which never writes the lock file (a decision of the gate-inputs slice), so the upgraded lock has to be produced explicitly and committed; that is what this slice does.
 4. Nothing in the application bundle is affected: every changed package is a lint or type-check tool. The risk the slice guards against is a new lint rule in the `@typescript-eslint` 8.74 line — the lint step must stay clean without any rule being disabled.
 5. The lock file is part of the evidence hash, so every sha8 computed after this slice moves; expected, and the only effect outside `frontend/`.
-6. Commits as landed: task book first; then the lock file, the README sentence and the refreshed nothing else (no baseline changes: no test is added); review rounds as they happen; LEDGER last.
+6. Commits as landed: task book first; then the lock file and the README sentence (no test is added, so no baseline is refreshed); review rounds as they happen; LEDGER last.
 7. Red evidence is the audit count itself (seven before, zero after) and CI's install step, which is `npm ci` on the committed lock.
 
 ---
@@ -87,7 +87,7 @@ A lint violation, a failing case or a build failure after the upgrade is a stop-
 
 | Check | Command | Expected |
 |---|---|---|
-| Lock diff | `git diff --stat -- frontend/package-lock.json`; a script that compares the two lock files' `packages` maps | thirteen changed, one added, none removed, `package.json` untouched |
+| Lock diff | `git diff --stat -- frontend/package-lock.json`; a script that compares the two lock files' `packages` maps entry by entry | thirteen entries changed by version, one added, none removed, the root entry's `engines` metadata — fourteen differing entries in all — `package.json` untouched |
 | Audit | `cd frontend && pixi run npm audit` | `found 0 vulnerabilities` |
 | Frontend checks | `pixi run lint`; `pixi run coverage`; `pixi run build` | clean; 717 passed at 96.11 %; exit 0 |
 | Repo gates | `TMPDIR=/dev/shm/aac-tmp pixi run gates` | exit 0 (hash-roots consistent: the lock is tracked and hashed) |
@@ -103,7 +103,7 @@ Acceptance narrative for the LEDGER: "The frontend lock file now pins versions w
 1. **A new lint rule in `@typescript-eslint` 8.74.** Mitigation: the lint step runs on the upgraded plugin before anything is committed; a new violation stops the slice for the user's decision.
 2. **`minimatch` moves a major version inside `typescript-estree`.** It is that package's own declared range; `tsc --noEmit` and the lint step exercise it.
 3. **The evidence hash moves.** Expected: the lock file is hashed.
-4. **The advisories are Windows-only or denial-of-service class in development tools.** They are fixed because the user decided so and the fix is non-breaking, not because the deployed bundle was exposed.
+4. **The advisories sit in development tools.** The three `cross-spawn` ones are command or argument injection on Windows; the two `minimatch` ones are one denial of service and one correctness problem of `minimatch.escape()`. They are fixed because the user decided so and the fix is non-breaking, not because the deployed bundle was exposed.
 
 ---
 
@@ -121,4 +121,18 @@ Acceptance narrative for the LEDGER: "The frontend lock file now pins versions w
 
 ## §7 Review record
 
-Recorded as it happens.
+### Oracle review, round 1 — `2f10c16..9e77db1` (13 minutes, read-only)
+
+Verdict **PASS**: 0 P0, 0 P1, 0 P2, 3 P3. The reviewer re-ran the audit on both lock files, compared the two `packages` maps entry by entry against the registry (14 of 14 `integrity` and `resolved` values match), ran lint itself, read the evidence file and recomputed its aggregate hash (`89a2a109`, equal), and confirmed that no suppression exists anywhere (`package.json`, `pixi.toml`, audit configuration) and that the advisories are gone from the resolved tree, not only from the audit output. The verdict named the tree `9e77db1` as shippable and this record as the only change it had not seen.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | The task book called all seven advisories "Windows only"; the two `minimatch` ones are platform-independent — a denial of service and a correctness problem of `minimatch.escape()` | Fixed (Summary 1, §5.4) |
+| P3 | "Thirteen entries" was counted by version only; with the root entry's `engines` metadata fourteen entries differ, and §4's comparison column read as if it compared whole maps | Fixed (Summary 2, §4); the count is stated as thirteen by version plus the root entry |
+| P3 | Two sentences of the LEDGER describe the moderate advisories as sitting in a direct dependency `typescript-eslint` 6.16.0 — that number is the lower bound of the affected range, and no such package is installed — and one sentence of the `npm ci` decision still says the lock is not a fixed point of npm's writers | To fix with the LEDGER batch that follows the final review |
+
+Observations the reviewer raised without asking for action: `@typescript-eslint/typescript-estree` 8.74.0 declares an optional peer (`@typescript/native` ≥ 7.1.0) that is not installed and changes nothing; `minimatch` 11 narrows its engines to Node 20 or ≥ 22 (this project pins ≥ 22 < 23); `eslint` 9.39.5 is marked deprecated upstream (latest 10.16.0) — that predates the slice, and a move to 10 is a Semver-major change, so it is put to the user as a ledger observation. The upgraded lint preset added one rule (`no-unsafe-class-instance-assignment`) and changed three; this repository has zero violations and no disabled rule.
+
+### Oracle review, round 2
+
+Recorded when it happens.
