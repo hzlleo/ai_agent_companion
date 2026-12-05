@@ -1,6 +1,6 @@
 """chat 域人格输出合规守卫——强化重试单一实现（非流式返回面 Unit）。
 
-契约（自 ``ChatService.reply`` 原实现原样收敛——三个生成面共用）：守卫停用
+契约（``reply`` 与 swipe 变体两个返回面共用）：守卫停用
 → 原文返回；``detect_assistant_violation`` 未越过阈值 → 原文返回；命中即记
 一条 warning（人格 + 命中种类 + 总分，不含回复正文），``max_retries < 1`` →
 原文返回；否则在组装对话末尾追加【角色提醒】system 块
@@ -50,7 +50,8 @@ async def chat_with_compliance_retry(
     purpose: str,
     intimacy_level: int | None,
 ) -> str:
-    """人格输出合规守卫：命中助手腔时做一次强化重试（三个生成面共用）。
+    """人格输出合规守卫：命中助手腔时做一次强化重试（``reply`` 与 swipe 变体
+    两个返回面共用）。
 
     Args:
         gateway: LLM 网关（chat 角色调用面）。

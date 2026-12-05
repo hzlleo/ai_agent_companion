@@ -21,7 +21,8 @@
       docs/backend/defense.md；
     - **协议面**：每个候选先经 ``chat.compliance_retry`` 的共享合规守卫
       （命中助手腔即带提醒块与提升温度重试一次——重试结果无条件采用，
-      与 ``reply`` / 流式首段门同一实现），再独立经
+      与 ``reply`` 同一单元；流式首段门自带同语义重试，不经本单元），再
+      独立经
       ``parse_assistant_output`` 解析——可见
       正文落变体行 content，心声 / 情绪增量落 meta（附 ``variant_index``）；
       变体情绪增量**不推进共享 M 态**（swipes 是探索面——只有选定变体经

@@ -71,13 +71,16 @@ docs/backend/defense.md）：
       常驻约束，不随开关变化；
     - **检测面**：``reply`` 在网关响应之后、输出协议解析之前对原始回复跑
       ``detect_assistant_violation``；``stream_reply`` 对扣住的首段（首句
-      成稿或达 120 字）与放行之后的全文收尾各检测一次；swipe 变体的每个
+      成稿或达 120 字）与放行之后的全文收尾各检测一次——扣住期间缓冲随
+      每个增量块判定一次（违规不随文本增长消失，提前命中即提前关流）；
+      swipe 变体的每个
       候选在解析前检测（助手腔种类：AI 自我声明 / 道歉开场 / 短回复里的
       总结腔 / 客服话术），越过阈值时记一条 warning（人格 + 命中种类，
       不含回复正文）；
-    - **重试语义（锁定）**：命中的回复**只重试一次**（流程收敛在
-      ``chat.compliance_retry`` 的共享实现——``reply`` / 流式首段门 /
-      swipe 变体三个面同一单元）——同一段对话末尾追加角色提醒块
+    - **重试语义（锁定）**：命中的回复**只重试一次**（``reply`` 与 swipe
+      变体两个返回面共用 ``chat.compliance_retry`` 单元；流式首段门自带
+      同语义的流式形态重试——它逐块产出且须关停被弃首条流）——同一段
+      对话末尾追加角色提醒块
       （``render_compliance_nudge``）并把温度提升
       ``temperature_bump``（请求未携带采样参数时以
       ``COMPLIANCE_RETRY_BASELINE_TEMPERATURE`` 为基线，叠加结果夹取
@@ -92,7 +95,9 @@ docs/backend/defense.md）：
       放行之后的增量照常逐块交付，流结束时对全文再检测一次，命中只给
       下一轮追加一次角色提醒（会话态一次性标记 ``pending_compliance_nudge``
       ——已交付文本不撤回、不改写；提醒由下一次 ``reply`` /
-      ``stream_reply`` 的首次尝试消费）。
+      ``stream_reply`` 的首次尝试消费）。``max_retries=0`` 时失守流照常
+      交付：收尾检测只记一条 warning、不置提醒标记（与 ``reply`` 在同一
+      配置下同语义）。
 
 世界书筛选语义（chara card v2 规格 + 高级触发——算法链全文见
 ``world_book`` 模块文档，此处为消费面摘要）：
@@ -1466,6 +1471,8 @@ class ChatService:
         一次收尾检测：命中且本次未重试时，记 warning 并把会话态的
         ``pending_compliance_nudge`` 置位（下一轮 ``reply`` /
         ``stream_reply`` 的首次尝试携带提醒块——已交付文本不撤回、不改写）。
+        ``COMPLIANCE_MAX_RETRIES=0`` 时失守流照常交付：收尾检测只记一条
+        warning、不置提醒标记（与 ``reply`` 在同一配置下同语义）。
         本路径**不跑完整输出协议**：心声 / 情绪增量不落 meta、不推进 M 态
         （流式通道是操作员可见面——边界文档化于模块 docstring）。消费方
         提前终止（``GeneratorExit``）时**不追加助手回合**——半截回复不入
@@ -1513,10 +1520,9 @@ class ChatService:
         state.world_book_state = result.world_book_state
         intimacy_level = relationship.intimacy_level if relationship is not None else None
         gate_outcome = StreamGateOutcomeModel()
-        first_messages = self._first_attempt_messages(state, result.messages)
         parts: list[str] = []
         async for piece in self._stream_with_gate(
-            first_messages,
+            result.messages,
             state,
             intimacy_level=intimacy_level,
             outcome=gate_outcome,
@@ -1716,10 +1722,13 @@ class ChatService:
         重开一条带【角色提醒】块与提升温度的流并**无条件**放行到其结束
         （重试流不二次检测）。首流在放行任何文本之前结束的（整条回复即
         首段），按同一规则判定——命中走重试（消费方还什么都没看到），收尾
-        提醒不适用。
+        提醒不适用。待发角色提醒在本方法开头为首次尝试消费（首流消息末尾
+        恰一个提醒块）；重试基底取未拼接的组装消息，提醒块不会出现两次。
 
         Args:
-            messages: 首次尝试的请求消息序列（已含待发角色提醒——若有）。
+            messages: 未拼接的组装消息序列（待发角色提醒在本方法开头为
+                首次尝试消费；重试基底取同一未拼接组装——提醒块不会出现
+                两次）。
             state: 会话状态（人格名进提醒块；persona_id 进日志与参数）。
             intimacy_level: 亲密通道路由输入（两条流同输入，不换通道）。
             outcome: 门结果回传面（重试发生时置 ``retried=True``）。
@@ -1729,8 +1738,9 @@ class ChatService:
             来自重试流）。
         """
         persona_id = str(state.persona_id)
+        first_messages = self._first_attempt_messages(state, messages)
         stream = self._stream_visible_text(
-            messages, persona_id=persona_id, intimacy_level=intimacy_level
+            first_messages, persona_id=persona_id, intimacy_level=intimacy_level
         )
         if not self._compliance_settings.enabled:
             async for piece in stream:
@@ -1749,7 +1759,7 @@ class ChatService:
             )
             if signal.violated:
                 if self._compliance_settings.max_retries < 1:
-                    # 重试禁用（只记日志不重试）：首段照常整体放行。
+                    # 重试禁用：首段整体放行，告警由 stream_reply 的收尾检测补写。
                     yield buffer
                     buffer = ""
                     released = True

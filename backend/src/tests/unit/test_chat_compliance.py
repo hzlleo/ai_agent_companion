@@ -13,7 +13,8 @@
       不携带工具面（不重跑工具）；
     - 流式：违规首段关流重试一次（重试流无条件采用——单次流式重开，零
       非流式调用），重试文本不二次检测；
-    - 待发提醒：reply 首次尝试一次性消费（重试基底不含它——不双重提醒）。
+    - 待发提醒：reply 首次尝试一次性消费（含工具循环分支——重试基底不含
+      它，恰一个提醒块）。
 """
 
 from __future__ import annotations
@@ -379,6 +380,37 @@ async def test_pending_reminder_is_not_duplicated_on_retry() -> None:
         for message in retry_messages
         if message.content == render_compliance_nudge("大肥鱼")
     ) == 1
+
+
+async def test_pending_reminder_reaches_the_tool_loop_first_attempt() -> None:
+    """工具循环分支的待发提醒：首次尝试携带一次，重试基底恰一个提醒块。"""
+    gateway = ScriptedGateway(
+        [
+            ChatResponseModel(content=_VIOLATING_TEXT),
+            ChatResponseModel(content=_COMPLIANT_TEXT),
+        ]
+    )
+    spec = ToolSpecModel(
+        name="web_search",
+        description="联网搜索",
+        args_schema=ToolParametersSchema.model_validate(
+            {"type": "object", "properties": {}, "required": []}
+        ),
+    )
+    service, state = await _make_state(gateway, tools=[spec])
+    state.pending_compliance_nudge = True
+
+    content = await service.reply(state, "搜一下小鱼干")
+
+    assert content == _COMPLIANT_TEXT
+    assert len(gateway.chat_calls) == 2
+    nudge = render_compliance_nudge("大肥鱼")
+    first_messages = gateway.chat_calls[0]["messages"]
+    assert first_messages[-1].content == nudge
+    retry_messages = gateway.chat_calls[1]["messages"]
+    assert retry_messages[-1].content == nudge
+    assert sum(1 for message in retry_messages if message.content == nudge) == 1
+    assert state.pending_compliance_nudge is False
 
 
 async def test_stream_reply_retries_a_violating_opening() -> None:

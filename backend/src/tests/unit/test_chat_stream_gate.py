@@ -1,11 +1,12 @@
 """chat 域流式首段门测试——首段扣留 / 关流重试 / 收尾提醒 / 待发提醒消费。
 
 测试策略：门专用脚本化网关（每次 ``stream_by_role`` 调用按预设分块产出，
-记录消息 / 参数 / 关键字，并统计被提前关闭的生成器个数——零真实网络）；
+记录消息 / 参数 / 关键字与该调用生成器被拉取的分块个数——零真实网络）；
 直供人格记录建会话；WARNING 观测经 loguru sink（按级别与来源函数过滤，
 不看文案）。覆盖：首句成稿整体放行 / 违规首段关流重试一次 / 重试禁用
-直通 / 守卫停用不扣留 / 120 字符帽放行 / 整条回复即首段 / 放行后违规留下
-一轮提醒 / 重试流不二次检测 / 待发提醒一次性消费。
+直通 / 守卫停用不扣留 / 120 字符帽放行 / 短违规回复（无句末边界）重试 /
+放行后违规留下一轮提醒 / 重试流不二次检测 / 待发提醒一次性消费 /
+待发提醒在重试中不双重出现。
 """
 
 from __future__ import annotations
@@ -37,10 +38,9 @@ class GateScriptedGateway:
     """门专用脚本化网关——每次流式调用按预设分块产出并记录请求。
 
     Attributes:
-        calls: 流式调用记录（逐调用：消息 / 参数 / 关键字参数）。
+        calls: 流式调用记录（逐调用：消息 / 参数 / 关键字参数 / 该调用的
+            生成器被拉取的分块个数——提前关停时小于脚本分块总数）。
         chat_calls: 非流式调用记录（门路径不应发生——供零调用断言）。
-        closed_before_exhausted: 被提前关闭（未消费完分块即 ``aclose()``）
-            的生成器个数——生成器捕获 ``GeneratorExit`` 递增。
     """
 
     def __init__(self, plans: Sequence[Sequence[str]]) -> None:
@@ -53,7 +53,6 @@ class GateScriptedGateway:
         self._plans: list[list[str]] = [list(plan) for plan in plans] or [[]]
         self.calls: list[dict[str, Any]] = []
         self.chat_calls: list[dict[str, Any]] = []
-        self.closed_before_exhausted: int = 0
 
     async def stream_by_role(
         self,
@@ -64,19 +63,16 @@ class GateScriptedGateway:
     ) -> AsyncIterator[ChatStreamChunkModel]:
         """记录流式请求并按当前调用的分块脚本逐块产出。"""
         plan = self._plans[min(len(self.calls), len(self._plans) - 1)]
-        self.calls.append(
-            {
-                "messages": list(messages),
-                "params": params,
-                "kwargs": kwargs,
-            }
-        )
-        try:
-            for part in plan:
-                yield ChatStreamChunkModel(content=part)
-        except GeneratorExit:
-            self.closed_before_exhausted += 1
-            raise
+        record: dict[str, Any] = {
+            "messages": list(messages),
+            "params": params,
+            "kwargs": kwargs,
+            "pulled": 0,
+        }
+        self.calls.append(record)
+        for part in plan:
+            record["pulled"] += 1
+            yield ChatStreamChunkModel(content=part)
 
     async def chat_by_role(
         self,
@@ -149,39 +145,6 @@ async def _run_stream(
     return pieces
 
 
-def _spy_first_stream(service: ChatService, gateway: GateScriptedGateway) -> None:
-    """把首条流的关停计数挂到服务与网关之间的流缝隙上。
-
-    网关侧生成器的关停计数需上游 ``stream_by_role`` 的生成器注解面配合
-    （白名单内不可改）——本辅助在服务缝隙包一层计数生成器（增量于
-    ``except GeneratorExit``，门命中的 ``aclose()`` 直达此处），关停语义
-    的观测等价：门未关流时计数不增。
-    """
-    original = service._stream_visible_text
-
-    async def counting(
-        messages: Sequence[Any],
-        *,
-        persona_id: str,
-        intimacy_level: int | None,
-        params: Any = None,
-    ) -> AsyncIterator[str]:
-        stream = original(
-            messages,
-            persona_id=persona_id,
-            intimacy_level=intimacy_level,
-            params=params,
-        )
-        try:
-            async for piece in stream:
-                yield piece
-        except GeneratorExit:
-            gateway.closed_before_exhausted += 1
-            raise
-
-    service._stream_visible_text = counting
-
-
 @contextmanager
 def _capture_stream_reply_warnings() -> Iterator[list[Any]]:
     """收集 stream_reply 来源的 WARNING 记录（按级别与来源函数过滤，不看文案）。"""
@@ -219,19 +182,24 @@ async def test_violating_opening_closes_the_stream_and_retries_once() -> None:
         [["作为", "一个AI", "，你好"], ["今天", "也很想你。"]]
     )
     service, state = await _make_service(gateway)
-    _spy_first_stream(service, gateway)
 
     pieces = await _run_stream(service, state, "在吗")
 
     assert "".join(pieces) == "今天也很想你。"
     assert len(gateway.calls) == 2
     assert gateway.chat_calls == []
-    assert gateway.closed_before_exhausted == 1
-    retry_call = gateway.calls[1]
+    first_call, retry_call = gateway.calls
+    assert first_call["pulled"] == 2
+    assert retry_call["pulled"] == 2
     assert retry_call["messages"][-1].role == ChatMessageRole.SYSTEM
     assert retry_call["messages"][-1].content == render_compliance_nudge("大肥鱼")
     assert retry_call["params"] is not None
     assert retry_call["params"].temperature == pytest.approx(1.0)
+    first_kwargs = first_call["kwargs"]
+    retry_kwargs = retry_call["kwargs"]
+    assert retry_kwargs["intimacy_level"] == first_kwargs["intimacy_level"]
+    assert retry_kwargs["persona_id"] == first_kwargs["persona_id"]
+    assert retry_kwargs["purpose"] == first_kwargs["purpose"]
     assert state.pending_compliance_nudge is False
     assert state.turns[-1].role == ChatMessageRole.ASSISTANT
     assert state.turns[-1].content == "今天也很想你。"
@@ -252,14 +220,17 @@ async def test_violating_opening_with_retries_disabled_is_delivered() -> None:
 
 
 async def test_disabled_guard_holds_nothing() -> None:
-    """守卫停用：全部增量原样逐块放行（无扣留、无判定）。"""
+    """守卫停用：全部增量原样逐块放行（无扣留、无判定，收尾检测不运行）。"""
     gateway = GateScriptedGateway([["作为", "一个AI", "，你好。"]])
     service, state = await _make_service(gateway, _gate_settings(enabled=False))
 
-    pieces = await _run_stream(service, state, "在吗")
+    with _capture_stream_reply_warnings() as warnings:
+        pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["作为", "一个AI", "，你好。"]
     assert len(gateway.calls) == 1
+    assert warnings == []
+    assert state.pending_compliance_nudge is False
 
 
 async def test_opening_without_terminator_is_released_at_the_cap() -> None:
@@ -273,9 +244,9 @@ async def test_opening_without_terminator_is_released_at_the_cap() -> None:
     assert len(gateway.calls) == 1
 
 
-async def test_whole_reply_held_at_stream_end_is_judged_whole() -> None:
-    """整条回复即首段（无句末边界、低于帽）：命中即重试——消费方零首流文本。"""
-    gateway = GateScriptedGateway([["抱歉", "打扰了"], ["来啦。"]])
+async def test_short_violating_reply_without_sentence_end_is_retried() -> None:
+    """无句末边界的短违规回复整段判罚：命中即在流末重试——消费方零首流文本。"""
+    gateway = GateScriptedGateway([["抱", "歉打扰了"], ["来啦。"]])
     service, state = await _make_service(gateway)
 
     pieces = await _run_stream(service, state, "在吗")
@@ -283,6 +254,7 @@ async def test_whole_reply_held_at_stream_end_is_judged_whole() -> None:
     assert pieces == ["来啦。"]
     assert len(gateway.calls) == 2
     assert gateway.chat_calls == []
+    assert state.pending_compliance_nudge is False
 
 
 async def test_clean_opening_with_violating_rest_leaves_a_reminder() -> None:
@@ -334,3 +306,24 @@ async def test_pending_reminder_is_added_to_the_next_stream_once() -> None:
     assert "".join(second_pieces) == "好。"
     assert len(gateway.calls) == 2
     assert gateway.calls[1]["messages"][-1].content != render_compliance_nudge("大肥鱼")
+
+
+async def test_pending_reminder_is_not_duplicated_on_stream_retry() -> None:
+    """待发提醒 + 首段门重试：首流与重试流各恰一个提醒块（不双重提醒）。"""
+    gateway = GateScriptedGateway(
+        [["作为", "一个AI", "，你好"], ["来啦。"]]
+    )
+    service, state = await _make_service(gateway)
+    state.pending_compliance_nudge = True
+
+    pieces = await _run_stream(service, state, "在吗")
+
+    assert "".join(pieces) == "来啦。"
+    nudge = render_compliance_nudge("大肥鱼")
+    first_messages = gateway.calls[0]["messages"]
+    assert first_messages[-1].content == nudge
+    assert sum(1 for message in first_messages if message.content == nudge) == 1
+    retry_messages = gateway.calls[1]["messages"]
+    assert retry_messages[-1].content == nudge
+    assert sum(1 for message in retry_messages if message.content == nudge) == 1
+    assert state.pending_compliance_nudge is False
