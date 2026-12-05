@@ -458,9 +458,10 @@ All edits are replacements of the cited text; the implementer reads the whole su
 
 Note for the implementer: run the command last, after every other whitelist change is in place. `1 failed` with those three paths is the expected result at that point — do not weaken the gate or the test to turn it green.
 
-### §3.2 Mutation matrix (observed by the main agent on the tree of the implementation commit, then reverted)
+### §3.2 Mutation matrix (observed by the main agent, then reverted)
 
-Rows 1-7 are full runs of `pixi run coverage-gates`; for rows 5-7 the probe module `backend/src/packages/harness/core/zz_t26_probe.py` is on disk and added to git as intent-to-add (`git add -N`), which is how a committed module that no test imports appears in `git ls-files --stage`. Rows 8-11 and 15-17 use the §3.1 command; rows 12-14 and 18 run `cd backend && pixi run hash-roots`. Each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row.
+Rows 1-7, 12-14 and 18 were observed on the tree of the implementation commit `1f64f51`; the review fixes of §7 do not touch the files those rows mutate, and the reviewer re-observed row 13 on the tree of `3963cc8`. Rows 8-11 and 15-17 were observed there as well and again, after the fixes, on the tree of the review-fix commit `7d9abcf` — the numbers below are the final ones; rows 19-24 exist only on `7d9abcf`.
+Rows 1-7 are full runs of `pixi run coverage-gates`; for rows 5-7 the probe module `backend/src/packages/harness/core/zz_t26_probe.py` is on disk and added to git as intent-to-add (`git add -N`), which is how a committed module that no test imports appears in `git ls-files --stage`. Rows 8-11 and 15-24 use the §3.1 command; rows 12-14 and 18 run `cd backend && pixi run hash-roots`. Each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row.
 
 | # | Mutation | Observed |
 |---|---|---|
@@ -471,17 +472,23 @@ Rows 1-7 are full runs of `pixi run coverage-gates`; for rows 5-7 the probe modu
 | 5 | `.coveragerc-xdist`: delete the `[report]` section | pytest segment passes; the report has 227 files (the probe is absent); the completeness check exits 1 with `有 1 个磁盘源文件未出现在覆盖率报告中`, naming `src/packages/harness/core/zz_t26_probe.py` — the only check that sees it |
 | 6 | `.coveragerc-xdist`: move `include_namespace_packages` under `[run]` | as row 5, plus the `Unrecognized option '[run] include_namespace_packages='` warnings in the pytest segment |
 | 7 | `.coveragerc-xdist`: `source_pkgs = app, packages` instead of `source` | the pytest segment is red: the wiring guard fails with `采集配置缺少 [run] source 选项`; the chain stops; exit 1 |
-| 8 | `main`: remove the call to `find_unreported_source_files` | `test_enforce_fails_when_source_file_is_missing_from_report` red (exit 0 instead of 1); 1 failed, 21 passed |
-| 9 | `iter_source_files`: skip directories without `__init__.py` | that case and `test_find_unreported_source_files_counts_and_lists_missing_paths` red (`checked` is 0); 2 failed, 20 passed |
-| 10 | `find_unreported_source_files`: compare report keys without mapping them against `report_root` | four cases red — `test_enforce_fails_when_source_file_is_missing_from_report` (`src/app/main.py` is reported as well), `test_enforce_passes_when_every_source_file_is_reported`, `test_non_python_files_and_bytecode_caches_are_ignored`, `test_find_unreported_source_files_counts_and_lists_missing_paths`; 4 failed, 18 passed |
-| 11 | task line: delete one `--source-root` pair | `test_gate_task_checks_every_configured_source_directory` red; 1 failed, 21 passed |
+| 8 | `main`: remove the call to `find_unreported_source_files` | `test_enforce_fails_when_source_file_is_missing_from_report` and `test_pyw_files_count_as_source_files` red (exit 0 instead of 1); 2 failed, 25 passed |
+| 9 | `iter_source_files`: skip directories without `__init__.py` | `test_enforce_fails_when_source_file_is_missing_from_report`, `test_pyw_files_count_as_source_files`, `test_find_unreported_source_files_counts_and_lists_missing_paths` and `test_missing_files_outside_report_root_are_shown_as_absolute_paths` red (`checked` is 0); 4 failed, 23 passed |
+| 10 | `find_unreported_source_files`: compare report keys without mapping them against `report_root` | four cases red — `test_enforce_fails_when_source_file_is_missing_from_report` (`src/app/main.py` is reported as well), `test_enforce_passes_when_every_source_file_is_reported`, `test_non_python_files_and_bytecode_caches_are_ignored`, `test_find_unreported_source_files_counts_and_lists_missing_paths`; 4 failed, 23 passed |
+| 11 | task line: delete one `--source-root` pair | `test_gate_task_checks_every_configured_source_directory` red; 1 failed, 26 passed |
 | 12 | `_HASH_ROOTS`: remove `"docs"` | `hash-roots` exits 1 with `未入哈希根的已跟踪文件（39）`, every file under `docs/` |
 | 13 | `_HASH_ROOTS`: remove `"frontend/package-lock.json"` | `hash-roots` exits 1 naming `frontend/package-lock.json` |
 | 14 | `_SKIP_PARTS`: remove `"evidence"` | on this machine (27 local files under `docs/evidence/`): `hash-roots` exits 1 with `被哈希但未被 git 跟踪的文件（27）` |
-| 15 | `check_hash_roots.py`: `parse_tracked_paths` keeps mode-`160000` entries | `test_parse_tracked_paths_drops_submodule_pointers` and `test_repository_hashes_every_tracked_file_and_nothing_else` red (the four submodule pointers are reported as unhashed); 2 failed, 20 passed |
-| 16 | `check_hash_roots.py`: `run_check` returns 0 when only extra files exist | `test_run_check_exits_one_for_untracked_hashed_file` red; 1 failed, 21 passed |
-| 17 | `frontend/pixi.toml`: `cmd = "npm install"` | `test_frontend_install_does_not_rewrite_hashed_files` red; 1 failed, 21 passed |
+| 15 | `check_hash_roots.py`: `parse_tracked_paths` keeps mode-`160000` entries | `test_parse_tracked_paths_drops_submodule_pointers` and `test_repository_hashes_every_tracked_file_and_nothing_else` red (the four submodule pointers are reported as unhashed); 2 failed, 25 passed |
+| 16 | `check_hash_roots.py`: `run_check` returns 0 when only extra files exist | `test_run_check_exits_one_for_untracked_hashed_file` red; 1 failed, 26 passed |
+| 17 | `frontend/pixi.toml`: `cmd = "npm install"` | `test_frontend_install_does_not_rewrite_hashed_files` red; 1 failed, 26 passed |
 | 18 | the probe on disk, not added to git | `hash-roots` exits 1 with `被哈希但未被 git 跟踪的文件（1）`, the probe |
+| 19 | `iter_source_files`: drop the `__pycache__` directory rule | `test_non_python_files_and_bytecode_caches_are_ignored` red (exit 1, `src/app/__pycache__/stray.py` named); 1 failed, 26 passed |
+| 20 | `_SOURCE_FILE_SUFFIXES` without `.pyw` | `test_pyw_files_count_as_source_files` red (exit 0); 1 failed, 26 passed |
+| 21 | `find_unreported_source_files`: the absolute fallback returns a fixed string | `test_missing_files_outside_report_root_are_shown_as_absolute_paths` red; 1 failed, 26 passed |
+| 22 | `check_hash_roots.py`: the non-zero-return-code branch never runs | `test_main_exits_two_when_git_fails` red (exit 1 — the empty tracked set is reported as 880 extra files); 1 failed, 26 passed |
+| 23 | `parse_tracked_paths`: back to a list that keeps every entry | `test_parse_tracked_paths_deduplicates_conflict_stages` red (`["src/a.py", "src/a.py"]`); 1 failed, 26 passed |
+| 24 | `main`: the `OSError` branch catches another exception type | `test_main_exits_two_when_git_is_missing` red (`FileNotFoundError` escapes); 1 failed, 26 passed |
 
 One more observation from the first attempt at rows 5 and 6, made before the probe was added to git: a full `coverage-gates` run stops at the pytest segment, because `test_repository_hashes_every_tracked_file_and_nothing_else` fails and names the probe — an untracked stray source file is caught before any coverage segment runs.
 
@@ -531,3 +538,26 @@ Acceptance narrative for the LEDGER: "A module that no test imports is now repor
 - Do **not** create any file under `backend/src/app` or `backend/src/packages`.
 - **Whitelist (edit only these)**: `backend/.coveragerc-xdist`, `backend/pixi.toml`, `pixi.toml`, `frontend/pixi.toml`, `frontend/README.md`, `scripts/check_coverage_per_module.py`, `scripts/verify_slice.py`, `scripts/check_hash_roots.py` (new), `backend/src/tests/unit/test_check_coverage_source_completeness.py` (new), `backend/src/tests/unit/test_check_hash_roots.py` (new), `backend/src/tests/unit/test_verify_slice_hash_roots.py`, `docs/test-strategy/README.md`, `docs/README.md`, `docs/ACCEPTANCE_SOP.md`.
 - **Out of scope**: every production module, `frontend/package-lock.json`, `scripts/.assertion_baseline.json`, `docs/LEDGER.md`, `.github/workflows/ci.yml`.
+
+---
+
+## §7 Review record
+
+### Round 1 — Oracle deep review of `8f85b18..3963cc8` (36 minutes, read-only)
+
+Verdict **PASS**: 0 P0, 0 P1, 3 P2, 7 P3. The reviewer re-ran the targeted command, `coverage-gates`, the root `gates`, `lint` and `typecheck`, compared the report with the pre-slice baseline (zero differences), re-observed ten matrix rows with byte-exact restores, and confirmed every verbatim text of §1 character for character.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P2-1 | `find_unreported_source_files` annotated its set of reported paths as `set[str]` while holding `Path` objects | Fixed (§1.2 (3)); `mypy` on the two scripts reports no issue |
+| P2-2 | The `__pycache__` rule had no failing test — the fixture only put a `.pyc` there, which the suffix rule already excludes | Fixed: the fixture gains `__pycache__/stray.py`; matrix row 19 |
+| P2-3 | Two statements in the edited docstring of `test_verify_slice_hash_roots.py` were no longer true ("nothing binds the root list to the files"; "two cases share the result") | Fixed (§1.6) |
+| P3-1 | `check_hash_roots.py`: `text=True` raised on a path that is not UTF-8; a missing git executable escaped as a traceback; merge-conflict stages produced duplicate paths | Fixed (§1.5 (1) and (4)); matrix rows 22-24 |
+| P3-2 | A dangling or duplicated single-file root is skipped silently by `_iter_hash_files`, and the gate does not report it | Not fixed — observation: a renamed file is caught as "missing" by the gate; an entry left behind by a deletion is dead configuration with no effect on the hash. Recorded as an observation in the LEDGER slice record |
+| P3-3 | Three rules without a failing test: `.pyw`, the absolute-path fallback, the exit-2 branch of `main` | Fixed: three cases (§2.4, §2.7); matrix rows 20-22 |
+| P3-4 | `find_unreported_source_files` used an unresolved `report_root` for the display path while comparing resolved paths | Fixed (§1.2 (3)); matrix row 21 |
+| P3-5 | Doc and comment deviations: the SOP equated the skip rules with the red-probe ignore list; the task-name contract note claimed delegation by CI for every name; the root README lacked the new gate; the test strategy did not say that the closed set is also a pytest case | Fixed (the docstring decision of §1.4; §1.7 (1), (2), (3), (5)) |
+| P3-6 | The LEDGER said "8 channel runners" where the code has 7 runner classes plus the long-connection client | Fixed in `docs/LEDGER.md` |
+| P3-7 | Task book wording: "LEDGER last" versus a ledger commit that landed in between; "lines 68-69" for a statement that is on line 68 only | Fixed (Summary lines 10 and 12; §0.2) |
+
+Observations the reviewer raised without asking for action, left as they are: the module-level import after `sys.path.insert` in the gate scripts (the precedent `scripts/surface_check.py` has the same shape, and `lint` scans `src/` only); the gates enumeration sentence in the root `pixi.toml` header, incomplete before this slice; two historical notes quoting the test count of their time; the sentence on the hash scope in `docs/TASKBOOK_TEMPLATE.md`, still true.
