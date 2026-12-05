@@ -15,7 +15,7 @@
 
 双轨取材（可选流式增强；开关默认关闭）：``VOICE_ASR_STREAMING_ENABLED`` /
 ``VOICE_TTS_STREAMING_ENABLED`` 为真且客户端已装配时，转写走真流式通道
-（语段起点后台握手、握手窗口音频进有界缓冲回放、进行中事件即下行
+（语段起点后台握手、起说候选帧与握手窗口音频进有界缓冲回放、进行中事件即下行
 ``partial_transcript``、切段后收尾取最终稿），合成走逐句流式通道（分片在
 服务端缓冲，整句收尾后按既有 ``audio_chunk`` WAV 契约下行）。任一环节
 失败（握手失败 / 中途断流 / 收尾失败 / 空音频）→ 本会话降级回既有批量
@@ -25,9 +25,14 @@
 
 转写与 VAD 并发：切段后转写以独立任务执行（登记进统一任务集合），音频
 工人只做切段投递——转写窗口内 VAD 照常收帧、起说与打断判定不受影响。
-多段转写可并行；生成请求仍进入既有待生成通道串行消费（单会话同一时刻
-仅一个活跃轮次），多段几乎同时完成时按**转写完成序**进入该通道，客户端
-可据 ``segment_id`` 对齐 final_transcript 与对应轮次。
+多段转写可并行；转写完成的文本带着语段序号进入待生成通道（单会话同一
+时刻只有一个活跃轮次，其余按语段序号排队依次消费）。轮次收尾、新的最终
+转写到达或前序转写结束时，若轮次空闲则按语段序号开轮：前序语段仍在转写
+时最多等待``REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS``（默认 2000 毫秒，
+0 = 不等待），前序语段提前完成则按序放行，超时或前序语段转写失败
+（无最终稿）则立即放行当前语段。打断了在途轮次的话语先于打断前已排队
+的旧话语生成（既有语义不变），更早一轮打断之前的在途转写也不会拖住
+之后的话语；客户端以 ``segment_id`` 对齐 final_transcript 与对应轮次。
 
 打断（barge-in）：VAD 检测到新语音或客户端手动 barge_in 时，取消在途
 生成任务与逐句 TTS 任务、清空未合成句队列、丢弃未闭合句缓冲，下行
@@ -135,6 +140,7 @@ from packages.harness.voice.voice_service import VoiceService
 __all__ = [
     "ChatSessionStreamAdapter",
     "TtsSentenceJobModel",
+    "PendingUtteranceModel",
     "RealtimeVoiceSession",
 ]
 
@@ -173,6 +179,33 @@ class TtsSentenceJobModel:
     def __init__(self, *, turn_id: str, sentence_index: int, text: str) -> None:
         self.turn_id = turn_id
         self.sentence_index = sentence_index
+        self.text = text
+
+
+class PendingUtteranceModel:
+    """待生成话语（内部队列载荷——非 wire 模型，故不入 Unit 文件）。
+
+    Attributes:
+        interrupt_seq: 所属打断纪元（轮次取消型打断的计数——语音开始时的值；
+            同纪元内话语按语段序号排队，新纪元话语先于旧纪元排队话语）。
+        segment_seq: 语段序号（纪元内按说话顺序递增）。
+        segment_id: 语段标识（诊断面）。
+        text: 最终转写文本。
+    """
+
+    __slots__ = ("interrupt_seq", "segment_seq", "segment_id", "text")
+
+    def __init__(
+        self,
+        *,
+        interrupt_seq: int,
+        segment_seq: int,
+        segment_id: str,
+        text: str,
+    ) -> None:
+        self.interrupt_seq = interrupt_seq
+        self.segment_seq = segment_seq
+        self.segment_id = segment_id
         self.text = text
 
 
@@ -269,7 +302,14 @@ class RealtimeVoiceSession:
         self._interruption_seq = 0
         self._current_segment_id: str | None = None
         self._current_turn_id: str | None = None
-        self._pending_user_texts: list[str] = []
+        self._turn_interrupt_seq = 0
+        self._current_segment_interrupt_seq: int | None = None
+        self._current_segment_seq: int | None = None
+        self._pending_utterances: list[PendingUtteranceModel] = []
+        self._transcribing: set[tuple[int, int]] = set()
+        self._reorder_wait_head: PendingUtteranceModel | None = None
+        self._reorder_wait_started_ms: int = 0
+        self._reorder_wait_task: asyncio.Task[None] | None = None
         self._accumulator: SentenceAccumulator | None = None
         self._generation_done = True
         self._tts_pending = 0
@@ -669,12 +709,16 @@ class RealtimeVoiceSession:
             self._last_partial_voiced_ms = 0
             if self._current_segment_id is None:
                 self._segment_seq += 1
+                self._current_segment_seq = self._segment_seq
                 self._current_segment_id = f"seg-{self._segment_seq}"
             if self._settings.barge_in_enabled and self._machine.phase in (
                 RealtimeSessionPhase.THINKING,
                 RealtimeSessionPhase.SPEAKING,
             ):
                 await self._trigger_barge_in(RealtimeBargeInReason.VAD)
+            # 纪元取当前轮次打断计数：打断在途轮次的话语开启新纪元；仅
+            # 复位相位的起说（前序转写在途）不改变纪元（重排只约束同纪元）。
+            self._current_segment_interrupt_seq = self._turn_interrupt_seq
             if (
                 self._stream_asr is not None
                 and self._stream_asr_segment_id != self._current_segment_id
@@ -683,7 +727,9 @@ class RealtimeVoiceSession:
                 # 新语段音频喂进旧连接（其 finish 永不发生）。
                 await self._cancel_stream_asr("stale_segment")
             await self._advance(RealtimeStateEvent.SPEECH_START)
-            self._start_stream_asr_if_available(self._current_segment_id)
+            self._start_stream_asr_if_available(
+                self._current_segment_id, preroll_frames=event.preroll_frames
+            )
             return
         if event.kind is VadEventKind.SEGMENT_DISCARDED:
             self._metrics.segments_discarded += 1
@@ -700,15 +746,28 @@ class RealtimeVoiceSession:
     async def _handle_segment(self, event: VadEventModel, *, forced: bool) -> None:
         """切段投递：推进相位与指标，派生转写任务（音频工人不做内联等待）。
 
+        语段身份（序号 / 纪元）在投递时定格：转写完成后据此进入待生成
+        通道，由生成入口按（纪元，语段序号）重排开轮。
+
         Args:
             event: 切段事件（携带 PCM16 与时长）。
             forced: 是否由单段上限强制切段。
         """
-        segment_id = self._current_segment_id
-        if segment_id is None:
+        if (
+            self._current_segment_id is None
+            or self._current_segment_seq is None
+            or self._current_segment_interrupt_seq is None
+        ):
             self._segment_seq += 1
-            segment_id = f"seg-{self._segment_seq}"
+            self._current_segment_id = f"seg-{self._segment_seq}"
+            self._current_segment_seq = self._segment_seq
+            self._current_segment_interrupt_seq = self._turn_interrupt_seq
+        segment_id = self._current_segment_id
+        segment_seq = self._current_segment_seq
+        interrupt_seq = self._current_segment_interrupt_seq
         self._current_segment_id = None
+        self._current_segment_seq = None
+        self._current_segment_interrupt_seq = None
         await self._cancel_partial()
         await self._advance(RealtimeStateEvent.SEGMENT_READY)
         self._metrics.segments_ready += 1
@@ -720,31 +779,52 @@ class RealtimeVoiceSession:
             await self._cancel_handle(stream_handle)
             await self._advance(RealtimeStateEvent.TURN_DONE)
             return
+        key = (interrupt_seq, segment_seq)
+        self._transcribing.add(key)
         if stream_handle is not None:
             task = self._spawn(
                 self._finish_stream_segment(
-                    segment_id, stream_handle, pcm, event.duration_ms or 0
+                    segment_id,
+                    stream_handle,
+                    pcm,
+                    event.duration_ms or 0,
+                    interrupt_seq=interrupt_seq,
+                    segment_seq=segment_seq,
                 )
             )
         else:
             task = self._spawn(
-                self._transcribe_segment(segment_id, pcm, event.duration_ms or 0)
+                self._transcribe_segment(
+                    segment_id,
+                    pcm,
+                    event.duration_ms or 0,
+                    interrupt_seq=interrupt_seq,
+                    segment_seq=segment_seq,
+                )
             )
         self._transcribe_tasks.add(task)
-        task.add_done_callback(self._transcribe_tasks.discard)
+        task.add_done_callback(lambda done: self._on_transcribe_done(done, key))
 
     async def _transcribe_segment(
-        self, segment_id: str, pcm: bytes, duration_ms: int
+        self,
+        segment_id: str,
+        pcm: bytes,
+        duration_ms: int,
+        *,
+        interrupt_seq: int,
+        segment_seq: int,
     ) -> None:
         """转写单个语段并推进后续链路（独立任务——不阻塞音频工人与 VAD）。
 
-        多段转写可并行；转写完成的文本按完成序进入生成请求通道（单会话
-        同一时刻只有一个活跃轮次，其余排队并依次消费）。
+        多段转写可并行；转写完成的文本带语段序号进入待生成通道，由生成
+        入口按序放行（单会话同一时刻只有一个活跃轮次）。
 
         Args:
             segment_id: 语段标识（下行 final_transcript 使用）。
             pcm: 语段 PCM16 字节。
             duration_ms: 语段有效语音时长（毫秒）。
+            interrupt_seq: 语段所属打断纪元（生成入口重排依据）。
+            segment_seq: 语段序号（生成入口重排依据）。
         """
         try:
             wav = pcm16_to_wav(pcm, self._settings.sample_rate_hz, self._settings.channels)
@@ -785,6 +865,8 @@ class RealtimeVoiceSession:
             text=result.text,
             language=result.language,
             duration_ms=duration_ms,
+            interrupt_seq=interrupt_seq,
+            segment_seq=segment_seq,
         )
 
     # ------------------------------------------------------------------
@@ -866,21 +948,27 @@ class RealtimeVoiceSession:
     # 流式识别（双轨——开关开且客户端可用；失败即回退批量，会话不中断）
     # ------------------------------------------------------------------
 
-    def _start_stream_asr_if_available(self, segment_id: str | None) -> None:
+    def _start_stream_asr_if_available(
+        self, segment_id: str | None, *, preroll_frames: tuple[bytes, ...] = ()
+    ) -> None:
         """语段起点拉起流式识别握手（后台任务——音频工人不阻塞）。
 
-        握手期间的音频帧进有界缓冲（``_STREAM_CONNECT_BUFFER_FRAMES``），
-        握手成功后按序回放——前导音不丢；握手失败 / 超时的音频仍由 VAD
-        语段缓冲承载，切段后走既有批量转写。
+        起说候选帧先于握手窗口音频播种进有界缓冲
+        （``_STREAM_CONNECT_BUFFER_FRAMES``，超出丢弃最旧）；其后的确认帧
+        由同轮循环的 ``_feed_stream_asr`` 追加——前一流式握手不在途时，
+        流式通道按时间序收到候选帧、确认帧与握手窗口帧，各恰一次。
+        握手成功后按序回放；握手失败 /
+        超时的音频仍由 VAD 语段缓冲承载，切段后走既有批量转写。
 
         Args:
             segment_id: 当前语段标识（None = 未起段，跳过）。
+            preroll_frames: 起说候选帧（SPEECH_START 携带；确认帧不在其中）。
         """
         if segment_id is None or not self._stream_asr_enabled:
             return
         if self._stream_asr is not None or self._stream_asr_pending is not None:
             return
-        self._stream_asr_pending = []
+        self._stream_asr_pending = list(preroll_frames)[-_STREAM_CONNECT_BUFFER_FRAMES:]
         self._spawn(self._open_stream_asr(segment_id))
 
     async def _open_stream_asr(self, segment_id: str) -> None:
@@ -1001,6 +1089,9 @@ class RealtimeVoiceSession:
         handle: AsrStreamHandleFace,
         pcm: bytes,
         duration_ms: int,
+        *,
+        interrupt_seq: int,
+        segment_seq: int,
     ) -> None:
         """收尾流式识别并进入生成（失败回退该语段的批量转写）。
 
@@ -1009,6 +1100,8 @@ class RealtimeVoiceSession:
             handle: 该语段的流式连接句柄。
             pcm: 语段 PCM16 字节（回退批量转写用）。
             duration_ms: 语段有效语音时长（毫秒）。
+            interrupt_seq: 语段所属打断纪元（生成入口重排依据）。
+            segment_seq: 语段序号（生成入口重排依据）。
         """
         try:
             result = await handle.finish()
@@ -1017,7 +1110,13 @@ class RealtimeVoiceSession:
             raise
         except BusinessException as exc:
             await self._degrade_stream_asr(f"收尾失败({exc.code})")
-            await self._transcribe_segment(segment_id, pcm, duration_ms)
+            await self._transcribe_segment(
+                segment_id,
+                pcm,
+                duration_ms,
+                interrupt_seq=interrupt_seq,
+                segment_seq=segment_seq,
+            )
             return
         except Exception:
             logger.opt(exception=True).warning(
@@ -1026,13 +1125,21 @@ class RealtimeVoiceSession:
                 segment_id,
             )
             await self._degrade_stream_asr("收尾异常")
-            await self._transcribe_segment(segment_id, pcm, duration_ms)
+            await self._transcribe_segment(
+                segment_id,
+                pcm,
+                duration_ms,
+                interrupt_seq=interrupt_seq,
+                segment_seq=segment_seq,
+            )
             return
         await self._deliver_transcript(
             segment_id=segment_id,
             text=result.text,
             language=result.language,
             duration_ms=duration_ms,
+            interrupt_seq=interrupt_seq,
+            segment_seq=segment_seq,
         )
 
     async def _degrade_stream_asr(self, reason: str) -> None:
@@ -1120,6 +1227,8 @@ class RealtimeVoiceSession:
         text: str,
         language: str | None,
         duration_ms: int,
+        interrupt_seq: int,
+        segment_seq: int,
     ) -> None:
         """下行最终转写并进入生成（批量 / 流式两条取材路径共用）。
 
@@ -1128,6 +1237,8 @@ class RealtimeVoiceSession:
             text: 转写文本（空 = 端点未识别出文字）。
             language: 识别语言（None = 端点未回传）。
             duration_ms: 语段有效语音时长（毫秒）。
+            interrupt_seq: 语段所属打断纪元（生成入口重排依据）。
+            segment_seq: 语段序号（生成入口重排依据）。
         """
         stripped = text.strip()
         if not stripped:
@@ -1145,22 +1256,129 @@ class RealtimeVoiceSession:
             )
         )
         await self._advance(RealtimeStateEvent.ASR_DONE)
-        self._request_generation(stripped)
+        self._enqueue_utterance(
+            PendingUtteranceModel(
+                interrupt_seq=interrupt_seq,
+                segment_seq=segment_seq,
+                segment_id=segment_id,
+                text=stripped,
+            )
+        )
 
     # ------------------------------------------------------------------
     # 回复生成 / 句切 / 逐句 TTS
     # ------------------------------------------------------------------
 
-    def _request_generation(self, user_text: str) -> None:
-        """请求一轮回复生成（有在途轮次时排队——串行化，无音频混流）。
+    def _on_transcribe_done(
+        self, task: asyncio.Task[None], key: tuple[int, int]
+    ) -> None:
+        """转写任务收尾：回收登记并释放该语段的重排占用（再试开轮）。
+
+        转写以无最终稿收场（失败 / 预算拒绝 / 空结果）同样经此释放——
+        被它压住的队首话语立即按可用顺序开轮。
 
         Args:
-            user_text: 用户转写文本。
+            task: 已结束的转写任务。
+            key: 该语段的（纪元，序号）键。
         """
-        if self._current_turn_id is not None:
-            self._pending_user_texts.append(user_text)
+        self._transcribe_tasks.discard(task)
+        self._transcribing.discard(key)
+        self._try_start_next_turn()
+
+    def _enqueue_utterance(self, utterance: PendingUtteranceModel) -> None:
+        """最终转写进入待生成通道（新纪元在前、纪元内按语段序）并尝试开轮。
+
+        Args:
+            utterance: 待生成话语载荷（携带纪元与语段序号）。
+        """
+        self._pending_utterances.append(utterance)
+        self._pending_utterances.sort(
+            key=lambda item: (-item.interrupt_seq, item.segment_seq)
+        )
+        self._try_start_next_turn()
+
+    def _try_start_next_turn(self) -> None:
+        """轮次槽位空闲时按重排规则开轮（同纪元前序转写在途时有界等待）。
+
+        队首话语与已记录等待头不一致时重新起算界限（自队首首次阻塞空闲
+        槽位起计量）；同纪元更低序号仍在转写且未达上限则登记 / 续期等待
+        任务并返回；等待达到或超过 ``segment_reorder_timeout_ms`` 即按
+        可用顺序放行（上限大于 0 时告警一次，指名被放行语段）；上限为 0
+        表示不等待。
+        """
+        if (
+            self._current_turn_id is not None
+            or self._closing
+            or not self._pending_utterances
+        ):
             return
-        self._begin_turn(user_text)
+        head = self._pending_utterances[0]
+        if head is not self._reorder_wait_head:
+            self._reorder_wait_head = head
+            self._reorder_wait_started_ms = self._clock()
+        blocked = any(
+            era == head.interrupt_seq and seq < head.segment_seq
+            for era, seq in self._transcribing
+        )
+        waited_ms = self._clock() - self._reorder_wait_started_ms
+        timeout_ms = self._settings.segment_reorder_timeout_ms
+        if blocked and waited_ms < timeout_ms:
+            self._ensure_reorder_waiter(
+                deadline_ms=self._reorder_wait_started_ms + timeout_ms,
+                segment_id=head.segment_id,
+            )
+            return
+        if blocked and timeout_ms > 0:
+            logger.warning(
+                "实时语音重排等待超时（按可用顺序放行）: session_id={}, "
+                "segment_id={}, timeout_ms={}",
+                self._session_id,
+                head.segment_id,
+                timeout_ms,
+            )
+        self._cancel_reorder_waiter()
+        self._reorder_wait_head = None
+        self._pending_utterances.pop(0)
+        self._begin_turn(head.text)
+
+    def _ensure_reorder_waiter(self, *, deadline_ms: int, segment_id: str) -> None:
+        """确保重排等待任务在期（已在等待则重设期限；首次登记落一条 info）。
+
+        Args:
+            deadline_ms: 等待期限（epoch 毫秒——队首起算时刻 + 上限）。
+            segment_id: 等待头语段标识（info 日志指名在等谁）。
+        """
+        waiter = self._reorder_wait_task
+        if waiter is not None and not waiter.done():
+            self._cancel_reorder_waiter()
+        else:
+            logger.info(
+                "实时语音生成入口按语段序等待前序转写: session_id={}, "
+                "segment_id={}, timeout_ms={}",
+                self._session_id,
+                segment_id,
+                self._settings.segment_reorder_timeout_ms,
+            )
+        self._reorder_wait_task = self._spawn(self._reorder_wait_timeout(deadline_ms))
+
+    async def _reorder_wait_timeout(self, deadline_ms: int) -> None:
+        """重排等待到期面：睡到期限后重试开轮（取消即静默退出）。
+
+        Args:
+            deadline_ms: 等待期限（epoch 毫秒）。
+        """
+        remaining_ms = deadline_ms - self._clock()
+        if remaining_ms > 0:
+            await self._sleeper(remaining_ms / 1000)
+        self._reorder_wait_task = None
+        self._try_start_next_turn()
+
+    def _cancel_reorder_waiter(self) -> None:
+        """取消仍在运行的重排等待任务（不等待其收尾——完成由登记回调检索）。"""
+        task = self._reorder_wait_task
+        self._reorder_wait_task = None
+        if task is not None and not task.done():
+            task.cancel()
 
     def _begin_turn(self, user_text: str) -> None:
         """启动一轮生成（同步占用轮次槽位——异步体见 ``_run_turn``）。
@@ -1457,8 +1675,8 @@ class RealtimeVoiceSession:
         self._accumulator = None
         await self._advance(RealtimeStateEvent.TURN_DONE)
         self._turn_idle_event.set()
-        if self._pending_user_texts and not self._closing:
-            self._begin_turn(self._pending_user_texts.pop(0))
+        if self._pending_utterances and not self._closing:
+            self._try_start_next_turn()
 
     # ------------------------------------------------------------------
     # 打断
@@ -1479,6 +1697,9 @@ class RealtimeVoiceSession:
         )
         if not has_turn and not busy_phase:
             return
+        if has_turn:
+            # 轮次取消型打断开启新纪元（语音开始时计数定格在其所属纪元）。
+            self._turn_interrupt_seq += 1
         self._interruption_seq += 1
         interruption_id = f"intr-{self._interruption_seq}"
         interrupted_turn = self._current_turn_id
@@ -1516,8 +1737,9 @@ class RealtimeVoiceSession:
         """取消在途生成与逐句 TTS、清空未合成句队列（打断与关闭抢占共用）。
 
         Args:
-            drop_pending: 是否丢弃排队中的用户文本（关闭路径 True——不会再有
-                后续轮次消费；打断路径 False——后续语段仍按序生成）。
+            drop_pending: 是否丢弃待生成通道与重排等待（关闭路径 True——
+                不会再有后续轮次消费；打断路径 False——排队话语与在途
+                重排等待原样保留，仍按序生成）。
 
         Returns:
             被丢弃的未合成句数（诊断日志用）。
@@ -1539,7 +1761,9 @@ class RealtimeVoiceSession:
         tts_task = self._tts_task
         self._tts_task = None
         if drop_pending:
-            self._pending_user_texts.clear()
+            self._pending_utterances.clear()
+            self._cancel_reorder_waiter()
+            self._reorder_wait_head = None
         await self._cancel_task(generation_task)
         await self._cancel_task(tts_task)
         self._turn_idle_event.set()
@@ -1573,7 +1797,7 @@ class RealtimeVoiceSession:
             if pending_transcriptions:
                 await self._wait_drain_progress(pending_transcriptions)
                 continue
-            if self._current_turn_id is None and not self._pending_user_texts:
+            if self._current_turn_id is None and not self._pending_utterances:
                 return
             turn_idle_wait: asyncio.Task[bool] = asyncio.create_task(
                 self._turn_idle_event.wait()

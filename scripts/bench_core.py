@@ -282,6 +282,7 @@ def _make_vad_feed_case() -> Callable[[], None]:
         vad_max_segment_ms=15000,
         partial_transcript_interval_ms=800,
         partial_min_speech_ms=600,
+        segment_reorder_timeout_ms=2000,
         sentence_max_chars=80,
         tts_chunk_bytes=16384,
         tts_queue_max=32,

@@ -133,3 +133,47 @@ async def test_rms_energy_distinguishes_speech_and_silence() -> None:
     """能量统计：静音 0；恒定幅度帧 = 幅度 / 满量程。"""
     assert compute_rms_normalized(silence_frame()) == 0.0
     assert compute_rms_normalized(loud_frame(amplitude=1638)) == 1638 / 32768
+
+
+async def test_speech_start_carries_candidate_preroll_frames() -> None:
+    """SPEECH_START 携带确认帧之前的候选帧（确认帧本身不在其中）。"""
+    vad = _vad()
+    frame_a = loud_frame(amplitude=6001)
+    frame_b = loud_frame(amplitude=6002)
+    first = vad.feed(frame_a, 100)
+    assert first.events == []
+    second = vad.feed(frame_b, 200)
+    assert [event.kind for event in second.events] == [VadEventKind.SPEECH_START]
+    assert second.events[0].preroll_frames == (frame_a,)
+    assert vad.current_audio() == frame_a + frame_b
+
+
+async def test_speech_start_with_single_frame_debounce_carries_no_preroll() -> None:
+    """防抖 1 帧起说：无候选帧可带（确认帧即首帧）。"""
+    vad = _vad(vad_start_consecutive_frames=1)
+    result = vad.feed(loud_frame(amplitude=6003), 100)
+    assert [event.kind for event in result.events] == [VadEventKind.SPEECH_START]
+    assert result.events[0].preroll_frames == ()
+
+
+async def test_preroll_excludes_candidates_cleared_by_a_quiet_frame() -> None:
+    """静音帧清空候选后重新起说：前导只含清空之后积累的候选帧。"""
+    vad = _vad()
+    cleared = loud_frame(amplitude=6004)
+    confirming = loud_frame(amplitude=6005)
+    vad.feed(loud_frame(), 100)
+    vad.feed(silence_frame(), 200)
+    vad.feed(cleared, 300)
+    result = vad.feed(confirming, 400)
+    assert [event.kind for event in result.events] == [VadEventKind.SPEECH_START]
+    assert result.events[0].preroll_frames == (cleared,)
+
+
+async def test_segment_events_carry_no_preroll() -> None:
+    """切段类事件不携带前导帧（仅 SPEECH_START 携带）。"""
+    vad = _vad()
+    vad.feed(loud_frame(), 0)
+    vad.feed(loud_frame(), 100)
+    result = vad.feed(silence_frame(), 200)
+    assert [event.kind for event in result.events] == [VadEventKind.SEGMENT_READY]
+    assert result.events[0].preroll_frames == ()

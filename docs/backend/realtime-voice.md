@@ -8,7 +8,7 @@
 
 | 环节 | 批量取材（默认，开关关） | 流式取材（R4-3 增强，开关开且握手成功） |
 |---|---|---|
-| 转写 | `VoiceService.transcribe` → Qwen3-ASR 批量 audio 端点；**中途 partial** 由节流的中途批量转写产生（最终稿以切段完整音频转写为准） | `VoiceService.open_asr_stream` → Qwen3-ASR 实时事件族；语段起点后台握手、握手窗口音频有界缓冲回放，**partial 为真增量**（服务端 partial 事件即时下行），切段后 `finish` 取最终稿进入生成 |
+| 转写 | `VoiceService.transcribe` → Qwen3-ASR 批量 audio 端点；**中途 partial** 由节流的中途批量转写产生（最终稿以切段完整音频转写为准） | `VoiceService.open_asr_stream` → Qwen3-ASR 实时事件族；语段起点后台握手、起说候选帧与握手窗口音频有界缓冲回放，**partial 为真增量**（服务端 partial 事件即时下行），切段后 `finish` 取最终稿进入生成 |
 | 合成 | `VoiceService.synthesize` → CosyVoice 整句 WAV（按字节分片下发，半句永不下发） | `VoiceService.synthesize_stream` → CosyVoice 逐分片 PCM16 流；会话层整句缓冲后用既有 `pcm16_to_wav` 封装，再按既有 `audio_chunk` WAV 契约分片下行（wire 与前端解码路径不变） |
 | 打断 | 服务端任务取消 + 下行 `interrupted` / `state(listening)`；取消生成与逐句合成、清空未合成句队列 | 同左，**并额外取消在途流式 ASR 连接与流式 TTS 连接**（生成器 `aclose` → 发 `tts.cancel` 并关闭；ASR 句柄 `cancel`）——双轨连接零残留 |
 | 回声消除（AEC） | 前端 `getUserMedia` 固定请求 `echoCancellation` / `noiseSuppression` / `autoGainControl` 全开并回读实际生效值；`ready.aec` 公告服务端期望 | 同左（服务端公告 `aec=false` 仅用于调试环境显式降级展示） |
@@ -59,7 +59,7 @@ VoiceService.synthesize_stream → CosyVoice 流式（PCM16 分片→整句 WAV 
     ↓ 全部句播完 → state（listening）
 ```
 
-多段转写可并行；转写完成的文本按**完成序**进入生成请求通道（单会话同一时刻只有一个活跃轮次，其余排队依次消费）。客户端以 `segment_id` 对齐 final_transcript 与对应轮次，因此近似同时完成的多段可能先收到后段语段的结果。
+多段转写可并行；转写完成的文本带着语段序号进入待生成通道（单会话同一时刻只有一个活跃轮次，其余按语段序号排队依次消费）。轮次收尾、新的最终转写到达或前序转写结束时，若轮次空闲则按语段序号开轮：前序语段仍在转写时最多等待 `REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS`（默认 2000 毫秒，0 = 不等待），前序语段提前完成则按序放行，超时或前序语段转写失败（无最终稿）则立即放行当前语段。打断了在途轮次的话语先于打断前已排队的旧话语生成（既有语义不变），更早一轮打断之前的在途转写也不会拖住之后的话语；客户端以 `segment_id` 对齐 final_transcript 与对应轮次。
 
 ## WS 端点与准入
 
@@ -200,7 +200,7 @@ VoiceService.synthesize_stream → CosyVoice 流式（PCM16 分片→整句 WAV 
 | 输入形态 | 结果 |
 |---|---|
 | 单帧高声 | 不起说（防抖） |
-| 连续达标帧 | 起说（候选帧并入语段缓冲，不丢前导音） |
+| 连续达标帧 | 起说（候选帧并入语段缓冲，并作为前导帧进入流式识别的握手缓冲——批量与流式两条路径都不丢起说前导音） |
 | 短暂停顿（< 静音窗） | 不切段；恢复高声后继续同一语段 |
 | 静音 ≥ 静音窗 | `segment_ready`（送 ASR） |
 | 有效语音 < 最短门槛 | `segment_discarded`（不调 ASR，指标计数） |
@@ -247,7 +247,7 @@ VoiceService.synthesize_stream → CosyVoice 流式（PCM16 分片→整句 WAV 
 | 逐句 TTS 队列 | 有界队列 `REALTIME_VOICE_TTS_QUEUE_MAX`（默认 32 句）；生成快于合成时满则**丢最旧句**并计入 `tts_chunks_dropped`（与音频队列同策略——保留最新播报内容），丢弃数落关闭指标日志 |
 | 音频块上限 | 单块 base64 解码后 **≤ 64 KiB**（`REALTIME_AUDIO_CHUNK_MAX_BYTES`；对应编码长度上限同步校验）；超限块在解析期拒绝——可恢复 `error(VALIDATION_ERROR)`，计入 `audio_chunks_rejected`，不进入队列、不影响后续帧 |
 | 批量出队 | 单次最多 `REALTIME_VOICE_AUDIO_BATCH_MAX_CHUNKS` 块喂 VAD（降低逐帧调度开销） |
-| 转写并发 | 切段后转写以独立任务执行并登记进统一任务集合——音频工人只投递，VAD / 起说判定 / 打断在转写窗口内持续工作；多段转写可并行，结果按完成序进入生成请求通道 |
+| 转写并发 | 切段后转写以独立任务执行并登记进统一任务集合——音频工人只投递，VAD / 起说判定 / 打断在转写窗口内持续工作；多段转写可并行，结果按语段序号进入生成请求通道（前序语段在途时有界等待，见「链路顺序」） |
 | 轮次串行 | 单会话同一时刻只有一个活跃轮次；打断开关关闭时新语段排队（播完当前轮再生成） |
 | 并发会话帽 | `REALTIME_VOICE_MAX_SESSIONS`（默认 2，进程内计数）；超限下行 `error(RATE_LIMITED)` 后以 **1013** 拒绝——名额在会话结束 / 异常关闭的 `finally` 释放。多 worker 部署时各进程独立计数（见 config.md 多 worker 语义） |
 | 会话上限 | `REALTIME_VOICE_MAX_SESSION_MS`（到时 `closed(max_duration)`） |
@@ -294,6 +294,7 @@ ASR 段按可恢复 `error` 收尾并回到聆听；TTS 句按可恢复 `error` 
 | `REALTIME_VOICE_VAD_MAX_SEGMENT_MS` | `15000` | 单段上限（强制切段） |
 | `REALTIME_VOICE_PARTIAL_TRANSCRIPT_INTERVAL_MS` | `800` | 中途转写节流（按已积累语音时长；0 = 关闭） |
 | `REALTIME_VOICE_PARTIAL_MIN_SPEECH_MS` | `600` | 中途转写最短已积累语音 |
+| `REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS` | `2000` | 生成入口重排等待上限（前序语段在途时最多等待；0 = 不等待） |
 | `REALTIME_VOICE_SENTENCE_MAX_CHARS` | `80` | 助手单句字符上限（TTS 单次请求上限 500 以内） |
 | `REALTIME_VOICE_TTS_CHUNK_BYTES` | `16384` | 下行音频分片字节数 |
 | `REALTIME_VOICE_TTS_QUEUE_MAX` | `32` | 逐句 TTS 队列上限（≥1；溢出丢最旧并计 `tts_chunks_dropped`） |
@@ -361,7 +362,7 @@ R4-3 增补：`test_voice_stream_clients.py`（协议编解码 / 事件映射 / 
 
 心流门控仅作用于通道入站；实时语音直连 `ChatService.stream_reply`，不经门控裁决。
 
-转写任务化：切段后转写经独立任务执行，音频工人只投递——转写窗口内 VAD、起说与打断判定持续工作，不会因 ASR 在途而停摆。多段转写可并行，转写结果按完成序进入生成队列（不按语段序号重排）；因此同一说话人两段近似同时完成时，先完成者先回复，客户端应据 `segment_id` 对齐字幕与轮次。
+转写任务化：切段后转写经独立任务执行，音频工人只投递——转写窗口内 VAD、起说与打断判定持续工作，不会因 ASR 在途而停摆。多段转写可并行，生成入口按语段序号有界重排（见「链路顺序」）——同一轮打断之内且在上限内完成转写时，回复顺序与说话顺序一致；到限放行与打断的例外见该节。
 
 - **AEC / 回声消除**：前端已固定请求浏览器 AEC / 降噪 / 自动增益并回读实际生效值（未生效时提示佩戴耳机）；服务端不做软件回声消除——平台未提供 AEC 的浏览器仍可能自触发打断。
 - **移动端优化**：采集已优先 AudioWorklet 并支持后台暂停 / 前台或点击恢复；移动浏览器后台挂起期间上行暂停是预期行为（会话保留）。下行仍为整句 WAV（客户端整句解码播放，句内不可边收边播）。

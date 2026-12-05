@@ -106,6 +106,7 @@ def realtime_settings(**overrides: Any) -> RealtimeVoiceSettings:
         "vad_max_segment_ms": 1000,
         "partial_transcript_interval_ms": 0,
         "partial_min_speech_ms": 100,
+        "segment_reorder_timeout_ms": 2000,
         "sentence_max_chars": 80,
         "tts_chunk_bytes": 1024,
         "audio_queue_max_chunks": 8,
@@ -265,7 +266,10 @@ class FakeVoiceService(VoiceService):
     """脚本化语音服务（继承真实门面以保持注入面类型契约）。
 
     行为旋钮：ASR 文本 / ASR 失败 / ASR 门闩（阻塞在途转写——背压与
-    打断用例）、TTS 音频 / TTS 失败 / TTS 门闩。
+    打断用例）、TTS 音频 / TTS 失败 / TTS 门闩。ASR 三旋钮另有按文件名
+    的查找表形态（``asr_texts`` / ``asr_errors`` / ``asr_gates``，键为
+    ``transcribe`` 的 ``filename`` 实参）：按文件名的条目优先于共享旋钮，
+    共享旋钮语义不变（全局生效）。
     """
 
     def __init__(self) -> None:
@@ -274,6 +278,9 @@ class FakeVoiceService(VoiceService):
         self.asr_language: str | None = "zh"
         self.asr_error: BusinessException | None = None
         self.asr_gate: asyncio.Event | None = None
+        self.asr_texts: dict[str, str] = {}
+        self.asr_errors: dict[str, BusinessException] = {}
+        self.asr_gates: dict[str, asyncio.Event] = {}
         self.asr_started = asyncio.Event()
         self.asr_calls: list[str] = []
         self.tts_audio: bytes = b"RIFF" + b"\x00" * 4096
@@ -375,15 +382,33 @@ class FakeVoiceService(VoiceService):
         language: str | None = None,
         request_id: str | None = None,
     ) -> AsrResultModel:
-        """记录转写调用并按脚本返回（门闩可用于制造在途阻塞）。"""
+        """记录转写调用并按脚本返回（门闩可用于制造在途阻塞）。
+
+        按文件名条目优先：``asr_gates`` / ``asr_errors`` / ``asr_texts``
+        以 ``filename`` 为键查找，命中即覆盖共享旋钮；未命中回退共享
+        旋钮（既有全局语义不变）。
+
+        Args:
+            audio: 待转写音频（WAV 容器字节——fake 不消费）。
+            filename: 调用方标注的文件名（逐语段旋钮的查找键）。
+            persona: 绑定人格（fake 不消费）。
+            language: 识别语言（fake 不消费）。
+            request_id: 请求标识（fake 不消费）。
+
+        Returns:
+            脚本化转写结果。
+        """
         self.asr_calls.append(filename)
         self.asr_started.set()
-        if self.asr_gate is not None:
-            await self.asr_gate.wait()
-        if self.asr_error is not None:
-            raise self.asr_error
+        gate = self.asr_gates.get(filename, self.asr_gate)
+        if gate is not None:
+            await gate.wait()
+        error = self.asr_errors.get(filename, self.asr_error)
+        if error is not None:
+            raise error
+        text = self.asr_texts.get(filename, self.asr_text)
         return AsrResultModel(
-            text=self.asr_text,
+            text=text,
             duration_ms=300,
             language=self.asr_language,
         )
@@ -480,6 +505,52 @@ def instant_sleeper(
         await asyncio.sleep(0)
 
     return _sleep
+
+
+class SteppedSleeper:
+    """分步休眠面：每次休眠挂起在 Future 上，``fire`` 前进伪时钟并统一放行。
+
+    以真实期限睡眠的逻辑（如重排等待）由它驱动：``fire`` 推进一次时钟
+    并释放全部挂起调用（含看门狗节拍）；``pending`` 为仍在挂起的调用数
+    （已放行或调用方任务被取消的调用不再计数——``fire`` 之后要等
+    ``pending`` 回升才是真正等到重新挂起）；``requested`` 按调用顺序记录
+    每次请求的休眠时长（秒）。即时休眠面会空转看门狗、挂起型休眠面
+    永不返回——需要「睡到指定期限再醒来」的用例用本面。
+
+    Args:
+        clock: 伪时钟（``fire`` 的推进目标）。
+    """
+
+    def __init__(self, clock: FakeClock) -> None:
+        self._clock = clock
+        self._futures: set[asyncio.Future[None]] = set()
+        self.requested: list[float] = []
+
+    @property
+    def pending(self) -> int:
+        """仍在挂起的休眠调用数（已放行或已取消的调用不计）。"""
+        return sum(1 for future in self._futures if not future.done())
+
+    async def __call__(self, seconds: float) -> None:
+        """挂起直到下一次 ``fire``（或调用方任务取消）。"""
+        self.requested.append(seconds)
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._futures.add(future)
+        try:
+            await future
+        finally:
+            self._futures.discard(future)
+
+    def fire(self, advance_ms: int = 0) -> None:
+        """伪时钟前进一次并放行全部挂起中的休眠调用。
+
+        Args:
+            advance_ms: 本次推进的毫秒数。
+        """
+        self._clock.advance(advance_ms)
+        for future in list(self._futures):
+            if not future.done():
+                future.set_result(None)
 
 
 def asr_failure() -> BusinessException:

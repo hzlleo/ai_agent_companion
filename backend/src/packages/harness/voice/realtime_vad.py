@@ -6,7 +6,8 @@
       compute_rms_normalized`）；
     - **起说**：连续 ``vad_start_consecutive_frames`` 帧达到起说阈值才进入
       语音态（单帧尖峰 / 键盘声不触发）；候选帧全部并入语段缓冲（不丢
-      起说前导音）；
+      起说前导音），并随 ``SPEECH_START`` 事件携带（``preroll_frames``：
+      确认帧之前的候选帧），供流式识别作为前导帧回放；
     - **断句**：进入语音态后，帧能量持续低于断句阈值满
       ``vad_silence_end_ms`` 即切段；任一帧回到阈值以上则静音计时清零
       （滞回，避免句中换气被切成两段）；
@@ -102,6 +103,8 @@ class VadEventModel(BaseModel):
         ts_ms: 事件时间（调用方注入的 epoch 毫秒）。
         pcm16: 语段 PCM16 字节（``segment_ready`` / ``segment_forced``
             携带；其余为 None）。
+        preroll_frames: 起说确认帧之前的候选帧（仅 ``SPEECH_START`` 携带，
+            按时间序；确认帧本身不在其中）。
         duration_ms: 语段有效语音时长（毫秒；切段类事件携带）。
         total_ms: 语段总时长（含静音帧，毫秒；切段类事件携带）。
     """
@@ -109,6 +112,10 @@ class VadEventModel(BaseModel):
     kind: VadEventKind = Field(description="事件类型")
     ts_ms: int = Field(ge=0, description="事件时间（epoch 毫秒）")
     pcm16: bytes | None = Field(default=None, description="语段 PCM16 字节")
+    preroll_frames: tuple[bytes, ...] = Field(
+        default=(),
+        description="起说确认帧之前的候选帧（仅 SPEECH_START 携带，按时间序；确认帧本身不在其中）",
+    )
     duration_ms: int | None = Field(default=None, ge=0, description="有效语音时长")
     total_ms: int | None = Field(default=None, ge=0, description="语段总时长")
 
@@ -221,6 +228,7 @@ class EnergyVad:
         self._candidate_voiced_ms += frame_ms
         if len(self._candidate) < self._config.start_consecutive_frames:
             return VadFeedResultModel(events=[], speaking=False)
+        preroll = tuple(self._candidate[:-1])
         self._speaking = True
         self._segment = list(self._candidate)
         self._segment_elapsed_ms = self._candidate_duration_ms
@@ -230,7 +238,13 @@ class EnergyVad:
         self._candidate_duration_ms = 0
         self._candidate_voiced_ms = 0
         return VadFeedResultModel(
-            events=[VadEventModel(kind=VadEventKind.SPEECH_START, ts_ms=now_ms)],
+            events=[
+                VadEventModel(
+                    kind=VadEventKind.SPEECH_START,
+                    ts_ms=now_ms,
+                    preroll_frames=preroll,
+                )
+            ],
             speaking=True,
             buffered_bytes=sum(len(frame) for frame in self._segment),
             voiced_ms=self._segment_voiced_ms,
