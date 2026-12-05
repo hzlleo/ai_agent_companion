@@ -451,30 +451,32 @@ All edits are replacements of the cited text; the implementer reads the whole su
 
 Note for the implementer: run the command last, after every other whitelist change is in place. `1 failed, 21 passed` with those three paths is the expected result at that point — do not weaken the gate or the test to turn it green.
 
-### §3.2 Mutation matrix (observed red by the main agent, then reverted)
+### §3.2 Mutation matrix (observed by the main agent on the tree of the implementation commit, then reverted)
 
-Rows 1-7 are full runs of `pixi run coverage-gates`; rows 5-7 with the probe module `backend/src/packages/harness/core/zz_t26_probe.py` on disk. Rows 8-11 and 15-17 use the §3.1 command; rows 12-14 and 18 run `cd backend && pixi run hash-roots`.
+Rows 1-7 are full runs of `pixi run coverage-gates`; for rows 5-7 the probe module `backend/src/packages/harness/core/zz_t26_probe.py` is on disk and added to git as intent-to-add (`git add -N`), which is how a committed module that no test imports appears in `git ls-files --stage`. Rows 8-11 and 15-17 use the §3.1 command; rows 12-14 and 18 run `cd backend && pixi run hash-roots`. Each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row.
 
-| # | Mutation | Expected red |
+| # | Mutation | Observed |
 |---|---|---|
-| 1 | `.coveragerc-xdist`: delete `parallel = true` | `coverage combine` finds no suffixed data → non-zero exit |
-| 2 | task line: delete both `COVERAGE_FILE=` assignments | worker data dies with the scratch directories → fewer than 200 classified files → `--min-files` exits 1 |
-| 3 | task line: delete `COVERAGE_PROCESS_START=` | no process collects → `coverage combine` non-zero; `test_coverage_collection_config_is_hashed` red |
-| 4 | task line: `COVERAGE_SOURCE_ROOT=$PIXI_PROJECT_ROOT/nope` | both `source` entries are treated as package names → nothing measured → non-zero exit (the segment that reports it is recorded in the LEDGER) |
-| 5 | `.coveragerc-xdist`: delete the `[report]` section | probe absent from `coverage.json`; 24 groups pass; `--source-root` exits 1 and names `src/packages/harness/core/zz_t26_probe.py` |
-| 6 | `.coveragerc-xdist`: move `include_namespace_packages` under `[run]` | as row 5, plus the unrecognized-option warning |
-| 7 | `.coveragerc-xdist`: `source_pkgs = app, packages` instead of `source` | as row 5; `test_gate_task_checks_every_configured_source_directory` red |
-| 8 | `main`: remove the call to `find_unreported_source_files` | `test_enforce_fails_when_source_file_is_missing_from_report` (exit 0) |
-| 9 | `iter_source_files`: skip directories without `__init__.py` | the same case (the missing file is no longer walked) |
-| 10 | `find_unreported_source_files`: compare report keys without mapping them against `report_root` | `test_enforce_passes_when_every_source_file_is_reported` and `test_find_unreported_source_files_counts_and_lists_missing_paths` |
-| 11 | task line: delete one `--source-root` pair | `test_gate_task_checks_every_configured_source_directory` |
-| 12 | `_HASH_ROOTS`: remove `"docs"` | `hash-roots` exits 1 and lists every tracked file under `docs/`; `test_repository_hashes_every_tracked_file_and_nothing_else` red |
-| 13 | `_HASH_ROOTS`: remove `"frontend/package-lock.json"` | `hash-roots` exits 1 naming that file; the same case red |
-| 14 | `_SKIP_PARTS`: remove `"evidence"` | on a machine with local files under `docs/evidence/`: `hash-roots` exits 1 listing them as hashed-but-untracked |
-| 15 | `check_hash_roots.py`: `parse_tracked_paths` keeps mode-`160000` entries | `test_parse_tracked_paths_drops_submodule_pointers` |
-| 16 | `check_hash_roots.py`: `run_check` returns 0 when only extra files exist | `test_run_check_exits_one_for_untracked_hashed_file` |
-| 17 | `frontend/pixi.toml`: `cmd = "npm install"` | `test_frontend_install_does_not_rewrite_hashed_files` |
-| 18 | an untracked `.py` file under `backend/src/packages` (the probe) | `hash-roots` exits 1 naming it |
+| 1 | `.coveragerc-xdist`: delete `parallel = true` | pytest segment passes (3855 passed); `coverage combine` prints `No data to combine`; exit 1 |
+| 2 | task line: delete every `COVERAGE_FILE=` assignment (three) | the controller's data file lands in the backend directory and `coverage combine` finds it (`Combined 2 files`); the discovery of that process touches all 227 source files, so the classified count stays at 227 and `--min-files` passes; the per-group gate fails instead — `harness/channels` 4.4 % (181 / 4149), `harness/core` 33.9 % (235 / 694); exit 1 |
+| 3 | task line: delete `COVERAGE_PROCESS_START=` | the pytest segment itself is red: `test_coverage_collection_config_is_hashed` fails (zero assignments); the chain stops before `coverage combine`; exit 1 |
+| 4 | task line: `COVERAGE_SOURCE_ROOT=$PIXI_PROJECT_ROOT/nope` | the pytest segment is red: `test_gate_task_checks_every_configured_source_directory` fails (`$PIXI_PROJECT_ROOT/nope/app` against `$PIXI_PROJECT_ROOT/src/app`); the chain stops before `coverage combine`; exit 1 |
+| 5 | `.coveragerc-xdist`: delete the `[report]` section | pytest segment passes; the report has 227 files (the probe is absent); the completeness check exits 1 with `有 1 个磁盘源文件未出现在覆盖率报告中`, naming `src/packages/harness/core/zz_t26_probe.py` — the only check that sees it |
+| 6 | `.coveragerc-xdist`: move `include_namespace_packages` under `[run]` | as row 5, plus the `Unrecognized option '[run] include_namespace_packages='` warnings in the pytest segment |
+| 7 | `.coveragerc-xdist`: `source_pkgs = app, packages` instead of `source` | the pytest segment is red: the wiring guard fails with `采集配置缺少 [run] source 选项`; the chain stops; exit 1 |
+| 8 | `main`: remove the call to `find_unreported_source_files` | `test_enforce_fails_when_source_file_is_missing_from_report` red (exit 0 instead of 1); 1 failed, 21 passed |
+| 9 | `iter_source_files`: skip directories without `__init__.py` | that case and `test_find_unreported_source_files_counts_and_lists_missing_paths` red (`checked` is 0); 2 failed, 20 passed |
+| 10 | `find_unreported_source_files`: compare report keys without mapping them against `report_root` | four cases red — `test_enforce_fails_when_source_file_is_missing_from_report` (`src/app/main.py` is reported as well), `test_enforce_passes_when_every_source_file_is_reported`, `test_non_python_files_and_bytecode_caches_are_ignored`, `test_find_unreported_source_files_counts_and_lists_missing_paths`; 4 failed, 18 passed |
+| 11 | task line: delete one `--source-root` pair | `test_gate_task_checks_every_configured_source_directory` red; 1 failed, 21 passed |
+| 12 | `_HASH_ROOTS`: remove `"docs"` | `hash-roots` exits 1 with `未入哈希根的已跟踪文件（39）`, every file under `docs/` |
+| 13 | `_HASH_ROOTS`: remove `"frontend/package-lock.json"` | `hash-roots` exits 1 naming `frontend/package-lock.json` |
+| 14 | `_SKIP_PARTS`: remove `"evidence"` | on this machine (27 local files under `docs/evidence/`): `hash-roots` exits 1 with `被哈希但未被 git 跟踪的文件（27）` |
+| 15 | `check_hash_roots.py`: `parse_tracked_paths` keeps mode-`160000` entries | `test_parse_tracked_paths_drops_submodule_pointers` and `test_repository_hashes_every_tracked_file_and_nothing_else` red (the four submodule pointers are reported as unhashed); 2 failed, 20 passed |
+| 16 | `check_hash_roots.py`: `run_check` returns 0 when only extra files exist | `test_run_check_exits_one_for_untracked_hashed_file` red; 1 failed, 21 passed |
+| 17 | `frontend/pixi.toml`: `cmd = "npm install"` | `test_frontend_install_does_not_rewrite_hashed_files` red; 1 failed, 21 passed |
+| 18 | the probe on disk, not added to git | `hash-roots` exits 1 with `被哈希但未被 git 跟踪的文件（1）`, the probe |
+
+One more observation from the first attempt at rows 5 and 6, made before the probe was added to git: a full `coverage-gates` run stops at the pytest segment, because `test_repository_hashes_every_tracked_file_and_nothing_else` fails and names the probe — an untracked stray source file is caught before any coverage segment runs.
 
 ---
 
@@ -484,7 +486,7 @@ Rows 1-7 are full runs of `pixi run coverage-gates`; rows 5-7 with the probe mod
 |---|---|---|
 | Unit (targeted) | §3.1, after the new files are added to git | exit 0, 22 passed |
 | Closed-set gate | `cd backend && pixi run hash-roots` | exit 0; `已跟踪文件与哈希文件集合一致: 880` |
-| Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0; 3839 passed; the line `磁盘源文件 227 个全部出现在覆盖率报告中`; 24 groups; `harness/channels` 4149 / 4026 |
+| Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0; 3855 passed (3839 before this slice plus its 16 cases); the line `磁盘源文件 227 个全部出现在覆盖率报告中`; 24 groups; `harness/channels` 4149 / 4026 |
 | Report shape | compare `backend/coverage.json` with `/tmp/opencode/t26probe/baseline.json` | 227 files, 22,310 / 21,300, zero per-file differences |
 | Mutations | §3.2 | every row red for the stated reason; probe removed; `git status` clean |
 | Install leaves the tree alone | `cd frontend && pixi run install` twice, then `git status --short` | no output after both runs |
