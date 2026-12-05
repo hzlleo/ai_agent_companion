@@ -509,6 +509,22 @@ Verdict of the rerun **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — all wording; the behav
 
 The conditions for the closing documentation remain those of rounds 3–6; this FAIL is to be copied as written.
 
-#### Oracle review, round 8
+#### Oracle review, round 8 — `5d9f467..96200de` (36 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 3 P3 — one class only: clauses that the book and the docs state and no case pins. The behaviour is right (thirteen probe scenarios pass) and the four round-7 dispositions hold in the docs, the task book and the code; six in-memory mutants stayed green under the §3.1 command (and under a wider selection of 902 cases), while six control mutants turned red as expected. The reviewer confirmed that the example env template holds the four compliance keys, that §1.5's prescriptions match the tree verbatim, and that no logic changed since `fa9acab`.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | The closing check's "with retries disabled it logs one warning and leaves no reminder" is pinned by no case: `if reminders_enabled:` mutated to `if True:` kept 148 passed, since no case streams a clean opening followed by a violation with `max_retries=0`. It is the cell the seventh review restored to the docs; before `fa9acab` the retries-disabled opening case pinned it incidentally, and row 9 of §3.3 dropping from two failures to one was the sign | **Open.** To add: a case with `COMPLIANCE_MAX_RETRIES=0` and the stream `今天` / `忙完了。` / `作为` / `一个AI` / `我帮你`, asserting the pieces as they came, one stream call, exactly one WARNING from `stream_reply` and no reminder; two rows of §3.3 for the mutants |
+| P3 | The gate's warning at the moment the retry starts is pinned by no case: deleting the call kept 148 passed — none of the three retry cases collects the gate's warnings | **Open.** `test_violating_opening_closes_the_stream_and_retries_once` is to capture both origins and assert `["_stream_with_gate"]`; a row of §3.3 |
+| P3 | The shape of the swipe retry request is pinned by no case: replacing the retry's base messages with `[]`, its `persona_id` with `"0"`, its `purpose` with `"other"` or its `intimacy_level` with `None` each kept 148 passed — the case asserts only the reminder block and the temperature (the form of the first review's third finding, the retry stream's route inputs) | **Open.** The swipe retry case is to assert, for each retry call, that `messages[:-1]` equals the first call's messages and that `persona_id`, `purpose` and `intimacy_level` equal the first call's, on a fixture whose level is not `None`; a row of §3.3 |
+
+The reviewer asked that the next round review only these three dispositions, re-running its twelve mutants and the §3.1 command. The conditions for the closing documentation remain those of rounds 3–7.
+
+Two observations outside the verdict: `README.md:18` still says the four `INJECTION_*` keys are to be added to the example env template although the template holds them (older than this slice and present on main); and `compliance_retry.py` logs `触发强化重试` when retries are disabled — a pre-existing wording carried over unchanged.
+
+**The slice paused here**, at the user's instruction, after this round; the three cases are the first work of the next session.
+
+#### Oracle review, round 9
 
 Recorded when it happens.
