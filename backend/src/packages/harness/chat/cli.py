@@ -14,7 +14,8 @@
 REPL 命令面：``/quit`` 退出（码 0）/ ``/clear`` 清空会话历史 / ``/history``
 查看回合 / ``/new`` 新建持久化会话 / ``/sessions`` 列出最近会话 /
 ``/resume <id>`` 恢复历史会话 / ``/help`` 帮助；其余输入经
-:class:`ChatService` 流式回复（增量 token 直写 stdout）。回车 / EOF
+:class:`ChatService` 流式回复（放行的增量直写 stdout——首段成稿前由合规首段门
+扣留）。回车 / EOF
 （Ctrl-D）等效 ``/quit``。
 
 语音回复（``--voice`` 可选旗标）：
@@ -94,7 +95,7 @@ _ORM_REGISTRY = (persona_orm, usage_orm, memory_orm)
 
 #: 输入契约（prompt 参数 + 返回一行文本；EOF 以 EOFError 表达）。
 InputFn = Callable[[str], str]
-#: 输出契约（原样写出文本——流式增量即 token 粒度直写）。
+#: 输出契约（原样写出文本——流式路径放行的增量逐块直写）。
 OutputFn = Callable[[str], None]
 #: 语音播放契约（音频字节 → 是否播放成功；测试注入记录器 fake）。
 PlayAudioFn = Callable[[bytes], Awaitable[bool]]
@@ -128,7 +129,7 @@ def _default_output(text: str) -> None:
     """默认输出（原样写出 + 强制刷新——流式增量即时上屏）。
 
     Args:
-        text: 待写出文本（调用方自带换行语义——流式增量即 token 粒度）。
+        text: 待写出文本（调用方自带换行语义——流式路径放行的增量逐块写出）。
     """
     print(text, end="", flush=True)
 

@@ -86,7 +86,7 @@ class SequenceInput:
 
 
 class RecordingOutput:
-    """记录假输出（token 粒度追加——流式直写断言面）。"""
+    """记录假输出（逐块追加——流式直写断言面）。"""
 
     def __init__(self) -> None:
         """初始化记录器。"""

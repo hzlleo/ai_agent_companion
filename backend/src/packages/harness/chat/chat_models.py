@@ -75,7 +75,8 @@ class ChatSessionStateModel(BaseModel):
             追踪；会话作用域内存态——**无持久化**，重启即复位；由
             ``ChatService`` 在每次组装后回存功能式推进结果）。
         pending_compliance_nudge: 待发角色提醒标记（流式收尾合规检测命中
-            时置位的一次性内存态——下一轮 ``reply`` / ``stream_reply`` 的
+            且允许重试时置位的一次性内存态——``COMPLIANCE_MAX_RETRIES=0``
+            时命中只记日志、不置位；下一轮 ``reply`` / ``stream_reply`` 的
             首次尝试消费：消息末尾追加一次【角色提醒】块；**从不写入
             回合 / 落库**，进程结束即消失）。
     """
@@ -96,7 +97,7 @@ class ChatSessionStateModel(BaseModel):
     )
     pending_compliance_nudge: bool = Field(
         default=False,
-        description="待发角色提醒（流式收尾检测命中的一次性标记——下一轮生成消费）",
+        description="待发角色提醒（流式收尾检测命中且允许重试时置位的一次性标记——下一轮生成消费）",
     )
 
     def append_turn(self, role: ChatMessageRole, content: str) -> ChatTurnModel:

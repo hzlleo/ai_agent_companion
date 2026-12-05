@@ -4,11 +4,12 @@
 记录消息 / 参数 / 关键字与该调用生成器被拉取的分块个数——零真实网络）；
 直供人格记录建会话；WARNING 观测经 loguru sink（按级别与来源函数过滤，
 不看文案）。违规首段重试用例以真实持久化会话 + 脚本化关系事实读面验证
-路由输入一致（亲近等级 2）——其余用例纯内存形态。覆盖：首句成稿整体放行 /
-违规首段关流重试一次 / 重试禁用
-直通 / 守卫停用不扣留 / 120 字符帽放行 / 短违规回复（无句末边界）重试 /
-放行后违规留下一轮提醒 / 重试流不二次检测 / 待发提醒一次性消费 /
-待发提醒在重试中不双重出现。
+路由输入一致（亲近等级 2）——其余用例纯内存形态。覆盖（按文件顺序）：
+首句成稿整体放行 / 违规首段关流重试一次 /
+重试禁用且命中：截至命中块的缓冲整体放行、其后逐块透传 /
+重试禁用时干净首段仍扣留到成稿 / 守卫停用不扣留 / 120 字符帽放行 /
+短违规回复（无句末边界）重试 / 放行后违规留下一轮提醒 / 重试流不二次检测 /
+待发提醒一次性消费 / 待发提醒在重试中不双重出现。
 """
 
 from __future__ import annotations
@@ -280,13 +281,13 @@ def _capture_stream_reply_warnings() -> Iterator[list[Any]]:
 
 
 async def test_clean_opening_is_released_at_the_first_sentence() -> None:
-    """首句成稿即整体放行：首个交付块是完整首句，其后增量逐块透传。"""
-    gateway = GateScriptedGateway([["今天", "过得", "怎么样", "？", "想你了"]])
+    """首句成稿即整体放行：首个交付块是截至成稿那一块的缓冲整体（含跨过句末的块尾），其后增量逐块透传。"""
+    gateway = GateScriptedGateway([["今天", "过得怎么样？想", "你了"]])
     service, state = await _make_service(gateway)
 
     pieces = await _run_stream(service, state, "在吗")
 
-    assert pieces == ["今天过得怎么样？", "想你了"]
+    assert pieces == ["今天过得怎么样？想", "你了"]
     assert len(gateway.calls) == 1
     assert gateway.calls[0]["closed"] is True
     assert gateway.events.index(("closed", 0)) == len(gateway.events) - 1
@@ -348,16 +349,16 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
 async def test_violating_opening_with_retries_disabled_is_delivered() -> None:
     """重试禁用（max_retries=0）：违规首段照常交付，不重试、不留提醒，只记一条告警。
 
-    首个增量是截至命中块的缓冲整体（此前扣住的块与命中块一次交付）——不是
-    只交付命中块。
+    首个增量是截至命中块的缓冲整体（此前扣住的块与命中块一次交付）——
+    放行发生在命中那一块而非流末；其后增量逐块透传，不再入缓冲二次判定。
     """
-    gateway = GateScriptedGateway([["作为", "一个AI。"]])
+    gateway = GateScriptedGateway([["作为", "一个AI。", "后面", "还有。"]])
     service, state = await _make_service(gateway, _gate_settings(max_retries=0))
 
     with _capture_stream_reply_warnings() as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
-    assert pieces == ["作为一个AI。"]
+    assert pieces == ["作为一个AI。", "后面", "还有。"]
     assert len(gateway.calls) == 1
     assert len(warnings) == 1
     assert state.pending_compliance_nudge is False
