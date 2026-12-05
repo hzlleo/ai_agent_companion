@@ -1465,7 +1465,8 @@ class ChatService:
         """单轮流式回复：追加用户回合 → 组装 → 首段门控的网关流。
 
         增量语义：可见文本经 :meth:`_stream_with_gate` 产出——守卫启用时
-        **首段**（首个完整首句，或达 :data:`STREAM_GATE_MAX_CHARS` 的截断段）
+        **首段**（首个完整首句，或缓冲首次达到 :data:`STREAM_GATE_MAX_CHARS`
+        时的整段——不截断）
         在交付前判定，命中助手腔即关闭首条流、带【角色提醒】块与提升温度
         重开一条流并无条件放行到其结束；首段放行之后的增量照常逐块交付
         （``StreamTagStripper`` 起始前缀标签剥离不变）。流结束后对全文做
@@ -1489,7 +1490,7 @@ class ChatService:
 
         Yields:
             已放行的回复增量文本块（首段成稿前零交付——首个增量是完整的
-            首句 / 截断段；重试形态下全部来自重试流）。
+            首句 / 触及字符帽的整段（不截断）；重试形态下全部来自重试流）。
 
         Raises:
             BusinessException: 输入为空（``VALIDATION_ERROR``）；流结束但

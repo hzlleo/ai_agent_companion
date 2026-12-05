@@ -41,8 +41,8 @@ The sentence rule and its callers:
 
 - `backend/src/packages/harness/voice/realtime_sentence.py`: `SENTENCE_TERMINATORS` (29: `。！？!?；;…` and newline), `_CLOSERS` (32), `_PAUSE_MARKS` (35), `split_assistant_sentences` (81-117), `SentenceAccumulator` (120-204; `_find_boundary` 186-204 is the same boundary lookup as the splitter's inner loop). `__all__` (22-26) names `SENTENCE_TERMINATORS`.
 - Callers: `voice/realtime_session.py:126` (`SentenceAccumulator`), `scripts/bench_core.py` (`split_assistant_sentences`), `tests/unit/test_realtime_sentence.py:11-13` (`split_assistant_sentences`). Nothing outside the module uses `SENTENCE_TERMINATORS`.
-- Dependency direction today: `voice/realtime_session.py:80-81` imports `chat.service`; `chat/` imports nothing from `voice/` except `chat/cli.py`. A chat → voice import of the splitter would invert that.
-- `backend/red_manifest.toml`: `grandfathered` (lines 9-204) is frozen (`grandfathered_baseline = 190`, line 205) and may not grow; every other non-test source file under `backend/src` must be covered by a `[[probes]]` entry (from line 207: `name`, `symbol = "<module>:<attr>"`, `tests = [...]`). `packages/harness/voice/realtime_sentence.py` is in `grandfathered` (line 189).
+- Dependency direction today: `voice/realtime_session.py:86` imports `chat.service`; `chat/` imports nothing from `voice/` except `chat/cli.py`. A chat → voice import of the splitter would invert that.
+- `backend/red_manifest.toml`: `grandfathered` (lines 9-200) is frozen (`grandfathered_baseline = 190`, line 205) and may not grow; every other non-test source file under `backend/src` must be covered by a `[[probes]]` entry (from line 207: `name`, `symbol = "<module>:<attr>"`, `tests = [...]`). `packages/harness/voice/realtime_sentence.py` is in `grandfathered` (line 189).
 
 Tests that pin today's behaviour:
 
@@ -53,7 +53,7 @@ Tests that pin today's behaviour:
 - `tests/unit/test_realtime_sentence.py:71` `test_accumulator_emits_sentences_across_deltas` and its neighbours pin the splitter and the accumulator; `tests/unit/test_realtime_session_streaming.py` consumes `stream_turn` through a `ScriptedChatStream`.
 - The realtime session consumes the stream in `_run_turn` (`voice/realtime_session.py:1399`) through `stream_turn` (224-236), feeding every chunk into its own `SentenceAccumulator` — it already waits for whole sentences before TTS.
 
-Documentation: `docs/backend/chat.md` — 281-286 (guard summary: "`stream_reply` 不重试"), 363 (`### 强化重试（仅非流式 reply）`), 396-401 (`### 流式边界（锁定）`), 465-471 (`### stream_reply 边界`), 622 (`## 消息变体（swipes）`); `docs/backend/realtime-voice.md:51-54, 371` (the stream path has no retry); `docs/backend/README.md:19`.
+Documentation: `docs/backend/chat.md` — 281-286 (guard summary: "`stream_reply` 不重试"), 363 (`### 强化重试（仅非流式 reply）`), 396-401 (`### 流式边界（锁定）`), 465-471 (`### stream_reply 边界`), 622 (`## 消息变体（swipes）`); `docs/backend/realtime-voice.md:51-54, 372` (the stream path has no retry); `docs/backend/README.md:19`.
 
 Baseline: `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → 118 passed.
 
@@ -136,7 +136,7 @@ with exactly the semantics `_apply_compliance_retry` has today: disabled → `ra
     ) -> AsyncIterator[str]:
 ```
 
-which runs one `stream_by_role` call through a fresh `StreamTagStripper` and yields the visible text, the flushed tail included — the body of today's loop (1484-1503), unchanged. Its return annotation is `AsyncGenerator[str, None]`: the gate calls `aclose()` on it, which strict mypy does not allow on the wider `AsyncIterator`.
+which runs one `stream_by_role` call through a fresh `StreamTagStripper` and yields the visible text, the flushed tail included — the body of today's loop (1484-1503), unchanged. Its return annotation is `AsyncGenerator[str, None]`: the gate calls `aclose()` on it, which strict mypy does not allow on the wider `AsyncIterator`. It also closes the gateway's own generator when it is closed or finishes: the gateway annotates its stream as the wide `AsyncIterator` while the object is an async generator, so the wrapper checks `inspect.isasyncgen(stream)` (a `TypeGuard` in typeshed — no cast) and awaits `stream.aclose()` in a `finally`. That releases the underlying response the moment the gate abandons a stream, instead of leaving it to the interpreter's finalizer hook; without it the abandoned stream would stay open for as long as the retry runs.
 
 **Decision — the gate.** A private async generator:
 
@@ -157,7 +157,7 @@ with `StreamGateOutcomeModel` (a small model in `chat/chat_models.py`, one field
 2. Otherwise the visible chunks of the first stream are collected in a buffer, and nothing is yielded while `find_sentence_boundary(buffer)` is `None` and `len(buffer) < STREAM_GATE_MAX_CHARS`.
 3. While the buffer is held it is judged after every chunk with `detect_assistant_violation(buffer, threshold=…)`. Judging early is sound because a violation cannot disappear while the buffer grows within the cap: every rule is a `search` (the apology rule anchors at the start of the text), and the only length-conditioned rule (the summary tone, at most 300 characters) cannot stop matching inside a 120-character window. The buffer is judged once more when it has a sentence end or reaches the cap — or when the first stream ends — so a clean opening is released at exactly that moment.
 4. Judged clean (or `max_retries < 1`): the buffer is yielded as one chunk; `outcome.retried` stays `False`. If the first stream has not ended, every further chunk of it is yielded as it arrives.
-5. Judged violating with `max_retries >= 1`: the existing WARNING line is written, `outcome.retried` is set, the first stream is closed with `aclose()`, and the retry stream — `self._stream_visible_text([*messages, SYSTEM render_compliance_nudge(state.card.name)], …, params=build_retry_params(None, temperature_bump=self._compliance_settings.temperature_bump))` — is yielded to its end, unconditionally.
+5. Judged violating with `max_retries >= 1`: the existing WARNING line is written, `outcome.retried` is set, the first stream is closed with `aclose()` — which closes the gateway's own stream with it — and the retry stream — `self._stream_visible_text([*messages, SYSTEM render_compliance_nudge(state.card.name)], …, params=build_retry_params(None, temperature_bump=self._compliance_settings.temperature_bump))` — is yielded to its end, unconditionally.
 6. Nothing from the first stream is ever yielded once it has been judged violating.
 
 A stream that ends before the gate opened is the case "the whole reply is the opening": it is judged whole, and a violation there is a retry (the consumer has seen nothing), not a reminder.
@@ -172,7 +172,7 @@ A stream that ends before the gate opened is the case "the whole reply is the op
     ) -> list[ChatMessageModel]:
 ```
 
-returns `list(messages)` and leaves the flag when it is unset; otherwise clears the flag and returns `[*messages, SYSTEM render_compliance_nudge(state.card.name)]`. `reply` uses it for the first attempt of both paths — the tool loop's `result.messages` argument (1388) and the plain `chat_by_role` call (1399) — while `_apply_compliance_retry` keeps receiving the untouched `result.messages`, so a retry never carries the reminder twice. `stream_reply` uses it for the first stream only; the retry stream's reminder is added by the gate.
+returns `list(messages)` and leaves the flag when it is unset; otherwise clears the flag and returns `[*messages, SYSTEM render_compliance_nudge(state.card.name)]`. `reply` uses it for the first attempt of both paths — the tool loop's `result.messages` argument (1388) and the plain `chat_by_role` call (1399) — while `_apply_compliance_retry` keeps receiving the untouched `result.messages`, so a retry never carries the reminder twice. The stream gate follows the same shape: `stream_reply` hands `_stream_with_gate` the untouched `result.messages`; the gate calls the helper itself for its first stream and builds its retry messages from the untouched composition, so a stream retry never carries the reminder twice either. (The first delivery did the opposite — it passed the first attempt's messages as the gate's composition, and a stream retry carried the reminder twice; the first review found it.)
 
 **Why "retry while nothing was delivered, remind once something was":** the cost of a retry is one more generation; the cost of a reminder is nothing visible. While nothing has been delivered, the same remedy as `reply` is available and strictly better; once text has been delivered, retracting it is impossible and rewriting it would duplicate it, so the only honest remedy is to correct the next turn.
 
@@ -214,7 +214,7 @@ All edits replace the cited text; the implementer reads the whole section first 
 
 1. `docs/backend/chat.md`
    - 281-286: `；\`stream_reply\` 不重试。` becomes `；\`stream_reply\` 先扣住首段（首句成稿或达 120 字）再检测，命中即关掉首条流、带同一套提醒与温度重开一次，重试结果无条件采用；已放行之后的违规在流结束时检测，命中则给下一轮追加一次角色提醒。`
-   - 363: the heading becomes `### 强化重试（\`reply\` / 流式首段 / 换一变体共用）`, and the section's first sentence states that the three surfaces call the same unit `chat_with_compliance_retry`.
+   - 363: the heading becomes `### 强化重试（\`reply\` / 流式首段 / 换一变体）`, and the section's first sentence states the truth: `reply` and the swipe surface call the same unit `chat_with_compliance_retry`; the stream first-segment gate carries its own retry with the same semantics because it yields and has to close the abandoned stream. (The first version of this line said all three surfaces call the same unit — untrue, and the first review found the six places that repeated it.)
    - 396-401 `### 流式边界（锁定）`: `\`stream_reply\` **不重试**：增量块已经逐块交给消费方，无法回头重说一遍，检测面因此只覆盖非流式 \`reply\`；` becomes `\`stream_reply\` 的重试面是**首段**：首句成稿（或达 120 字）之前不放行，命中助手腔时消费方还什么都没看到，于是关掉首条流、带提醒块与提升温度重开一次；首段放行之后的增量照常逐块交付，流结束时再检测全文，命中只给下一轮追加一次角色提醒（已交付的文本不撤回、不改写）；`
    - 465-471 `### stream_reply 边界`: after `落库正文 = 已放行（客户端实际可见）文本。` add `首段在成稿前不交付——第一个增量是完整的首句（或 120 字的截断段），其后的增量照常；带待发角色提醒的会话，其首条流的消息末尾多一个提醒 system 块（一次性，不落回合）。`
    - the swipes section (622 onward): one sentence — every candidate passes the same compliance guard as `reply`; a violating candidate is regenerated once with the reminder block.
@@ -249,11 +249,11 @@ All edits replace the cited text; the implementer reads the whole section first 
 
 ### §3.1 Targeted command (the implementer runs this, `cd backend && pixi run lint` and `cd backend && pixi run typecheck` — nothing else)
 
-`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_chat_cli.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0, 144 passed (118 of the seven original files, the cases of `test_chat_cli.py`, and 17 new: four boundary, nine gate, two reminder and two swipe cases; the rewritten stream case replaces its predecessor).
+`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_chat_cli.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0, 146 passed (118 of the seven original files, the cases of `test_chat_cli.py`, and 19 new: four boundary, ten gate, three reminder and two swipe cases; the rewritten stream case replaces its predecessor).
 
 ### §3.2 Cases
 
-All cases are `async def` and assert machine values only — never log message text. The gate cases use a scripted gateway built for them: per call, a list of chunk lists (what each successive `stream_by_role` call yields), a record of every call (messages, params, keyword arguments) and a count of generators closed before they ran out of chunks. Existing fakes keep their behaviour.
+All cases are `async def` and assert machine values only — never log message text. The gate cases use a scripted gateway built for them: per call, a list of chunk lists (what each successive `stream_by_role` call yields) and a record of every call (messages, params, keyword arguments, how many of its chunks were pulled, whether its generator was closed), plus an event log of call starts and closures in order — the order is what proves that the abandoned first stream is closed before the retry call begins. Existing fakes keep their behaviour.
 
 `tests/unit/test_sentence_boundary.py` (new):
 
@@ -268,15 +268,16 @@ All cases are `async def` and assert machine values only — never log message t
 
 | Case | Arrangement | Expected |
 |---|---|---|
-| `test_clean_opening_is_released_at_the_first_sentence` | first stream yields `今天`, `过得`, `怎么样`, `？`, `想你了` | the consumer receives `今天过得怎么样？` as one chunk, then `想你了`; one stream call; its last message is not a reminder block and its params are `None`; `state.pending_compliance_nudge is False` |
-| `test_violating_opening_closes_the_stream_and_retries_once` | first stream yields `作为`, `一个AI`, `，你好`; second stream yields `今天`, `也很想你。` | the consumer receives only `今天也很想你。`; two stream calls and no non-stream call; the first generator was closed before its last chunk; the second call's last message is the reminder block for the persona's name and its params carry the bumped temperature; `state.pending_compliance_nudge is False`; the assistant turn holds the retried text |
+| `test_clean_opening_is_released_at_the_first_sentence` | first stream yields `今天`, `过得`, `怎么样`, `？`, `想你了` | the consumer receives `今天过得怎么样？` as one chunk, then `想你了`; one stream call; its last message is not a reminder block and its params are `None`; its generator is closed before the stream returns (the event log's last entry is that call's closure); `state.pending_compliance_nudge is False` |
+| `test_violating_opening_closes_the_stream_and_retries_once` | first stream yields `作为`, `一个AI`, `，你好`; second stream yields `今天`, `也很想你。` | the consumer receives only `今天也很想你。`; two stream calls and no non-stream call; the first stream had two of its three chunks pulled when the gate closed it, and the fake gateway's event log shows the first stream's generator closed **before the retry call was made** (`("closed", 0)` precedes `("call", 1)`) — the order is the proof: a bare "closed" flag also becomes true later, through the interpreter's finalizer hook, once the later awaits of `stream_reply` have run; the second call's last message is the reminder block for the persona's name, its params carry the bumped temperature, and its `intimacy_level`, `persona_id` and `purpose` equal the first call's — the level being 2, because the case runs on a persisted session with a scripted facts reader (with no relationship summary both levels would be `None` and the equality could not fail); `state.pending_compliance_nudge is False`; the assistant turn holds the retried text |
 | `test_violating_opening_with_retries_disabled_is_delivered` | `COMPLIANCE_MAX_RETRIES=0`; first stream yields `作为`, `一个AI。` | the consumer receives `作为一个AI。`; one stream call; no pending reminder |
-| `test_disabled_guard_holds_nothing` | `COMPLIANCE_ENABLED=false`; the stream yields `作为`, `一个AI`, `，你好。` | the consumer receives the three chunks as three pieces; one stream call |
+| `test_disabled_guard_holds_nothing` | `COMPLIANCE_ENABLED=false`; the stream yields `作为`, `一个AI`, `，你好。` | the consumer receives the three chunks as three pieces; one stream call, its generator closed; zero WARNING records from `stream_reply`; `state.pending_compliance_nudge is False` |
 | `test_opening_without_terminator_is_released_at_the_cap` | the stream yields `一` × 119, then `二`, then `三` | nothing is delivered for the first 119 chunks; then `一` × 119 + `二` (120 characters) arrives as one chunk, then `三` |
-| `test_whole_reply_held_at_stream_end_is_judged_whole` | first stream yields `抱歉`, `打扰了` (no terminator, under the cap) and ends; second stream yields `来啦。` | the consumer receives `来啦。`; two stream calls |
+| `test_short_violating_reply_without_sentence_end_is_retried` | threshold 1.0; first stream yields `抱`, `歉打扰了` (no sentence end, under the cap — the violation completes on its last chunk); second stream yields `来啦。` | the consumer receives `来啦。`; two stream calls; `state.pending_compliance_nudge is False` (a reply that never opened the gate is retried, not left as a reminder) |
 | `test_clean_opening_with_violating_rest_leaves_a_reminder` | the stream yields `今天`, `忙完了。`, `作为`, `一个AI`, `我帮你` | the consumer receives all of it unchanged; one stream call; exactly one WARNING record whose origin function is `stream_reply`; `state.pending_compliance_nudge is True` |
 | `test_retried_stream_is_not_checked_again` | first stream violates; second stream yields `作为`, `一个AI。` | the consumer receives the retried text; two stream calls in all; no WARNING record from `stream_reply`; `state.pending_compliance_nudge is False` |
 | `test_pending_reminder_is_added_to_the_next_stream_once` | `state.pending_compliance_nudge = True`; the stream yields `来啦。` | the first stream call's last message is the reminder block; the flag is `False` afterwards; a second `stream_reply` on the same state makes a call whose last message is not a reminder block |
+| `test_pending_reminder_is_not_duplicated_on_stream_retry` | `state.pending_compliance_nudge = True`; first stream yields `作为`, `一个AI`; second stream yields `来啦。` | the first stream call's messages contain the reminder block exactly once and end with it; the retry call's messages contain it exactly once and end with it; the flag is `False` afterwards |
 
 `tests/unit/test_chat_compliance.py`:
 
@@ -284,6 +285,7 @@ All cases are `async def` and assert machine values only — never log message t
 |---|---|---|
 | `test_pending_reminder_is_added_to_the_next_reply_once` | `state.pending_compliance_nudge = True`; `reply` with a compliant scripted response | the `chat_by_role` call's last message is the reminder block; the flag is cleared; the next `reply` carries no block |
 | `test_pending_reminder_is_not_duplicated_on_retry` | flag set; first scripted response violates, second is clean | the retry call's messages end with exactly one reminder block |
+| `test_pending_reminder_reaches_the_tool_loop_first_attempt` | tools binding; flag set; first scripted response violates, second is clean | the tool loop's first `chat_by_role` call ends with the reminder block; the retry call's messages carry exactly one reminder block |
 | `test_stream_reply_retries_a_violating_opening` | **rewritten from `test_stream_reply_does_not_retry`** — the same scripted gateway | the joined output is the retried text (`作为一个AI…`, since the fake streams the same chunks again); `len(gateway.stream_calls) == 2`; still no non-stream call |
 
 Four existing cases change their delivery assertion:
@@ -304,28 +306,33 @@ Four existing cases change their delivery assertion:
 
 `tests/unit/test_realtime_sentence.py`, `tests/unit/test_realtime_session_streaming.py` and every other case of `test_chat_service.py` / `test_chat_emotion.py`: unchanged and green.
 
-### §3.3 Mutation matrix (observed by the main agent on the tree of `30744fc`, then reverted)
+### §3.3 Mutation matrix (observed by the main agent on the tree of `43a88ae`, then reverted)
 
-Every row runs the §3.1 command (144 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 3-8 and 10-14 and 16 failed exactly the case named, one case each.
+Every row runs the §3.1 command (146 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 6, 7, 8, 10, 14, 15, 16, 17, 18, 19, 20 and 21 failed exactly the case named, one case each. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more.
 
 | # | Mutation | Observed |
 |---|---|---|
-| 1 | the gate yields every chunk at once (buffering removed) | 10 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_clean_opening_is_released_at_the_first_sentence`, `test_opening_without_terminator_is_released_at_the_cap`, `test_whole_reply_held_at_stream_end_is_judged_whole`, `test_retried_stream_is_not_checked_again`, `test_stream_reply_retries_a_violating_opening`, the two delivery-contract cases of `test_chat_service.py`, `test_chat_persistence.py::test_persistence_off_behavior_unchanged` and `test_chat_cli.py::test_cli_full_chat_flow_with_commands` |
-| 2 | the gate never retries (a violating opening is delivered) | 4 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_whole_reply_held_at_stream_end_is_judged_whole`, `test_retried_stream_is_not_checked_again`, `test_stream_reply_retries_a_violating_opening` |
-| 3 | the retry stream carries no reminder block | `test_violating_opening_closes_the_stream_and_retries_once` |
+| 1 | the gate yields every chunk at once (buffering removed) | 11 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_clean_opening_is_released_at_the_first_sentence`, `test_opening_without_terminator_is_released_at_the_cap`, `test_short_violating_reply_without_sentence_end_is_retried`, `test_retried_stream_is_not_checked_again`, `test_pending_reminder_is_not_duplicated_on_stream_retry`, `test_stream_reply_retries_a_violating_opening`, the two delivery-contract cases of `test_chat_service.py`, `test_chat_persistence.py::test_persistence_off_behavior_unchanged` and `test_chat_cli.py::test_cli_full_chat_flow_with_commands` |
+| 2 | the gate never retries (a violating opening is delivered) | 5 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_short_violating_reply_without_sentence_end_is_retried`, `test_retried_stream_is_not_checked_again`, `test_pending_reminder_is_not_duplicated_on_stream_retry`, `test_stream_reply_retries_a_violating_opening` |
+| 3 | the retry stream carries no reminder block | 2 failed: `test_violating_opening_closes_the_stream_and_retries_once`, `test_pending_reminder_is_not_duplicated_on_stream_retry` |
 | 4 | the retry stream passes `params=None` | `test_violating_opening_closes_the_stream_and_retries_once` |
-| 5 | the first stream is not closed on a violation | the same case (the closure count) |
+| 5 | the gate does not close the first stream on a violation (its `aclose()` removed) | `test_violating_opening_closes_the_stream_and_retries_once` — the event order shows the first stream's generator closed after the retry call began. This row survived twice before it went red: when the closure evidence counted pulled chunks, and when it asserted a bare closed flag (§7) |
 | 6 | the cap is ignored | `test_opening_without_terminator_is_released_at_the_cap` |
 | 7 | the disabled guard still gates | `test_disabled_guard_holds_nothing` |
 | 8 | `max_retries=0` retries anyway | `test_violating_opening_with_retries_disabled_is_delivered` |
 | 9 | the closing check is removed | 2 failed: `test_violating_opening_with_retries_disabled_is_delivered` (it counts the warning the closing check writes) and `test_clean_opening_with_violating_rest_leaves_a_reminder` |
 | 10 | the retried stream is checked again | `test_retried_stream_is_not_checked_again` |
-| 11 | the pending reminder is not consumed by `stream_reply` | `test_pending_reminder_is_added_to_the_next_stream_once` |
-| 12 | the pending reminder is not consumed by `reply` | `test_pending_reminder_is_added_to_the_next_reply_once` |
-| 13 | `_apply_compliance_retry` receives the first-attempt messages instead of the base | `test_pending_reminder_is_not_duplicated_on_retry` |
+| 11 | the gate does not consume the pending reminder for its first stream | 2 failed: `test_pending_reminder_is_added_to_the_next_stream_once`, `test_pending_reminder_is_not_duplicated_on_stream_retry` |
+| 12 | `reply` does not consume the pending reminder | 2 failed: `test_pending_reminder_is_added_to_the_next_reply_once`, `test_pending_reminder_reaches_the_tool_loop_first_attempt` |
+| 13 | `_apply_compliance_retry` receives the first-attempt messages instead of the base | 2 failed: `test_pending_reminder_is_not_duplicated_on_retry`, `test_pending_reminder_reaches_the_tool_loop_first_attempt` |
 | 14 | swipe does not retry | `test_regenerate_retries_a_violating_candidate_once` |
 | 15 | `find_sentence_boundary` ignores closers | `test_boundary_skips_closers_and_repeated_terminators` only — `split_assistant_sentences` keeps its own closer handling, and the accumulator cases feed no closer, so the splitter cases stay green under this mutation |
 | 16 | `find_sentence_boundary` treats a pause mark as a boundary | `test_boundary_ignores_pause_marks` |
+| 17 | the tool loop's first attempt does not carry the pending reminder | `test_pending_reminder_reaches_the_tool_loop_first_attempt` |
+| 18 | the stream retry is built from the first attempt's messages (the reminder twice) | `test_pending_reminder_is_not_duplicated_on_stream_retry` |
+| 19 | the closing check runs with the guard disabled | `test_disabled_guard_holds_nothing` |
+| 20 | the retry stream drops its route input (`intimacy_level=None`) | `test_violating_opening_closes_the_stream_and_retries_once` — it survived once, when the case's session had no relationship summary and both levels were `None` (§7) |
+| 21 | the wrapper does not close the gateway's stream | `test_violating_opening_closes_the_stream_and_retries_once` (the same event order) |
 
 ---
 
@@ -341,19 +348,19 @@ Every row runs the §3.1 command (144 cases); each run was made from a backup co
 | Mutations | §3.3 | every row red for the stated reason |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice t8-stream-guard` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "The streaming reply is judged on its opening before anything reaches the consumer and regenerated once on a violation; a violation later in the stream leaves a one-shot reminder on the next turn; the swipe surface runs the same guard; the three surfaces share one retry implementation and one sentence-boundary rule."
+Acceptance narrative for the LEDGER: "The streaming reply is judged on its opening before anything reaches the consumer and regenerated once on a violation; a violation later in the stream leaves a one-shot reminder on the next turn; the swipe surface runs the same guard; `reply` and the swipe surface share one retry implementation, the stream gate carries its own retry with the same semantics, and all three use one sentence-boundary rule."
 
 ---
 
 ## §5 Risks and mitigations
 
-1. **First-token latency.** The first delta now waits for the first sentence or 120 characters; a reply without a sentence end arrives as one piece at the end. Accepted by the user's choice; the realtime session already buffers whole sentences for TTS, so its audio timing changes only by the detection cost (a few regex searches).
-2. **A violating opening costs a second stream.** The same cost as `reply`'s retry; bounded to one.
-3. **The closing reminder is in memory.** It corrects the next turn of the same session object (the realtime session); the CLI process ends with the stream. Stated in `chat.md`.
+1. **First-token latency.** The first delta now waits for the first sentence or until the buffer reaches 120 characters — the buffer is released whole at the first chunk that takes it to 120 or beyond (nothing is truncated); a reply without a sentence end arrives as one piece at the end. Accepted by the user's choice; the realtime session already buffers whole sentences for TTS, so its audio timing changes only by the detection cost (a few regex searches).
+2. **A violating opening costs a second stream.** The same cost as `reply`'s retry; bounded to one. The abandoned first stream's token usage is not recorded — an existing documented decision of the LLM gateway (`docs/backend/llm.md`), stated in `chat.md`.
+3. **The closing reminder lives on the session state object only.** It is not persisted with the session and is lost when the process ends or when the session is resumed from storage. Both consumers that stream — the realtime session and the CLI's read-eval-print loop — keep one state object across turns, so their next turn consumes it. Stated in `chat.md`. (The first version of this item said the CLI process ends with the stream; that was wrong.)
 4. **A retry stream that is empty raises `LLM_CALL_FAILED`.** The same as an empty first stream today.
 5. **The swipe retry doubles the gateway calls when every candidate violates.** Bounded by `count ≤ 8`; the non-stream retry has had the same shape since the guard exists.
 6. **Moving the boundary rule touches the voice splitter.** Its existing cases and the streaming session cases are in the targeted command.
-7. **The gateway's own stream is not closed by the gate.** The gate closes the service's wrapper generator; the generator `LlmGateway.stream_by_role` returns is annotated `AsyncIterator` and cannot be closed from production code without a cast, so it is finalized by the interpreter's async-generator hook once the wrapper is gone — the lifecycle every early-terminated gateway stream has today (a consumer that breaks out of `stream_reply`). The retry makes that path a normal one; whether to annotate `stream_by_role` as `AsyncGenerator` (and so let callers close the inner stream) is put to the user as an observation, because it touches the gateway and twelve test fakes.
+7. **The gateway's stream is closed by the wrapper.** The first delivery closed only the service's wrapper generator and left the gateway's own generator (annotated `AsyncIterator` in `gateway.py`) to the interpreter's finalizer hook; the first review judged that acceptable, but after the closure test was restructured nothing pinned the gate's `aclose()` any more (matrix row 5 stayed green with the call removed). The wrapper now closes the gateway's generator itself through `inspect.isasyncgen` — deterministic, without widening the gateway's annotation — and the fake gateway's per-call `closed` flag proves it (§1.3, §3.2).
 
 ---
 
@@ -393,4 +400,27 @@ The full suite on the first delivery showed one more red that was no defect: the
 
 ### Oracle reviews
 
-Recorded as they happen.
+#### Oracle review, round 1 — `bdf1952..12a8e34` (42 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 2 P2, 10 P3 — the tree could not be shipped as it was. The reviewer re-ran the targeted suite, the full suite twice, lint, typecheck, the red-probe gate and its eleven sub-gates; re-observed six matrix rows with a clean tree after each; traced the gate on the event loop for eleven scenarios (clean opening; violating opening with retries enabled and disabled; guard disabled; a stream that ends before the gate opens; a reply without a sentence end; a consumer that breaks off and one that is cancelled; a violation after a clean opening; a pending reminder; an empty retry stream; the realtime session) and found nothing retracted or duplicated anywhere; brute-forced the monotonicity argument over 48,407 prefixes (no counter-example among the Chinese rules; the two classes it did find — an English rule's trailing `\b` and an NFKC sequence completed across chunks — can only cause one extra retry, never a missed violation); confirmed that every swipe candidate passes the guard and that the four changed delivery assertions are the whole fallout (3895 passed, 0 failed); confirmed that the abandoned gateway stream is closed by the interpreter's finalizer hook about five loop iterations later, judged that acceptable for this slice (not a P1), and confirmed both probes turn their tests red.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P2 | A stream retry carried the role reminder twice when the session had a pending reminder: `stream_reply` passed the first attempt's messages (reminder included) as the gate's composition, and the gate appended its own reminder; the docstring claimed the opposite and no case covered it | Fixed: the gate consumes the pending reminder itself for its first stream and builds its retry from the untouched composition; the case `test_pending_reminder_is_not_duplicated_on_stream_retry` added (§1.3, §3.2) |
+| P2 | Six statements said the three surfaces share one retry implementation — untrue, since the stream gate carries its own stream-shaped retry; the sentence had been prescribed by this book's §1.5 | Fixed in the six places and in this book (§1.5, §4) |
+| P3 | The retries-disabled branch (deliver, log once, no reminder) was missing from two docstrings and three doc passages; two comments disagreed with the per-chunk judgment | Fixed |
+| P3 | `chat.md` called the cap release a "truncated segment" — the buffer is released whole, never truncated | Fixed |
+| P3 | Documentation drift: one sentence still said the stream does not retry; the test index lacked the two new files and the new cases; `harness/chat` coverage stated as 99.4 % against a measured 96.5 % | Fixed |
+| P3 | The reminder's lifetime (state object only, not persisted, lost on process end or resume; the CLI loop keeps its state across turns) was promised by this book and missing from `chat.md`; the book's own claim that the CLI process ends with the stream was wrong | Fixed in `chat.md` and in this book (§5.3) |
+| P3 | The closure assertion counted through an instance-level replacement of a private method, with two writers, and proved less than it claimed; its comment blamed the whitelist | Fixed: the fake gateway counts the chunks pulled per call; the first stream is asserted to have had two of three pulled |
+| P3 | Three surviving mutants: the tool loop's first attempt not carrying the reminder; the closing check running with the guard disabled; the retry stream's route inputs unasserted | Three cases added (§3.2); rows 17, 19 and 20 of §3.3 |
+| P3 | One case's name promised a judgment at the end of the stream while its arrangement closed the stream at its first chunk | Rearranged and renamed (§3.2) |
+| P3 | The retry unit's docstring narrated its provenance | Fixed |
+| P3 | The abandoned first stream's usage is never recorded — an existing documented gateway decision — but `chat.md` did not say so | One sentence added |
+| P3 | Three line references of this book were off by a few lines; the review brief's assertion-count delta was wrong (10565 → 10627) | Fixed here |
+
+**The main agent's verification of the fix round found two more gaps.** The mutation matrix was extended for the three surviving mutants and the double reminder. Two of the three went red on their case at once. The third — the retry stream dropping its route input — stayed green: the new equality assertion compared two `None` levels, since the case's session had no relationship summary; the case now runs on a persisted session with a scripted facts reader that derives level 2 and asserts both calls carry it. And row 5 ("the first stream is not closed") started to survive: the restructured closure evidence counts pulled chunks, which does not depend on `aclose()`. The wrapper now closes the gateway's own generator in a `finally` (through `inspect.isasyncgen`, a type guard — no widening of the gateway's annotation). A first attempt to prove it with a per-call "closed" flag did not bite either — without the gate's close call the interpreter's finalizer hook closes the stream during one of `stream_reply`'s later awaits, and the flag is true by the time the case asserts it — so the fake gateway logs call starts and closures in order, and the retry case asserts that the first stream's closure precedes the retry call (rows 5 and 21 of §3.3).
+
+#### Oracle review, round 2
+
+Recorded when it happens.
