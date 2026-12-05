@@ -7,7 +7,8 @@
 路由输入一致（亲近等级 2）——其余用例纯内存形态。覆盖（按文件顺序）：
 首句成稿整体放行 / 违规首段关流重试一次 /
 重试禁用且命中：截至命中块的缓冲整体放行、其后逐块透传 /
-重试禁用时干净首段仍扣留到成稿 / 守卫停用不扣留 / 120 字符帽放行 /
+重试禁用时干净首段仍扣留到成稿 / 重试禁用且全文超 300 字豁免总结腔：
+门仍在命中处记日志 / 守卫停用不扣留 / 120 字符帽放行 /
 短违规回复（无句末边界）重试 / 放行后违规留下一轮提醒 / 重试流不二次检测 /
 待发提醒一次性消费 / 待发提醒在重试中不双重出现。
 """
@@ -264,18 +265,27 @@ async def _run_stream(
 
 
 @contextmanager
-def _capture_stream_reply_warnings() -> Iterator[list[Any]]:
-    """收集 stream_reply 来源的 WARNING 记录（按级别与来源函数过滤，不看文案）。"""
-    records: list[Any] = []
+def _capture_stream_warnings(*origins: str) -> Iterator[list[str]]:
+    """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤，不看文案）。
+
+    Args:
+        origins: 观测的来源函数名（缺省 ``("stream_reply",)``——既有用例
+            的计数断言在缺省下语义不变）。
+
+    Yields:
+        命中 WARNING 记录的来源函数名列表（按记录顺序；不含文案）。
+    """
+    watched = origins or ("stream_reply",)
+    names: list[str] = []
     handler_id = logger.add(
-        lambda message: records.append(message.record)
+        lambda message: names.append(message.record["function"])
         if message.record["level"].name == "WARNING"
-        and message.record["function"] == "stream_reply"
+        and message.record["function"] in watched
         else None,
         level="WARNING",
     )
     try:
-        yield records
+        yield names
     finally:
         logger.remove(handler_id)
 
@@ -347,20 +357,20 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
 
 
 async def test_violating_opening_with_retries_disabled_is_delivered() -> None:
-    """重试禁用（max_retries=0）：违规首段照常交付，不重试、不留提醒，只记一条告警。
+    """重试禁用（max_retries=0）：违规首段照常交付，不重试、不留提醒。
 
-    首个增量是截至命中块的缓冲整体（此前扣住的块与命中块一次交付）——
-    放行发生在命中那一块而非流末；其后增量逐块透传，不再入缓冲二次判定。
+    告警由门在命中处记（``_stream_with_gate`` 来源）——收尾检测对已判
+    失守的流不再运行，同一次失守不重复记日志。
     """
     gateway = GateScriptedGateway([["作为", "一个AI。", "后面", "还有。"]])
     service, state = await _make_service(gateway, _gate_settings(max_retries=0))
 
-    with _capture_stream_reply_warnings() as warnings:
+    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["作为一个AI。", "后面", "还有。"]
     assert len(gateway.calls) == 1
-    assert len(warnings) == 1
+    assert warnings == ["_stream_with_gate"]
     assert state.pending_compliance_nudge is False
 
 
@@ -369,12 +379,34 @@ async def test_retries_disabled_clean_opening_is_still_held_until_complete() -> 
     gateway = GateScriptedGateway([["今天", "过得", "怎么样", "？", "想你了"]])
     service, state = await _make_service(gateway, _gate_settings(max_retries=0))
 
-    with _capture_stream_reply_warnings() as warnings:
+    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["今天过得怎么样？", "想你了"]
     assert len(gateway.calls) == 1
-    assert len(warnings) == 0
+    assert warnings == []
+
+
+async def test_opening_violation_is_logged_even_when_the_full_text_no_longer_matches() -> None:
+    """重试禁用且全文超 300 字：总结腔软化规则只对至多 300 字的文本生效。
+
+    首段（``总的来说`` 开头）在命中块即判失守——若把告警留给流末的全文
+    收尾检测，超长全文会豁免总结腔规则、对这次失守零可见；日志由门在
+    命中处写，收尾检测对已置 ``opening_violated`` 的流不再运行。首段在
+    命中块整体放行，其后增量照常逐块透传。
+    """
+    gateway = GateScriptedGateway(
+        [["总的来说", "需要说明的是", "我再讲讲。", "好" * 320]]
+    )
+    service, state = await _make_service(gateway, _gate_settings(max_retries=0))
+
+    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+        pieces = await _run_stream(service, state, "在吗")
+
+    assert pieces == ["总的来说", "需要说明的是", "我再讲讲。", "好" * 320]
+    assert len(gateway.calls) == 1
+    assert warnings == ["_stream_with_gate"]
+    assert state.pending_compliance_nudge is False
 
 
 async def test_disabled_guard_holds_nothing() -> None:
@@ -382,7 +414,7 @@ async def test_disabled_guard_holds_nothing() -> None:
     gateway = GateScriptedGateway([["作为", "一个AI", "，你好。"]])
     service, state = await _make_service(gateway, _gate_settings(enabled=False))
 
-    with _capture_stream_reply_warnings() as warnings:
+    with _capture_stream_warnings() as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["作为", "一个AI", "，你好。"]
@@ -422,7 +454,7 @@ async def test_clean_opening_with_violating_rest_leaves_a_reminder() -> None:
     gateway = GateScriptedGateway([["今天", "忙完了。", "作为", "一个AI", "我帮你"]])
     service, state = await _make_service(gateway)
 
-    with _capture_stream_reply_warnings() as warnings:
+    with _capture_stream_warnings() as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert "".join(pieces) == "今天忙完了。作为一个AI我帮你"
@@ -438,7 +470,7 @@ async def test_retried_stream_is_not_checked_again() -> None:
     )
     service, state = await _make_service(gateway)
 
-    with _capture_stream_reply_warnings() as warnings:
+    with _capture_stream_warnings() as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert "".join(pieces) == "作为一个AI。"

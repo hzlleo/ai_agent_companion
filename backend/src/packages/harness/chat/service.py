@@ -90,15 +90,17 @@ docs/backend/defense.md）：
     - **工具循环分支**：重试请求只带组装消息 + 提醒块、不携带工具面——
       工具步是循环内部状态，重写的是最终可见文本，不需要重新跑工具；
     - **流式边界**：``stream_reply`` 的重试面是首段——逐块检测，未命中的
-      缓冲到首句成稿（或达 120 字）才放行（重试禁用且命中时即刻放行），
-      可重试时命中之际消费方还什么都没看到，首条流被
-      关闭、带提醒块与提升温度重开一次，重试流无条件放行到其结束；首段
+      缓冲到首句成稿（或达 120 字）才放行（重试禁用且命中时在命中处记
+      warning、即刻放行），可重试时命中之际消费方还什么都没看到，warning
+      同样记于命中处（重试开始之际），首条流被
+      关闭、带提醒块与提升温度重开一次，重试流无条件放行到其结束；失守
+      首段一律由门记 warning，收尾检测只对首段干净的流运行——首段
       放行之后的增量照常逐块交付，流结束时对全文再检测一次，命中只给
       下一轮追加一次角色提醒（会话态一次性标记 ``pending_compliance_nudge``
       ——已交付文本不撤回、不改写；提醒由下一次 ``reply`` /
       ``stream_reply`` 的首次尝试消费）。``max_retries=0`` 时失守流照常
-      交付：收尾检测只记一条 warning、不置提醒标记（与 ``reply`` 在同一
-      配置下同语义）。
+      交付：门在命中处记一条 warning、不置提醒标记，收尾检测对该流不再
+      运行（与 ``reply`` 在同一配置下同语义——命中当下记日志）。
 
 世界书筛选语义（chara card v2 规格 + 高级触发——算法链全文见
 ``world_book`` 模块文档，此处为消费面摘要）：
@@ -1470,12 +1472,14 @@ class ChatService:
         :data:`STREAM_GATE_MAX_CHARS` 时的整段——不截断）
         在交付前判定，命中助手腔即关闭首条流、带【角色提醒】块与提升温度
         重开一条流并无条件放行到其结束；首段放行之后的增量照常逐块交付
-        （``StreamTagStripper`` 起始前缀标签剥离不变）。流结束后对全文做
-        一次收尾检测：命中且本次未重试时，记 warning 并把会话态的
+        （``StreamTagStripper`` 起始前缀标签剥离不变）。失守首段由首段门在
+        命中处记 warning——可重试时在重试开始之际，
+        ``COMPLIANCE_MAX_RETRIES=0`` 时在放行之前。流结束后仅对首段干净的
+        流做一次全文收尾检测：命中时记 warning 并把会话态的
         ``pending_compliance_nudge`` 置位（下一轮 ``reply`` /
-        ``stream_reply`` 的首次尝试携带提醒块——已交付文本不撤回、不改写）。
-        ``COMPLIANCE_MAX_RETRIES=0`` 时失守流照常交付：收尾检测只记一条
-        warning、不置提醒标记（与 ``reply`` 在同一配置下同语义）。
+        ``stream_reply`` 的首次尝试携带提醒块——已交付文本不撤回、不改写）；
+        重试禁用时收尾检测只记一条 warning、不置提醒标记（与 ``reply``
+        在同一配置下同语义）。
         本路径**不跑完整输出协议**：心声 / 情绪增量不落 meta、不推进 M 态
         （流式通道是操作员可见面——边界文档化于模块 docstring）。消费方
         提前终止（``GeneratorExit``）时**不追加助手回合**——半截回复不入
@@ -1542,9 +1546,14 @@ class ChatService:
                 message="模型流式回复为空",
                 details={"persona_id": state.persona_id},
             )
-        # 流式收尾检测（已交付文本不撤回）：命中时允许重试则把下一轮纠正面
-        # 挂在会话态，重试被禁用则与 reply 在同一配置下一样只记日志。
-        if self._compliance_settings.enabled and not gate_outcome.retried:
+        # 流式收尾检测（已交付文本不撤回）：覆盖首段干净之后的失守——放行后
+        # 命中时允许重试则把下一轮纠正面挂在会话态，重试被禁用则与 reply 在
+        # 同一配置下一样只记日志；首段失守已由门在命中处记过日志，不再重复。
+        if (
+            self._compliance_settings.enabled
+            and not gate_outcome.retried
+            and not gate_outcome.opening_violated
+        ):
             closing = detect_assistant_violation(
                 content, threshold=self._compliance_settings.threshold
             )
@@ -1736,9 +1745,13 @@ class ChatService:
         先入缓冲，同时逐块对缓冲跑 ``detect_assistant_violation``（命中
         判定随文本增长单调——提前命中即提前关流）；未命中的缓冲在出现
         句末边界或达到 :data:`STREAM_GATE_MAX_CHARS` 之前不放行。
-        每块判定一次：命中且 ``max_retries=0`` → 在命中那一块即把
+        每块判定一次：命中且 ``max_retries=0`` → 在命中处记 warning、置
+        ``outcome.opening_violated``（收尾检测跑在放行后的全文上，总结腔
+        软化规则只对至多 300 字的文本生效，超长全文对它不可见——日志由门
+        在命中处写，收尾检测对该流不再运行）、在命中那一块即把
         缓冲整体作为首个增量放行，其后增量照常逐块透传；命中且可重试 →
-        记 warning、置 ``outcome.retried``、关闭首流（网关 ``stream_by_role``
+        记 warning（重试开始之际）、置 ``outcome.retried``、关闭首流（网关
+        ``stream_by_role``
         生成器随之关闭），重开一条带【角色提醒】块与提升温度的流并
         **无条件**放行到其结束（重试流不二次检测）；未命中的缓冲在出现
         句末边界或达字符帽时整体作为首个增量放行，其后增量照常逐块透传。
@@ -1754,7 +1767,8 @@ class ChatService:
                 两次）。
             state: 会话状态（人格名进提醒块；persona_id 进日志与参数）。
             intimacy_level: 亲密通道路由输入（两条流同输入，不换通道）。
-            outcome: 门结果回传面（重试发生时置 ``retried=True``）。
+            outcome: 门结果回传面（重试发生时置 ``retried=True``；重试禁用
+                且首段命中时置 ``opening_violated=True``）。
 
         Yields:
             已放行的可见文本增量（首段整体 + 其后逐块；重试形态下全部
@@ -1782,7 +1796,16 @@ class ChatService:
             )
             if signal.violated:
                 if self._compliance_settings.max_retries < 1:
-                    # 重试禁用：首段整体放行，告警由 stream_reply 的收尾检测补写。
+                    # 门在命中处记日志：收尾检测跑在放行后的全文上，总结腔软化
+                    # 规则只对至多 300 字的文本生效，超长全文对它不可见——日志
+                    # 不能指望收尾检测补写；收尾检测也不再对同一次失守重复记录。
+                    logger.warning(
+                        "人格输出失守（助手腔），重试已禁用，仅记日志: persona_id={}, score={:.2f}, kinds={}",
+                        state.persona_id,
+                        signal.score,
+                        [reason.kind.value for reason in signal.reasons],
+                    )
+                    outcome.opening_violated = True
                     yield buffer
                     buffer = ""
                     released = True
