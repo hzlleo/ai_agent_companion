@@ -263,10 +263,10 @@ T9, `tests/unit/test_realtime_session.py` (`SessionHarness`; segment N is produc
 | Case | Arrangement and action | Expected |
 |---|---|---|
 | `test_later_segment_waits_for_earlier_segment_still_transcribing` | gate on `seg-1.wav`; texts 第一句 / 第二句; segment 2's `final_transcript` arrives first (its speech start registers a phase-reset interruption and leaves the era unchanged) | `chat.calls == []` while segment 1 is held; after the gate opens `chat.calls == ["第一句", "第二句"]`; `active_task_count == 0` after `request_end()` |
-| `test_reorder_wait_releases_held_segment_when_bound_passes` | `SteppedSleeper`; gate on `seg-1.wav`; segment 2 held; `wait_until(pending >= 2)`; `fire(advance_ms=2500)` | `chat.calls == ["第二句"]` before the gate opens; `sleeper.requested.count(2.0) == 1` (the waiter asked for the full bound exactly once); after the gate and the first turn's reply, `chat.calls == ["第二句", "第一句"]` |
+| `test_reorder_wait_releases_held_segment_when_bound_passes` | `SteppedSleeper`; gate on `seg-1.wav`; segment 2 held; `wait_until(pending >= 2)`; `fire(advance_ms=2500)` | `chat.calls == ["第二句"]` before the gate opens; `sleeper.requested.count(2.0) == 1` (the waiter asked for the full bound exactly once); exactly one WARNING record issued by `_try_start_next_turn` (the release after the bound); after the gate and the first turn's reply, `chat.calls == ["第二句", "第一句"]` |
 | `test_reorder_wait_releases_exactly_at_the_bound` | as above, but first `fire(advance_ms=1999)` — the waiter re-parks with a one-millisecond request — then `fire(advance_ms=1)` | `chat.calls == []` after the first `fire`; `chat.calls == ["第二句"]` after the second; `sleeper.requested.count(2.0) == 1` |
 | `test_earlier_segment_transcription_failure_releases_held_segment_at_once` | gate and `asr_failure()` on `seg-1.wav`; segment 2 held; gate opened | exactly one recoverable `error`, one `final_transcript`; `chat.calls == ["第二句"]` with no time passing |
-| `test_zero_bound_keeps_completion_order` | `SessionHarness(segment_reorder_timeout_ms=0)`; gate on `seg-1.wav`; segment 2's transcript arrives | `chat.calls == ["第二句"]` before the gate opens |
+| `test_zero_bound_keeps_completion_order` | `SessionHarness(segment_reorder_timeout_ms=0)`; gate on `seg-1.wav`; segment 2's transcript arrives | `chat.calls == ["第二句"]` before the gate opens, and no WARNING record from `_try_start_next_turn` (nothing waited, so nothing is logged) |
 | `test_utterance_that_interrupts_a_turn_is_answered_before_older_pending` | gates on `seg-1.wav` and `seg-2.wav`; both segments spoken back to back; gate 1 opened → turn 1 (`第一句`); gate 2 opened → segment 2's transcript is queued behind turn 1; segment 3 spoken → its speech start interrupts turn 1; its transcript follows | `chat.calls == ["第一句"]` while turn 1 runs; then `chat.calls == ["第一句", "第三句"]` at once; after one reply `["第一句", "第三句", "第二句"]` |
 | `test_newer_era_utterance_is_not_held_by_older_era_transcription` | `SteppedSleeper`; gate on `seg-1.wav`; segment 2 held and released by the bound (`fire(advance_ms=2500)`) → turn 1 (`第二句`); segment 3 spoken → interrupts turn 1; its transcript follows while segment 1 is still gated | `chat.calls == ["第二句", "第三句"]` without another `fire`; after one reply and the gate, `["第二句", "第三句", "第一句"]` |
 | `test_close_during_reorder_wait_leaks_no_tasks` | gate on `seg-1.wav` (never opened); segment 2 held; `push_disconnect()` | session ends with reason `transport_closed`; `chat.calls == []`; `active_task_count == 0` |
@@ -280,11 +280,11 @@ T9, `tests/unit/test_realtime_session.py` (`SessionHarness`; segment N is produc
 | `test_segment_reorder_timeout_defaults_to_two_seconds` | the default settings | `segment_reorder_timeout_ms == 2000` |
 | `test_segment_reorder_timeout_bounds` | 0 and 30000 accepted; 30001 rejected | accepted / `ValidationError` |
 
-Assertions name `chat.calls` texts, message types, counts and closed reasons only — no log prose (prose-pin ratchet). All new cases are `async def`; every helper gets a Chinese docstring. The seven reorder cases end with `_wait_state_after(harness, "listening", mark)` on a mark taken right before the last reply, because a plain `_wait_state(harness, "listening")` cannot fail there (the phase-reset interruption has already sent a `listening` state).
+Assertions name `chat.calls` texts, message types, counts and closed reasons only — no log prose (prose-pin ratchet). All new cases are `async def`; every helper gets a Chinese docstring. The seven reorder cases end with `_wait_state_after(harness, "listening", mark)` on a mark taken right before the last reply, because a plain `_wait_state(harness, "listening")` cannot fail there (the phase-reset interruption has already sent a `listening` state). Warnings are observed through a loguru sink that keeps the records whose level is WARNING and whose origin function is `_try_start_next_turn` — a filter on machine values, no message text.
 
-### §3.3 Mutation matrix (observed by the main agent on the tree of the implementation commit `96bba3c`, then reverted)
+### §3.3 Mutation matrix (observed by the main agent, then reverted)
 
-Rows 1-14 run the §3.1 command (100 cases); row 15 runs `cd backend && pixi run conftest-env`; row 16 runs `cd backend && pixi run docs-truth`. Each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row.
+Rows 1-16 were observed on the tree of the implementation commit `96bba3c`; the reviewer of the first round re-observed rows 2, 7, 10, 12 and 13 on `0bcda42` with the same result. Rows 17-19 were added after the first review round and observed on the tree of commit `06477a0`, where rows 4, 12 and 17 gave the same result as before. Rows 1-14 run the §3.1 command (100 cases); row 15 runs `cd backend && pixi run conftest-env`; row 16 runs `cd backend && pixi run docs-truth`. Each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row.
 
 | # | Mutation | Observed |
 |---|---|---|
@@ -304,6 +304,9 @@ Rows 1-14 run the §3.1 command (100 cases); row 15 runs `cd backend && pixi run
 | 14 | `_deliver_transcript` enqueues a constant sequence | 8 failed, 92 passed: every reorder case in which two utterances are compared by sequence at one time (`test_later_segment_waits…`, the two bound cases, `test_earlier_segment_transcription_failure…`, `test_newer_era…`, both close cases and `test_end_drain…`); `test_utterance_that_interrupts…` survives, because its utterances differ by era |
 | 15 | `backend/src/conftest.py` without the hard override | `conftest-env`: `登记表 env 键 241；conftest 硬覆盖 240`, result FAIL |
 | 16 | generated block not regenerated | `docs-truth`: `env 分节表漂移` |
+| 17 | the waiter sleeps `remaining_ms` seconds instead of `remaining_ms / 1000` | 2 failed, 98 passed: both bound cases (`sleeper.requested.count(2.0) == 1`) |
+| 18 | the timeout warning is emitted regardless of the bound (`if blocked:`) | 1 failed, 99 passed: `test_zero_bound_keeps_completion_order` — one WARNING record where none is allowed |
+| 19 | the timeout warning is never emitted (`if False:`) | 1 failed, 99 passed: `test_reorder_wait_releases_held_segment_when_bound_passes` |
 
 ---
 
