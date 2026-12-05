@@ -23,8 +23,8 @@
 #
 # 任务名契约：tests-unit / tests-integration / tests-all / lint / typecheck /
 # coverage-gates / comment-gates / sync-test-ratchet / noqa-freeze / hash-roots
-# 为跨树契约（根 pixi.toml 按名委托；.github/workflows/ci.yml 直接或经根
-# gates 链委托）——严禁更名。
+# 为跨树契约（根 pixi.toml 与 .github/workflows/ci.yml 按名委托其余各项；
+# tests-unit / tests-integration 由文档与任务依赖引用）——严禁更名。
 
 [workspace]
 name = "ai-agent-companion-backend"

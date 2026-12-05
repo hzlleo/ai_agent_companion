@@ -6,7 +6,8 @@
       行为：磁盘上存在而报告中缺席的源文件（``.py`` 与 ``.pyw``）在 enforce
       模式被点名并退出 1；全部在报退出 0；选项默认关闭；report 模式不生效；
       非 Python 文件与 ``__pycache__`` 目录不计入；报告目录之外的缺席文件
-      以绝对路径显示；源目录不存在是输入错误（退出 2）；
+      以绝对路径显示，报告目录以未解析形态传入时缺席文件仍显示为相对路径；
+      源目录不存在是输入错误（退出 2）；
     - 采集配置（``backend/.coveragerc-xdist`` 的 ``[run] source``）与
       ``coverage-gates`` 任务行的接线：任务行 ``--source-root`` 的取值必须
       与采集配置的 source 目录一一对应，``COVERAGE_SOURCE_ROOT=`` 行内赋值
@@ -368,6 +369,21 @@ async def test_missing_files_outside_report_root_are_shown_as_absolute_paths(
     checked, missing = MODULE.find_unreported_source_files([elsewhere], [], report_root)
     assert checked == 1
     assert missing == [(elsewhere / "x.py").resolve().as_posix()]
+
+
+async def test_report_root_is_resolved_before_display_paths_are_built(
+    tmp_path: Path,
+) -> None:
+    """报告目录以含 ``..`` 的未解析形态传入——缺席文件仍显示为相对路径。"""
+    report_root = tmp_path / "report"
+    (report_root / "src").mkdir(parents=True)
+    (report_root / "src" / "x.py").write_text("", encoding="utf-8")
+    unresolved = report_root / ".." / "report"
+    checked, missing = MODULE.find_unreported_source_files(
+        [unresolved / "src"], [], unresolved
+    )
+    assert checked == 1
+    assert missing == ["src/x.py"]
 
 
 async def test_gate_task_checks_every_configured_source_directory() -> None:

@@ -331,7 +331,11 @@ def compute_tree_digest() -> tuple[str, dict[str, str]]:
         file_hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     aggregate = hashlib.sha256()
     for rel in sorted(file_hashes):
-        aggregate.update(f"{file_hashes[rel]}  {rel}\n".encode())
+        # 路径名可能含非 UTF-8 字节（以代理转义形态进入 str）：按原字节参与
+        # 聚合，与闭集门对 git 输出的解码口径一致；全 UTF-8 树的结果不变。
+        aggregate.update(
+            f"{file_hashes[rel]}  {rel}\n".encode("utf-8", errors="surrogateescape")
+        )
     return aggregate.hexdigest()[:8], file_hashes
 
 
@@ -472,7 +476,7 @@ def _write_evidence(
             "aggregate_sha256": hashlib.sha256(
                 "".join(
                     f"{before_hashes[rel]}  {rel}\n" for rel in sorted(before_hashes)
-                ).encode()
+                ).encode("utf-8", errors="surrogateescape")
             ).hexdigest(),
         },
         "file_hashes": before_hashes,
