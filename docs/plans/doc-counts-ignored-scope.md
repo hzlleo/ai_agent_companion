@@ -83,7 +83,7 @@ def _git_ignored_entries() -> tuple[frozenset[str], frozenset[str]]: …
 
 **Decision — fail closed.** `main()` calls `_wording_problems()` inside its own `try`. A `RuntimeError` from the scope step prints `[check_doc_counts] 措辞扫描无法判定: …` on stderr and returns 2. The gate never scans everything and never scans nothing because git was unavailable. Exit 2 is documented as "the count could not be derived, or the scope of the wording scan could not be judged".
 
-**Decision — the lists stay.** The hand-written prune lists are not removed: they keep the walk out of large ignored trees such as `node_modules`, and out of `.git`, which is not an ignored directory but the repository's own metadata. Correctness no longer depends on them, and the module docstring says so: the docstring's scan-scope paragraph states that the scan covers no file git ignores and names the three consequences; its skip-list paragraph says what each entry still does and that the file `coverage.json` is now left out because git ignores it, not because of the list; its Exit line names the third reason for exit 2.
+**Decision — the lists stay.** The hand-written prune lists, the path prefix and the file pattern are not removed: they keep the walk out of large trees such as `node_modules`, and out of `.git`, which git does not report as ignored because it is the repository's own metadata. Whether a candidate is scanned is decided by git alone; the lists only shorten the walk. The self-exclusion is in another position and stays for its own reason: the script's definitions contain the forbidden literal. The module docstring says all of this: its scan-scope paragraph states that the scan covers no file git ignores and names the three consequences; its paragraph on the lists says that the directory entries only keep the walk out of directories, that the file `coverage.json` is left out because git ignores it and not because of the `coverage*` entry, and that the entry for the script itself is indispensable; its Exit line names the third reason for exit 2.
 
 **Decision — why `ls-files --others --ignored --directory` and not `check-ignore`.** `check-ignore` fails on a path inside a submodule and exits 1 when nothing is ignored, so it would need a per-path error policy; `ls-files` answers in one run, never lists a tracked file, and does not descend into a submodule, whose files are therefore neither listed nor dropped — when a submodule is checked out, its text files are scanned as they are today. `--directory` collapses an ignored directory into one entry; without it git lists every file in it, which gives the same result and a longer output.
 
@@ -122,7 +122,7 @@ cd backend && TMPDIR=/dev/shm/aac-tmp pixi run pytest \
   src/tests/unit/test_check_hash_roots.py -q --asyncio-mode=auto
 ```
 
-Expected: exit 0, 19 passed — the ten cases of the hash-roots file and the nine of the new file.
+Expected for the implementer: exit 1, `1 failed, 18 passed` — the nine new cases and nine cases of the hash-roots file pass; the one failure is `test_check_hash_roots.py::test_repository_hashes_every_tracked_file_and_nothing_else`, which reports the new test file as hashed but not tracked until the main agent adds it to git. From then on: exit 0, `19 passed`. (The first version of this line promised the implementer `19 passed`, which it cannot reach without a git command.)
 
 ### §3.2 Cases
 
@@ -147,7 +147,7 @@ The two `main()` cases leave the module's roots untouched: the count checks run 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
 | 1 | an ignored file is not scanned | `_wording_files()` returns its candidates without calling `drop_ignored_files` | `test_ignored_file_is_not_reported`, `test_tracked_file_matching_an_ignore_pattern_is_reported`, `test_file_under_an_ignored_directory_is_not_reported` — each reports the ignored file |
-| 2 | an untracked file that is not ignored is still scanned | `--ignored` dropped from the git arguments, so git lists what is not ignored | `test_untracked_file_that_is_not_ignored_is_reported`, `test_file_under_an_ignored_directory_is_not_reported` — `draft.md` is dropped |
+| 2 | an untracked file that is not ignored is still scanned | `--ignored` dropped from the git arguments, so git lists what is *not* ignored | all four repository cases — `draft.md` is dropped where it is the one file expected, and an ignored file is reported where none is expected |
 | 3 | a tracked file is scanned even under an ignore pattern | `--others` replaced by `--cached` | `test_ignored_file_is_not_reported`, `test_tracked_file_matching_an_ignore_pattern_is_reported`, `test_file_under_an_ignored_directory_is_not_reported` |
 | 4 | a file under an ignored directory is not scanned | `drop_ignored_files` uses the file set only | `test_file_under_an_ignored_directory_is_not_reported` |
 | 5 | an ignored file is not scanned | `drop_ignored_files` uses the directory prefixes only | `test_ignored_file_is_not_reported`, `test_tracked_file_matching_an_ignore_pattern_is_reported` |
@@ -159,9 +159,13 @@ The two `main()` cases leave the module's roots untouched: the count checks run 
 | 11 | the scope step asks git at all | `_git_ignored_entries` returns two empty sets without running git | the three ignored-file cases and both `main()` failure cases |
 | 12 | a directory entry is a directory | `parse_ignored_entries` tests `not entry.endswith("/")` | `test_parse_ignored_entries_splits_directories_and_files`, `test_file_under_an_ignored_directory_is_not_reported` |
 | 13 | the scope failure is reported on stderr | the message goes to stdout | `test_main_exits_two_when_git_fails` |
-| 14 | `--exclude-standard` stays | it is dropped | `test_repository_gate_passes` — git exits 128 and the gate returns 2 |
+| 14 | `--exclude-standard` stays | it is dropped | the four repository cases — git exits 128 and `_wording_problems()` raises — and `test_repository_gate_passes`, where the gate returns 2 |
+| 15 | the kept candidates keep the order they came in | `kept.reverse()` before the return | `test_drop_ignored_files_keeps_lookalike_paths` |
+| 16 | a git failure carries git's stderr into the message | the raise names git without the decoded stderr | `test_main_exits_two_when_git_fails` |
 
 Controls that are meant to stay green and are not rows: dropping `--directory` gives the same filtered list through a longer output.
+
+The first version of this table named two cases for row 2 and one for row 14; both sets were incomplete — git's exit code and what it lists change every repository case at once. The sets above are the ones observed.
 
 ---
 
@@ -177,7 +181,7 @@ Controls that are meant to stay green and are not rows: dropping `--directory` g
 | Mutations | §3.3 | every row red for the stated reason |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice doc-counts-ignored-scope` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "The wording scan of the document gate decides its scope by git: after its walk-time filters it asks git, in one run, for the untracked entries that are ignored, and drops every candidate that is one of them or lies under one of them. An ignored file is never scanned; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern. When git cannot be run or fails, the gate exits 2 instead of guessing. Nine cases pin this on real temporary repositories; fourteen mutants each turn the case of their clause red."
+Acceptance narrative for the LEDGER: "The wording scan of the document gate decides its scope by git: after its walk-time filters it asks git, in one run, for the untracked entries that are ignored, and drops every candidate that is one of them or lies under one of them. An ignored file is never scanned; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern. When git cannot be run or fails, the gate exits 2 instead of guessing. Nine cases pin this on real temporary repositories; sixteen mutants each turn the case of their clause red."
 
 ---
 
