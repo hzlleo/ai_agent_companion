@@ -420,19 +420,24 @@ async def test_opening_violation_is_logged_even_when_the_full_text_no_longer_mat
     首段（``总的来说`` 开头）在命中块即判失守——若把告警留给流末的全文
     收尾检测，超长全文会豁免总结腔规则、对这次失守零可见；日志由门在
     命中处写，收尾检测对已置 ``opening_violated`` 的流不再运行。首段在
-    命中块整体放行，其后增量照常逐块透传。
+    命中块整体放行，其后增量照常逐块透传。门的这条告警不带回复正文
+    （只含人格、命中种类与总分——文案本身不钉）。
     """
     gateway = GateScriptedGateway(
         [["总的来说", "需要说明的是", "我再讲讲。", "好" * 320]]
     )
     service, state = await _make_service(gateway, _gate_settings(max_retries=0))
+    captured_messages: list[str] = []
 
-    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+    with _capture_stream_warnings(
+        "stream_reply", "_stream_with_gate", messages=captured_messages
+    ) as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["总的来说", "需要说明的是", "我再讲讲。", "好" * 320]
     assert len(gateway.calls) == 1
     assert warnings == ["_stream_with_gate"]
+    assert all("总的来说" not in message for message in captured_messages)
     assert state.pending_compliance_nudge is False
 
 
