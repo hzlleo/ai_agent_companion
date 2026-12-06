@@ -398,17 +398,29 @@ async def test_violating_opening_with_retries_disabled_is_delivered() -> None:
     """重试禁用（max_retries=0）：违规首段照常交付，不重试、不留提醒。
 
     告警由门在命中处记（``_stream_with_gate`` 来源）——收尾检测对已判
-    失守的流不再运行，同一次失守不重复记日志。
+    失守的流不再运行，同一次失守不重复记日志。该告警只带机器字段
+    （persona_id、命中种类与加权总分）：命中缓冲的回复正文不入
+    WARNING 文案。
     """
     gateway = GateScriptedGateway([["作为", "一个AI。", "后面", "还有。"]])
     service, state = await _make_service(gateway, _gate_settings(max_retries=0))
 
-    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+    captured_messages: list[str] = []
+    with _capture_stream_warnings(
+        "stream_reply", "_stream_with_gate", messages=captured_messages
+    ) as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["作为一个AI。", "后面", "还有。"]
     assert len(gateway.calls) == 1
     assert warnings == ["_stream_with_gate"]
+    score = detect_assistant_violation("作为一个AI。", threshold=_GATE_THRESHOLD).score
+    assert len(captured_messages) == 1
+    gate_message = captured_messages[0]
+    assert str(state.persona_id) in gate_message
+    assert ComplianceKind.AI_DISCLAIMER.value in gate_message
+    assert f"{score:.2f}" in gate_message
+    assert all("作为一个AI" not in text for text in captured_messages)
     assert state.pending_compliance_nudge is False
 
 
@@ -497,15 +509,31 @@ async def test_cap_is_reached_at_exactly_120_characters() -> None:
 
 
 async def test_short_violating_reply_without_sentence_end_is_retried() -> None:
-    """无句末边界的短违规回复整段判罚：命中即在流末重试——消费方零首流文本。"""
+    """无句末边界的短违规回复整段判罚：命中即在流末重试——消费方零首流文本。
+
+    门在重试开始之际记恰一条告警：告警只带机器字段（persona_id、命中
+    种类与加权总分），不带回复正文。
+    """
     gateway = GateScriptedGateway([["抱", "歉打扰了"], ["来啦。"]])
     service, state = await _make_service(gateway)
 
-    pieces = await _run_stream(service, state, "在吗")
+    captured_messages: list[str] = []
+    with _capture_stream_warnings(
+        "stream_reply", "_stream_with_gate", messages=captured_messages
+    ) as warnings:
+        pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["来啦。"]
     assert len(gateway.calls) == 2
     assert gateway.chat_calls == []
+    assert warnings == ["_stream_with_gate"]
+    score = detect_assistant_violation("抱歉打扰了", threshold=_GATE_THRESHOLD).score
+    assert len(captured_messages) == 1
+    gate_message = captured_messages[0]
+    assert str(state.persona_id) in gate_message
+    assert ComplianceKind.APOLOGY_OPENING.value in gate_message
+    assert f"{score:.2f}" in gate_message
+    assert all("抱歉打扰了" not in text for text in captured_messages)
     assert state.pending_compliance_nudge is False
 
 
@@ -544,16 +572,27 @@ async def test_closing_check_uses_the_configured_threshold() -> None:
     检测以配置阈值判定——单条总结腔缺省阈值（2.0）之下不命中，此处命中
     留下一轮一次性提醒。告警由 ``stream_reply`` 的收尾检测记一条
     （``_stream_with_gate`` 对首段干净的流零告警——两来源合计恰一条）。
+    该告警只带机器字段（persona_id、命中种类与加权总分），不带回复正文。
     """
     gateway = GateScriptedGateway([["今天", "忙完了。", "总的来说", "我再讲讲"]])
     service, state = await _make_service(gateway)
 
-    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+    captured_messages: list[str] = []
+    with _capture_stream_warnings(
+        "stream_reply", "_stream_with_gate", messages=captured_messages
+    ) as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert pieces == ["今天忙完了。", "总的来说", "我再讲讲"]
     assert len(gateway.calls) == 1
     assert warnings == ["stream_reply"]
+    score = detect_assistant_violation("今天忙完了。总的来说我再讲讲", threshold=_GATE_THRESHOLD).score
+    assert len(captured_messages) == 1
+    gate_message = captured_messages[0]
+    assert str(state.persona_id) in gate_message
+    assert ComplianceKind.HEDGE_SOFTENING.value in gate_message
+    assert f"{score:.2f}" in gate_message
+    assert all("总的来说" not in text for text in captured_messages)
     assert state.pending_compliance_nudge is True
 
 

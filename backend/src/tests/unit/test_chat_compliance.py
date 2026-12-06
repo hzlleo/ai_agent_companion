@@ -360,21 +360,33 @@ async def test_reply_retry_uses_configured_bump() -> None:
 
 
 async def test_reply_retries_when_the_configured_threshold_is_lowered() -> None:
-    """阈值下调（0.5）：道歉开场（单条得分 1.0——默认阈值 2.0 之下）也触发重试，回复取重试文本。"""
+    """阈值下调（0.5）：道歉开场（单条得分 1.0——默认阈值 2.0 之下）也触发重试，回复取重试文本。
+
+    共享单元记恰一条告警：告警带 persona_id、命中种类与得分，不带回复正文。
+    """
     gateway = ScriptedGateway(
         [
             ChatResponseModel(content="抱歉打扰了"),
             ChatResponseModel(content="今天也辛苦啦"),
         ]
     )
-    service, state = await _make_state(
-        gateway, settings=ComplianceGuardSettings(_env_file=None, threshold=0.5)
-    )
+    settings = ComplianceGuardSettings(_env_file=None, threshold=0.5)
+    service, state = await _make_state(gateway, settings=settings)
 
-    content = await service.reply(state, "今天好累呀")
+    captured_messages: list[str] = []
+    with _capture_warnings(messages=captured_messages) as warnings:
+        content = await service.reply(state, "今天好累呀")
 
     assert content == "今天也辛苦啦"
+    assert warnings == ["chat_with_compliance_retry"]
     assert len(gateway.chat_calls) == 2
+    score = detect_assistant_violation("抱歉打扰了", threshold=settings.threshold).score
+    assert len(captured_messages) == 1
+    unit_message = captured_messages[0]
+    assert str(state.persona_id) in unit_message
+    assert ComplianceKind.APOLOGY_OPENING.value in unit_message
+    assert f"{score:.2f}" in unit_message
+    assert "抱歉打扰了" not in unit_message
 
 
 async def test_tool_loop_retry_keeps_tool_evidence_without_tool_surface() -> None:
