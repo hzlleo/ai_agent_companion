@@ -142,30 +142,31 @@ Expected for the implementer: exit 1, `1 failed, 18 passed` — the nine new cas
 
 The two `main()` cases leave the module's roots untouched: the count checks run against the real `docs/` and pass, the scope step fails, and the exit code is what the case asserts.
 
-### §3.3 Mutation matrix (one row per clause of §1; observed by the main agent, then reverted)
+### §3.3 Mutation matrix (one row per clause of §1; observed by the main agent on the code of `0ad9a1b`, then reverted)
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
-| 1 | an ignored file is not scanned | `_wording_files()` returns its candidates without calling `drop_ignored_files` | `test_ignored_file_is_not_reported`, `test_tracked_file_matching_an_ignore_pattern_is_reported`, `test_file_under_an_ignored_directory_is_not_reported` — each reports the ignored file |
+| 1 | an ignored file is not scanned | `_wording_files()` returns its candidates without calling `drop_ignored_files` | the three ignored-file cases — each reports the ignored file — and both `main()` failure cases: `_git_ignored_entries` is no longer called, so the scope step can no longer fail and `main()` returns 0 |
 | 2 | an untracked file that is not ignored is still scanned | `--ignored` dropped from the git arguments, so git lists what is *not* ignored | all four repository cases — `draft.md` is dropped where it is the one file expected, and an ignored file is reported where none is expected |
 | 3 | a tracked file is scanned even under an ignore pattern | `--others` replaced by `--cached` | `test_ignored_file_is_not_reported`, `test_tracked_file_matching_an_ignore_pattern_is_reported`, `test_file_under_an_ignored_directory_is_not_reported` |
-| 4 | a file under an ignored directory is not scanned | `drop_ignored_files` uses the file set only | `test_file_under_an_ignored_directory_is_not_reported` |
-| 5 | an ignored file is not scanned | `drop_ignored_files` uses the directory prefixes only | `test_ignored_file_is_not_reported`, `test_tracked_file_matching_an_ignore_pattern_is_reported` |
+| 4 | a file under an ignored directory is not scanned | `drop_ignored_files` uses the file set only | `test_file_under_an_ignored_directory_is_not_reported`, `test_drop_ignored_files_keeps_lookalike_paths` — `docs/evidence/x.md` is kept |
+| 5 | an ignored file is not scanned | `drop_ignored_files` uses the directory prefixes only | `test_ignored_file_is_not_reported`, `test_tracked_file_matching_an_ignore_pattern_is_reported`, `test_drop_ignored_files_keeps_lookalike_paths` — `backend/coverage.json` is kept |
 | 6 | the directory prefix keeps its trailing slash | `relative.startswith(prefix.rstrip("/"))` | `test_drop_ignored_files_keeps_lookalike_paths` |
 | 7 | git that cannot be run → exit 2 | the `OSError` is caught and two empty sets are returned | `test_main_exits_two_when_git_is_missing` |
 | 8 | git that fails → exit 2 | the return code is not looked at | `test_main_exits_two_when_git_fails` |
 | 9 | exit 2, not 1 | the scope branch returns 1 | both `main()` failure cases |
-| 10 | a scope failure is never "nothing scanned" | on any failure the function returns `(frozenset({""}), frozenset())`, which drops every candidate | both `main()` failure cases |
-| 11 | the scope step asks git at all | `_git_ignored_entries` returns two empty sets without running git | the three ignored-file cases and both `main()` failure cases |
+| 10 | a git failure is never "nothing scanned" | the non-zero branch returns `(frozenset({""}), frozenset())`, which drops every candidate, instead of raising | `test_main_exits_two_when_git_fails` |
+| 11 | the scope step asks git at all | `_git_ignored_entries` returns two empty sets before running git | the three ignored-file cases and both `main()` failure cases |
 | 12 | a directory entry is a directory | `parse_ignored_entries` tests `not entry.endswith("/")` | `test_parse_ignored_entries_splits_directories_and_files`, `test_file_under_an_ignored_directory_is_not_reported` |
 | 13 | the scope failure is reported on stderr | the message goes to stdout | `test_main_exits_two_when_git_fails` |
 | 14 | `--exclude-standard` stays | it is dropped | the four repository cases — git exits 128 and `_wording_problems()` raises — and `test_repository_gate_passes`, where the gate returns 2 |
 | 15 | the kept candidates keep the order they came in | `kept.reverse()` before the return | `test_drop_ignored_files_keeps_lookalike_paths` |
 | 16 | a git failure carries git's stderr into the message | the raise names git without the decoded stderr | `test_main_exits_two_when_git_fails` |
+| 17 | git that cannot be run is never "nothing scanned" | the `OSError` branch returns the tuple of row 10 instead of raising | `test_main_exits_two_when_git_is_missing` |
 
-Controls that are meant to stay green and are not rows: dropping `--directory` gives the same filtered list through a longer output.
+Control that is meant to stay green and is not a row: dropping `--directory` gives the same filtered list through a longer output — observed, 9 passed.
 
-The first version of this table named two cases for row 2 and one for row 14; both sets were incomplete — git's exit code and what it lists change every repository case at once. The sets above are the ones observed.
+Observed: seventeen rows, every one red on the cases named, each failure on the assertion of its clause. The first version of this table named incomplete sets for four rows (1, 2, 4 and 14) and had no row for the order of the kept candidates or for git's stderr in the failure message; the first run of row 10 covered one of its two branches, which are rows 10 and 17 now.
 
 ---
 
@@ -181,7 +182,12 @@ The first version of this table named two cases for row 2 and one for row 14; bo
 | Mutations | §3.3 | every row red for the stated reason |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice doc-counts-ignored-scope` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "The wording scan of the document gate decides its scope by git: after its walk-time filters it asks git, in one run, for the untracked entries that are ignored, and drops every candidate that is one of them or lies under one of them. An ignored file is never scanned; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern. When git cannot be run or fails, the gate exits 2 instead of guessing. Nine cases pin this on real temporary repositories; sixteen mutants each turn the case of their clause red."
+Acceptance narrative for the LEDGER: "The wording scan of the document gate decides its scope by git: after its walk-time filters it asks git, in one run, for the untracked entries that are ignored, and drops every candidate that is one of them or lies under one of them. An ignored file is never scanned; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern. When git cannot be run or fails, the gate exits 2 instead of guessing. Nine cases pin this on real temporary repositories; seventeen mutants each turn the case of their clause red."
+
+The two checks that no gate runs for this book were made by hand on the main agent's machine, where ignored files exist:
+
+- The summary line's file count went from 938 before the slice to 869 after it.
+- A second list was derived without the script's filter — every path of `git ls-files --cached --others --exclude-standard` that has a scanned suffix or one of the two extensionless names — and compared with `_wording_files()`: 870 against 869, the one difference being `scripts/check_doc_counts.py` itself, which the script excludes by its existing rule. No ignored file is scanned and no other file was dropped.
 
 ---
 
@@ -211,9 +217,23 @@ Acceptance narrative for the LEDGER: "The wording scan of the document gate deci
 
 ## §7 Review record
 
-### Main-agent review before Oracle
+### Main-agent review before Oracle (on the implementer's delivery)
 
-Recorded when the implementer's delivery is judged against this book.
+The implementer reported four points; each was judged against the code before any gate ran. The main agent's own reading found more, in the delivery and in this book.
+
+| Point | What it was | Disposition |
+|---|---|---|
+| a | The targeted command cannot reach `19 passed` for the implementer: the repository case of the hash-roots file reports the new, not yet tracked test file as hashed but untracked | The book's §3.1 promised what the implementer cannot reach — corrected. The main agent added the file to git and then saw `19 passed` |
+| b | The prompt placed `import subprocess` after `import sys` and also demanded alphabetical order | The prompt contradicted itself; the implementer followed the alphabet, which is right |
+| c | The prompt asked for `(path, line)` pairs with the line as text; the book says `("draft.md", 1)` | The book wins: the helper returns the line as an integer |
+| d | None of the measured git facts was contradicted; the four repository cases behaved as predicted | — |
+| e | Two sentences of the module docstring were not true: the list was said to keep correctness independent of it, which its entry for the script itself contradicts, and the `docs/evidence/*.json` entry was given a reason that does not hold | Corrected by the main agent before the commit: the directory entries only keep the walk out of directories, the entry for the script itself is indispensable, and both `docs/evidence` entries are explicit guards of a place git ignores |
+| f | The test module's docstring said both `main()` failure cases surface git's error; one of them asserts the exit code alone | Corrected |
+| g | The main agent's own edit to the missing-git case put its docstring on the `def` line | Corrected in the same pass; the targeted command then passed 19 |
+| h | The book's matrix named incomplete sets for rows 1, 2, 4 and 14, covered one branch of row 10 only, and had no row for the order of the kept candidates or for git's stderr in the failure message | Completed before the review (§3.3): seventeen rows, run by the main agent's local executor, each compared with its expected set |
+| i | The book's §1 said correctness does not depend on the hand-written lists without qualification | Reworded: whether a candidate is scanned is decided by git alone; the lists only shorten the walk |
+
+Rows 1–16 and the control were run on `0ad9a1b`; row 17 on the next commit, whose script and test file are byte-identical to those of `0ad9a1b`.
 
 ### Oracle reviews
 
