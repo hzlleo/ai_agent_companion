@@ -692,6 +692,16 @@ Two notes for that round. The reviewer corrected a count of its own round-12 rep
 
 The slice paused here, at the user's instruction, after this round; the two findings are the first work of the next session.
 
-#### Oracle review, round 14
+#### Oracle review, round 14 — `405a8ca..8ed7e74` (code tree `865ac57`; about 18 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 1 P3 — no defect in the code tree: both round-13 findings landed, the sixteen value mutants are red and the extension of the persona id holds; the one finding is that this book described the field-mutant rows inaccurately. The reviewer confirmed the seven cells of §3.2 value by value against the assertions of the two test files, the growth of the assertion baseline (sixteen assertions in the gate file, six in the compliance file), the value class closed — four warnings against four value mutants, sixteen rows — and the persona-id extension: in the three new cases the digit 8 occurs only in `persona_id`, the second commit adds, removes or changes no assertion, and no new assertion pins wording. It re-ran thirty-two rows with the main agent's executor (rows 30, 35, 69–74, 76–83 and 90–105), all red with the failure sets as recorded and a clean tree after each, and read the main agent's logs for the other seventy-three; and it ran rows 99, 101 and 102 on an unpacked copy of `0b911a7`, where all 159 cases passed on each — the three mutants did survive on that tree, which the main agent had not been able to observe.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | This book described the field-mutant rows inaccurately: the history of §3.3 said rows 30, 35 and 69–83 fail a second case, where row 75 — the retry stream's bump hardcoded — still fails one; and the round-13 record's "twelve deletion mutants" had ten rows, the closing warning's deleted kinds and deleted score having none | Fixed (`09eadcb`): the sentence names rows 69–74 and 76–83 and says of row 75 that it still fails one case; rows 106–107 observe the two missing deletion mutants, each red on both cases that read the closing warning; the distribution sentence and the count follow |
+
+Recorded outside the verdict: three docstrings said the warning sinks do not look at the message text — untrue since `b016444`, where the cases that read a message began to assert its machine fields. Corrected in `3576a01`: the gate module's docstring and the summary line of each capture helper now say that the text reaches a case only through the optional collection. The two capture helpers of the swipe and realtime-session tests keep the old sentence, which is true of them — they collect no text. The reviewer also recorded that it could not verify the main agent's statement that it had changed one token of the first implementer's output before committing: the implementer's text is not in git; the committed form is `assert "抱歉打扰了" not in unit_message`.
+
+#### Oracle review, round 15
 
 Recorded when it happens.
