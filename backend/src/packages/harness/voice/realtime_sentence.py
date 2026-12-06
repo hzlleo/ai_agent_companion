@@ -5,7 +5,9 @@
 
     - **句末标点即边界**：``。！？!?；;…`` 与换行视为句末；紧随其后的
       收尾符号（引号 / 括号 / 书名号）并入本句（保留标点语义，不把
-      ``。”`` 拆散）；
+      ``。”`` 拆散）——句末规则的定义面在
+      :mod:`packages.harness.chat.sentence_boundary`（chat 域流式首段门
+      共用同一真相，本模块经导入消费）；
     - **长度上限**：单句超过 ``max_chars`` 时优先在停顿标点（``，,、：:
       空格``）处切分，找不到合适停顿点则硬切——保证 TTS 单次请求不越界；
     - **空句不产出**：纯空白片段丢弃；行首空白不进入句首；
@@ -17,19 +19,17 @@
 
 from __future__ import annotations
 
+from packages.harness.chat.sentence_boundary import (
+    SENTENCE_CLOSERS,
+    SENTENCE_TERMINATORS,
+    find_sentence_boundary,
+)
 from packages.harness.voice.realtime_models import SentenceBufferModel
 
 __all__ = [
-    "SENTENCE_TERMINATORS",
     "split_assistant_sentences",
     "SentenceAccumulator",
 ]
-
-#: 句末标点（含换行——人格回复的换行即语气停顿）。
-SENTENCE_TERMINATORS: frozenset[str] = frozenset("。！？!?；;…\n")
-
-#: 句末标点后允许并入本句的收尾符号。
-_CLOSERS: frozenset[str] = frozenset("”’」』）)】》〉\"")
 
 #: 长度超限时的优先切分点（停顿标点 / 空格）。
 _PAUSE_MARKS: frozenset[str] = frozenset("，,、：: ")
@@ -104,7 +104,9 @@ def split_assistant_sentences(text: str, *, max_chars: int) -> list[str]:
             index += 1
             continue
         index += 1
-        while index < length and (text[index] in _CLOSERS or text[index] in SENTENCE_TERMINATORS):
+        while index < length and (
+            text[index] in SENTENCE_CLOSERS or text[index] in SENTENCE_TERMINATORS
+        ):
             buffer.append(text[index])
             index += 1
         candidate = "".join(buffer).strip()
@@ -150,7 +152,7 @@ class SentenceAccumulator:
         self._buffer += delta
         sentences: list[str] = []
         while True:
-            boundary = self._find_boundary(self._buffer)
+            boundary = find_sentence_boundary(self._buffer)
             if boundary is None:
                 break
             head, self._buffer = self._buffer[:boundary], self._buffer[boundary:]
@@ -182,23 +184,3 @@ class SentenceAccumulator:
         sentences = _chunk_overlong(remainder, self._max_chars)
         self._emitted += len(sentences)
         return sentences
-
-    def _find_boundary(self, buffer: str) -> int | None:
-        """定位最早句末边界（含紧随的收尾符号与重复句末标点）。
-
-        Args:
-            buffer: 当前缓冲文本。
-
-        Returns:
-            可切分下标（边界之后）；无边界返回 None。
-        """
-        for index, char in enumerate(buffer):
-            if char not in SENTENCE_TERMINATORS:
-                continue
-            cursor = index + 1
-            while cursor < len(buffer) and (
-                buffer[cursor] in _CLOSERS or buffer[cursor] in SENTENCE_TERMINATORS
-            ):
-                cursor += 1
-            return cursor
-        return None

@@ -494,3 +494,19 @@ symbol = "packages.harness.llm.route_policy_models:INTIMATE_BUILTIN_POLICY_NAME"
 tests = [
     "tests/unit/test_llm_route_policy.py::test_builtin_translation_attributes",
 ]
+
+[[probes]]
+name = "sentence-boundary-removal"
+symbol = "packages.harness.chat.sentence_boundary:find_sentence_boundary"
+tests = [
+    "tests/unit/test_sentence_boundary.py::test_boundary_skips_closers_and_repeated_terminators",
+    "tests/unit/test_realtime_sentence.py::test_accumulator_emits_sentences_across_deltas",
+]
+
+[[probes]]
+name = "compliance-retry-removal"
+symbol = "packages.harness.chat.compliance_retry:chat_with_compliance_retry"
+tests = [
+    "tests/unit/test_chat_compliance.py::test_reply_retry_uses_configured_bump",
+    "tests/unit/test_chat_swipe.py::test_regenerate_retries_a_violating_candidate_once",
+]

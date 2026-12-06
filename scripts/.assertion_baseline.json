@@ -2,9 +2,9 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10565,
+    "asserts": 10754,
     "raises": 809,
-    "files": 246
+    "files": 248
   },
   "files": {
     "backend/src/tests/unit/test_admin_auth.py": {
@@ -185,7 +185,7 @@
     "backend/src/tests/unit/test_chat_cli.py": {
       "asserts": 41,
       "raises": 2,
-      "digest": "5628fe993c39412cc6b1f5a826823838ecddc0e53b37fbe339ea9fa172c3cc4c"
+      "digest": "76d218f1c8710e5d3c5cdb57b1ff6f4106ac263dc7a76fbcd23fccb910e552d1"
     },
     "backend/src/tests/unit/test_chat_cli_voice.py": {
       "asserts": 26,
@@ -193,9 +193,9 @@
       "digest": "65d3e1f52abb1a72e00e932c5311a9b2f781ce8245fb09b2dfb097a3c354a278"
     },
     "backend/src/tests/unit/test_chat_compliance.py": {
-      "asserts": 39,
+      "asserts": 70,
       "raises": 2,
-      "digest": "b32b45c87af2bd2250269c0518a89492925640f34a027dc4e3f8cc47fbc9f222"
+      "digest": "f78de7a267257fd27c2032ab2f3036e43bc8d9c465fefde62cde7444c1406c98"
     },
     "backend/src/tests/unit/test_chat_core_memory.py": {
       "asserts": 52,
@@ -225,7 +225,7 @@
     "backend/src/tests/unit/test_chat_persistence.py": {
       "asserts": 74,
       "raises": 3,
-      "digest": "5a4e0f0d0a05cac00b527fbe16c969ac99cdef79e823464735aba520acfd10ac"
+      "digest": "009bd56e5de8c2df09c75583b632042572dc9a5430cf3ab67d59343130d29abc"
     },
     "backend/src/tests/unit/test_chat_prompts.py": {
       "asserts": 31,
@@ -240,17 +240,22 @@
     "backend/src/tests/unit/test_chat_service.py": {
       "asserts": 108,
       "raises": 7,
-      "digest": "a02a51666a5638f945bc2652278a8a2344447fcecef10583c4dc0725ec9bdaf5"
+      "digest": "93ad93e6ed2f14f01fedd13b54808361ed825cc652cb9e85be698dff67b05277"
     },
     "backend/src/tests/unit/test_chat_skills.py": {
       "asserts": 20,
       "raises": 0,
       "digest": "61fdeaed47f5b1f79887e4e66d0c934589eaefee9fb868f100bf1f9ea51b48bb"
     },
+    "backend/src/tests/unit/test_chat_stream_gate.py": {
+      "asserts": 117,
+      "raises": 0,
+      "digest": "e3d5c4c107f0472136d79c502d64e5fc96bdd3eef44f74c596cd3b28d521c2b8"
+    },
     "backend/src/tests/unit/test_chat_swipe.py": {
-      "asserts": 75,
+      "asserts": 110,
       "raises": 11,
-      "digest": "29a118e6c89086ea901e9af33c76c3cfb815e50579f4f53763b2e3fc64305b60"
+      "digest": "8190f7f18fb3a46f4505f148eec3a7dc711fbde47f53f86561a5af2f2b715620"
     },
     "backend/src/tests/unit/test_chat_swipe_api.py": {
       "asserts": 29,
@@ -971,6 +976,11 @@
       "asserts": 24,
       "raises": 0,
       "digest": "86eb920361973085582b702239b2a0f66f95445ea2e67060d741bc1535538dd5"
+    },
+    "backend/src/tests/unit/test_sentence_boundary.py": {
+      "asserts": 6,
+      "raises": 0,
+      "digest": "f30e7a8e7c045bd08a9d6958e9129667c94fa175af7098a1c4ed6f4263a48b39"
     },
     "backend/src/tests/unit/test_skills_api.py": {
       "asserts": 39,

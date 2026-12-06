@@ -462,14 +462,14 @@ async def test_reply_empty_model_response_rejected() -> None:
 
 
 async def test_stream_reply_aggregates_and_appends_turn() -> None:
-    """流式聚合：逐块产出 + 全文入助手回合 + 参数直通。"""
+    """流式聚合：无句末边界的短回复在流末整块交付 + 全文入助手回合 + 参数直通。"""
     gateway = FakeGateway(stream_parts=("早", "安", "呀"))
     service = ChatService(gateway=gateway)
     state = await service.create_session(persona=_record())
     tokens: list[str] = []
     async for token in service.stream_reply(state, "在吗"):
         tokens.append(token)
-    assert tokens == ["早", "安", "呀"]
+    assert tokens == ["早安呀"]
     assert state.turns[-1].role == ChatMessageRole.ASSISTANT
     assert state.turns[-1].content == "早安呀"
     call = gateway.stream_calls[0]
@@ -483,7 +483,7 @@ async def test_stream_reply_early_termination_keeps_history_clean() -> None:
     service = ChatService(gateway=gateway)
     state = await service.create_session(persona=_record())
     async for token in service.stream_reply(state, "在吗"):
-        assert token == "早"
+        assert token == "早安呀"
         break
     assert [turn.role for turn in state.turns] == [ChatMessageRole.USER]
     assert state.turns[0].content == "在吗"

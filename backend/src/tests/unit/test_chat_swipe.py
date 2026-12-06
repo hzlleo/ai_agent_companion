@@ -5,25 +5,30 @@
 variant_index 续编 / meta 协议数据 / 快照恒 None）/ 上下文只回放正典脊柱
 （父回合之后回合与既有变体不进入组装）/ 关系进展摘要与亲密通道路由
 输入（高亲密事实 → 关系块 + intimacy_level）/ 父回合语义校验（非 assistant /
-变体 / 他会话）/ 空正文整体失败零残留 / 选定提升（正文替换 + 单次 M 态
+变体 / 他会话）/ 空正文整体失败零残留 / 合规守卫（违规候选带提醒块重试
+一次 / 合规候选单次直通）/ 选定提升（正文替换 + 单次 M 态
 推进 + selected_variant_id 注记 + 变体行保留）/ 会话详情 include_variants
 嵌套与默认排除 / 引擎停用零推进。
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入
+from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.injection_models import InjectionGuardSettings
-from packages.harness.chat.prompts import UNTRUSTED_LABEL_DEFAULT
+from packages.harness.chat.prompts import UNTRUSTED_LABEL_DEFAULT, render_compliance_nudge
 from packages.harness.chat.swipe import SwipeService
+from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatMessageRole, ChatResponseModel
 from packages.harness.memory.dtos import (
@@ -95,9 +100,11 @@ class ScriptedGateway:
     async def chat_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
     ) -> ChatResponseModel:
-        """非流式假调用（记录组装消息；按序返回脚本原文）。"""
+        """非流式假调用（记录组装消息与采样参数；按序返回脚本原文）。"""
         index = min(len(self.chat_calls), len(self._contents) - 1)
-        self.chat_calls.append({"role": role, "messages": list(messages), **kwargs})
+        self.chat_calls.append(
+            {"role": role, "messages": list(messages), "params": params, **kwargs}
+        )
         return ChatResponseModel(content=self._contents[index])
 
 
@@ -187,6 +194,32 @@ def _swipe(
         emotion_service=emotion or FakeEmotionService(),
         injection_settings=injection,
     )
+
+
+@contextmanager
+def _capture_warnings(*origins: str) -> Iterator[list[str]]:
+    """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤，不看文案）。
+
+    Args:
+        origins: 观测的来源函数名（缺省 ``("chat_with_compliance_retry",)``
+            ——共享重试单元的命中告警）。
+
+    Yields:
+        命中 WARNING 记录的来源函数名列表（按记录顺序；不含文案）。
+    """
+    watched = origins or ("chat_with_compliance_retry",)
+    names: list[str] = []
+    handler_id = logger.add(
+        lambda message: names.append(message.record["function"])
+        if message.record["level"].name == "WARNING"
+        and message.record["function"] in watched
+        else None,
+        level="WARNING",
+    )
+    try:
+        yield names
+    finally:
+        logger.remove(handler_id)
 
 
 async def _session_with_last_user(env: SwipeEnv, text: str) -> tuple[int, int]:
@@ -481,6 +514,265 @@ async def test_regenerate_empty_reply_leaves_zero_variant_rows(swipe_env: SwipeE
         )
     assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
     assert await _variant_rows(swipe_env) == []
+
+
+async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv) -> None:
+    """违规候选：带提醒块与提升温度重试一次，重试文本无条件成为变体。
+
+    重试请求以首次尝试为基底原样重发：基底消息与首次组装逐条一致（重试
+    请求恰多出末尾提醒块）、``persona_id`` / ``purpose`` / ``intimacy_level``
+    沿用同一取值——关系事实派生的亲密等级 3（两个候选对一致，重试回合
+    不换通道）。
+    """
+    facts = FactsService()
+    async with bind_persona_context(swipe_env.persona.id):
+        for index, content in enumerate(
+            ("主人喜欢被叫小名", "两人已经习惯拥抱", "约定吵架不过夜")
+        ):
+            await facts.upsert_fact(
+                swipe_env.db_session,
+                FactCreateDTO(
+                    category=PersonaFactCategory.RELATIONSHIP,
+                    content=f"{content}-{index}",
+                    confidence=1.0,
+                ),
+            )
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+            "作为一个AI，我建议你早点休息。",
+            "候选二",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+        facts_reader=facts,
+        compliance_settings=ComplianceGuardSettings(_env_file=None),
+    )
+    with _capture_warnings("chat_with_compliance_retry") as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=2,
+        )
+    assert [item.content for item in created] == ["候选一", "候选二"]
+    assert warnings == ["chat_with_compliance_retry", "chat_with_compliance_retry"]
+    assert len(gateway.chat_calls) == 4
+    nudge = render_compliance_nudge(swipe_env.persona.card.name)
+    for retry_call in (gateway.chat_calls[1], gateway.chat_calls[3]):
+        assert retry_call["role"] == ModelRole.CHAT
+        assert retry_call["messages"][-1].content == nudge
+        assert retry_call["params"] is not None
+        assert retry_call["params"].temperature == pytest.approx(1.0)
+    for first_call, retry_call in (
+        (gateway.chat_calls[0], gateway.chat_calls[1]),
+        (gateway.chat_calls[2], gateway.chat_calls[3]),
+    ):
+        assert first_call["intimacy_level"] == 3
+        assert retry_call["messages"][:-1] == first_call["messages"]
+        assert retry_call["persona_id"] == first_call["persona_id"]
+        assert retry_call["purpose"] == first_call["purpose"]
+        assert retry_call["intimacy_level"] == first_call["intimacy_level"]
+        assert retry_call["intimacy_level"] == 3
+
+
+async def test_regenerate_with_retries_disabled_delivers_the_violating_candidate_and_logs_once_per_candidate(
+    swipe_env: SwipeEnv,
+) -> None:
+    """重试禁用：违规候选原文照常交付（无协议标签即原文可见），逐候选各记一条命中告警。"""
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "作为一个AI，我建议你早点休息。",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+        compliance_settings=ComplianceGuardSettings(_env_file=None, max_retries=0),
+    )
+    nudge = render_compliance_nudge(swipe_env.persona.card.name)
+    with _capture_warnings("chat_with_compliance_retry") as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=2,
+        )
+    assert [item.content for item in created] == [
+        "作为一个AI，我建议你早点休息。",
+        "作为一个AI，我建议你早点休息。",
+    ]
+    assert len(gateway.chat_calls) == 2
+    for call in gateway.chat_calls:
+        assert call["messages"][-1].content != nudge
+    assert warnings == ["chat_with_compliance_retry", "chat_with_compliance_retry"]
+
+
+async def test_regenerate_guard_is_enabled_by_default_when_settings_are_not_passed(
+    swipe_env: SwipeEnv,
+) -> None:
+    """未传合规配置：现场构造默认实例（守卫默认启用，带提醒块重试一次）——生产端点依赖此缺省。"""
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    created = await service.regenerate_variants(
+        swipe_env.db_session,
+        session_id=swipe_env.session_id,
+        parent_message_id=swipe_env.parent_id,
+        persona=swipe_env.persona,
+        count=1,
+    )
+    assert len(gateway.chat_calls) == 2
+    assert (
+        gateway.chat_calls[1]["messages"][-1].content
+        == render_compliance_nudge(swipe_env.persona.card.name)
+    )
+    assert created[0].content == "候选一"
+
+
+async def test_regenerate_guard_default_reads_the_environment(
+    swipe_env: SwipeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未传合规配置：现场构造默认实例读取环境变量——生产端点不传配置，环境是变体守卫唯一的配置通道。
+
+    环境把重试次数降为 0（``COMPLIANCE_MAX_RETRIES=0``）：违规候选照常交付，
+    共享重试单元照常记一条命中告警、不发生重试（单次调用）。
+    """
+    monkeypatch.setenv("COMPLIANCE_MAX_RETRIES", "0")
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    with _capture_warnings() as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=1,
+        )
+    assert created[0].content == "作为一个AI，我建议你早点休息。"
+    assert len(gateway.chat_calls) == 1
+    assert warnings == ["chat_with_compliance_retry"]
+
+
+async def test_regenerate_guard_default_reads_the_enabled_switch_from_the_environment(
+    swipe_env: SwipeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未传合规配置：现场构造默认实例读取环境变量——停用开关同样经环境生效。
+
+    环境把守卫整体停用（``COMPLIANCE_ENABLED=false``）：违规候选不经检测
+    照常交付（单次调用、零告警）。
+    """
+    monkeypatch.setenv("COMPLIANCE_ENABLED", "false")
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    with _capture_warnings() as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=1,
+        )
+    assert created[0].content == "作为一个AI，我建议你早点休息。"
+    assert len(gateway.chat_calls) == 1
+    assert warnings == []
+
+
+async def test_regenerate_guard_default_reads_the_threshold_and_bump_from_the_environment(
+    swipe_env: SwipeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未传合规配置：现场构造默认实例读取环境变量——阈值与温度增量都经环境生效。
+
+    环境把阈值降到 0.5（``COMPLIANCE_THRESHOLD=0.5``——道歉开场单条得分
+    1.0，缺省阈值 2.0 之下、新阈值之上即命中）并把增量抬到 0.4
+    （``COMPLIANCE_TEMPERATURE_BUMP=0.4``——重试温度为基线 0.8 + 0.4）：
+    带提醒块重试一次，回复取重试文本。
+    """
+    monkeypatch.setenv("COMPLIANCE_THRESHOLD", "0.5")
+    monkeypatch.setenv("COMPLIANCE_TEMPERATURE_BUMP", "0.4")
+    gateway = ScriptedGateway(
+        [
+            "抱歉打扰了",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    with _capture_warnings() as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=1,
+        )
+    assert created[0].content == "候选一"
+    assert len(gateway.chat_calls) == 2
+    retry_call = gateway.chat_calls[1]
+    assert retry_call["params"] is not None
+    assert retry_call["params"].temperature == pytest.approx(1.2)
+    assert warnings == ["chat_with_compliance_retry"]
+
+
+async def test_regenerate_keeps_a_clean_candidate_on_one_call(swipe_env: SwipeEnv) -> None:
+    """合规候选：单次调用直通（无提醒块、无重试）。"""
+    gateway = ScriptedGateway(["候选一", "候选二"])
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+        compliance_settings=ComplianceGuardSettings(_env_file=None),
+    )
+    created = await service.regenerate_variants(
+        swipe_env.db_session,
+        session_id=swipe_env.session_id,
+        parent_message_id=swipe_env.parent_id,
+        persona=swipe_env.persona,
+        count=2,
+    )
+    assert [item.content for item in created] == ["候选一", "候选二"]
+    assert len(gateway.chat_calls) == 2
+    nudge = render_compliance_nudge(swipe_env.persona.card.name)
+    for call in gateway.chat_calls:
+        assert all(message.content != nudge for message in call["messages"])
+        assert call["params"] is None
 
 
 async def test_regenerate_rejects_non_assistant_or_variant_parent(swipe_env: SwipeEnv) -> None:
