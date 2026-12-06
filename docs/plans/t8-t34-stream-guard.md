@@ -310,7 +310,7 @@ Four existing cases change their delivery assertion:
 
 `tests/unit/test_realtime_sentence.py`, `tests/unit/test_realtime_session_streaming.py` and every other case of `test_chat_service.py` / `test_chat_emotion.py`: unchanged and green.
 
-### §3.3 Mutation matrix (observed by the main agent on the tree of `2882171`, then reverted)
+### §3.3 Mutation matrix (observed by the main agent on the tree of `5d70419`, then reverted)
 
 Every row runs the §3.1 command (149 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 5, 6, 7, 10, 14, 15, 16, 17, 18, 19, 20, 21, 23, 27, 28, 30 and 34 failed exactly the case named, one case each; rows 3, 8, 9, 11, 12, 13, 24, 25, 26, 29, 32 and 33 failed two cases; row 31 three; row 22 four; row 2 five; row 1 fifteen — thirty-four rows in all. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more; row 22 after the fourth review named a mutant that had survived since the first delivery; rows 23–25 after the fifth review named three release clauses no case pinned; rows 26–27 after the first session of the seventh review showed that a violating opening could leave no trace; rows 28–34 after the eighth review named three stated clauses that no case pinned.
 
