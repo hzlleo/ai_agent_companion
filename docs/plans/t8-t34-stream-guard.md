@@ -650,7 +650,7 @@ Recorded outside the verdict: the `ChatService` constructor's default is not pin
 
 #### Oracle review, round 12 — `5385b51..ee584e2` (22 minutes, read-only)
 
-Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — no defect in the behaviour; the fields the documentation says the warnings carry were pinned by no case, one coverage list was stale, and two cells of this book were wrong. Asked to work by a method, the reviewer walked the four configuration keys against the slice's four consumers — sixteen cells, each with the case that fails when a consumer stops honouring a key, and no empty cell — and then every observable sentence of the docs the slice changed; only the warnings' fields lacked a case. It ran 109 in-memory mutants: 101 red, 8 green (the four of its first finding and their variants, the closing warning's persona id, and — outside the slice — the `ChatService` default's four keys). The book's seventy-five rows were red with the failure sets recorded, except its reading of row 40 (below).
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — no defect in the behaviour; the fields the documentation says the warnings carry were pinned by no case, one coverage list was stale, and two cells of this book were wrong. Asked to work by a method, the reviewer walked the four configuration keys against the slice's four consumers — sixteen cells, each with the case that fails when a consumer stops honouring a key, and no empty cell — and then every observable sentence of the docs the slice changed; only the warnings' fields lacked a case. It ran 110 in-memory mutants: 102 red, 8 green (the reviewer's report said 109 and 101; it corrected its own count in round 13) (the four of its first finding and their variants, the closing warning's persona id, and — outside the slice — the `ChatService` default's four keys). The book's seventy-five rows were red with the failure sets recorded, except its reading of row 40 (below).
 
 | Finding | What it was | Disposition |
 |---|---|---|
@@ -661,6 +661,19 @@ Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — no defect in the behaviour; the fie
 
 One instruction of the main agent's to this round's implementer was wrong and corrected by the implementer: the gate judges after every chunk, so the long-text case's warning carries the score of its first chunk (`总的来说`, 1.00), not of two chunks together.
 
-#### Oracle review, round 13
+#### Oracle review, round 13 — `ee584e2..be2bf72` (26 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 2 P3 — no defect in the behaviour; both findings are about how firmly clauses are pinned. The reviewer settled the disagreement of round 12 on evidence: with `?` removed only `test_every_terminator_forms_a_boundary` fails, with `!` removed that case and `test_split_drops_blank_fragments_and_keeps_unicode` — the book was right and its own reconstruction wrong. It confirmed the other three round-12 dispositions, the twenty-four field mutants red on their own assertion lines, the eighty-nine rows of §3.3 red with the failure sets and the distribution exactly as recorded, the six controls each red on a case older than the ninth review, the key-by-consumer matrix's eighteen mutants red, and the changed docs' observable statements true of the code. It limited the next round to the two findings below, the twelve deletion and nine value mutants of the warning fields, the §3.1 command and lint and typecheck.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | This book had not followed `b016444`: the rule of §3.2 names the persona id and a rule kind's value but not the weighted score; the cells of the three gate cases say only that their warnings carry no reply text, where each now also asserts the three fields; the round-12 record says "the three cases that collect message texts" where four do, the closing case among them | **Open.** To write: the score in the rule; the three fields in the four cells — the score being 2.00 for the hit chunk `作为一个AI`, 1.00 for the first chunk `总的来说`, 2.00 for `作为一个AI` and 2.00 for the violating response; and the round-12 sentence |
+| P3 | The warnings' kinds and scores were pinned only as present, not as the hit's own values: each warning has one case that reads its text, so a wrong value passes — nine value mutants survived (the score replaced by the threshold, for the unit and the gate's disabled warning, where score and threshold happen to be equal; the score replaced by a constant, for each of the four warnings; the kinds replaced by a constant, for the unit, the gate's retry warning and the closing warning) | **Open.** For each warning, one more existing case whose kind and score differ from the first is to pin the same fields: `test_reply_retries_when_the_configured_threshold_is_lowered` (`APOLOGY_OPENING`, 1.00, threshold 0.5), `test_violating_opening_with_retries_disabled_is_delivered` (`AI_DISCLAIMER`, 2.00, threshold 1.0), `test_short_violating_reply_without_sentence_end_is_retried` (`APOLOGY_OPENING`, 1.00), `test_closing_check_uses_the_configured_threshold` (`HEDGE_SOFTENING`, 1.00); nine rows of §3.3 for the value mutants |
+
+Two notes for that round. The reviewer corrected a count of its own round-12 report: 110 in-memory mutants, 102 red — the round-12 record above carries the correction. And the persona id of the retry case is not 7 as the main agent's brief had said: that case runs on a persisted session, whose id SQLite assigns as 1; its persona-id assertion is not vacuous only because the hit's score is 2.00 — with a rule of weight 1.0 the digit would land inside `score=1.00`. The four further cases named above run on in-memory sessions whose persona id is 7, which appears in no score or kind.
+
+The slice paused here, at the user's instruction, after this round; the two findings are the first work of the next session.
+
+#### Oracle review, round 14
 
 Recorded when it happens.
