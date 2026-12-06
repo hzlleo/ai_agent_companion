@@ -138,10 +138,15 @@ def _card(**overrides: Any) -> CharaCardModel:
     return CharaCardModel.model_validate(fields)
 
 
-def _record() -> PersonaRecordDTO:
-    """直供人格记录（不走 DB）。"""
+def _record(persona_id: int = 7) -> PersonaRecordDTO:
+    """直供人格记录（不走 DB）。
+
+    Args:
+        persona_id: 人格 ID（缺省 7；读告警文案的用例以取值不同的两个人格号
+            钉住「告警里的人格号出自会话」）。
+    """
     return PersonaRecordDTO(
-        id=7,
+        id=persona_id,
         name="feiyu",
         display_name="大肥鱼",
         status="active",
@@ -157,8 +162,16 @@ async def _make_state(
     *,
     settings: ComplianceGuardSettings | None = None,
     tools: Sequence[ToolSpecModel] | None = None,
+    persona: PersonaRecordDTO | None = None,
 ) -> tuple[ChatService, ChatSessionStateModel]:
-    """按给定网关 / 配置构造服务与会话状态。"""
+    """按给定网关 / 配置构造服务与会话状态。
+
+    Args:
+        gateway: 脚本化假网关（按调用序返回预设回复并记录请求）。
+        settings: 合规守卫配置（None = 缺省实例）。
+        tools: 工具规格列表（空 = 无工具且无执行面）。
+        persona: 内存会话建在其上的人格记录（None = ``_record`` 的缺省记录）。
+    """
     service = ChatService(
         gateway=gateway,
         compliance_settings=settings
@@ -167,7 +180,9 @@ async def _make_state(
         tools=tools,
         tool_executor=FakeToolExecutor() if tools else None,
     )
-    state = await service.create_session(persona=_record())
+    state = await service.create_session(
+        persona=persona if persona is not None else _record()
+    )
     return service, state
 
 
@@ -363,6 +378,8 @@ async def test_reply_retries_when_the_configured_threshold_is_lowered() -> None:
     """阈值下调（0.5）：道歉开场（单条得分 1.0——默认阈值 2.0 之下）也触发重试，回复取重试文本。
 
     共享单元记恰一条告警：告警带 persona_id、命中种类与得分，不带回复正文。
+    会话建在人格 ID 为 8 的直供记录上——与读这条告警的另一条用例（人格号
+    7）取值不同，人格号因此钉的是会话自己的值，而不是某个恰好在场的数字。
     """
     gateway = ScriptedGateway(
         [
@@ -371,7 +388,9 @@ async def test_reply_retries_when_the_configured_threshold_is_lowered() -> None:
         ]
     )
     settings = ComplianceGuardSettings(_env_file=None, threshold=0.5)
-    service, state = await _make_state(gateway, settings=settings)
+    service, state = await _make_state(
+        gateway, settings=settings, persona=_record(persona_id=8)
+    )
 
     captured_messages: list[str] = []
     with _capture_warnings(messages=captured_messages) as warnings:

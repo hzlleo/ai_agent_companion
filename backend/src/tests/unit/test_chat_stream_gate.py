@@ -177,10 +177,15 @@ def _card() -> CharaCardModel:
     )
 
 
-def _record() -> PersonaRecordDTO:
-    """直供人格记录（不走 DB）。"""
+def _record(persona_id: int = 7) -> PersonaRecordDTO:
+    """直供人格记录（不走 DB）。
+
+    Args:
+        persona_id: 人格 ID（缺省 7；读告警文案的用例以取值不同的两个人格号
+            钉住「告警里的人格号出自会话」）。
+    """
     return PersonaRecordDTO(
-        id=7,
+        id=persona_id,
         name="feiyu",
         display_name="大肥鱼",
         status="active",
@@ -242,7 +247,10 @@ async def _make_service(
             None，既有形态；传入时关系摘要经真实读取面派生）。
         db_session: 持久化会话（与 ``relationship_lookup`` 成对传入——
             关系摘要派生的运行判定要求会话已落库）。
-        persona: 已落库人格记录（与 ``relationship_lookup`` 成对传入）。
+        persona: 会话建在其上的人格记录。与 ``db_session`` 成对传入时必须是
+            已落库记录（并与 ``relationship_lookup`` 成对传入），会话随之
+            落库；不带 ``db_session`` 时会话建在内存。None 表示 ``_record``
+            的缺省记录。
 
     Returns:
         服务与会话状态。
@@ -256,7 +264,9 @@ async def _make_service(
     if db_session is not None and persona is not None:
         state = await service.create_session(persona=persona, db_session=db_session)
     else:
-        state = await service.create_session(persona=_record())
+        state = await service.create_session(
+            persona=persona if persona is not None else _record()
+        )
     return service, state
 
 
@@ -400,10 +410,14 @@ async def test_violating_opening_with_retries_disabled_is_delivered() -> None:
     告警由门在命中处记（``_stream_with_gate`` 来源）——收尾检测对已判
     失守的流不再运行，同一次失守不重复记日志。该告警只带机器字段
     （persona_id、命中种类与加权总分）：命中缓冲的回复正文不入
-    WARNING 文案。
+    WARNING 文案。会话建在人格 ID 为 8 的直供记录上——与读这条告警的
+    另一条用例（人格号 7）取值不同，人格号因此钉的是会话自己的值，
+    而不是某个恰好在场的数字。
     """
     gateway = GateScriptedGateway([["作为", "一个AI。", "后面", "还有。"]])
-    service, state = await _make_service(gateway, _gate_settings(max_retries=0))
+    service, state = await _make_service(
+        gateway, _gate_settings(max_retries=0), persona=_record(persona_id=8)
+    )
 
     captured_messages: list[str] = []
     with _capture_stream_warnings(
@@ -573,9 +587,12 @@ async def test_closing_check_uses_the_configured_threshold() -> None:
     留下一轮一次性提醒。告警由 ``stream_reply`` 的收尾检测记一条
     （``_stream_with_gate`` 对首段干净的流零告警——两来源合计恰一条）。
     该告警只带机器字段（persona_id、命中种类与加权总分），不带回复正文。
+    会话建在人格 ID 为 8 的直供记录上——与读这条告警的另一条用例
+    （人格号 7）取值不同，人格号因此钉的是会话自己的值，而不是某个
+    恰好在场的数字。
     """
     gateway = GateScriptedGateway([["今天", "忙完了。", "总的来说", "我再讲讲"]])
-    service, state = await _make_service(gateway)
+    service, state = await _make_service(gateway, persona=_record(persona_id=8))
 
     captured_messages: list[str] = []
     with _capture_stream_warnings(
