@@ -9,7 +9,8 @@
 重试禁用且命中：截至命中块的缓冲整体放行、其后逐块透传 /
 重试禁用时干净首段仍扣留到成稿 / 重试禁用且全文超 300 字豁免总结腔：
 门仍在命中处记日志 / 守卫停用不扣留 / 120 字符帽放行 /
-短违规回复（无句末边界）重试 / 放行后违规留下一轮提醒 / 重试流不二次检测 /
+短违规回复（无句末边界）重试 / 放行后违规留下一轮提醒 /
+重试禁用且放行后违规：仅收尾记一条日志、不留提醒 / 重试流不二次检测 /
 待发提醒一次性消费 / 待发提醒在重试中不双重出现。
 """
 
@@ -316,6 +317,8 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     内完成）。时序断言是真正的证明：``closed`` 标记
     只证明「最终关闭」——门的即时关停若缺席，解释器的异步生成器终结钩子
     会在 ``stream_reply`` 后续 await 期间补关底层流，标记同样会变真。
+    门在重试开始之际记一条告警（``_stream_with_gate`` 来源）；收尾检测对
+    已重试的流不再运行——两来源合计恰一条 WARNING。
     会话经真实关系摘要派生携带亲近等级（2）：两条流的路由输入一致且非
     None——``persona_id`` / ``purpose`` 同样原样透传，不换通道。
     """
@@ -330,11 +333,13 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
         persona=persona,
     )
 
-    pieces = await _run_stream(service, state, "在吗")
+    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+        pieces = await _run_stream(service, state, "在吗")
 
     assert "".join(pieces) == "今天也很想你。"
     assert len(gateway.calls) == 2
     assert gateway.chat_calls == []
+    assert warnings == ["_stream_with_gate"]
     first_call, retry_call = gateway.calls
     assert first_call["pulled"] == 2
     assert retry_call["pulled"] == 2
@@ -461,6 +466,26 @@ async def test_clean_opening_with_violating_rest_leaves_a_reminder() -> None:
     assert len(gateway.calls) == 1
     assert len(warnings) == 1
     assert state.pending_compliance_nudge is True
+
+
+async def test_violation_after_a_clean_opening_with_retries_disabled_logs_once_and_leaves_no_reminder() -> None:
+    """重试禁用 + 首段干净 + 放行后违规：收尾检测记恰一条告警、不留待发提醒。
+
+    干净首段在句末成稿处整体放行，其后违规分块照常逐块透传（门不再判定）；
+    失守由 ``stream_reply`` 的收尾检测在流末记一条告警——``max_retries=0``
+    下收尾提醒不适用（``reminders_enabled`` 为假），``_stream_with_gate``
+    全程零告警。
+    """
+    gateway = GateScriptedGateway([["今天", "忙完了。", "作为", "一个AI", "我帮你"]])
+    service, state = await _make_service(gateway, _gate_settings(max_retries=0))
+
+    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+        pieces = await _run_stream(service, state, "在吗")
+
+    assert pieces == ["今天忙完了。", "作为", "一个AI", "我帮你"]
+    assert len(gateway.calls) == 1
+    assert warnings == ["stream_reply"]
+    assert state.pending_compliance_nudge is False
 
 
 async def test_retried_stream_is_not_checked_again() -> None:

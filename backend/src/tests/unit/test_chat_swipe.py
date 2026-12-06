@@ -488,7 +488,26 @@ async def test_regenerate_empty_reply_leaves_zero_variant_rows(swipe_env: SwipeE
 
 
 async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv) -> None:
-    """违规候选：带提醒块与提升温度重试一次，重试文本无条件成为变体。"""
+    """违规候选：带提醒块与提升温度重试一次，重试文本无条件成为变体。
+
+    重试请求以首次尝试为基底原样重发：基底消息与首次组装逐条一致（重试
+    请求恰多出末尾提醒块）、``persona_id`` / ``purpose`` / ``intimacy_level``
+    沿用同一取值——关系事实派生的亲密等级 3（两个候选对一致，重试回合
+    不换通道）。
+    """
+    facts = FactsService()
+    async with bind_persona_context(swipe_env.persona.id):
+        for index, content in enumerate(
+            ("主人喜欢被叫小名", "两人已经习惯拥抱", "约定吵架不过夜")
+        ):
+            await facts.upsert_fact(
+                swipe_env.db_session,
+                FactCreateDTO(
+                    category=PersonaFactCategory.RELATIONSHIP,
+                    content=f"{content}-{index}",
+                    confidence=1.0,
+                ),
+            )
     gateway = ScriptedGateway(
         [
             "作为一个AI，我建议你早点休息。",
@@ -501,6 +520,7 @@ async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv
         gateway=gateway,
         session_service=swipe_env.session_service,
         emotion_service=FakeEmotionService(),
+        facts_reader=facts,
         compliance_settings=ComplianceGuardSettings(_env_file=None),
     )
     created = await service.regenerate_variants(
@@ -517,6 +537,16 @@ async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv
         assert retry_call["messages"][-1].content == nudge
         assert retry_call["params"] is not None
         assert retry_call["params"].temperature == pytest.approx(1.0)
+    for first_call, retry_call in (
+        (gateway.chat_calls[0], gateway.chat_calls[1]),
+        (gateway.chat_calls[2], gateway.chat_calls[3]),
+    ):
+        assert first_call["intimacy_level"] == 3
+        assert retry_call["messages"][:-1] == first_call["messages"]
+        assert retry_call["persona_id"] == first_call["persona_id"]
+        assert retry_call["purpose"] == first_call["purpose"]
+        assert retry_call["intimacy_level"] == first_call["intimacy_level"]
+        assert retry_call["intimacy_level"] == 3
 
 
 async def test_regenerate_keeps_a_clean_candidate_on_one_call(swipe_env: SwipeEnv) -> None:
