@@ -679,6 +679,78 @@ async def test_regenerate_guard_default_reads_the_environment(
     assert warnings == ["chat_with_compliance_retry"]
 
 
+async def test_regenerate_guard_default_reads_the_enabled_switch_from_the_environment(
+    swipe_env: SwipeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未传合规配置：现场构造默认实例读取环境变量——停用开关同样经环境生效。
+
+    环境把守卫整体停用（``COMPLIANCE_ENABLED=false``）：违规候选不经检测
+    照常交付（单次调用、零告警）。
+    """
+    monkeypatch.setenv("COMPLIANCE_ENABLED", "false")
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    with _capture_warnings() as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=1,
+        )
+    assert created[0].content == "作为一个AI，我建议你早点休息。"
+    assert len(gateway.chat_calls) == 1
+    assert warnings == []
+
+
+async def test_regenerate_guard_default_reads_the_threshold_and_bump_from_the_environment(
+    swipe_env: SwipeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未传合规配置：现场构造默认实例读取环境变量——阈值与温度增量都经环境生效。
+
+    环境把阈值降到 0.5（``COMPLIANCE_THRESHOLD=0.5``——道歉开场单条得分
+    1.0，缺省阈值 2.0 之下、新阈值之上即命中）并把增量抬到 0.4
+    （``COMPLIANCE_TEMPERATURE_BUMP=0.4``——重试温度为基线 0.8 + 0.4）：
+    带提醒块重试一次，回复取重试文本。
+    """
+    monkeypatch.setenv("COMPLIANCE_THRESHOLD", "0.5")
+    monkeypatch.setenv("COMPLIANCE_TEMPERATURE_BUMP", "0.4")
+    gateway = ScriptedGateway(
+        [
+            "抱歉打扰了",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    with _capture_warnings() as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=1,
+        )
+    assert created[0].content == "候选一"
+    assert len(gateway.chat_calls) == 2
+    retry_call = gateway.chat_calls[1]
+    assert retry_call["params"] is not None
+    assert retry_call["params"].temperature == pytest.approx(1.2)
+    assert warnings == ["chat_with_compliance_retry"]
+
+
 async def test_regenerate_keeps_a_clean_candidate_on_one_call(swipe_env: SwipeEnv) -> None:
     """合规候选：单次调用直通（无提醒块、无重试）。"""
     gateway = ScriptedGateway(["候选一", "候选二"])

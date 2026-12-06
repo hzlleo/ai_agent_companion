@@ -268,12 +268,16 @@ async def _run_stream(
 
 
 @contextmanager
-def _capture_stream_warnings(*origins: str) -> Iterator[list[str]]:
+def _capture_stream_warnings(
+    *origins: str, messages: list[str] | None = None
+) -> Iterator[list[str]]:
     """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤，不看文案）。
 
     Args:
         origins: 观测的来源函数名（缺省 ``("stream_reply",)``——既有用例
             的计数断言在缺省下语义不变）。
+        messages: 可选文案收集面（传入列表时，每条命中记录的消息文本追加
+            其中——只供「机器字段在场 / 回复正文不在场」的断言，不钉措辞）。
 
     Yields:
         命中 WARNING 记录的来源函数名列表（按记录顺序；不含文案）。
@@ -281,10 +285,17 @@ def _capture_stream_warnings(*origins: str) -> Iterator[list[str]]:
     watched = origins or ("stream_reply",)
     names: list[str] = []
     handler_id = logger.add(
-        lambda message: names.append(message.record["function"])
-        if message.record["level"].name == "WARNING"
-        and message.record["function"] in watched
-        else None,
+        lambda message: (
+            (
+                names.append(message.record["function"]),
+                None
+                if messages is None
+                else messages.append(message.record["message"]),
+            )
+            if message.record["level"].name == "WARNING"
+            and message.record["function"] in watched
+            else None
+        ),
         level="WARNING",
     )
     try:
@@ -312,7 +323,7 @@ async def test_clean_opening_is_released_at_the_first_sentence() -> None:
 async def test_violating_opening_closes_the_stream_and_retries_once(
     persisted_env: tuple[AsyncSession, PersonaRecordDTO],
 ) -> None:
-    """违规首段：首流在放行任何文本前被关闭，带提醒块与提升温度重开一次。
+    """违规首段：首流在放行任何文本前被关闭，带提醒块与按配置提升的温度重开一次。
 
     首流在第 2/3 个分块处被门关停（其 ``stream_by_role`` 生成器随
     ``aclose()`` 同步关闭——关闭与重试开流之间没有挂起点，同一轮事件循环
@@ -320,7 +331,9 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     只证明「最终关闭」——门的即时关停若缺席，解释器的异步生成器终结钩子
     会在 ``stream_reply`` 后续 await 期间补关底层流，标记同样会变真。
     门在重试开始之际记一条告警（``_stream_with_gate`` 来源）；收尾检测对
-    已重试的流不再运行——两来源合计恰一条 WARNING。
+    已重试的流不再运行——两来源合计恰一条 WARNING。告警只带机器字段：
+    被弃首段的回复正文不入任何 WARNING 文案。重试温度增量来自配置
+    （基线 0.8 + 配置增量 0.5）。
     会话经真实关系摘要派生携带亲近等级（2）：两条流的路由输入一致且非
     None——``persona_id`` / ``purpose`` 同样原样透传，不换通道。
     """
@@ -330,12 +343,16 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     )
     service, state = await _make_service(
         gateway,
+        _gate_settings(temperature_bump=0.5),
         relationship_lookup=GateRelationshipLookup(),
         db_session=db_session,
         persona=persona,
     )
 
-    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+    captured_messages: list[str] = []
+    with _capture_stream_warnings(
+        "stream_reply", "_stream_with_gate", messages=captured_messages
+    ) as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert "".join(pieces) == "今天也很想你。"
@@ -353,13 +370,14 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     assert retry_call["messages"][-1].role == ChatMessageRole.SYSTEM
     assert retry_call["messages"][-1].content == render_compliance_nudge("大肥鱼")
     assert retry_call["params"] is not None
-    assert retry_call["params"].temperature == pytest.approx(1.0)
+    assert retry_call["params"].temperature == pytest.approx(1.3)
     first_kwargs = first_call["kwargs"]
     retry_kwargs = retry_call["kwargs"]
     assert first_kwargs["intimacy_level"] == 2
     assert retry_kwargs["intimacy_level"] == 2
     assert retry_kwargs["persona_id"] == first_kwargs["persona_id"]
     assert retry_kwargs["purpose"] == first_kwargs["purpose"]
+    assert all("作为一个AI" not in text for text in captured_messages)
     assert state.pending_compliance_nudge is False
     assert state.turns[-1].role == ChatMessageRole.ASSISTANT
     assert state.turns[-1].content == "今天也很想你。"
@@ -445,6 +463,17 @@ async def test_opening_without_terminator_is_released_at_the_cap() -> None:
     assert len(gateway.calls) == 1
 
 
+async def test_cap_is_reached_at_exactly_120_characters() -> None:
+    """字符帽恰在 120：第 120 字符所在的分块触发放行（帽是 120 而非 121——不截断）。"""
+    gateway = GateScriptedGateway([["一" * 119, "二", "三"]])
+    service, state = await _make_service(gateway)
+
+    pieces = await _run_stream(service, state, "在吗")
+
+    assert pieces == ["一" * 119 + "二", "三"]
+    assert len(gateway.calls) == 1
+
+
 async def test_short_violating_reply_without_sentence_end_is_retried() -> None:
     """无句末边界的短违规回复整段判罚：命中即在流末重试——消费方零首流文本。"""
     gateway = GateScriptedGateway([["抱", "歉打扰了"], ["来啦。"]])
@@ -459,16 +488,43 @@ async def test_short_violating_reply_without_sentence_end_is_retried() -> None:
 
 
 async def test_clean_opening_with_violating_rest_leaves_a_reminder() -> None:
-    """首段干净 + 放行后违规：文本照常全量交付，流末命中留下轮一次性提醒。"""
+    """首段干净 + 放行后违规：文本照常全量交付，流末命中留下轮一次性提醒。
+
+    收尾告警只带机器字段：违规收尾与已交付正文均不入 WARNING 文案。
+    """
     gateway = GateScriptedGateway([["今天", "忙完了。", "作为", "一个AI", "我帮你"]])
     service, state = await _make_service(gateway)
 
-    with _capture_stream_warnings() as warnings:
+    captured_messages: list[str] = []
+    with _capture_stream_warnings(messages=captured_messages) as warnings:
         pieces = await _run_stream(service, state, "在吗")
 
     assert "".join(pieces) == "今天忙完了。作为一个AI我帮你"
     assert len(gateway.calls) == 1
     assert len(warnings) == 1
+    assert state.pending_compliance_nudge is True
+
+    assert all("作为一个AI" not in text for text in captured_messages)
+    assert all("今天忙完了" not in text for text in captured_messages)
+
+
+async def test_closing_check_uses_the_configured_threshold() -> None:
+    """收尾检测按配置阈值判定：单条总结腔（得分 1.0）恰在基座阈值 1.0 下命中。
+
+    首段干净照常在句末成稿处放行，其后增量逐块透传；流末对全文的收尾
+    检测以配置阈值判定——单条总结腔缺省阈值（2.0）之下不命中，此处命中
+    留下一轮一次性提醒。告警由 ``stream_reply`` 的收尾检测记一条
+    （``_stream_with_gate`` 对首段干净的流零告警——两来源合计恰一条）。
+    """
+    gateway = GateScriptedGateway([["今天", "忙完了。", "总的来说", "我再讲讲"]])
+    service, state = await _make_service(gateway)
+
+    with _capture_stream_warnings("stream_reply", "_stream_with_gate") as warnings:
+        pieces = await _run_stream(service, state, "在吗")
+
+    assert pieces == ["今天忙完了。", "总的来说", "我再讲讲"]
+    assert len(gateway.calls) == 1
+    assert warnings == ["stream_reply"]
     assert state.pending_compliance_nudge is True
 
 

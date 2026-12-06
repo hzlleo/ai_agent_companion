@@ -27,7 +27,10 @@ import pytest
 from loguru import logger
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
-from packages.harness.chat.compliance_models import ComplianceGuardSettings
+from packages.harness.chat.compliance_models import (
+    ComplianceGuardSettings,
+    ComplianceKind,
+)
 from packages.harness.chat.prompts import (
     render_compliance_nudge,
     render_constitution,
@@ -168,12 +171,16 @@ async def _make_state(
 
 
 @contextmanager
-def _capture_warnings(*origins: str) -> Iterator[list[str]]:
+def _capture_warnings(
+    *origins: str, messages: list[str] | None = None
+) -> Iterator[list[str]]:
     """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤，不看文案）。
 
     Args:
         origins: 观测的来源函数名（缺省 ``("chat_with_compliance_retry",)``
             ——共享重试单元的命中告警）。
+        messages: 可选文案收集面（传入列表时，每条命中记录的消息文本追加
+            其中——只供「机器字段在场 / 回复正文不在场」的断言，不钉措辞）。
 
     Yields:
         命中 WARNING 记录的来源函数名列表（按记录顺序；不含文案）。
@@ -181,10 +188,17 @@ def _capture_warnings(*origins: str) -> Iterator[list[str]]:
     watched = origins or ("chat_with_compliance_retry",)
     names: list[str] = []
     handler_id = logger.add(
-        lambda message: names.append(message.record["function"])
-        if message.record["level"].name == "WARNING"
-        and message.record["function"] in watched
-        else None,
+        lambda message: (
+            (
+                names.append(message.record["function"]),
+                None
+                if messages is None
+                else messages.append(message.record["message"]),
+            )
+            if message.record["level"].name == "WARNING"
+            and message.record["function"] in watched
+            else None
+        ),
         level="WARNING",
     )
     try:
@@ -213,7 +227,11 @@ async def test_render_persona_contract_rejects_blank_name() -> None:
 
 
 async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
-    """违规首次回复：一次重试，末尾带角色提醒块、温度按基线提升。"""
+    """违规首次回复：一次重试，末尾带角色提醒块、温度按基线提升。
+
+    命中告警只带机器字段（persona_id 与命中种类在场、回复正文不在场）——
+    文案措辞不钉。
+    """
     gateway = ScriptedGateway(
         [
             ChatResponseModel(content=_VIOLATING_TEXT),
@@ -222,7 +240,8 @@ async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
     )
     service, state = await _make_state(gateway)
 
-    with _capture_warnings() as warnings:
+    captured_messages: list[str] = []
+    with _capture_warnings(messages=captured_messages) as warnings:
         content = await service.reply(state, "今天好累呀")
 
     assert content == _COMPLIANT_TEXT
@@ -238,6 +257,10 @@ async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
     assert retry["params"].temperature == pytest.approx(1.0)
     assert retry["kwargs"]["persona_id"] == "7"
     assert retry["kwargs"]["purpose"] == "chat"
+    assert len(captured_messages) == 1
+    assert str(state.persona_id) in captured_messages[0]
+    assert ComplianceKind.AI_DISCLAIMER.value in captured_messages[0]
+    assert _VIOLATING_TEXT not in captured_messages[0]
 
 
 async def test_reply_accepts_second_violation_without_loop() -> None:
