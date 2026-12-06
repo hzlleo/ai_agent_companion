@@ -2,8 +2,9 @@
 
 契约（``reply`` 与 swipe 变体两个返回面共用）：守卫停用
 → 原文返回；``detect_assistant_violation`` 未越过阈值 → 原文返回；命中即记
-一条 warning（人格 + 命中种类 + 总分，不含回复正文），``max_retries < 1`` →
-原文返回；否则在组装对话末尾追加【角色提醒】system 块
+一条 warning（人格 + 命中种类 + 总分，不含回复正文——可重试时记「触发强化
+重试」，``max_retries < 1`` 时记「重试已禁用，仅记日志」并原文返回）；否则
+在组装对话末尾追加【角色提醒】system 块
 （``render_compliance_nudge``）、采样参数经 ``build_retry_params`` 构建
 （请求未携带参数时以 ``COMPLIANCE_RETRY_BASELINE_TEMPERATURE`` 为基线叠加
 ``temperature_bump``，结果夹取 2.0 上限），重试结果**无条件返回**——不再
@@ -74,13 +75,15 @@ async def chat_with_compliance_retry(
     signal = detect_assistant_violation(raw_content, threshold=settings.threshold)
     if not signal.violated:
         return raw_content
+    retries_enabled = settings.max_retries >= 1
     logger.warning(
-        "人格输出失守（助手腔），触发强化重试: persona_id={}, score={:.2f}, kinds={}",
+        "人格输出失守（助手腔），{}: persona_id={}, score={:.2f}, kinds={}",
+        "触发强化重试" if retries_enabled else "重试已禁用，仅记日志",
         persona_id,
         signal.score,
         [reason.kind.value for reason in signal.reasons],
     )
-    if settings.max_retries < 1:
+    if not retries_enabled:
         return raw_content
     retry_messages = [
         *messages,
