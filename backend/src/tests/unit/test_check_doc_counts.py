@@ -10,10 +10,11 @@ git 的报错写到 stderr、真实仓库上门禁整体退出 0。
 脚本以 ``importlib`` 从仓库 ``scripts/`` 直接加载（脚本不是 backend/src
 包树的成员，无法经包导入；且 conftest 在收集期把 CWD 切到 scratch 目录，
 路径一律从本文件位置推导，不依赖工作目录）。仓库用例在 pytest 临时目录
-内构建真实 git 仓库（``git init`` + ``git add``，不提交），并把用户级与
-系统级 git 配置指向空设备——任何用户或系统的 exclude 配置都不得影响用
-例的忽略判定。加载助手在本文件内重复一份而非跨测试模块导入——测试模块
-之间保持零依赖。
+内构建真实 git 仓库（``git init`` + ``git add``，不提交），并在第一条
+git 命令之前把 ``HOME`` 与 ``XDG_CONFIG_HOME`` 指向空目录、把用户级与
+系统级 git 配置指向空设备——用户或系统的配置与排除文件（含 XDG 默认
+排除文件）因此够不着用例。加载助手在本文件内重复一份而非跨测试模块
+导入——测试模块之间保持零依赖。
 """
 
 from __future__ import annotations
@@ -70,12 +71,23 @@ def _write(repo: Path, relative: str, text: str) -> Path:
     return path
 
 
-def _use_repo(monkeypatch: pytest.MonkeyPatch, repo: Path) -> None:
-    """把被测模块的根指向临时仓库，并隔离用户级 / 系统级 git 配置。"""
+def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """隔离 git 环境并把被测模块的根指向新建的临时仓库；须先于第一条 git 命令。
+
+    Returns:
+        临时仓库路径（尚未 ``git init``——由用例执行）。
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    repo = tmp_path / "repo"
+    repo.mkdir()
     monkeypatch.setattr(MODULE, "REPO_ROOT", repo)
     monkeypatch.setattr(MODULE, "_WORDING_ROOT", repo)
+    return repo
 
 
 def _located(problems: list[str]) -> list[tuple[str, int]]:
@@ -96,12 +108,12 @@ async def test_ignored_file_is_not_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """被 git 忽略的文件不入扫描面：短语不报，扫描清单只含未忽略文件。"""
-    _git(tmp_path, "init", "-q", "-b", "main")
-    _write(tmp_path, ".gitignore", "notes.local.md\n")
-    _write(tmp_path, "notes.local.md", PHRASE + "\n")
-    _write(tmp_path, "README.md", "clean\n")
-    _git(tmp_path, "add", "README.md")
-    _use_repo(monkeypatch, tmp_path)
+    repo = _use_repo(monkeypatch, tmp_path)
+    _git(repo, "init", "-q", "-b", "main")
+    _write(repo, ".gitignore", "notes.local.md\n")
+    _write(repo, "notes.local.md", PHRASE + "\n")
+    _write(repo, "README.md", "clean\n")
+    _git(repo, "add", "README.md")
     assert MODULE._wording_problems() == []
     assert _names(MODULE._wording_files()) == ["README.md"]
 
@@ -110,10 +122,10 @@ async def test_untracked_file_that_is_not_ignored_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """未被忽略的未跟踪文件仍在扫描面：短语照报。"""
-    _git(tmp_path, "init", "-q", "-b", "main")
-    _write(tmp_path, ".gitignore", "")
-    _write(tmp_path, "draft.md", PHRASE + "\n")
-    _use_repo(monkeypatch, tmp_path)
+    repo = _use_repo(monkeypatch, tmp_path)
+    _git(repo, "init", "-q", "-b", "main")
+    _write(repo, ".gitignore", "")
+    _write(repo, "draft.md", PHRASE + "\n")
     assert _located(MODULE._wording_problems()) == [("draft.md", 1)]
 
 
@@ -121,12 +133,12 @@ async def test_tracked_file_matching_an_ignore_pattern_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """命中忽略规则的已跟踪文件仍在扫描面（git 从不忽略已跟踪文件）。"""
-    _git(tmp_path, "init", "-q", "-b", "main")
-    _write(tmp_path, ".gitignore", "*.local.md\n")
-    _write(tmp_path, "kept.local.md", PHRASE + "\n")
-    _write(tmp_path, "notes.local.md", PHRASE + "\n")
-    _git(tmp_path, "add", "-f", "kept.local.md")
-    _use_repo(monkeypatch, tmp_path)
+    repo = _use_repo(monkeypatch, tmp_path)
+    _git(repo, "init", "-q", "-b", "main")
+    _write(repo, ".gitignore", "*.local.md\n")
+    _write(repo, "kept.local.md", PHRASE + "\n")
+    _write(repo, "notes.local.md", PHRASE + "\n")
+    _git(repo, "add", "-f", "kept.local.md")
     assert _located(MODULE._wording_problems()) == [("kept.local.md", 1)]
 
 
@@ -134,11 +146,11 @@ async def test_file_under_an_ignored_directory_is_not_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """被忽略目录之下的文件不入扫描面：只报目录外的未忽略文件。"""
-    _git(tmp_path, "init", "-q", "-b", "main")
-    _write(tmp_path, ".gitignore", "scratch/\n")
-    _write(tmp_path, "scratch/bad.md", PHRASE + "\n")
-    _write(tmp_path, "draft.md", PHRASE + "\n")
-    _use_repo(monkeypatch, tmp_path)
+    repo = _use_repo(monkeypatch, tmp_path)
+    _git(repo, "init", "-q", "-b", "main")
+    _write(repo, ".gitignore", "scratch/\n")
+    _write(repo, "scratch/bad.md", PHRASE + "\n")
+    _write(repo, "draft.md", PHRASE + "\n")
     assert _located(MODULE._wording_problems()) == [("draft.md", 1)]
 
 
