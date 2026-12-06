@@ -190,7 +190,7 @@ async def _make_state(
 def _capture_warnings(
     *origins: str, messages: list[str] | None = None
 ) -> Iterator[list[str]]:
-    """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤，不看文案）。
+    """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤；文案只经可选收集面交给用例）。
 
     Args:
         origins: 观测的来源函数名（缺省 ``("chat_with_compliance_retry",)``
