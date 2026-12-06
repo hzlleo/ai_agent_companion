@@ -6,14 +6,14 @@
 2. Today `_wording_files()` walks the whole repository tree and prunes it by a hand-written list of directory names, one path prefix and one file pattern; every other file lying in the tree is scanned, ignored or not.
 3. Measured on the main agent's machine: the ignored entries the walk reaches include `.omo/`, `.codegraph/`, `backend/.mypy_cache/`, `backend/src/*.egg-info/`, `backend/coverage.json` and `backend/.coverage`; a forbidden phrase in an ignored local note turned the root `gates` red. CI is not affected — a clean checkout has no ignored file.
 4. Also untrue today: the module docstring says `coverage.json` is skipped, while the code prunes only *directories* whose name starts with `coverage`; the file `backend/coverage.json` is scanned.
-5. Root fix: after the existing filters the candidate list is filtered by what git reports as ignored — one `git ls-files -z --others --ignored --exclude-standard --directory` run from the repository root; a candidate is dropped when its repository-relative POSIX path is a listed file or lies under a listed directory. Git decides. The hand-written lists stay and prune only during the walk.
-6. Consequences: an ignored file is never scanned; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern, because git never ignores a tracked file; a file under an ignored directory is not scanned.
+5. Root fix: after the existing filters the candidate list is filtered by what git reports as ignored — one `git ls-files -z --others --ignored --exclude-standard --directory` run from the repository root; a candidate is dropped when its repository-relative POSIX path is a listed file or lies under a listed directory. Git decides for every file the walk reaches. The hand-written lists stay: they exclude whatever lies beneath their names before git is asked, tracked or not.
+6. Consequences, for every file the walk reaches: an ignored file is not scanned, nor is anything under an ignored directory; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern, because git never ignores a tracked file. Two limits are stated, not hidden: a file beneath one of the hand-written names is not scanned whatever git says about it, and the content of a nested repository or of a gitlink path is not ruled by this repository's git and is scanned (§1, §5).
 7. When git cannot be run or fails, the gate cannot judge its scope and exits 2 — the contract `scripts/check_hash_roots.py` already gives the `gates` chain.
 8. The count checks (rules, red team, config rows, migration head) do not change.
 9. No test of this script exists today. This slice adds `backend/src/tests/unit/test_check_doc_counts.py` in the shape of `test_check_hash_roots.py`: the script loaded from its path, real temporary git repositories, machine values only.
 10. Out of this slice: `scripts/todo_freeze_check.py` walks `docs/` with no filter and would scan an ignored `docs/evidence/**/*.md` — none exists today; it is recorded for the user's decision. The other tree-walking gates reach no ignored file today.
 11. The test file builds the forbidden phrase by joining two string literals, so that the scan does not flag the test itself; this book never spells the phrase.
-12. Commits as landed: ledger first, then this book, the implementer's changes with the refreshed assertion baseline, the review records; the LEDGER slice record last.
+12. Commits as landed: ledger first; this book; the implementer's changes with the refreshed assertion baseline — that commit also carries fourteen lines of corrections to this book's §1, §3.1 and §3.3, made from observation; the observed matrix with the review of the delivery; the first review's correction — the docstring sentences and the tests' isolation in one commit, this book and the ledger in the next; the review records; the LEDGER slice record last.
 
 ---
 
@@ -21,7 +21,7 @@
 
 ### §0.1 Why this is a root fix
 
-Broken invariant: *a wording gate judges the repository's own text.* The gate decided its scope by a hand-written list of names, and git is the only authority on what is not part of the repository. Adding one more directory to the list would fix today's directory and leave the next one.
+Broken invariant: *a wording gate judges the repository's own text.* The gate decided its scope by a hand-written list of names, and which files the repository ignores is git's to say, not a list's. Adding one more directory to the list would fix today's directory and leave the next one.
 
 ### §0.2 Measured facts (main agent; tree `c81860a`)
 
@@ -43,6 +43,8 @@ Git, measured with 2.56.1:
 - `git check-ignore` asked about a path inside a submodule fails with `fatal: Pathspec … is in submodule`. The four model submodules are not initialized on this machine or in CI; on the deployment machine they are.
 - Paths are relative to the current directory: from `backend/`, `coverage.json` names `backend/coverage.json`.
 - No tracked file of this repository matches an ignore pattern today (`git ls-files -ci --exclude-standard` is empty), so the clause about tracked files can only be pinned on a temporary repository.
+- The walk-time lists decide before git is asked. In a temporary repository with four files added with `git add -f` — `dist/README.md`, `coveragex/a.py`, `docs/evidence/logs/x.md` and `docs/evidence/keep.md`, none ignored by git — only the last is scanned (measured by the main agent after the first review).
+- `ls-files` does not descend into a directory that carries its own `.git`, nor into a gitlink path. In a temporary repository holding an untracked nested clone whose own `.gitignore` ignores `notes.local.md`, that file is scanned and reported (measured the same way).
 
 `scripts/check_hash_roots.py` (123-145), the precedent: `subprocess.run(["git", "ls-files", "-z", "--stage"], cwd=…, capture_output=True, check=False)`; `OSError` or a non-zero code → a message on stderr and exit 2. Its tests, `backend/src/tests/unit/test_check_hash_roots.py` (ten cases), load the script with `importlib.util.spec_from_file_location` from `REPO_ROOT / "scripts"`, are `async def`, and pin the two failure branches by replacing `subprocess.run`.
 
@@ -66,7 +68,7 @@ Gates that this slice touches:
 
 ## §1 Design decisions
 
-**Decision — git is the authority.** After the existing filters, `_wording_files()` drops every candidate that git reports as ignored. Three functions:
+**Decision — git decides for what the walk reaches.** After the existing filters, `_wording_files()` drops every candidate that git reports as ignored. Three functions:
 
 ```python
 def parse_ignored_entries(ls_files_output: str) -> tuple[frozenset[str], frozenset[str]]: …
@@ -83,11 +85,11 @@ def _git_ignored_entries() -> tuple[frozenset[str], frozenset[str]]: …
 
 **Decision — fail closed.** `main()` calls `_wording_problems()` inside its own `try`. A `RuntimeError` from the scope step prints `[check_doc_counts] 措辞扫描无法判定: …` on stderr and returns 2. The gate never scans everything and never scans nothing because git was unavailable. Exit 2 is documented as "the count could not be derived, or the scope of the wording scan could not be judged".
 
-**Decision — the lists stay.** The hand-written prune lists, the path prefix and the file pattern are not removed: they keep the walk out of large trees such as `node_modules`, and out of `.git`, which git does not report as ignored because it is the repository's own metadata. Whether a candidate is scanned is decided by git alone; the lists only shorten the walk. The self-exclusion is in another position and stays for its own reason: the script's definitions contain the forbidden literal. The module docstring says all of this: its scan-scope paragraph states that the scan covers no file git ignores and names the three consequences; its paragraph on the lists says that the directory entries only keep the walk out of directories, that the file `coverage.json` is left out because git ignores it and not because of the `coverage*` entry, and that the entry for the script itself is indispensable; its Exit line names the third reason for exit 2.
+**Decision — the lists stay, and they decide before git.** The hand-written prune lists, the path prefix and the file pattern are not removed: they keep the walk out of large trees such as `node_modules`, and out of `.git`, which git does not report as ignored because it is the repository's own metadata. They are the first of the two filters and they ask nothing of git: whatever lies beneath one of their names is not scanned, tracked or not — a file added with `git add -f` under `dist/` is not scanned either. Git rules on what the walk reaches, and on nothing else. The self-exclusion is in another position and stays for its own reason: the script's definitions contain the forbidden literal. The module docstring says all of this: its scan-scope passage names the two filters in their order and the three consequences *for the files the walk reaches*; it states that git's ruling does not reach a directory that carries its own `.git` or a gitlink path, whose files are scanned, those ignored by their own repository included; its paragraph on the lists says that the directory entries keep the walk out of directories whatever git says, that the file `coverage.json` is left out because git ignores it and not because of the `coverage*` entry, and that the entry for the script itself is indispensable; its Exit line names the third reason for exit 2.
 
-**Decision — why `ls-files --others --ignored --directory` and not `check-ignore`.** `check-ignore` fails on a path inside a submodule and exits 1 when nothing is ignored, so it would need a per-path error policy; `ls-files` answers in one run, never lists a tracked file, and does not descend into a submodule, whose files are therefore neither listed nor dropped — when a submodule is checked out, its text files are scanned as they are today. `--directory` collapses an ignored directory into one entry; without it git lists every file in it, which gives the same result and a longer output.
+**Decision — why `ls-files --others --ignored --directory` and not `check-ignore`.** `check-ignore` fails on a path inside a submodule and exits 1 when nothing is ignored, so it would need a per-path error policy; `ls-files` answers in one run, never lists a tracked file, and does not descend into a directory that carries its own `.git` or into a gitlink path, whose files are therefore neither listed nor dropped — a nested clone, a checked-out submodule and an initialized gitlink are scanned, whatever their own repository ignores. Whether the walk should stay out of those is a change of scope for the user to decide (LEDGER T42); this slice documents it and changes nothing there. `--directory` collapses an ignored directory into one entry; without it git lists every file in it, which gives the same result and a longer output.
 
-**Decision — tests.** A new file, `backend/src/tests/unit/test_check_doc_counts.py`, in the shape of `test_check_hash_roots.py`. Every case is `async def` and asserts machine values: the problems are reduced to `(relative path, line number)` pairs, never a sentence of the wording. A case that needs a repository builds a real one in pytest's temporary directory — `git init -q -b main`, `git add`, `git add -f`; no commit — points `REPO_ROOT` and `_WORDING_ROOT` of the loaded module at it, and sets `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` to `/dev/null` so that no exclude file of the user or the system reaches the case. The forbidden phrase reaches the temporary files as a join of two string literals; the literal itself is written nowhere under the repository.
+**Decision — tests.** A new file, `backend/src/tests/unit/test_check_doc_counts.py`, in the shape of `test_check_hash_roots.py`. Every case is `async def` and asserts machine values: the problems are reduced to `(relative path, line number)` pairs, never a sentence of the wording. A case that needs a repository builds a real one in pytest's temporary directory — `git init -q -b main`, `git add`, `git add -f`; no commit — points `REPO_ROOT` and `_WORDING_ROOT` of the loaded module at it, and before the first git command isolates the case from the machine's git: `HOME` and `XDG_CONFIG_HOME` point at an empty directory, `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` at `/dev/null`, so that neither the user's nor the system's configuration reaches the case — the XDG exclude file included. The first version isolated the two configuration variables only, and only after `git init`; the first review showed that an XDG exclude file naming `draft.md` still reached the case. The forbidden phrase reaches the temporary files as a join of two string literals; the literal itself is written nowhere under the repository.
 
 ---
 
@@ -97,13 +99,13 @@ def _git_ignored_entries() -> tuple[frozenset[str], frozenset[str]]: …
 
 - `import subprocess`; `from collections.abc import Iterable`.
 - The module constant holding the git arguments; `parse_ignored_entries`, `drop_ignored_files`, `_git_ignored_entries` with Chinese Google-style docstrings (`Args` / `Returns` / `Raises` where they apply).
-- `_wording_files()` ends with the call to `drop_ignored_files`; its docstring says that the result covers no git-ignored file.
+- `_wording_files()` ends with the call to `drop_ignored_files`; its docstring says that the scope is decided by two filters.
 - `main()` wraps `_wording_problems()` and returns 2 on `RuntimeError`.
-- Module docstring: the scan-scope paragraph, the skip-list paragraph and the Exit line as §1 states. No metadata — no debt number, no date, no review reference.
+- Module docstring: the scan-scope passage — two filters in their order, the three consequences for what the walk reaches, where git's ruling does not reach — the list paragraph and the Exit line, as §1 states. No metadata — no debt number, no date, no review reference.
 
 ### §2.2 `backend/src/tests/unit/test_check_doc_counts.py` (new) — §3
 
-- The loader `_load_script()` and `MODULE`, as in `test_check_hash_roots.py`; a helper that runs git inside a temporary repository with `check=True`; a helper that points the module at that repository; a helper that reduces problems to `(path, line number)` pairs; the nine cases of §3.2.
+- The loader `_load_script()` and `MODULE`, as in `test_check_hash_roots.py`; a helper that runs git inside a temporary repository with `check=True`; a helper that isolates the case from the machine's git configuration and points the module at a fresh temporary repository; a helper that reduces problems to `(path, line number)` pairs; the nine cases of §3.2.
 - Module docstring in Chinese naming what the file covers.
 
 ### §2.3 Docs
@@ -130,7 +132,7 @@ Expected for the implementer: exit 1, `1 failed, 18 passed` — the nine new cas
 
 | Case | Arrangement | Expected |
 |---|---|---|
-| `test_ignored_file_is_not_reported` | `.gitignore` holds `notes.local.md`; `notes.local.md` is untracked and holds the phrase; `README.md` is tracked and clean | `_wording_problems() == []`; no path of `_wording_files()` ends with `notes.local.md`; one path ends with `README.md` |
+| `test_ignored_file_is_not_reported` | `.gitignore` holds `notes.local.md`; `notes.local.md` is untracked and holds the phrase; `README.md` is tracked and clean | `_wording_problems() == []`; `_wording_files()`, as relative POSIX paths, is `["README.md"]` |
 | `test_untracked_file_that_is_not_ignored_is_reported` | `draft.md` is untracked, ignored by nothing, and holds the phrase | the reduced problems are `[("draft.md", 1)]` |
 | `test_tracked_file_matching_an_ignore_pattern_is_reported` | `.gitignore` holds `*.local.md`; `kept.local.md` holds the phrase and is added with `git add -f`; `notes.local.md` holds the phrase and is untracked | the reduced problems are `[("kept.local.md", 1)]` |
 | `test_file_under_an_ignored_directory_is_not_reported` | `.gitignore` holds `scratch/`; `scratch/bad.md` holds the phrase; `draft.md` is untracked, ignored by nothing, and holds the phrase | the reduced problems are `[("draft.md", 1)]` |
@@ -142,7 +144,7 @@ Expected for the implementer: exit 1, `1 failed, 18 passed` — the nine new cas
 
 The two `main()` cases leave the module's roots untouched: the count checks run against the real `docs/` and pass, the scope step fails, and the exit code is what the case asserts.
 
-### §3.3 Mutation matrix (one row per clause of §1; observed by the main agent on the code of `0ad9a1b`, then reverted)
+### §3.3 Mutation matrix (one row per clause of §1; observed by the main agent on the code of `28d5d4c`, then reverted)
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
@@ -166,7 +168,7 @@ The two `main()` cases leave the module's roots untouched: the count checks run 
 
 Control that is meant to stay green and is not a row: dropping `--directory` gives the same filtered list through a longer output — observed, 9 passed.
 
-Observed: seventeen rows, every one red on the cases named, each failure on the assertion of its clause. The first version of this table named incomplete sets for four rows (1, 2, 4 and 14) and had no row for the order of the kept candidates or for git's stderr in the failure message; the first run of row 10 covered one of its two branches, which are rows 10 and 17 now.
+Observed: seventeen rows, every one red on the cases named, each failure on the assertion of its clause. The first version of this table named incomplete sets for four rows (1, 2, 4 and 14) and had no row for the order of the kept candidates or for git's stderr in the failure message; the first run of row 10 covered one of its two branches, which are rows 10 and 17 now. After the first review's correction the main agent ran all seventeen rows and the control again on the code of `28d5d4c`: every row red on the cases named, the control at 9 passed, no mismatch — the executor's own expected sets for rows 4 and 5 had still been the old ones and were corrected at the same time.
 
 ---
 
@@ -182,12 +184,12 @@ Observed: seventeen rows, every one red on the cases named, each failure on the 
 | Mutations | §3.3 | every row red for the stated reason |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice doc-counts-ignored-scope` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "The wording scan of the document gate decides its scope by git: after its walk-time filters it asks git, in one run, for the untracked entries that are ignored, and drops every candidate that is one of them or lies under one of them. An ignored file is never scanned; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern. When git cannot be run or fails, the gate exits 2 instead of guessing. Nine cases pin this on real temporary repositories; seventeen mutants each turn the case of their clause red."
+Acceptance narrative for the LEDGER: "The wording scan of the document gate decides its scope in two steps. Its walk-time lists come first and ask nothing of git: whatever lies beneath one of their names is not scanned, tracked or not. For what the walk reaches, the gate asks git, in one run, for the untracked entries that are ignored, and drops every candidate that is one of them or lies under one of them — an ignored file is not scanned; an untracked file that is not ignored is still scanned; a tracked file is scanned even when it matches an ignore pattern. Where git's ruling does not reach — a directory that carries its own `.git`, a gitlink path — files are scanned, those ignored by their own repository included; whether the walk should stay out of those is recorded as T42. When git cannot be run or fails, the gate exits 2 instead of guessing. Nine cases pin this — four on real temporary repositories, two on the pure functions, two on the real repository with `subprocess.run` replaced, one on the real repository; seventeen mutants each turn the case of their clause red."
 
 The two checks that no gate runs for this book were made by hand on the main agent's machine, where ignored files exist:
 
 - The summary line's file count went from 938 before the slice to 869 after it.
-- A second list was derived without the script's filter — every path of `git ls-files --cached --others --exclude-standard` that has a scanned suffix or one of the two extensionless names — and compared with `_wording_files()`: 870 against 869, the one difference being `scripts/check_doc_counts.py` itself, which the script excludes by its existing rule. No ignored file is scanned and no other file was dropped.
+- A second list was derived without the script's filter — every path of `git ls-files --cached --others --exclude-standard` that has a scanned suffix or one of the two extensionless names — and compared with `_wording_files()`: 870 against 869, the one difference being `scripts/check_doc_counts.py` itself, which the script excludes by its existing rule. On this tree no ignored file is scanned and no other file is dropped; the tree holds no tracked file beneath a walk-time name and no nested repository, so the two limits of §1 do not show in it.
 
 ---
 
@@ -196,9 +198,12 @@ The two checks that no gate runs for this book were made by hand on the main age
 1. **The gate now needs git.** Outside a git worktree it exits 2 with a message that says why. `check_hash_roots.py` in the same `gates` chain has needed git since it exists, so the chain gains no requirement.
 2. **The file count of the summary line varies by machine.** It always did — it counts what lies in the tree — and it now excludes ignored files, so a clean checkout and a working copy differ by less.
 3. **A tracked file under an ignored directory.** Git does not collapse a directory that holds tracked content, so no entry covers the file and it stays scanned — measured (§0.2).
-4. **A checked-out submodule.** Its files are neither listed nor dropped; they are scanned as they are today.
+4. **A nested repository, an initialized submodule, a gitlink path.** `ls-files` does not descend into them, so their files are neither listed nor dropped: they are scanned, those ignored by their own repository included. The tree holds no such directory today; the four model submodules become initialized on the deployment machine. Keeping the walk out of those directories would stop the scanning of submodule content as well — a change of scope that waits for the user (LEDGER T42).
 5. **The walk still enters ignored directories it has no name for**, such as `.mypy_cache`: the enumeration costs what it costs today, and the files are dropped afterwards.
 6. **A file created between git's listing and the walk** can be judged by a listing that does not know it — the same class as any gate that reads a tree somebody is changing.
+7. **A tracked file beneath a walk-time name** — `dist/`, `node_modules/`, `__pycache__/`, `coverage*`, `.pixi/`, `docs/evidence/logs`, `docs/evidence/*.json` — is not scanned whatever git says about it: the behaviour the gate had before this slice, now stated in its docstring. A file force-added under one of those names escapes the check.
+8. **An inherited `GIT_DIR` or `GIT_INDEX_FILE`** narrows the scope silently and the gate exits 0; `check_hash_roots.py` has the same fault. No effect today — no tracked file matches an ignore pattern. Recorded as LEDGER T43 for a separate slice.
+9. **A symlink alias of an ignored file** is read, because git rules on the alias, not on its target.
 
 ---
 
@@ -231,10 +236,28 @@ The implementer reported four points; each was judged against the code before an
 | f | The test module's docstring said both `main()` failure cases surface git's error; one of them asserts the exit code alone | Corrected |
 | g | The main agent's own edit to the missing-git case put its docstring on the `def` line | Corrected in the same pass; the targeted command then passed 19 |
 | h | The book's matrix named incomplete sets for rows 1, 2, 4 and 14, covered one branch of row 10 only, and had no row for the order of the kept candidates or for git's stderr in the failure message | Completed before the review (§3.3): seventeen rows, run by the main agent's local executor, each compared with its expected set |
-| i | The book's §1 said correctness does not depend on the hand-written lists without qualification | Reworded: whether a candidate is scanned is decided by git alone; the lists only shorten the walk |
+| i | The book's §1 said correctness does not depend on the hand-written lists without qualification | Reworded — into a sentence that overclaimed in its turn ("decided by git alone"); the first review found it (round 1, first P2) and §1 now states the two filters |
 
-Rows 1–16 and the control were run on `0ad9a1b`; row 17 on the next commit, whose script and test file are byte-identical to those of `0ad9a1b`.
+Rows 1–16 and the control were run on `0ad9a1b`; row 17 on the next commit, whose script and test file are byte-identical to those of `0ad9a1b`. All seventeen rows and the control were run again on the code of `28d5d4c` after the first review (§3.3).
 
 ### Oracle reviews
 
-Recorded when they happen.
+#### Oracle review, round 1 — `c81860a..c96a0d3` (code tree `0ad9a1b`; about 34 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 2 P2, 5 P3 — no defect in the behaviour: over all 23,345 candidates of the tree no ignored file is scanned, and the only file that is dropped without being ignored is the script itself. The review failed on statements that turned a conditional conclusion into an absolute one. The reviewer probed more than twenty temporary repositories in both directions — negation patterns, `.git/info/exclude`, `core.excludesFile`, `git add -f`, tracked files three levels under an ignored directory, a fully tracked subdirectory, symlinks, non-ASCII and invalid UTF-8 names, lookalike directory names, an empty repository, a subdirectory of a parent repository, allow-list negation, a worktree, a separate git dir, `git add -N` — and found nothing; it re-ran the seventeen rows and the control with the main agent's executor, every row red on the cases named and the control at 9 passed; it confirmed every checkable fact of the ledger commit, and the T30 options word for word against the parked branch.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P2 | The module docstring said a tracked file that matches an ignore pattern is still scanned and that the directory entries take no part in ruling on the scope. Not true: a file added with `git add -f` under `dist/`, `node_modules/`, `__pycache__/`, `coverage/`, `.pixi/`, `docs/evidence/logs/`, or matching `docs/evidence/*.json`, is tracked, not ignored by git, and not scanned; a directory such as `coveragex/`, which git does not ignore, is dropped as well. The book said the same in three places | Fixed (`28d5d4c`): the scan-scope passage names the two filters in their order and states that whatever lies beneath a listed name is not scanned whatever git says; the summary, §1 and §4 of this book follow. The main agent reproduced both probes before editing (§0.2) |
+| P2 | The module docstring said an ignored file is never scanned. Not true where git's ruling does not reach: a directory that carries its own `.git` — a nested clone, an initialized submodule — and a gitlink path; `ls-files` does not descend, so a file ignored by its own repository is scanned. The tree holds no such directory today. The book named submodules only and contradicted itself | Documented (`28d5d4c`, §5.4): whether the walk should stay out of those directories is a change of scope and waits for the user — LEDGER T42 |
+| P3 | The tests' isolation was incomplete: `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` at the null device do not stop the XDG exclude file — `~/.config/git/ignore` naming `draft.md` made the case judge it ignored — and the isolation ran after `git init`, so `init.templateDir` reached the case | Fixed (`28d5d4c`): the helper points `HOME` and `XDG_CONFIG_HOME` at an empty directory and runs before the first git command. The main agent ran the nine cases with an XDG exclude file of that kind in the real environment: 9 passed |
+| P3 | An inherited `GIT_DIR` or `GIT_INDEX_FILE` narrows the scope silently and the gate exits 0; `check_hash_roots.py` has the same fault; no effect today | Recorded as LEDGER T43 for a separate slice; the reviewer's release list did not include it |
+| P3 | Three inaccuracies of the book: the acceptance narrative said nine cases pin the contract on temporary repositories — four do, two are on the pure functions, two replace `subprocess.run` on the real tree, one is the real repository; the expected value of row 1 of §3.2 was weaker than the code; the summary omitted that the implementation commit also carried fourteen lines of corrections to this book | Fixed in this book: §4, §3.2, the summary |
+| P3 | Two contradictions of the ledger commit: the T39 row dates the decision to 2026-12-05, the decision-points paragraph to 2026-12-06; T37 is "last" in two places and eighteenth in the slice order | Fixed in the LEDGER: the paragraph gives the span of the two days; T37 reads "after T38", which is what the order has |
+| P3 | The main agent's local executor still expected the old sets for rows 4 and 5 and reported two mismatches where the observed sets matched §3.3 | Fixed; the executor ran all seventeen rows and the control on `28d5d4c` with no mismatch |
+
+Recorded outside the verdict: a symlink alias whose target is ignored is read, because git rules on the alias and not on its target — not a counter-example. The reviewer could not verify the gates, the coverage gate and the full chain (outside its allowed commands), the count of 938 before the slice, or the implementer's original text (not in git); the user's words behind the ledger's new subsection come from local notes and have no source to check; and the book's count of its own errors was one short — §7(i) was a third.
+
+#### Oracle review, round 2
+
+Recorded when it happens.
