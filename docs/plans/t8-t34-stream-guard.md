@@ -106,7 +106,7 @@ async def chat_with_compliance_retry(
 ) -> str:
 ```
 
-with exactly the semantics `_apply_compliance_retry` has today: disabled → `raw_content`; `detect_assistant_violation(raw_content, threshold=settings.threshold)`; not violated → `raw_content`; otherwise one WARNING (persona, score, kinds) that says `触发强化重试` when retries are enabled and `重试已禁用，仅记日志` when they are not — the first delivery carried the earlier line, which announced a retry even with retries disabled; the eighth review recorded that and it was corrected before the ninth review; `settings.max_retries < 1` → `raw_content`; otherwise one `gateway.chat_by_role(ModelRole.CHAT, [*messages, SYSTEM render_compliance_nudge(persona_name)], build_retry_params(None, temperature_bump=settings.temperature_bump), persona_id=…, purpose=…, intimacy_level=…)`, whose content is returned unconditionally. The module docstring carries the contract paragraph that today sits in `_apply_compliance_retry`.
+with the semantics `_apply_compliance_retry` had on main, except that the warning names the outcome: disabled → `raw_content`; `detect_assistant_violation(raw_content, threshold=settings.threshold)`; not violated → `raw_content`; otherwise one WARNING (persona, score, kinds) that says `触发强化重试` when retries are enabled and `重试已禁用，仅记日志` when they are not — the first delivery carried the earlier line, which announced a retry even with retries disabled; the eighth review recorded that and it was corrected before the ninth review; `settings.max_retries < 1` → `raw_content`; otherwise one `gateway.chat_by_role(ModelRole.CHAT, [*messages, SYSTEM render_compliance_nudge(persona_name)], build_retry_params(None, temperature_bump=settings.temperature_bump), persona_id=…, purpose=…, intimacy_level=…)`, whose content is returned unconditionally. The module docstring carries the contract paragraph that today sits in `_apply_compliance_retry`.
 
 **Decision.** `ChatService._apply_compliance_retry` keeps its signature and becomes: `return await chat_with_compliance_retry(self._gateway, [*messages, *tool_tail], raw_content, settings=self._compliance_settings, persona_name=state.card.name, persona_id=str(state.persona_id), purpose=CHAT_PURPOSE, intimacy_level=intimacy_level)`. The order of the retry messages is unchanged: composition, tool tail, reminder.
 
@@ -250,7 +250,7 @@ All edits replace the cited text; the implementer reads the whole section first 
 
 ### §3.1 Targeted command (the implementer runs this, `cd backend && pixi run lint` and `cd backend && pixi run typecheck` — nothing else)
 
-`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_chat_cli.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0, 149 passed (118 of the seven original files, the cases of `test_chat_cli.py`, and 22 new: four boundary, thirteen gate, three reminder and two swipe cases; the rewritten stream case replaces its predecessor).
+`cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_sentence_boundary.py src/tests/unit/test_chat_stream_gate.py src/tests/unit/test_chat_compliance.py src/tests/unit/test_chat_service.py src/tests/unit/test_chat_emotion.py src/tests/unit/test_chat_persistence.py src/tests/unit/test_chat_swipe.py src/tests/unit/test_chat_cli.py src/tests/unit/test_realtime_sentence.py src/tests/unit/test_realtime_session_streaming.py -q --asyncio-mode=auto` → exit 0, 153 passed (118 of the seven original files, the cases of `test_chat_cli.py`, and 26 new: six boundary, thirteen gate, three reminder and four swipe cases; the rewritten stream case replaces its predecessor).
 
 ### §3.2 Cases
 
@@ -264,6 +264,8 @@ All cases are `async def` and assert machine values only — never log message t
 | `test_boundary_skips_closers_and_repeated_terminators` | `find_sentence_boundary("真的吗？！”接着")` | the index after `？！”` (6) |
 | `test_boundary_is_none_without_terminator` | `find_sentence_boundary("没有标点的文本")` | `None` |
 | `test_boundary_ignores_pause_marks` | `find_sentence_boundary("等等，再说")` | `None` |
+| `test_every_terminator_forms_a_boundary` (added after the ninth review) | each of `。`, `！`, `？`, `?`, `!`, `；`, `;`, `…` and the newline, written out literally, put between `好` and `接` | the boundary is at index 2 for every one |
+| `test_every_closer_joins_the_sentence` (added after the ninth review) | each of `”`, `’`, `」`, `』`, `）`, `)`, `】`, `》`, `〉` and `"`, written out literally, put after `好。` and before `接` | the boundary is at index 3 for every one — the closer belongs to the sentence |
 
 `tests/unit/test_chat_stream_gate.py` (new):
 
@@ -290,6 +292,7 @@ All cases are `async def` and assert machine values only — never log message t
 | `test_pending_reminder_is_added_to_the_next_reply_once` | `state.pending_compliance_nudge = True`; `reply` with a compliant scripted response | the `chat_by_role` call's last message is the reminder block; the flag is cleared; the next `reply` carries no block |
 | `test_pending_reminder_is_not_duplicated_on_retry` | flag set; first scripted response violates, second is clean | the retry call's messages end with exactly one reminder block |
 | `test_pending_reminder_reaches_the_tool_loop_first_attempt` | tools binding; flag set; first scripted response violates, second is clean | the tool loop's first `chat_by_role` call ends with the reminder block; the retry call's messages carry exactly one reminder block |
+| warning counts of the shared retry unit (added after the ninth review) | the existing cases `test_reply_retries_once_with_nudge_and_bumped_temperature`, `test_reply_detection_without_retry_when_max_retries_zero` and `test_tool_loop_retry_keeps_tool_evidence_without_tool_surface`; and `test_reply_guard_disabled_keeps_single_call` | the first three each observe exactly one WARNING record whose origin function is `chat_with_compliance_retry` — the unit logs each hit whether or not a retry follows; the disabled case observes none |
 | `test_stream_reply_retries_a_violating_opening` | **rewritten from `test_stream_reply_does_not_retry`** — the same scripted gateway | the joined output is the retried text (`作为一个AI…`, since the fake streams the same chunks again); `len(gateway.stream_calls) == 2`; still no non-stream call |
 
 Four existing cases change their delivery assertion:
@@ -305,14 +308,16 @@ Four existing cases change their delivery assertion:
 
 | Case | Arrangement | Expected |
 |---|---|---|
-| `test_regenerate_retries_a_violating_candidate_once` | two candidates requested, on a fixture whose relationship facts derive intimacy level 3; every first response violates, every second is clean | four `chat_by_role` calls; the retry of each candidate ends with the reminder block and carries the bumped temperature; each retry's messages without their last element equal the first attempt's messages, and its `persona_id`, `purpose` and `intimacy_level` equal the first attempt's — both 3; two variants with the clean texts |
+| `test_regenerate_retries_a_violating_candidate_once` | two candidates requested, on a fixture whose relationship facts derive intimacy level 3; every first response violates, every second is clean | four `chat_by_role` calls; the retry of each candidate ends with the reminder block and carries the bumped temperature; each retry's messages without their last element equal the first attempt's messages, and its `persona_id`, `purpose` and `intimacy_level` equal the first attempt's — both 3; two WARNING records from `chat_with_compliance_retry`, one per violating candidate; two variants with the clean texts |
+| `test_regenerate_with_retries_disabled_delivers_the_violating_candidate_and_logs_once_per_candidate` | `COMPLIANCE_MAX_RETRIES=0`; two candidates; every response violates | two variants whose content is the violating text; two calls; no call's last message is the reminder block; two WARNING records from `chat_with_compliance_retry` |
+| `test_regenerate_guard_is_enabled_by_default_when_settings_are_not_passed` | `SwipeService` constructed without `compliance_settings` (what the production endpoint does); one candidate; the first response violates, the second is clean | two calls; the second's last message is the reminder block; the variant's content is the clean text |
 | `test_regenerate_keeps_a_clean_candidate_on_one_call` | clean responses | two calls, no reminder block in either |
 
 `tests/unit/test_realtime_sentence.py`, `tests/unit/test_realtime_session_streaming.py` and every other case of `test_chat_service.py` / `test_chat_emotion.py`: unchanged and green.
 
-### §3.3 Mutation matrix (observed by the main agent on the tree of `5d70419`, then reverted)
+### §3.3 Mutation matrix (observed by the main agent on the tree of `83530db`, then reverted)
 
-Every row runs the §3.1 command (149 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 5, 6, 7, 10, 14, 15, 16, 17, 18, 19, 20, 21, 23, 27, 28, 30 and 34 failed exactly the case named, one case each; rows 3, 8, 9, 11, 12, 13, 24, 25, 26, 29, 32 and 33 failed two cases; row 31 three; row 22 four; row 2 five; row 1 fifteen — thirty-four rows in all. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more; row 22 after the fourth review named a mutant that had survived since the first delivery; rows 23–25 after the fifth review named three release clauses no case pinned; rows 26–27 after the first session of the seventh review showed that a violating opening could leave no trace; rows 28–34 after the eighth review named three stated clauses that no case pinned.
+Every row runs the §3.1 command (153 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Rows 4, 5, 6, 7, 10, 16, 17, 18, 19, 20, 21, 23, 27, 28, 30, 34 and 37–52 failed exactly the case named, one case each; rows 3, 8, 9, 11, 12, 13, 14, 15, 24, 25, 26, 29, 32, 33 and 36 failed two cases; row 31 three; row 22 four; rows 2 and 35 five; row 1 fifteen — fifty-two rows in all. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more; row 22 after the fourth review named a mutant that had survived since the first delivery; rows 23–25 after the fifth review named three release clauses no case pinned; rows 26–27 after the first session of the seventh review showed that a violating opening could leave no trace; rows 28–34 after the eighth review named three stated clauses that no case pinned; rows 35–52 after the ninth review named three more — the shared retry's warning, the swipe guard's default and the members of the sentence-boundary sets.
 
 | # | Mutation | Observed |
 |---|---|---|
@@ -329,8 +334,8 @@ Every row runs the §3.1 command (149 cases); each run was made from a backup co
 | 11 | the gate does not consume the pending reminder for its first stream | 2 failed: `test_pending_reminder_is_added_to_the_next_stream_once`, `test_pending_reminder_is_not_duplicated_on_stream_retry` |
 | 12 | `reply` does not consume the pending reminder | 2 failed: `test_pending_reminder_is_added_to_the_next_reply_once`, `test_pending_reminder_reaches_the_tool_loop_first_attempt` |
 | 13 | `_apply_compliance_retry` receives the first-attempt messages instead of the base | 2 failed: `test_pending_reminder_is_not_duplicated_on_retry`, `test_pending_reminder_reaches_the_tool_loop_first_attempt` |
-| 14 | swipe does not retry | `test_regenerate_retries_a_violating_candidate_once` |
-| 15 | `find_sentence_boundary` ignores closers | `test_boundary_skips_closers_and_repeated_terminators` only — `split_assistant_sentences` keeps its own closer handling, and the accumulator cases feed no closer, so the splitter cases stay green under this mutation |
+| 14 | swipe does not retry | 2 failed: `test_regenerate_retries_a_violating_candidate_once`, `test_regenerate_guard_is_enabled_by_default_when_settings_are_not_passed` |
+| 15 | `find_sentence_boundary` ignores closers | 2 failed: `test_boundary_skips_closers_and_repeated_terminators`, `test_every_closer_joins_the_sentence` — the splitter cases of `test_realtime_sentence.py` stay green, since `split_assistant_sentences` keeps its own closer handling and the accumulator cases feed no closer |
 | 16 | `find_sentence_boundary` treats a pause mark as a boundary | `test_boundary_ignores_pause_marks` |
 | 17 | the tool loop's first attempt does not carry the pending reminder | `test_pending_reminder_reaches_the_tool_loop_first_attempt` |
 | 18 | the stream retry is built from the first attempt's messages (the reminder twice) | `test_pending_reminder_is_not_duplicated_on_stream_retry` |
@@ -350,6 +355,24 @@ Every row runs the §3.1 command (149 cases); each run was made from a backup co
 | 32 | the shared retry sends another `persona_id` | 2 failed: `test_reply_retries_once_with_nudge_and_bumped_temperature`, `test_regenerate_retries_a_violating_candidate_once` |
 | 33 | the shared retry sends another `purpose` | the same two cases |
 | 34 | the shared retry drops the intimacy level | `test_regenerate_retries_a_violating_candidate_once` in the §3.1 command; the reply path's retry level is pinned by `test_chat_intimate_channel.py::test_compliance_retry_passes_intimacy_level`, outside the command |
+| 35 | the shared retry unit does not log its hit | 5 failed: `test_reply_retries_once_with_nudge_and_bumped_temperature`, `test_reply_detection_without_retry_when_max_retries_zero`, `test_tool_loop_retry_keeps_tool_evidence_without_tool_surface`, `test_regenerate_retries_a_violating_candidate_once`, `test_regenerate_with_retries_disabled_delivers_the_violating_candidate_and_logs_once_per_candidate` |
+| 36 | the shared retry unit returns before logging when retries are disabled | 2 failed: `test_reply_detection_without_retry_when_max_retries_zero`, `test_regenerate_with_retries_disabled_delivers_the_violating_candidate_and_logs_once_per_candidate` |
+| 37 | `reply` bypasses the unit when retries are disabled | `test_reply_detection_without_retry_when_max_retries_zero` |
+| 38 | the swipe surface calls the unit only when a retry is possible | `test_regenerate_with_retries_disabled_delivers_the_violating_candidate_and_logs_once_per_candidate` |
+| 39 | the swipe guard's constructor default is a disabled guard | `test_regenerate_guard_is_enabled_by_default_when_settings_are_not_passed` |
+| 40 | `?` removed from the terminators | `test_every_terminator_forms_a_boundary` |
+| 41 | `；` removed from the terminators | the same case |
+| 42 | `;` removed from the terminators | the same case |
+| 43 | the newline removed from the terminators | the same case |
+| 44 | `’` removed from the closers | `test_every_closer_joins_the_sentence` |
+| 45 | `」` removed from the closers | the same case |
+| 46 | `』` removed from the closers | the same case |
+| 47 | `）` removed from the closers | the same case |
+| 48 | `)` removed from the closers | the same case |
+| 49 | `】` removed from the closers | the same case |
+| 50 | `》` removed from the closers | the same case |
+| 51 | `〉` removed from the closers | the same case |
+| 52 | `"` removed from the closers | the same case |
 
 ---
 
@@ -533,6 +556,19 @@ Two observations outside the verdict, both corrected before the ninth review: `R
 
 The slice paused here at the user's instruction, after this round; the next session added the three cases (`2882171`).
 
-#### Oracle review, round 9
+#### Oracle review, round 9 — `96200de..0bf5da9` (25 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — three of one class (clauses the documentation states and no case pins when they are removed) and one self-contradiction of this book. The behaviour raised nothing: the nine probe scenarios of this round and the thirteen of round 8 pass, the six mutants that survived round 8 are red for the stated reasons and the six controls are red as before; the round-8 dispositions were confirmed, the two corrections recorded outside that verdict were confirmed true on nine scenarios, and the example env template was confirmed to hold both sets of four keys.
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | The shared retry unit's warning was pinned by no case: deleting it, returning before it when retries are disabled, or bypassing the unit all kept 149 cases and the full suite green | Fixed (`83530db`): the reply retry case, the zero-retry case and the tool-loop case each assert exactly one warning from `chat_with_compliance_retry`; the disabled case asserts none; the swipe retry case asserts two, one per violating candidate, and a new swipe case with retries disabled asserts two warnings, two calls and no reminder block |
+| P3 | `SwipeService`'s constructor default was pinned by no case — a default changed to a disabled guard kept the suite green, and the production endpoint passes no settings, so the swipe guard in production rests on that default | Fixed (`83530db`): a case that passes no settings asserts that a violating candidate is retried once with the reminder block |
+| P3 | Most members of the two sentence-boundary sets were pinned by no case: removing `?`, `；`, `;` or the newline from the terminators, or any closer but `”`, kept the suite green | Fixed (`83530db`): two cases write every member out literally — each terminator forms a boundary, each closer after `。` joins the sentence |
+| P3 | §1.2 said the unit has "exactly the semantics `_apply_compliance_retry` has today" and then described a warning that differs | Fixed |
+
+Also recorded outside the verdict: `compliance_models.py` still said a hit "triggers the retry" unconditionally; the line is corrected in the same commit. Rows 35–52 of §3.3 observe this round's mutants on `83530db`.
+
+#### Oracle review, round 10
 
 Recorded when it happens.
