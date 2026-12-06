@@ -9,7 +9,8 @@
 重试禁用且命中：截至命中块的缓冲整体放行、其后逐块透传 /
 重试禁用时干净首段仍扣留到成稿 / 重试禁用且全文超 300 字豁免总结腔：
 门仍在命中处记日志 / 守卫停用不扣留 / 120 字符帽放行 /
-短违规回复（无句末边界）重试 / 放行后违规留下一轮提醒 /
+字符帽恰在 120 时触发放行 / 短违规回复（无句末边界）重试 /
+放行后违规留下一轮提醒 / 收尾检测按配置阈值判定 /
 重试禁用且放行后违规：仅收尾记一条日志、不留提醒 / 重试流不二次检测 /
 待发提醒一次性消费 / 待发提醒在重试中不双重出现。
 """
@@ -25,7 +26,11 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
-from packages.harness.chat.compliance_models import ComplianceGuardSettings
+from packages.harness.chat.compliance_guard import detect_assistant_violation
+from packages.harness.chat.compliance_models import (
+    ComplianceGuardSettings,
+    ComplianceKind,
+)
 from packages.harness.chat.prompts import render_compliance_nudge
 from packages.harness.chat.service import ChatService
 from packages.harness.config.model_entry import ModelRole
@@ -331,9 +336,9 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     只证明「最终关闭」——门的即时关停若缺席，解释器的异步生成器终结钩子
     会在 ``stream_reply`` 后续 await 期间补关底层流，标记同样会变真。
     门在重试开始之际记一条告警（``_stream_with_gate`` 来源）；收尾检测对
-    已重试的流不再运行——两来源合计恰一条 WARNING。告警只带机器字段：
-    被弃首段的回复正文不入任何 WARNING 文案。重试温度增量来自配置
-    （基线 0.8 + 配置增量 0.5）。
+    已重试的流不再运行——两来源合计恰一条 WARNING。告警只带机器字段
+    （persona_id、命中种类与加权总分）：被弃首段的回复正文不入任何
+    WARNING 文案。重试温度增量来自配置（基线 0.8 + 配置增量 0.5）。
     会话经真实关系摘要派生携带亲近等级（2）：两条流的路由输入一致且非
     None——``persona_id`` / ``purpose`` 同样原样透传，不换通道。
     """
@@ -377,6 +382,12 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     assert retry_kwargs["intimacy_level"] == 2
     assert retry_kwargs["persona_id"] == first_kwargs["persona_id"]
     assert retry_kwargs["purpose"] == first_kwargs["purpose"]
+    score = detect_assistant_violation("作为一个AI", threshold=_GATE_THRESHOLD).score
+    assert len(captured_messages) == 1
+    gate_message = captured_messages[0]
+    assert str(state.persona_id) in gate_message
+    assert ComplianceKind.AI_DISCLAIMER.value in gate_message
+    assert f"{score:.2f}" in gate_message
     assert all("作为一个AI" not in text for text in captured_messages)
     assert state.pending_compliance_nudge is False
     assert state.turns[-1].role == ChatMessageRole.ASSISTANT
@@ -437,6 +448,12 @@ async def test_opening_violation_is_logged_even_when_the_full_text_no_longer_mat
     assert pieces == ["总的来说", "需要说明的是", "我再讲讲。", "好" * 320]
     assert len(gateway.calls) == 1
     assert warnings == ["_stream_with_gate"]
+    score = detect_assistant_violation("总的来说", threshold=_GATE_THRESHOLD).score
+    assert len(captured_messages) == 1
+    gate_message = captured_messages[0]
+    assert str(state.persona_id) in gate_message
+    assert ComplianceKind.HEDGE_SOFTENING.value in gate_message
+    assert f"{score:.2f}" in gate_message
     assert all("总的来说" not in message for message in captured_messages)
     assert state.pending_compliance_nudge is False
 
@@ -495,7 +512,8 @@ async def test_short_violating_reply_without_sentence_end_is_retried() -> None:
 async def test_clean_opening_with_violating_rest_leaves_a_reminder() -> None:
     """首段干净 + 放行后违规：文本照常全量交付，流末命中留下轮一次性提醒。
 
-    收尾告警只带机器字段：违规收尾与已交付正文均不入 WARNING 文案。
+    收尾告警只带机器字段（persona_id、命中种类与加权总分）：违规收尾与
+    已交付正文均不入 WARNING 文案。
     """
     gateway = GateScriptedGateway([["今天", "忙完了。", "作为", "一个AI", "我帮你"]])
     service, state = await _make_service(gateway)
@@ -509,6 +527,12 @@ async def test_clean_opening_with_violating_rest_leaves_a_reminder() -> None:
     assert len(warnings) == 1
     assert state.pending_compliance_nudge is True
 
+    score = detect_assistant_violation("作为一个AI", threshold=_GATE_THRESHOLD).score
+    assert len(captured_messages) == 1
+    closing_message = captured_messages[0]
+    assert str(state.persona_id) in closing_message
+    assert ComplianceKind.AI_DISCLAIMER.value in closing_message
+    assert f"{score:.2f}" in closing_message
     assert all("作为一个AI" not in text for text in captured_messages)
     assert all("今天忙完了" not in text for text in captured_messages)
 

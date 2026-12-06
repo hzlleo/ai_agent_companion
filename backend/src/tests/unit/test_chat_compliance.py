@@ -27,6 +27,7 @@ import pytest
 from loguru import logger
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
+from packages.harness.chat.compliance_guard import detect_assistant_violation
 from packages.harness.chat.compliance_models import (
     ComplianceGuardSettings,
     ComplianceKind,
@@ -229,8 +230,8 @@ async def test_render_persona_contract_rejects_blank_name() -> None:
 async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
     """违规首次回复：一次重试，末尾带角色提醒块、温度按基线提升。
 
-    命中告警只带机器字段（persona_id 与命中种类在场、回复正文不在场）——
-    文案措辞不钉。
+    命中告警只带机器字段（persona_id、命中种类与加权总分在场、回复正文
+    不在场）——文案措辞不钉。
     """
     gateway = ScriptedGateway(
         [
@@ -238,7 +239,8 @@ async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
             ChatResponseModel(content=_COMPLIANT_TEXT),
         ]
     )
-    service, state = await _make_state(gateway)
+    settings = ComplianceGuardSettings(_env_file=None)
+    service, state = await _make_state(gateway, settings=settings)
 
     captured_messages: list[str] = []
     with _capture_warnings(messages=captured_messages) as warnings:
@@ -260,6 +262,8 @@ async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
     assert len(captured_messages) == 1
     assert str(state.persona_id) in captured_messages[0]
     assert ComplianceKind.AI_DISCLAIMER.value in captured_messages[0]
+    score = detect_assistant_violation(_VIOLATING_TEXT, threshold=settings.threshold).score
+    assert f"{score:.2f}" in captured_messages[0]
     assert _VIOLATING_TEXT not in captured_messages[0]
 
 
