@@ -321,9 +321,9 @@ Four existing cases change their delivery assertion:
 
 `tests/unit/test_realtime_sentence.py`, `tests/unit/test_realtime_session_streaming.py` and every other case of `test_chat_service.py` / `test_chat_emotion.py`: unchanged and green.
 
-### §3.3 Mutation matrix (observed by the main agent on the tree of `7ba5dc5`, then reverted)
+### §3.3 Mutation matrix (observed by the main agent on the tree of `b016444`, then reverted)
 
-Every row runs the §3.1 command (159 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Forty-five rows failed exactly the case named, one case each — rows 4, 5, 7, 10, 16, 17, 18, 19, 20, 21, 23, 27, 28, 30, 34, 37, 40–52, 54, 55, 58 and 63–75; eighteen failed two cases — rows 3, 6, 8, 11, 12, 13, 15, 24, 25, 26, 32, 33, 38, 53, 56, 57, 59 and 60; six failed three — rows 9, 14, 29, 31, 36 and 39; rows 22 and 61 four; rows 2 and 62 five; row 35 seven; row 1 seventeen — seventy-five rows in all. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more; row 22 after the fourth review named a mutant that had survived since the first delivery; rows 23–25 after the fifth review named three release clauses no case pinned; rows 26–27 after the first session of the seventh review showed that a violating opening could leave no trace; rows 28–34 after the eighth review named three stated clauses that no case pinned; rows 35–52 after the ninth review named three more — the shared retry's warning, the swipe guard's default and the members of the sentence-boundary sets; rows 53–63 after the tenth review named six more surviving mutants; the main agent's own sweep — five mutants chosen from the slice's production lines, not every line — found two beyond them and confirmed three already red, and claimed more than it had run: the eleventh review found nine more survivors on those same lines, and the main agent three beyond them (rows 64–75).
+Every row runs the §3.1 command (159 cases); each run was made from a backup copy of the mutated file, and an empty `git status --short` was confirmed after every row. Fifty-three rows failed exactly the case named, one case each — rows 4, 5, 7, 10, 16, 17, 18, 19, 20, 21, 23, 27, 28, 30, 34, 37, 40–52, 54, 55, 58 and 63–83; twenty failed two cases — rows 3, 6, 8, 11, 12, 13, 15, 24, 25, 26, 32, 33, 38, 53, 56, 57, 59, 60, 87 and 88; eight failed three — rows 9, 14, 29, 31, 36, 39, 85 and 89; rows 22, 61 and 86 four; rows 2 and 62 five; row 35 seven; row 84 ten; row 1 seventeen — eighty-nine rows in all. Rows 40–43 remove the four terminators that were unpinned before the ninth review, in the order `?`, `；`, `;` and the newline; rows 84–88 remove the other five in the order of the constant — `。`, `！`, `？`, `!`, `…` — and row 89 the first closer; these six are controls, each already red before this slice's last rounds. The first observation ran on the tree of `30744fc` with sixteen rows; rows 17–21 were added after the first review named three surviving mutants and the main agent found two more; row 22 after the fourth review named a mutant that had survived since the first delivery; rows 23–25 after the fifth review named three release clauses no case pinned; rows 26–27 after the first session of the seventh review showed that a violating opening could leave no trace; rows 28–34 after the eighth review named three stated clauses that no case pinned; rows 35–52 after the ninth review named three more — the shared retry's warning, the swipe guard's default and the members of the sentence-boundary sets; rows 53–63 after the tenth review named six more surviving mutants; the main agent's own sweep — five mutants chosen from the slice's production lines, not every line — found two beyond them and confirmed three already red, and claimed more than it had run: the eleventh review found nine more survivors on those same lines, and the main agent three beyond them (rows 64–75).
 
 | # | Mutation | Observed |
 |---|---|---|
@@ -402,6 +402,20 @@ Every row runs the §3.1 command (159 cases); each run was made from a backup co
 | 73 | the shared retry unit's warning carries no persona id | `test_reply_retries_once_with_nudge_and_bumped_temperature` |
 | 74 | the shared retry unit's warning carries no rule kinds | the same case |
 | 75 | the retry stream's temperature bump is hardcoded instead of configured | `test_violating_opening_closes_the_stream_and_retries_once` |
+| 76 | the shared retry unit's warning carries no score | `test_reply_retries_once_with_nudge_and_bumped_temperature` |
+| 77 | the gate's retry warning carries no persona id | `test_violating_opening_closes_the_stream_and_retries_once` |
+| 78 | the gate's retry warning carries no rule kinds | the same case |
+| 79 | the gate's retry warning carries no score | the same case |
+| 80 | the gate's retries-disabled warning carries no persona id | `test_opening_violation_is_logged_even_when_the_full_text_no_longer_matches` |
+| 81 | the gate's retries-disabled warning carries no rule kinds | the same case |
+| 82 | the gate's retries-disabled warning carries no score | the same case |
+| 83 | the closing warning carries no persona id | `test_clean_opening_with_violating_rest_leaves_a_reminder` |
+| 84 | `。` removed from the terminators (a control) | 10 failed: `test_boundary_returns_index_after_first_terminator`, `test_every_terminator_forms_a_boundary`, `test_every_closer_joins_the_sentence`, `test_clean_opening_with_violating_rest_leaves_a_reminder`, `test_closing_check_uses_the_configured_threshold`, `test_violation_after_a_clean_opening_with_retries_disabled_logs_once_and_leaves_no_reminder`, `test_split_on_sentence_terminators_keeps_punctuation`, `test_accumulator_emits_sentences_across_deltas` and the two barge-in cases of `test_realtime_session_streaming.py` |
+| 85 | `！` removed from the terminators (a control) | 3 failed: `test_boundary_skips_closers_and_repeated_terminators`, `test_every_terminator_forms_a_boundary`, `test_split_handles_newline_and_repeated_terminators` |
+| 86 | `？` removed from the terminators (a control) | 4 failed: `test_every_terminator_forms_a_boundary`, `test_clean_opening_is_released_at_the_first_sentence`, `test_retries_disabled_clean_opening_is_still_held_until_complete`, `test_accumulator_emits_sentences_across_deltas` |
+| 87 | `!` removed from the terminators (a control) | 2 failed: `test_every_terminator_forms_a_boundary`, `test_split_drops_blank_fragments_and_keeps_unicode` |
+| 88 | `…` removed from the terminators (a control) | 2 failed: `test_every_terminator_forms_a_boundary`, `test_split_handles_newline_and_repeated_terminators` |
+| 89 | `”` removed from the closers (a control) | 3 failed: `test_boundary_skips_closers_and_repeated_terminators`, `test_every_closer_joins_the_sentence`, `test_split_on_sentence_terminators_keeps_punctuation` |
 
 ---
 
@@ -634,6 +648,19 @@ The main agent added three mutants of the same class before this round's fix —
 
 Recorded outside the verdict: the `ChatService` constructor's default is not pinned for the four environment keys either — the same shape as the swipe default, but outside this slice; it goes to the ledger as a follow-up.
 
-#### Oracle review, round 12
+#### Oracle review, round 12 — `5385b51..ee584e2` (22 minutes, read-only)
+
+Verdict **FAIL**: 0 P0, 0 P1, 0 P2, 4 P3 — no defect in the behaviour; the fields the documentation says the warnings carry were pinned by no case, one coverage list was stale, and two cells of this book were wrong. Asked to work by a method, the reviewer walked the four configuration keys against the slice's four consumers — sixteen cells, each with the case that fails when a consumer stops honouring a key, and no empty cell — and then every observable sentence of the docs the slice changed; only the warnings' fields lacked a case. It ran 109 in-memory mutants: 101 red, 8 green (the four of its first finding and their variants, the closing warning's persona id, and — outside the slice — the `ChatService` default's four keys). The book's seventy-five rows were red with the failure sets recorded, except its reading of row 40 (below).
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P3 | The warnings' fields were pinned by no case: the unit's warning its score, the gate's two warnings their persona id, kinds and score | Fixed (`b016444`): the three cases that collect message texts assert the three fields, and the closing warning's by symmetry |
+| P3 | The gate test module's coverage list named thirteen cases for fifteen | Fixed (`b016444`) |
+| P3 | §3.3's row 40 was said to miss a second failing case | Not taken as stated: the reviewer's re-run removed the fourth member of the nine, `!`, which is not row 40's mutation; with `?` removed — row 40 as run — only the boundary case fails. To leave no room for the misreading, rows 84–88 now remove the other five terminators and row 89 the first closer; row 87 (`!`) is the two-case result the reviewer saw |
+| P3 | A cell of §3.2 said "the pieces as they came" where the case asserts the opening as one piece | Fixed |
+
+One instruction of the main agent's to this round's implementer was wrong and corrected by the implementer: the gate judges after every chunk, so the long-text case's warning carries the score of its first chunk (`总的来说`, 1.00), not of two chunks together.
+
+#### Oracle review, round 13
 
 Recorded when it happens.
