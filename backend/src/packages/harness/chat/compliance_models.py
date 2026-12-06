@@ -86,7 +86,7 @@ class ComplianceSignalModel(BaseModel):
     重写并白白多花一次生成。
 
     Attributes:
-        violated: 是否越过触发阈值（True = 触发强化重试）。
+        violated: 是否越过触发阈值（True = 命中；是否重试由调用方按 ``COMPLIANCE_MAX_RETRIES`` 决定）。
         score: 加权总分（命中规则权重求和；未命中为 0）。
         reasons: 命中原因列表（按规则表顺序——确定性输出）。
     """

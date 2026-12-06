@@ -28,3 +28,15 @@ async def test_boundary_is_none_without_terminator() -> None:
 async def test_boundary_ignores_pause_marks() -> None:
     """停顿标点不是边界（逗号只作停顿，不切句）。"""
     assert find_sentence_boundary("等等，再说") is None
+
+
+async def test_every_terminator_forms_a_boundary() -> None:
+    """每个句末标点（字面逐一枚举——含半角与换行）各自构成边界（边界紧随其后）。"""
+    for mark in ("。", "！", "？", "?", "!", "；", ";", "…", "\n"):
+        assert find_sentence_boundary("好" + mark + "接") == 2
+
+
+async def test_every_closer_joins_the_sentence() -> None:
+    """每个收尾符号（字面逐一枚举）并入本句（边界落在「句末标点 + 收尾符」之后）。"""
+    for closer in ("”", "’", "」", "』", "）", ")", "】", "》", "〉", '"'):
+        assert find_sentence_boundary("好。" + closer + "接") == 3

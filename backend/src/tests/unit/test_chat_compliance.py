@@ -19,10 +19,12 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
+from loguru import logger
 
 from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.compliance_models import ComplianceGuardSettings
@@ -164,6 +166,32 @@ async def _make_state(
     return service, state
 
 
+@contextmanager
+def _capture_warnings(*origins: str) -> Iterator[list[str]]:
+    """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤，不看文案）。
+
+    Args:
+        origins: 观测的来源函数名（缺省 ``("chat_with_compliance_retry",)``
+            ——共享重试单元的命中告警）。
+
+    Yields:
+        命中 WARNING 记录的来源函数名列表（按记录顺序；不含文案）。
+    """
+    watched = origins or ("chat_with_compliance_retry",)
+    names: list[str] = []
+    handler_id = logger.add(
+        lambda message: names.append(message.record["function"])
+        if message.record["level"].name == "WARNING"
+        and message.record["function"] in watched
+        else None,
+        level="WARNING",
+    )
+    try:
+        yield names
+    finally:
+        logger.remove(handler_id)
+
+
 async def test_compose_injects_persona_contract_after_constitution() -> None:
     """组装位置：角色契约紧跟宪章，先于记忆层与输出格式协议。"""
     _, state = await _make_state(ScriptedGateway([ChatResponseModel(content="好")]))
@@ -193,9 +221,11 @@ async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
     )
     service, state = await _make_state(gateway)
 
-    content = await service.reply(state, "今天好累呀")
+    with _capture_warnings() as warnings:
+        content = await service.reply(state, "今天好累呀")
 
     assert content == _COMPLIANT_TEXT
+    assert warnings == ["chat_with_compliance_retry"]
     assert len(gateway.chat_calls) == 2
     first, retry = gateway.chat_calls
     assert first["params"] is None
@@ -225,28 +255,32 @@ async def test_reply_accepts_second_violation_without_loop() -> None:
 
 
 async def test_reply_guard_disabled_keeps_single_call() -> None:
-    """守卫停用：单次调用，违规回复原样返回。"""
+    """守卫停用：单次调用，违规回复原样返回（不经过共享重试单元——零告警）。"""
     gateway = ScriptedGateway([ChatResponseModel(content=_VIOLATING_TEXT)])
     service, state = await _make_state(
         gateway, settings=ComplianceGuardSettings(_env_file=None, enabled=False)
     )
 
-    content = await service.reply(state, "今天好累呀")
+    with _capture_warnings() as warnings:
+        content = await service.reply(state, "今天好累呀")
 
     assert content == _VIOLATING_TEXT
+    assert warnings == []
     assert len(gateway.chat_calls) == 1
 
 
 async def test_reply_detection_without_retry_when_max_retries_zero() -> None:
-    """重试次数 0：只记录检测、不重试（单次调用）。"""
+    """重试次数 0：命中由共享重试单元记一条告警（文案标明重试已禁用），不发生任何重试（单次调用）。"""
     gateway = ScriptedGateway([ChatResponseModel(content=_VIOLATING_TEXT)])
     service, state = await _make_state(
         gateway, settings=ComplianceGuardSettings(_env_file=None, max_retries=0)
     )
 
-    content = await service.reply(state, "今天好累呀")
+    with _capture_warnings() as warnings:
+        content = await service.reply(state, "今天好累呀")
 
     assert content == _VIOLATING_TEXT
+    assert warnings == ["chat_with_compliance_retry"]
     assert len(gateway.chat_calls) == 1
 
 
@@ -317,9 +351,11 @@ async def test_tool_loop_retry_keeps_tool_evidence_without_tool_surface() -> Non
     )
     service, state = await _make_state(gateway, tools=[spec])
 
-    content = await service.reply(state, "搜一下小鱼干")
+    with _capture_warnings() as warnings:
+        content = await service.reply(state, "搜一下小鱼干")
 
     assert content == _COMPLIANT_TEXT
+    assert warnings == ["chat_with_compliance_retry"]
     assert len(gateway.chat_calls) == 3
     retry = gateway.chat_calls[2]
     retry_messages = retry["messages"]

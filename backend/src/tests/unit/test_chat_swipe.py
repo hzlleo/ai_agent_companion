@@ -13,11 +13,13 @@ variant_index 续编 / meta 协议数据 / 快照恒 None）/ 上下文只回放
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -191,6 +193,32 @@ def _swipe(
         emotion_service=emotion or FakeEmotionService(),
         injection_settings=injection,
     )
+
+
+@contextmanager
+def _capture_warnings(*origins: str) -> Iterator[list[str]]:
+    """收集指定来源函数的 WARNING 记录（按级别与来源函数过滤，不看文案）。
+
+    Args:
+        origins: 观测的来源函数名（缺省 ``("chat_with_compliance_retry",)``
+            ——共享重试单元的命中告警）。
+
+    Yields:
+        命中 WARNING 记录的来源函数名列表（按记录顺序；不含文案）。
+    """
+    watched = origins or ("chat_with_compliance_retry",)
+    names: list[str] = []
+    handler_id = logger.add(
+        lambda message: names.append(message.record["function"])
+        if message.record["level"].name == "WARNING"
+        and message.record["function"] in watched
+        else None,
+        level="WARNING",
+    )
+    try:
+        yield names
+    finally:
+        logger.remove(handler_id)
 
 
 async def _session_with_last_user(env: SwipeEnv, text: str) -> tuple[int, int]:
@@ -523,14 +551,16 @@ async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv
         facts_reader=facts,
         compliance_settings=ComplianceGuardSettings(_env_file=None),
     )
-    created = await service.regenerate_variants(
-        swipe_env.db_session,
-        session_id=swipe_env.session_id,
-        parent_message_id=swipe_env.parent_id,
-        persona=swipe_env.persona,
-        count=2,
-    )
+    with _capture_warnings("chat_with_compliance_retry") as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=2,
+        )
     assert [item.content for item in created] == ["候选一", "候选二"]
+    assert warnings == ["chat_with_compliance_retry", "chat_with_compliance_retry"]
     assert len(gateway.chat_calls) == 4
     nudge = render_compliance_nudge(swipe_env.persona.card.name)
     for retry_call in (gateway.chat_calls[1], gateway.chat_calls[3]):
@@ -547,6 +577,71 @@ async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv
         assert retry_call["purpose"] == first_call["purpose"]
         assert retry_call["intimacy_level"] == first_call["intimacy_level"]
         assert retry_call["intimacy_level"] == 3
+
+
+async def test_regenerate_with_retries_disabled_delivers_the_violating_candidate_and_logs_once_per_candidate(
+    swipe_env: SwipeEnv,
+) -> None:
+    """重试禁用：违规候选原文照常交付（无协议标签即原文可见），逐候选各记一条命中告警。"""
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "作为一个AI，我建议你早点休息。",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+        compliance_settings=ComplianceGuardSettings(_env_file=None, max_retries=0),
+    )
+    nudge = render_compliance_nudge(swipe_env.persona.card.name)
+    with _capture_warnings("chat_with_compliance_retry") as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=2,
+        )
+    assert [item.content for item in created] == [
+        "作为一个AI，我建议你早点休息。",
+        "作为一个AI，我建议你早点休息。",
+    ]
+    assert len(gateway.chat_calls) == 2
+    for call in gateway.chat_calls:
+        assert call["messages"][-1].content != nudge
+    assert warnings == ["chat_with_compliance_retry", "chat_with_compliance_retry"]
+
+
+async def test_regenerate_guard_is_enabled_by_default_when_settings_are_not_passed(
+    swipe_env: SwipeEnv,
+) -> None:
+    """未传合规配置：现场构造默认实例（守卫默认启用，带提醒块重试一次）——生产端点依赖此缺省。"""
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    created = await service.regenerate_variants(
+        swipe_env.db_session,
+        session_id=swipe_env.session_id,
+        parent_message_id=swipe_env.parent_id,
+        persona=swipe_env.persona,
+        count=1,
+    )
+    assert len(gateway.chat_calls) == 2
+    assert (
+        gateway.chat_calls[1]["messages"][-1].content
+        == render_compliance_nudge(swipe_env.persona.card.name)
+    )
+    assert created[0].content == "候选一"
 
 
 async def test_regenerate_keeps_a_clean_candidate_on_one_call(swipe_env: SwipeEnv) -> None:
