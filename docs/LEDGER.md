@@ -99,18 +99,19 @@
 | R3-3 性能基线 | `bench_core.py` 6 项纯函数微基准 + `api_smoke.py` 4 端点进程内冒烟 + 门禁链落位（复审 4×P2 闭环；终局复核 7×P2 闭环） | ✅ merged（PR #37 → main `3f313a6`；评审 head `66b14b3`，终态含 `ecb7714`/`ee9381a`；canonical 证据 `16b07c7c`，历史 `bc71f261`） |
 
 | R4 体验+平台+规模 | R4-1 前端体积治理（路由级 lazy split + 体积门）；R4-2 按 purpose 预算分面（ASR/TTS/voiceprint）；R4-3 实时语音增强（真流式 ASR/TTS + AEC + 移动端采集）；R4-4 SmsForwarder 通道；R4-5 WhatsApp Cloud API 通道；R4-6 GUI 微信容器化（R4-6a PoC 门制品 + 本机栈实测，已合并 PR #45 → `b065bf4`；R4-6b 通道本体，已合并 PR #46 → `232e38e`；Live 推迟）；R4-7 平台化扩展（R4-7a 外部 HTTP 工具扩展注册；R4-7b 条件路由策略 + 内置亲密策略）；R4-8 规模与压测（方案乙：规模基准面 + 瓶颈根修） | 🔄 R4-1 ~ R4-3、R4-4（PR #43）、R4-5（PR #44）、R4-6a（PR #45）、R4-6b（PR #46）已合并；R4-7 已合并（PR #47 主体 + PR #48 跟进批）；R4-8 已合并（PR #51，任务书 `docs/plans/r4-8-scale.md`）；**R4 全部完成**。另：测试提速甲 / 乙已合并（PR #49 / PR #50），丙不做；证据文件已从全部历史移除（见 §2 硬约束 16 与 §7 重写说明） |
-| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，**已合并 PR #56 → main `a3faf7d`**）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，8 步复验证据 `844d68df`，**已合并 PR #57 → main `63ddf34`**）；切片 5 **T26+T27 门禁输入完整性**（coverage 命名空间包盲区 + 证据哈希覆盖全部已跟踪文件 + 闭集门，分支 `fix/t26-t27-gate-inputs`，任务书 `docs/plans/t26-t27-coverage-completeness.md`，Oracle 深审两轮 PASS，8 步复验证据 `98901645`，**已合并 PR #58 → main `ee1295f`**）；切片 6 **R5-1a 语音单元**（T14 流式起点回放候选帧 + T9 回复按说话顺序，分支 `fix/r5-1a-voice-order`，任务书 `docs/plans/r5-1a-voice.md`，Oracle 深审四轮 PASS，8 步复验证据 `d494b179`，**已合并 PR #59 → main `2f10c16`**）；切片 7 **停机路径小修**（T29–T32，本地分支 `fix/stop-path-t29-t32`，实现已提交未推送；Oracle 二审 FAIL——T30 所选修法无法兑现，待用户在 §4「T30 停机收尾修法」三案中重新拍板）；切片 8 **前端依赖漏洞**（T33，分支 `chore/frontend-deps-t33`，任务书 `docs/plans/frontend-deps-t33.md`，Oracle 两轮 PASS，8 步复验证据 `89a2a109`，**已合并 PR #60 → main `bdf1952`**）；切片 9 **T8 流式合规守卫 + 换一变体**（T8 + T34，分支 `fix/chat-stream-guard-t8`，任务书 `docs/plans/t8-t34-stream-guard.md`，实现已提交，进行中）；后续按 §6 分片顺序（T11 → T12，均已拍板） |
+| 技术债清零（Live 前置） | 用户 2026-12-01 拍板：1 全仓结构化错误码；2 扩展工具 schema 编译器根修（三层切法）；3「未部署」≠记账不管——所有已记项改为待修；4 修正所有技术债；完成后用户去部署机做 Live | 🔄 切片 1 schema 编译器已合并（PR #52）；切片 2 结构化错误码已合并（PR #53）；技术债总清单已入仓（PR #54，§6）；切片 3 T1 已合并（PR #55）；切片 4 **T6+T7 coverage-gates 接 xdist**（分支 `perf/coverage-xdist`，任务书 `docs/plans/t6-coverage-xdist.md`，实现已提交，Oracle 深审已闭合，8 步复验证据 `7f09d6de`，**已合并 PR #56 → main `a3faf7d`**）；切片 4b **T6 外溢第一批**（T25 心跳停机路径的确定性用例 + 证据哈希根纳入采集配置，分支 `fix/t6-spillover`，任务书 `docs/plans/t6-spillover.md`，Oracle 深审两轮 PASS，8 步复验证据 `844d68df`，**已合并 PR #57 → main `63ddf34`**）；切片 5 **T26+T27 门禁输入完整性**（coverage 命名空间包盲区 + 证据哈希覆盖全部已跟踪文件 + 闭集门，分支 `fix/t26-t27-gate-inputs`，任务书 `docs/plans/t26-t27-coverage-completeness.md`，Oracle 深审两轮 PASS，8 步复验证据 `98901645`，**已合并 PR #58 → main `ee1295f`**）；切片 6 **R5-1a 语音单元**（T14 流式起点回放候选帧 + T9 回复按说话顺序，分支 `fix/r5-1a-voice-order`，任务书 `docs/plans/r5-1a-voice.md`，Oracle 深审四轮 PASS，8 步复验证据 `d494b179`，**已合并 PR #59 → main `2f10c16`**）；切片 7 **停机路径小修**（T29–T32，本地分支 `fix/stop-path-t29-t32`，实现已提交未推送；Oracle 二审 FAIL——T30 所选修法无法兑现；用户 2026-12-06 已拍板方案 A 并并入 WhatsApp / QQ（§4「T8 评审期间与之后的拍板」），待写任务书复工）；切片 8 **前端依赖漏洞**（T33，分支 `chore/frontend-deps-t33`，任务书 `docs/plans/frontend-deps-t33.md`，Oracle 两轮 PASS，8 步复验证据 `89a2a109`，**已合并 PR #60 → main `bdf1952`**）；切片 9 **T8 流式合规守卫 + 换一变体**（T8 + T34，分支 `fix/chat-stream-guard-t8`，任务书 `docs/plans/t8-t34-stream-guard.md`，Oracle 深审十五轮、末轮 PASS 0 发现，8 步复验证据 `cbf11b01`，**已合并 PR #61 → main `c81860a`**）；切片 10 **T40 文档数字真相门扫描口径**（措辞扫描不再扫任何被 Git 忽略的文件，分支 `fix/doc-counts-ignored-scope`，任务书 `docs/plans/doc-counts-ignored-scope.md`，进行中）；后续按 §6 分片顺序 |
 
-**当前分支状态**（2026-12-05 核对）：
-- main：`bdf1952`（PR #60 合并点）——R1–R4 全部完成 + 技术债切片 1–7（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54 / T1 PR #55 / T6+T7 PR #56 / T6 外溢第一批 PR #57 / T26+T27 PR #58 / R5-1a 语音单元 PR #59 / 前端依赖漏洞 PR #60）。
+**当前分支状态**（2026-12-06 核对）：
+- main：`c81860a`（PR #61 合并点）——R1–R4 全部完成 + 已合并的技术债切片（schema 编译器 PR #52 / 结构化错误码 PR #53 / 技术债总清单 PR #54 / T1 PR #55 / T6+T7 PR #56 / T6 外溢第一批 PR #57 / T26+T27 PR #58 / R5-1a 语音单元 PR #59 / 前端依赖漏洞 PR #60 / T8 + T34 PR #61）；停机路径小修（切片 7）仍在本地分支，未合并。
 - `perf/coverage-xdist`：T6+T7，已随 PR #56 合并，远端分支仍在，可删除。
 - `fix/t6-spillover`：T6 外溢第一批，已随 PR #57 合并到 main `63ddf34`，远端分支仍在，可删除（切片记录见第 5 节）。
 - `fix/t26-t27-gate-inputs`：T26+T27，已随 PR #58 合并到 main `ee1295f`，远端分支仍在，可删除（切片记录见第 5 节）。
 - `fix/r5-1a-voice-order`：R5-1a 语音单元（T14+T9），已随 PR #59 合并到 main `2f10c16`，远端分支仍在，可删除（切片记录见第 5 节）。
 - `chore/frontend-deps-t33`：前端依赖漏洞（T33），已随 PR #60 合并到 main `bdf1952`，远端分支仍在，可删除（切片记录见第 5 节）。
-- `fix/chat-stream-guard-t8`：T8 流式合规守卫 + T34 换一变体，基于 main `bdf1952`，进行中（任务书 `docs/plans/t8-t34-stream-guard.md`）。
-- `fix/stop-path-t29-t32`：停机路径小修（T29–T32），**仅在本地、未推送**，基于 `2f10c16`（合并前需先并入 main）；T30 修法待用户重新拍板（§4）。
-- 远端除 main、上述已合并的五支外无其他分支（`fix/schema-compiler` 已随 PR #52 合并后删除）；历史堆叠分支均已合入 main；T8 与停机路径分支尚未推送。
+- `fix/chat-stream-guard-t8`：T8 流式合规守卫 + T34 换一变体，已随 PR #61 合并到 main `c81860a`，远端分支仍在、未删（删否由用户定；切片记录见第 5 节）。
+- `fix/doc-counts-ignored-scope`：T40 文档数字真相门的措辞扫描不再扫任何被 Git 忽略的文件，基于 main `c81860a`，进行中（任务书 `docs/plans/doc-counts-ignored-scope.md`）。
+- `fix/stop-path-t29-t32`：停机路径小修（T29–T32），**仅在本地、未推送**，基于 `2f10c16`（合并前需先并入 main）；分支上的 T29 / T31 / T32 实现与 T30 的旧修法已提交，T30 已拍板方案 A 并并入 WhatsApp / QQ（§4），待写任务书复工。
+- 远端除 main 外有上述六支已合并的分支（均未删）；切片 10 的分支推送后加入其中；历史堆叠分支均已合入 main；停机路径分支尚未推送。
 
 ## 4. 全部拍板记录（原文语义）
 
@@ -233,6 +234,41 @@
 **流程授权**（用户，2026-12-05 下午）：用户外出期间主 Agent 持续按 §6 顺序推进（Live 测试除外；遇需额外拍板的事项才暂停）；CI 全绿且 Oracle 明确 PASS 后，可经 `gh pr merge --merge` 直接合并 PR（沿用合并提交，与此前合并方式一致）。
 
 落地顺序：语音单元（T14+T9）→ 停机路径小修（T29–T32）→ 前端依赖（T33）→ T8 + 换一换（T8、T34）→ T11 → T12。
+
+### T8 评审期间与之后的拍板（用户，2026-12-05 晚至 2026-12-06）
+
+| 事项 | 方案 | 选定 |
+|---|---|---|
+| T30 停机收尾修法（三案见下表；搁置分支上按旧选法落地的实现经 Oracle 用真实 `ChannelRouter` 做 A/B 证明兑现不了——连接在 worker 收尾等待开始前已关闭，在途回复送不出去，且每次优雅停机误报两条 ERROR） | A 连接保留到 worker 收尾完成 / B 保留现实现、只改叙述 / C 回到与三个同族 runner 一致 | A，并**并入 WhatsApp / QQ** |
+| 模型条目的能力字段 | — | **必须项**：`max_context_length`（上下文总长）/ `max_input_tokens`（最大输入）/ `max_output_tokens`（最大输出）——用户确认的名字；记新债项 T39 |
+| T11 的重发预算 | 写死预算 / 用户原则（见本节末） | 用户原则 |
+| T11 的两项取舍 | — | 附件不参与延迟重发；值班报告与提醒投递纳入延迟重发——接受 |
+| T13 SmsForwarder 发送者归一 | 甲 按形态分流 / 乙′ 按报文声明的 `kind` 分流 | 乙′ |
+| T18 search 错误码 | 三方案 | 甲：收编为 `ErrorCode` 成员 |
+| T21 顶层 `parameters` 断言键 | 甲 顶层也用白名单、装配期拒绝 / 丙 记为例外 | 甲，并顺手强制顶层 `type: object` |
+| T35 + T36（实时语音两个既有缺陷） | 纳入计划 / 不纳入 | 都纳入，合成一个小片（R5-1b），T36 在前，排在 T11、T12 之后 |
+| T37 `eslint` 9.39.5 已被上游弃用 | 甲 单独一片升到 10 / 乙 留在 9.x 只升小版本 / 丙 不处理 | 甲，单独一片，排在最后 |
+| T38 网关 `stream_by_role` 的返回标注（T8 评审观察） | 收紧为 `AsyncGenerator` / 保持 `AsyncIterator` 加运行期检查 | 收紧为 `AsyncGenerator`，去掉生产代码里的运行期 `inspect.isasyncgen`；之后分小片做 |
+| T40 文档数字真相门的扫描口径（T8 收尾时发现：措辞扫描会扫进被 Git 忽略的本地文件） | 甲 把 `.omo` 等加进写死的跳过清单 / 乙 由 Git 判定 / 丙 不改脚本、只约定笔记写法 | **不扫描任何被 Git 忽略的文件**（用户原话） |
+| 台账第 3 节「当前分支状态」 | 留给下一片的台账首提交（惯例） / 现在更新 | 现在更新（随 T40 的分支） |
+
+**T30 三案**（原文自搁置分支 `fix/stop-path-t29-t32` 的台账移入）：
+
+| 方案 | 做法 | 优点 | 缺点 |
+|---|---|---|---|
+| A 连接保留到 worker 收尾完成（根修） | 停机改为三步：停止接单 → 连接与收帧循环保留到 worker 收尾完成（上限 3 秒）→ 关连接。需要新的任务书 | 真正兑现「在途回复获得收尾时间」；无误报 | 改动 runner 生命周期与 client 的停机语义，中等体量，审查轮数更多 |
+| B 保留现实现，只改叙述 | 叙述改成「处理跑完并落库、回复帧不可送达」，并消除误报 | 改动最小 | 要给误报加特例分支或文档豁免，违反硬约束 20，不推荐 |
+| C 回到与三个同族 runner 一致 | 取消 worker + 清空队列（丢弃计数告警），文档如实 | 停机最快、无误报、与同族一致 | 在途回复仍被打断（与 main 现状相同） |
+
+**并入 WhatsApp / QQ**（用户同意）：两个通道的出站是普通 HTTP 调用、不依赖 runner 持有的连接，只需把「立即取消 worker」改成「在途的那一条有界做完（同一上限），队列中未开始的照旧丢弃并计数」；短信转发只进不出，不做；抖音 / GUI 微信另议。
+
+**T11 原则**（用户原话）：「重发预算 和 其他类似地方都要做成基于模型 上下文长度、最大输入输出 和 对应公式派生的（如果不适合做成公式派生的，那就必须做成可配置的，当前值为默认值）。」范围是「全仓存量的硬编码上限都清一遍」；「派生公式必须按具体情况具体分析，一次性让 Oracle 审计一遍并给出推荐方案」。
+
+**模型条目三字段**（用户原话）：「是必须项，这是在最初设计中的一部分，如果没有是违规。」主 Agent 核实：`git log --all -S` 对这三个名字均为 0 个提交——从未实现（不是回归），仓库文档也没有这条设计的原文；`LlmModelEntry` 今天只有 name / provider / base_url / api_key_env / model / roles / concurrency / multimodal / default_params（含 `max_tokens`）。须补模型条目模型与校验、注册表接口、管理台表单、配置向导、示例模板，以及存量配置的迁移策略；与既有 `default_params.max_tokens`（单次请求的最大生成数）的关系待审计裁决；排在派生工作之前。
+
+**T13 乙′**：用户原选甲（按形态分流）；Oracle 二次审查否决——两段包名与带点的 ASCII 联系人名同形（`John.Smith` 与 `com.whatsapp`），形态分不开，甲做不到「联系人名维持现状」。乙′：`kind=notification` 且发送者呈包名形态（Android applicationId 规则：按 `.` 切段，段数 ≥ 2 且每段匹配 `^[A-Za-z][A-Za-z0-9_]*$`）时键取原串（保留点与大小写），其余一律沿用今天的电话归一；只改 `parse_sms_forwarder_payload` 的通知分支。用户对「手机模板是否带 `kind`」答复「不确定」→ 按乙′ 推进，并加三层保障：`kind` 缺失且原始发送者呈包名形态时每进程一次告警；通道文档写明「App 通知的转发模板必须携带 kind」；Live 验收清单加一条。
+
+**T18 甲**：`SEARCH_BUDGET_EXCEEDED` → 429、`SEARCH_DISABLED` → 503，国际化消息表 1:1 补两条；收编后 `ToolResultModel.error_code` 可收紧为真闭集。
 
 ## 5. 工程实现事实（恢复续跑所需）
 
@@ -3751,17 +3787,17 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T8 | 流式路径合规守卫不重试 | P2 | 缓解台账 | 2026-12-05 拍板甲 + 乙（§4「R5-1 拆片与修法拍板」）：有界首段缓冲 + 收尾时追加一次角色提醒；并入 T34（换一换生成面）；独立切片 | ✅ 已合并（PR #61，§5） |
 | T9 | 实时语音多段转写完成序 | P2 | 缓解台账 | 2026-12-05 拍板：段序 + 纪元（只计取消在途轮次的打断），生成入口有界重排；等待上限 `REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS`（默认 2000ms，0 = 不等待） | ✅ 已闭合（`fix/r5-1a-voice-order`，§5） |
 | T10 | 声纹不可解析容器回落声明值（MP3/OGG/WebM/MP4） | P2 | 缓解台账 | 容器头探测（MP3 frame header / OGG page / ISO-BMFF box）或供应商元数据字段；目标 R5-2 | 待修（R5-2） |
-| T11 | TG 429 `retry_after` 夹取 1..30s 单次重试 | P2 | 缓解台账 | 2026-12-05 拍板甲 + 丙（§4「R5-1 拆片与修法拍板」）：路由器层延迟重发 + runner 改队列加 2 个 worker；独立切片 | 待修（独立切片） |
+| T11 | TG 429 `retry_after` 夹取 1..30s 单次重试 | P2 | 缓解台账 | 2026-12-05 拍板甲 + 丙（§4「R5-1 拆片与修法拍板」）：路由器层延迟重发 + runner 改队列加 2 个 worker；独立切片。2026-12-06 补充拍板（§4「T8 评审期间与之后的拍板」）：附件不参与延迟重发，值班报告与提醒投递纳入延迟重发；重发预算不写死——按用户原则由模型上下文长度、最大输入输出与对应公式派生，不适合公式派生的做成可配置、当前值为默认值（范围：全仓存量的硬编码上限；派生公式先由 Oracle 一次性审计） | 待修（独立切片；排在 T39 与上限派生工作之后） |
 | T12 | 注释门对测试面豁免 | P3 | 缓解台账 | 2026-12-05 拍板乙：全量要求——测试文件内 `Test*` 容器类也要中文 docstring（约 264 处，逐处手写，禁脚本批量改写）；独立切片 | 待修（独立切片） |
-| T13 | SmsForwarder 通知发送者归一碰撞面（仅点位置不同的包名共用会话） | P2 | 缓解台账 | 点分段归一或保留原始包名作为会话键一部分；目标 R5-3（**需产品决定点语义**——拍板点） | 待拍板（R5-3） |
+| T13 | SmsForwarder 通知发送者归一碰撞面（仅点位置不同的包名共用会话） | P2 | 缓解台账 | 2026-12-06 拍板乙′（§4「T8 评审期间与之后的拍板」；原选甲经 Oracle 二次审查否决）：按报文声明的 `kind` 分流——通知且发送者呈包名形态时键取原串（保留点与大小写），其余沿用电话归一；三层保障：`kind` 缺失且发送者呈包名形态时每进程一次告警、通道文档写明通知模板必须携带 `kind`、Live 验收清单加一条 | 待修（排在 T30-A 之后） |
 | T14 | 流式 ASR 起始边界：VAD 防抖候选帧仅入批量缓冲，流式最终稿可能缺句首 | P2 | 缓解台账 | 把 VAD 候选帧纳入流式起点（起说确认后回放候选帧）并更新固化用例；目标 R5-1 | ✅ 已闭合（`fix/r5-1a-voice-order`，§5） |
 | T15 | 梦境 `stats` / `decisions` JSON 动态键 | — | 缓解台账 | **已记录例外**（不排期）；随 memory 域 schema 批次转模型时一并迁移 | 例外 |
 | T16 | 拦截命中（peer 回传面外工具名）只记 debug 日志 | P3 | R4-7 Oracle 可选后续 | 群聊注入探测若要告警或计数，需抬到 info/warn | 待修（Live 前） |
 | T17 | 策略增删改无管理 API（只能手改 `config.yaml` + 重启；注册表写会覆盖未加载的手改） | P3 | R4-7 跟进批 | 注册表 API 增 `route_policies` / `role_bindings` 编辑端点，走既有 `_rebuild_from_disk` 路径 | 待修（Live 前） |
-| T18 | `ErrorCode` 收编 search 字面量 `"SEARCH_BUDGET_EXCEEDED"` / `"SEARCH_DISABLED"`（现为 `str` 常量，`ToolErrorCode` 因此只能是混合空间） | P3 | 结构化错误码 | 需 `http_status` + i18n 1:1 + 三方案拍板；收编后 `error_code` 可收紧为真闭集 | 待拍板 |
+| T18 | `ErrorCode` 收编 search 字面量 `"SEARCH_BUDGET_EXCEEDED"` / `"SEARCH_DISABLED"`（现为 `str` 常量，`ToolErrorCode` 因此只能是混合空间） | P3 | 结构化错误码 | 2026-12-06 拍板甲（§4「T8 评审期间与之后的拍板」）：收编为 `ErrorCode` 成员——`SEARCH_BUDGET_EXCEEDED` → 429、`SEARCH_DISABLED` → 503，国际化消息表 1:1 补两条；收编后 `ToolResultModel.error_code` 可收紧为真闭集 | 待修 |
 | T19 | `wire 契约破坏` 第三处（`test_wechat_gui_client.py:169`，wechat_gui 自身异常） | P3 | 结构化错误码 | wechat_gui_client 自带码后 prose-pin 可降至 70 | 待修（随 T18） |
 | T20 | budget 码改名变异对生产侧不成立（`test_search_tool.py:141` fake 用字面量构造、`:148` 断同一字面量；生产常量 `search_service.py:83` 的值全仓无字面量钉住） | P3 | 结构化错误码 Oracle 深审 | 既有测试结构合规于 §3.2.3；加一条 `search_service` 直测断常量值 | 待修 |
-| T21 | schema 编译器记台账 7 项：D-config 整文件 fail-loud（loader 明示策略）；非必填非可空字段显式 `null` 被接受（良性）；`^abc$` 对 `"abc\n"` Python 匹配 Rust 拒（core 更严）；顶层 `parameters` 断言键不受属性层白名单约束（原样进 LLM 面）；E2-E4（skipped reason 无消费者 / chat+duty 装配两次日志 / `except ValidationError` 在 config 层已校验后不可达）；`_reject_inverted_ranges` 类型无关；嵌套 `object` 不展开 | P3 | schema 编译器 | 逐项判定：D-config / `null` / `$` 语义 / 嵌套 object 为**设计内**（记台账即可）；顶层 `parameters` 断言键（`oneOf` 等）应拒绝（**修**）；E2 reason 应进管理台（**修**，随 T17）；E3/E4 随 T17 重构消除 | 部分待修 |
+| T21 | schema 编译器记台账 7 项：D-config 整文件 fail-loud（loader 明示策略）；非必填非可空字段显式 `null` 被接受（良性）；`^abc$` 对 `"abc\n"` Python 匹配 Rust 拒（core 更严）；顶层 `parameters` 断言键不受属性层白名单约束（原样进 LLM 面）；E2-E4（skipped reason 无消费者 / chat+duty 装配两次日志 / `except ValidationError` 在 config 层已校验后不可达）；`_reject_inverted_ranges` 类型无关；嵌套 `object` 不展开 | P3 | schema 编译器 | 逐项判定：D-config / `null` / `$` 语义 / 嵌套 object 为**设计内**（记台账即可）；顶层 `parameters` 断言键（`oneOf` 等）应拒绝（**修**）；E2 reason 应进管理台（**修**，随 T17）；E3/E4 随 T17 重构消除；顶层 `parameters` 断言键 2026-12-06 拍板甲（§4「T8 评审期间与之后的拍板」）——顶层也用白名单、装配期拒绝，并顺手强制顶层 `type: object` | 部分待修 |
 | T22 | enum 顺序依赖观察 4：顶层混合类型 enum + 字符串约束——**已由 schema 编译器根修（PR#52）闭合** | — | R4-7 跟进批 | 三层切法（己/丁/戊），`type ∧ enum` 交集语义，两序一致 | ✅ 已闭合 |
 | T23 | Ollama `pull` 在 fake-ip 代理下失败（SSRF 检查拒 `198.18.0.0/15`，无开关） | P3 | R4-8 工具链 | 环境问题非代码；长期解法：代理 `fake-ip-filter` 加 `*.ollama.ai` / `*.r2.cloudflarestorage.com`；已手动导入 bge-m3 | 环境项（用户侧） |
 | T24 | `_annotation_for` 等 schema 编译器死代码 / 探针库 `/tmp/opencode/ext_probe/` 维护 | — | schema 编译器 | 已删；探针库是 Oracle 工作区，不入仓 | ✅ 已闭合 |
@@ -3769,30 +3805,33 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 | T26 | coverage 发现不了从未被导入的模块：`app` / `packages` 是 PEP 420 命名空间包，`source_pkgs` 形态下未执行文件的发现不运行；`include_namespace_packages` 在该形态下无效（且该项只在 `[report]` 段被识别，写在 `[run]` 段会被忽略并告警）。现状影响为零（227 个模块全部被导入） | P3 | T6 Oracle 深审 | 2026-12-05 拍板乙 + 甲。甲：`.coveragerc-xdist` 改目录形态 `source = ${COVERAGE_SOURCE_ROOT}/app, ${COVERAGE_SOURCE_ROOT}/packages`（任务行注入绝对路径）+ `[report] include_namespace_packages = true`，从未导入的模块按 0% 计入所在分组；乙：`check_coverage_per_module.py` 加 `--source-root` 磁盘-报告完整性检查（缺文件即退出 1 并列出） | ✅ 已闭合（`fix/t26-t27-gate-inputs`，§5） |
 | T27 | 证据哈希根仍缺门禁链会读取的文件：`frontend/tsconfig.json`（及 `tsconfig.node.json`，决定 tsc 门的严格度）、`frontend/index.html`（vite 构建入口）、`backend/.env.example`（surface-check 读）、四个 lock 文件 | P3 | T6 外溢 Oracle 深审 | 2026-12-05 两次拍板（§4「技术债清零拍板」）：哈希根覆盖 git 跟踪的全部常规文件——首批八个文件之外再补 `backend/alembic.ini`、`frontend/.npmrc`、三个沙盒树的清单 / 锁文件 / Dockerfile 及其余已跟踪文件、`docs/**`、CI 定义与仓库根元数据文件；新增根 `gates` 链内的闭集门 `scripts/check_hash_roots.py`（已跟踪文件 = 哈希文件，不等即红）；前端安装任务改 `npm ci`（不写锁文件）。纳入即改变此后所有 sha8，且记录证据的台账提交本身会改变 sha8 | ✅ 已闭合（`fix/t26-t27-gate-inputs`，§5） |
 | T28 | 企微长连接 `_heartbeat_loop` 同时带两套停机机制（停机事件 + 任务取消）：对终止而言停机事件那套冗余，唯一效用是压掉停机请求之后、取消送达之前窗口里的一条 ping；全仓 7 个通道 runner 与企微长连接客户端的「可被停机打断的等待」至少三种写法并存 | P3 | T6 外溢切片观察 | 2026-12-05 拍板先不动：Oracle 评估结论为不抽共享停机基建（差异主要是需求不同，抽取不修任何缺陷），双机制对终止冗余但不是缺陷（§4「技术债清零拍板」） | 已闭合（拍板维持现状） |
-| T29 | 企微停机落在握手或订阅窗口时，订阅命令在停机请求之后发出，状态停在 `connecting`，`run()` 不返回，优雅停机退化为应答超时或 5s 强杀并误记 ERROR「订阅被拒」 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：握手返回后检查停机（根修，约 2 行） | 待修（停机路径小修，语音单元之后） |
-| T30 | `wecom_runner.py` `_shutdown_workers` 的 docstring 写「哨兵优先；超时 cancel 兜底」，代码放完哨兵即 cancel 全部 worker，在途回复被立即打断，哨兵残留队列 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：真正实现哨兵优先加有界等待再 cancel，在途回复获得收尾时间 | 待修（停机路径小修，语音单元之后） |
-| T31 | `core/background_tasks.py` `shutdown` 把宽限期内以异常终止的后台任务静默吞掉，无日志 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：`register()` 统一挂终态日志回调（与 app 层 `_log_channel_task_termination` 同形） | 待修（停机路径小修，语音单元之后） |
-| T32 | `core/background_tasks.py` `shutdown` 超时分支的日志恒为「仍有 0 个任务未退出，强制 cancel」——真正的取消由 gather 在超时瞬间发出，该分支只对 drain 期间新注册的任务有效 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：保留分支处理新注册任务，日志如实 | 待修（停机路径小修，语音单元之后） |
+| T29 | 企微停机落在握手或订阅窗口时，订阅命令在停机请求之后发出，状态停在 `connecting`，`run()` 不返回，优雅停机退化为应答超时或 5s 强杀并误记 ERROR「订阅被拒」 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：握手返回后检查停机（根修，约 2 行） | 待修（停机路径小修 T30-A；实现已在搁置分支 `fix/stop-path-t29-t32` 上，经 Oracle 二轮审查无阻断发现，随该片并入 main） |
+| T30 | `wecom_runner.py` `_shutdown_workers` 的 docstring 写「哨兵优先；超时 cancel 兜底」，代码放完哨兵即 cancel 全部 worker，在途回复被立即打断，哨兵残留队列 | P3 | Oracle 停机路径评估（2026-12-05） | 2026-12-05 选「真正实现哨兵优先加有界等待再 cancel」——实现后经 Oracle 用真实 `ChannelRouter` 做 A/B 证明兑现不了（连接在 worker 收尾等待开始前已关闭，在途回复送不出去，且每次优雅停机误报两条 ERROR）；2026-12-06 重新拍板**方案 A**（三案见 §4）：连接保留到 worker 收尾完成（上限 3 秒），并并入 WhatsApp / QQ | 待修（T30-A：停机改为三步，需新任务书；排在全仓硬编码上限审计之后） |
+| T31 | `core/background_tasks.py` `shutdown` 把宽限期内以异常终止的后台任务静默吞掉，无日志 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：`register()` 统一挂终态日志回调（与 app 层 `_log_channel_task_termination` 同形） | 待修（停机路径小修 T30-A；实现已在搁置分支上，经 Oracle 二轮审查无阻断发现，随该片并入 main） |
+| T32 | `core/background_tasks.py` `shutdown` 超时分支的日志恒为「仍有 0 个任务未退出，强制 cancel」——真正的取消由 gather 在超时瞬间发出，该分支只对 drain 期间新注册的任务有效 | P3 | Oracle 停机路径评估（2026-12-05） | 已拍板：保留分支处理新注册任务，日志如实 | 待修（停机路径小修 T30-A；实现已在搁置分支上，经 Oracle 二轮审查无阻断发现，随该片并入 main） |
 | T33 | 前端依赖审计：`npm audit` 报 7 个漏洞——6 个 moderate 是 `minimatch` 10.2.6 加依赖它的五个 `@typescript-eslint/*` 8.72.2（`eslint-plugin` / `parser` / `typescript-estree` / `type-utils` / `utils`），`6.16.0 - 8.72.2` 是受影响区间；critical 是 `cross-spawn` 7.0.6；均为开发 / 构建期工具链，不进前端产物 | P3 | T26+T27 切片（`npm ci` 的输出） | 2026-12-05 拍板甲（§4「R5-1 拆片与修法拍板」）：单独微片——升级依赖、提交锁文件；已落地：`npm audit fix --package-lock-only`，13 个条目换版本 / 1 新增 / 0 删除，`package.json` 不动，审计清零 | ✅ 已闭合（`chore/frontend-deps-t33`，§5） |
 | T34 | 「换一换」重生成路径不跑合规守卫：`chat/swipe.py` 直接调用网关生成，是流式路径之外第二个无守卫的生成面 | P2 | R5-1 调研（2026-12-05） | 2026-12-05 拍板甲：并入 T8 一起修（换一换是非流式，接上既有重试即可） | ✅ 已合并（并入 T8——PR #61，§5） |
-| T35 | 前一语段的流式识别握手仍在途时下一段起说：`_start_stream_asr_if_available` 因握手缓冲已存在而早退（早退发生在前导帧播种之前），下一段拿不到自己的流式连接——唯一的连接是前一段的握手句柄，完成后因语段已切被取消（零帧）；下一段静默退回批量转写（终稿完整），但失去真增量 partial，残留握手在途期间下一段的节流批量 partial 也被抑制（该窗口内下一段没有任何中途字幕），且降级不计数、不告警。基线 main `ee1295f` 即存在（Oracle 探针在两棵树上结果相同） | P2（严重度可按真实后果重判——终稿不缺） | R5-1a 语音单元 Oracle 深审（2026-12-05） | 候选修法：下一段起说时播种自己的前导帧并起自己的握手；先完成的握手不得清掉属于别的语段的握手缓冲；补一条握手重叠用例 | 待拍板（约束 2.3：是否入 Plan） |
-| T36 | 打断之后排队话语停滞：客户端手动打断、或打断在途轮次的语音被 VAD 丢弃（过短）且其后没有新语音时，待生成通道里的话语没有任何开轮触发点；此时客户端发 `end`，排空循环空转到空闲超时，以 `idle_timeout` 关闭并丢弃排队话语。基线 main `ee1295f` 即存在 | P2 | R5-1a 语音单元 Oracle 深审（2026-12-05） | 候选修法：`_trigger_barge_in` 的保留队列分支末尾补一次生成入口放行尝试，并给排空循环加「槽位空闲、通道非空却无人开轮」的守卫 | 待拍板（约束 2.3：是否入 Plan） |
-| T37 | 前端的 `eslint` 9.39.5 已被上游标记为不再支持（安装时打一行弃用警告；最新 10.16.0）。不是安全告警（审计已清零）；升到 10 是 Semver-major，可能要改 eslint 配置与插件 | P3 | T33 切片 Oracle 审查 | 三案：甲 单独一片升到 10 / 乙 留在 9.x 只升小版本（整体已不再支持，只是推后）/ 丙 不处理（每次安装一条弃用警告，工具链停留在无支持版本） | 待拍板 |
+| T35 | 前一语段的流式识别握手仍在途时下一段起说：`_start_stream_asr_if_available` 因握手缓冲已存在而早退（早退发生在前导帧播种之前），下一段拿不到自己的流式连接——唯一的连接是前一段的握手句柄，完成后因语段已切被取消（零帧）；下一段静默退回批量转写（终稿完整），但失去真增量 partial，残留握手在途期间下一段的节流批量 partial 也被抑制（该窗口内下一段没有任何中途字幕），且降级不计数、不告警。基线 main `ee1295f` 即存在（Oracle 探针在两棵树上结果相同） | P2（严重度可按真实后果重判——终稿不缺） | R5-1a 语音单元 Oracle 深审（2026-12-05） | 候选修法：下一段起说时播种自己的前导帧并起自己的握手；先完成的握手不得清掉属于别的语段的握手缓冲；补一条握手重叠用例 | 已拍板纳入计划（§4「T8 评审期间与之后的拍板」）：与 T36 合成小片 R5-1b，T36 在前，排在 T11、T12 之后 |
+| T36 | 打断之后排队话语停滞：客户端手动打断、或打断在途轮次的语音被 VAD 丢弃（过短）且其后没有新语音时，待生成通道里的话语没有任何开轮触发点；此时客户端发 `end`，排空循环空转到空闲超时，以 `idle_timeout` 关闭并丢弃排队话语。基线 main `ee1295f` 即存在 | P2 | R5-1a 语音单元 Oracle 深审（2026-12-05） | 候选修法：`_trigger_barge_in` 的保留队列分支末尾补一次生成入口放行尝试，并给排空循环加「槽位空闲、通道非空却无人开轮」的守卫 | 已拍板纳入计划（§4「T8 评审期间与之后的拍板」）：与 T35 合成小片 R5-1b，T36 在前，排在 T11、T12 之后 |
+| T37 | 前端的 `eslint` 9.39.5 已被上游标记为不再支持（安装时打一行弃用警告；最新 10.16.0）。不是安全告警（审计已清零）；升到 10 是 Semver-major，可能要改 eslint 配置与插件 | P3 | T33 切片 Oracle 审查 | 三案：甲 单独一片升到 10 / 乙 留在 9.x 只升小版本（整体已不再支持，只是推后）/ 丙 不处理（每次安装一条弃用警告，工具链停留在无支持版本） | 已拍板甲（§4「T8 评审期间与之后的拍板」）：单独一片升到 10，排在最后 |
+| T38 | 网关 `stream_by_role` 的返回标注是宽化的 `AsyncIterator`，实际恒为异步生成器；流式首段门只能靠运行期 `inspect.isasyncgen` 关闭被弃的流，对非生成器迭代器会静默跳过 | P3 | T8 切片评审观察 | 2026-12-06 拍板（§4「T8 评审期间与之后的拍板」）：标注收紧为 `AsyncGenerator`，去掉生产代码里的运行期 `inspect.isasyncgen`（由编译器把关）；动网关与客户端契约面及其测试替身 | 待修（之后分小片做） |
+| T39 | 模型条目缺三个能力字段：`LlmModelEntry` 今天只有 name / provider / base_url / api_key_env / model / roles / concurrency / multimodal / default_params（含 `max_tokens`），没有上下文总长与最大输入——用户确认这是最初设计的一部分，「如果没有是违规」；仓库全部历史里从未实现过 | P2 | 2026-12-05 用户拍板（§4「T8 评审期间与之后的拍板」） | 补 `max_context_length` / `max_input_tokens` / `max_output_tokens`：模型条目模型与校验、注册表接口、管理台表单、配置向导、示例模板，以及存量配置的迁移策略；与既有 `default_params.max_tokens`（单次请求的最大生成数）的关系待审计裁决；排在派生工作之前 | 待修（新记） |
+| T40 | 文档数字真相门的措辞扫描（`scripts/check_doc_counts.py` `_wording_files`）按写死的目录名剪枝后走整棵仓库目录树，会扫进任何没被剪到的被 Git 忽略文件（本地 `.omo/`、`.mypy_cache/`、`backend/coverage.json` 等；`coverage*` 只剪目录不剪文件，与模块 docstring 的说法不符）——本地 `gates` 因此被忽略目录里的笔记绊红，CI 不受影响 | P3 | T8 切片收尾时发现（2026-12-06） | 2026-12-06 拍板（§4「T8 评审期间与之后的拍板」）：不扫描任何被 Git 忽略的文件——由 Git 判定，写死的跳过清单不再是正确性的依据 | 待修（分支 `fix/doc-counts-ignored-scope`） |
 
-**拍板点（修前须用户决定）**：T13（SmsForwarder 点语义——产品决策）、T18（`ErrorCode` 收编——三方案）、T21（顶层 `parameters` 断言键是否拒绝——建议拒绝）。T26、T27、T28–T34 与 R5-1 的修法、排期已于 2026-12-05 拍板（§4「技术债清零拍板」「R5-1 拆片与修法拍板」）。T35、T36（R5-1a 语音单元 Oracle 深审发现的两个既有缺陷）是否入 Plan 待用户定（约束 2.3）。T37（`eslint` 升到 10 与否）待用户定（约束 2.3）。T30 的停机收尾修法待用户在三案中重新拍板（§4「T30 停机收尾修法」）。
+**拍板点（修前须用户决定）**：目前没有——T13（乙′）、T18（甲）、T21（甲）、T35 / T36（纳入计划）、T37（甲）、T30（方案 A 并入 WhatsApp / QQ）、T38、T39、T40 均已于 2026-12-06 拍板（§4「T8 评审期间与之后的拍板」）。T26、T27、T28–T34 与 R5-1 的修法、排期已于 2026-12-05 拍板（§4「技术债清零拍板」「R5-1 拆片与修法拍板」）。
 
-**建议分片顺序**（Live 前置）：① T1（已完成）→ ② T6+T7（已完成）→ ③ T6 外溢第一批 T25（已完成）→ ④ T26+T27（已合并 PR #58）→ ⑤ R5-1a 语音单元 T14+T9（PR #59）→ ⑥ T29–T32 停机路径小修 → ⑦ T33 前端依赖微片 → ⑧ T8 + T34 → ⑨ T11 → ⑩ T12 → ⑪ T10（R5-2）→ ⑫ T2/T3/T4（R4-8 遗留，有 bench 验收）→ ⑬ T16/T17/E2-E4（注册表 API，同一切片）→ ⑭ T13/T18/T19/T20/T21（待拍板后）。⑤–⑩ 各自一个 PR（2026-12-05 拍板）。
+**建议分片顺序**（Live 前置；2026-12-06 更新）。已完成：① T1 → ② T6+T7 → ③ T6 外溢第一批 T25 → ④ T26+T27（PR #58）→ ⑤ R5-1a 语音单元 T14+T9（PR #59）→ ⑥ T33 前端依赖微片（PR #60）→ ⑦ T8 + T34（PR #61）。待做：⑧ T40 文档数字真相门扫描口径（小片）→ ⑨ 全仓硬编码上限审计（Oracle 只读，不开分支——T11 原则的第一步）→ ⑩ T30-A 停机路径小修（吸收搁置分支上的 T29 / T31 / T32，并入 WhatsApp / QQ）→ ⑪ T13（乙′）→ ⑫ T39 模型条目三字段 → ⑬ 上限派生工作（按审计结论分片）→ ⑭ T11 → ⑮ T12 → ⑯ R5-1b（T36 在前，T35 在后）→ ⑰ T38 → ⑱ T37 → ⑲ T10（R5-2）→ ⑳ T2/T3/T4（R4-8 遗留，有 bench 验收）→ T16/T17/E2-E4（注册表 API，同一切片）→ T18 → T21。R5-1 批与各技术债片各自一个 PR（2026-12-05 拍板）。
 
 ### 缓解台账（非根修，已排期）
 
 | 项 | 现状 | 为何暂不根修 | 根修方案 + 目标批次 |
 |---|---|---|---|
-| 流式路径合规守卫不重试 | `stream_reply` 已逐块交付消费方，助手腔检测命中时不重试（只覆盖非流式 `reply`） | 流式输出无法回撤已发送块；重生成会造成可见重复 | 有界首段缓冲（首句成稿前完成检测）或在收尾时追加一次角色提醒纠偏；目标 R5-1 |
+| 流式路径合规守卫不重试 | **已闭合**（T8 流式合规守卫 + T34，PR #61，§5）：首段门有界缓冲——命中即关掉首条流、带角色提醒重开一次；放行之后才失守的，给下一轮留一次角色提醒；换一变体每个候选都过守卫 | — | 已根修 |
 | 实时语音多段转写完成序 | **已闭合**（R5-1a 语音单元，§5）：多段转写可并行，最终稿带着语段序号与纪元进入待生成通道，生成入口按说话顺序有界重排 | — | 已根修：等待上限 `REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS`（默认 2000ms，0 = 不等待） |
 | 声纹不可解析容器回落声明值 | MP3 / OGG / WebM / MP4 等容器在零依赖探测面（`voiceprint_audio.py`）不解析，时长 / 采样率沿用上传方声明值（`source=declared`）；WAV / 裸 PCM 已实测 | 当前无容器解析依赖；引入探测库或元数据读取会扩大依赖面，且语音样本主形态为 WAV / PCM | 容器头探测（MP3 frame header / OGG page / ISO-BMFF box）或供应商元数据字段；目标 R5-2 |
 | TG 429 `retry_after` 夹取 1..30s 单次重试 | 出站 429 按 `parameters.retry_after` 夹取到 1..30s 后单次重试，其余错误不重试 | 单次重试是成本 / 时延的可预测边界；持续限流需上层退避与再入队 | 可取消的预算内退避 + 失败消息再入队（不阻塞 send 调用）；目标 R5-1 |
 | 注释门对测试面豁免 | `check_chinese_comments.py` 整树豁免 `tests/` 与 `test_*.py` | 测试 docstring 以用例名 / 行为说明为主，强制 Google 段落会显著增噪 | 对测试 helper 采用放宽策略（仅要求中文说明，不强制 Args/Returns）；目标 R5-1 |
-| SmsForwarder 通知发送者归一碰撞面 | 仅点位置不同的包名共用会话（`com.example.app` / `com.exampleapp` → 同一 `sms:` 会话键） | 归一规则未区分包名点号语义；收紧需产品决定点号是否参与会话身份 | 点分段归一或保留原始包名作为会话键的一部分；目标 R5-3（需产品决定点语义） |
+| SmsForwarder 通知发送者归一碰撞面 | 仅点位置不同的包名共用会话（`com.example.app` / `com.exampleapp` → 同一 `sms:` 会话键） | 归一规则未区分包名点号语义；修法须由产品决定（2026-12-06 已拍板乙′，§4） | 按报文声明的 `kind` 分流——通知且发送者呈包名形态时键取原串（保留点与大小写），其余沿用电话归一；排在 T30-A 之后 |
 | 流式 ASR 起始边界 | **已闭合**（R5-1a 语音单元，§5）：`SPEECH_START` 携带确认帧之前的候选帧，会话用它们给流式握手缓冲播种；`test_realtime_session_streaming.py` 的固化用例已改为从首帧起喂 | — | 已根修；握手仍在途时下一段拿不到流式连接是另一个既有缺陷（T35） |
 | 梦境 `stats` / `decisions` JSON 动态键 | `ff_dream_runs.stats` / `decisions` 为 JSON 列，写入 `DreamRunStatsModel` / `DreamDecisionModel` 的 dump 形态，列类型仍是 `dict` / `list` | 无当前缺陷；转 Pydantic 列需 TypeDecorator + 迁移，成本高于本批收益 | **已记录例外**（不排期）；随 memory 域 schema 批次转模型时一并迁移 |
 
