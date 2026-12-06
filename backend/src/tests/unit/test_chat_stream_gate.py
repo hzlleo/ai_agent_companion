@@ -28,6 +28,7 @@ from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.prompts import render_compliance_nudge
 from packages.harness.chat.service import ChatService
+from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.dtos import PageResponse
 from packages.harness.core.time_utils import now_ms
 from packages.harness.database.engine import db_engine_holder
@@ -57,7 +58,7 @@ class GateScriptedGateway:
     """门专用脚本化网关——每次流式调用按预设分块产出并记录请求。
 
     Attributes:
-        calls: 流式调用记录（逐调用：消息 / 参数 / 关键字参数 / 该调用的
+        calls: 流式调用记录（逐调用：角色 / 消息 / 参数 / 关键字参数 / 该调用的
             生成器被拉取的分块个数——提前关停时小于脚本分块总数；``closed``：
             该调用的生成器已被关闭——读完或被上层关停）。
         events: 调用与关闭的先后顺序记录（逐条 ``("call", 序号)`` /
@@ -87,6 +88,7 @@ class GateScriptedGateway:
         """记录流式请求并按当前调用的分块脚本逐块产出（调用 / 关闭事件入 ``events``）。"""
         plan = self._plans[min(len(self.calls), len(self._plans) - 1)]
         record: dict[str, Any] = {
+            "role": role,
             "messages": list(messages),
             "params": params,
             "kwargs": kwargs,
@@ -341,6 +343,8 @@ async def test_violating_opening_closes_the_stream_and_retries_once(
     assert gateway.chat_calls == []
     assert warnings == ["_stream_with_gate"]
     first_call, retry_call = gateway.calls
+    assert first_call["role"] == ModelRole.CHAT
+    assert retry_call["role"] == ModelRole.CHAT
     assert first_call["pulled"] == 2
     assert retry_call["pulled"] == 2
     assert first_call["closed"] is True
@@ -431,13 +435,13 @@ async def test_disabled_guard_holds_nothing() -> None:
 
 
 async def test_opening_without_terminator_is_released_at_the_cap() -> None:
-    """无句末边界的首段在字符帽放行：帽前零交付，帽到即整体放行。"""
-    gateway = GateScriptedGateway([["一" * 119, "二", "三"]])
+    """无句末边界的首段在字符帽放行：帽前零交付，把缓冲推到 120 字符及以上的首个分块整体放行（此处 126 字符——不截断）。"""
+    gateway = GateScriptedGateway([["一" * 119, "二" * 7, "三"]])
     service, state = await _make_service(gateway)
 
     pieces = await _run_stream(service, state, "在吗")
 
-    assert pieces == ["一" * 119 + "二", "三"]
+    assert pieces == ["一" * 119 + "二" * 7, "三"]
     assert len(gateway.calls) == 1
 
 
@@ -515,6 +519,7 @@ async def test_pending_reminder_is_added_to_the_next_stream_once() -> None:
 
     assert "".join(pieces) == "来啦。"
     assert len(gateway.calls) == 1
+    assert gateway.calls[0]["messages"][-1].role == ChatMessageRole.SYSTEM
     assert gateway.calls[0]["messages"][-1].content == render_compliance_nudge("大肥鱼")
     assert state.pending_compliance_nudge is False
 

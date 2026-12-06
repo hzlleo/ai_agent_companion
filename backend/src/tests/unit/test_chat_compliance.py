@@ -34,6 +34,7 @@ from packages.harness.chat.prompts import (
     render_persona_contract,
 )
 from packages.harness.chat.service import ChatService, compose_messages
+from packages.harness.config.model_entry import ModelRole
 from packages.harness.llm.llm_models import (
     ChatMessageRole,
     ChatResponseModel,
@@ -229,6 +230,7 @@ async def test_reply_retries_once_with_nudge_and_bumped_temperature() -> None:
     assert len(gateway.chat_calls) == 2
     first, retry = gateway.chat_calls
     assert first["params"] is None
+    assert retry["role"] == ModelRole.CHAT
     retry_messages = retry["messages"]
     assert retry_messages[-1].role == ChatMessageRole.SYSTEM
     assert retry_messages[-1].content == render_compliance_nudge("大肥鱼")
@@ -255,7 +257,7 @@ async def test_reply_accepts_second_violation_without_loop() -> None:
 
 
 async def test_reply_guard_disabled_keeps_single_call() -> None:
-    """守卫停用：单次调用，违规回复原样返回（不经过共享重试单元——零告警）。"""
+    """守卫停用：单次调用，违规回复原样返回（经共享重试单元——守卫停用即原文返回，零告警）。"""
     gateway = ScriptedGateway([ChatResponseModel(content=_VIOLATING_TEXT)])
     service, state = await _make_state(
         gateway, settings=ComplianceGuardSettings(_env_file=None, enabled=False)
@@ -330,6 +332,24 @@ async def test_reply_retry_uses_configured_bump() -> None:
     assert gateway.chat_calls[1]["params"].temperature == pytest.approx(1.2)
 
 
+async def test_reply_retries_when_the_configured_threshold_is_lowered() -> None:
+    """阈值下调（0.5）：道歉开场（单条得分 1.0——默认阈值 2.0 之下）也触发重试，回复取重试文本。"""
+    gateway = ScriptedGateway(
+        [
+            ChatResponseModel(content="抱歉打扰了"),
+            ChatResponseModel(content="今天也辛苦啦"),
+        ]
+    )
+    service, state = await _make_state(
+        gateway, settings=ComplianceGuardSettings(_env_file=None, threshold=0.5)
+    )
+
+    content = await service.reply(state, "今天好累呀")
+
+    assert content == "今天也辛苦啦"
+    assert len(gateway.chat_calls) == 2
+
+
 async def test_tool_loop_retry_keeps_tool_evidence_without_tool_surface() -> None:
     """工具循环分支：重试保留工具轮证据与包裹，但不带工具面、不重跑工具。"""
     gateway = ScriptedGateway(
@@ -387,6 +407,7 @@ async def test_pending_reminder_is_added_to_the_next_reply_once() -> None:
 
     await service.reply(state, "今天好累呀")
 
+    assert gateway.chat_calls[0]["messages"][-1].role == ChatMessageRole.SYSTEM
     assert gateway.chat_calls[0]["messages"][-1].content == render_compliance_nudge("大肥鱼")
     assert state.pending_compliance_nudge is False
 

@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10686,
+    "asserts": 10697,
     "raises": 809,
     "files": 248
   },
@@ -193,9 +193,9 @@
       "digest": "65d3e1f52abb1a72e00e932c5311a9b2f781ce8245fb09b2dfb097a3c354a278"
     },
     "backend/src/tests/unit/test_chat_compliance.py": {
-      "asserts": 55,
+      "asserts": 59,
       "raises": 2,
-      "digest": "a0c6708d0344736254e6c244a2e6eccbce4a7c71865757f0f031df5fd8589e7a"
+      "digest": "6f3c96fb93ef39d4e9f0e8ed30bfabb25a63910ef7db023d1b0ed02cfd100af8"
     },
     "backend/src/tests/unit/test_chat_core_memory.py": {
       "asserts": 52,
@@ -248,14 +248,14 @@
       "digest": "61fdeaed47f5b1f79887e4e66d0c934589eaefee9fb868f100bf1f9ea51b48bb"
     },
     "backend/src/tests/unit/test_chat_stream_gate.py": {
-      "asserts": 76,
+      "asserts": 79,
       "raises": 0,
-      "digest": "f939fe4a2bef29e907d3f084136763ff4b0d4f4b50b9b71a06c4d0b136470edf"
+      "digest": "ba92c045ed1b350b1ba70dbaef5a28d1a2ffa1e59da20c3c9852df37192d8f3c"
     },
     "backend/src/tests/unit/test_chat_swipe.py": {
-      "asserts": 98,
+      "asserts": 102,
       "raises": 11,
-      "digest": "1393f9597f499074898aad8571ec8373429b63f07982554171f0f576b9f865e0"
+      "digest": "b617207a3aa35a0528790a2e31f1ce53cdc5defba2e03b011d4c788c002c4e99"
     },
     "backend/src/tests/unit/test_chat_swipe_api.py": {
       "asserts": 29,
@@ -980,7 +980,7 @@
     "backend/src/tests/unit/test_sentence_boundary.py": {
       "asserts": 6,
       "raises": 0,
-      "digest": "29472a3aa334a75a75e26d2a4eb05e82904ab9de9ab3fe124cf3213dc7db1437"
+      "digest": "f30e7a8e7c045bd08a9d6958e9129667c94fa175af7098a1c4ed6f4263a48b39"
     },
     "backend/src/tests/unit/test_skills_api.py": {
       "asserts": 39,

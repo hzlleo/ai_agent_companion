@@ -12,7 +12,7 @@ from packages.harness.chat.sentence_boundary import find_sentence_boundary
 
 async def test_boundary_returns_index_after_first_terminator() -> None:
     """边界下标在首个句末标点之后（``text[:下标]`` 为含标点的完整一句）。"""
-    assert find_sentence_boundary("你好。今天") == 3
+    assert find_sentence_boundary("你好。今天？") == 3
 
 
 async def test_boundary_skips_closers_and_repeated_terminators() -> None:

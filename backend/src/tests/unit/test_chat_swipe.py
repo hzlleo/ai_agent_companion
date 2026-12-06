@@ -28,6 +28,7 @@ from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.injection_models import InjectionGuardSettings
 from packages.harness.chat.prompts import UNTRUSTED_LABEL_DEFAULT, render_compliance_nudge
 from packages.harness.chat.swipe import SwipeService
+from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatMessageRole, ChatResponseModel
 from packages.harness.memory.dtos import (
@@ -564,6 +565,7 @@ async def test_regenerate_retries_a_violating_candidate_once(swipe_env: SwipeEnv
     assert len(gateway.chat_calls) == 4
     nudge = render_compliance_nudge(swipe_env.persona.card.name)
     for retry_call in (gateway.chat_calls[1], gateway.chat_calls[3]):
+        assert retry_call["role"] == ModelRole.CHAT
         assert retry_call["messages"][-1].content == nudge
         assert retry_call["params"] is not None
         assert retry_call["params"].temperature == pytest.approx(1.0)
@@ -642,6 +644,39 @@ async def test_regenerate_guard_is_enabled_by_default_when_settings_are_not_pass
         == render_compliance_nudge(swipe_env.persona.card.name)
     )
     assert created[0].content == "候选一"
+
+
+async def test_regenerate_guard_default_reads_the_environment(
+    swipe_env: SwipeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未传合规配置：现场构造默认实例读取环境变量——生产端点不传配置，环境是变体守卫唯一的配置通道。
+
+    环境把重试次数降为 0（``COMPLIANCE_MAX_RETRIES=0``）：违规候选照常交付，
+    共享重试单元照常记一条命中告警、不发生重试（单次调用）。
+    """
+    monkeypatch.setenv("COMPLIANCE_MAX_RETRIES", "0")
+    gateway = ScriptedGateway(
+        [
+            "作为一个AI，我建议你早点休息。",
+            "候选一",
+        ]
+    )
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+    )
+    with _capture_warnings() as warnings:
+        created = await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=swipe_env.session_id,
+            parent_message_id=swipe_env.parent_id,
+            persona=swipe_env.persona,
+            count=1,
+        )
+    assert created[0].content == "作为一个AI，我建议你早点休息。"
+    assert len(gateway.chat_calls) == 1
+    assert warnings == ["chat_with_compliance_retry"]
 
 
 async def test_regenerate_keeps_a_clean_candidate_on_one_call(swipe_env: SwipeEnv) -> None:
