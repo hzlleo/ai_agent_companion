@@ -159,23 +159,23 @@ Expected for the implementer: exit 0, `51 passed` — the 47 that exist today an
 
 ### §3.3 Mutation matrix (one row per clause of §1; listed before the implementation; observed by the main agent with a local executor, then reverted)
 
-"U1" is `test_refresh_statistics_captures_and_restores_query_timeout`, "U2" `test_refresh_statistics_restores_timeout_when_analyze_fails`, "U3" `test_refresh_statistics_restores_timeout_when_index_refresh_fails`, "U4" `test_statistics_index_refresh_failure_does_not_break_upsert`, "U5" `test_warm_up_ensures_schema_then_refreshes`, "U6" `test_warm_up_swallows_index_refresh_failure`, "S1" `test_build_index_refresh_sql_exact`.
+"U1" is `test_refresh_statistics_captures_and_restores_query_timeout`, "U2" `test_refresh_statistics_restores_timeout_when_analyze_fails`, "U3" `test_refresh_statistics_restores_timeout_when_index_refresh_fails`, "U4" `test_statistics_index_refresh_failure_does_not_break_upsert`, "U5" `test_warm_up_ensures_schema_then_refreshes`, "U6" `test_warm_up_swallows_index_refresh_failure`, "U7" `test_warm_up_swallows_analyze_failure`, "U8" `test_statistics_failure_does_not_break_upsert`, "U9" `test_refresh_statistics_rejects_unreadable_timeout`, "S1" `test_build_index_refresh_sql_exact`.
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
 | 1 | the index refresh runs on every statistics refresh | `seekdb_store`: the two lines of the call removed | U1, U3, U4, U5, U6 |
-| 2 | after the ANALYZE | `seekdb_store`: the call moved before the ANALYZE | U1, U2, U5 |
-| 3 | before the restore | `seekdb_store`: the call moved after the `finally` | U1 |
+| 2 | after the ANALYZE | `seekdb_store`: the call moved before the ANALYZE | U1, U2, U3, U4, U5 |
+| 3 | before the restore | `seekdb_store`: the call moved to the end of the `finally`, after the restore | U1, U2, U3 |
 | 4 | once | `seekdb_store`: the call executed twice | U1 |
-| 5 | a failure is raised, not hidden | `seekdb_store`: the call wrapped so that its driver error is swallowed | U3 |
+| 5 | a failure is raised, not hidden | `seekdb_store`: the call wrapped so that its driver error is swallowed | U3, U4 |
 | 6 | under `index_refresh` | `seekdb_store`: the operation name left at `"analyze"` | U3 |
 | 7 | the restore still runs | `seekdb_store`: on a failed call the connection is closed and the restore skipped | U3 |
-| 8 | no call after a failed ANALYZE | `seekdb_store`: the call moved into the `finally` | U1, U2 |
-| 9 | the statement is the builder's | `store`: the builder returns another string | S1, U1, U5, U6 |
+| 8 | no call after a failed ANALYZE | `seekdb_store`: the call moved into the `finally`, ahead of the restore | U2, U3, U9 |
+| 9 | the statement is the builder's | `store`: the builder returns another string | S1 |
 | 10 | the background task swallows | `seekdb_store`: `_refresh_statistics_quietly` re-raising after its warning | U4 |
 | 11 | and says so | `seekdb_store`: the warning of `_refresh_statistics_quietly` removed | U4 |
-| 12 | the start-up survives it | `seekdb_store`: `warm_up` re-raising `BusinessException` | U6 |
-| 13 | the task reference is cleared | `seekdb_store`: `_stats_task` cleared only when the sequence succeeded | U4 |
+| 12 | the start-up survives it | `seekdb_store`: `warm_up` re-raising after its warning | U6, U7 |
+| 13 | the task reference is cleared | `seekdb_store`: `_stats_task` cleared only when the sequence succeeded | U4, U8 |
 
 Control that is not a row: the threshold cases that count ANALYZE statements (419–452, 475–485, 520–531, 575–597) — they must stay green on every row, because none of them reads the new statement. A row that turns one of them red is a wrong mutant, not a finding.
 
@@ -183,7 +183,7 @@ Not rows: the two integration cases. The first can fail without the fix only by 
 
 ### §3.4 Observed
 
-Recorded by the main agent after the implementation.
+Observed, by the main agent with a local executor, on the tree of the implementation commit: thirteen rows, each red on the cases the column names and on no others, and every row restored to the state it found; the threshold cases stayed green on every row, as the control requires. The first run contradicted seven rows of the column as it was first written. Rows 2 and 3 omitted the failure cases: with the call ahead of the ANALYZE the failing-call case finds no ANALYZE behind it, and with the call after the restore its failure comes out under the wrong name. Row 5 omitted the background case — a hidden failure never reaches the warning that case asserts. Row 8 named the sequence case, which stays green: moved into the `finally` ahead of the restore, the call runs in the same order on the success path, and what the mutant breaks is the failed path — the call runs after a failed ANALYZE, under the wrong name, and once more on the closed connection of the unreadable-timeout case. Row 9 named three store cases, which compare the builder's output with itself: only the builder's own case pins the literal. Rows 12 and 13 omitted one existing case each, which the same mutants turn red. The executor had two defects of its own on the first run — a mutant indented one level too little, which broke the collection of the module, and an anchor that matched in two functions — both fixed before the rows were re-run.
 
 ---
 
@@ -233,9 +233,15 @@ Acceptance narrative for the LEDGER: "The statistics refresh of the SeekDB index
 
 ## §7 Review record
 
-### Main-agent review before Oracle
+### Main-agent review before Oracle (on the implementer's delivery)
 
-Recorded when the implementer's delivery is judged against this book.
+| Point | What it was | Disposition |
+|---|---|---|
+| implementer | The delivery matched the book in every named point — eight files, 51 passed, lint and typecheck clean — and reported no disagreement. It reported one slip of its own: a function header dropped and restored in the middle of an edit | Read in the diff before any gate ran: the sequence, the operation name, the docstrings, the six unit cases and the two integration files are as §1 and §3.2 say; nothing outside the whitelist changed; `test_delete_counts_toward_threshold` is intact |
+| main agent 1 | Four phrases of the delivery were broader than the facts: the builder's docstring called the index refresh the tail step of the sequence, and `warm_up` and `warm_memory_store` said the sequence ends with it — the restore of the session timeout is the last step; and the docstring of the start-up failure case named the ANALYZE where the case asserts the index refresh | Each reworded by the main agent before the gates ran: the step after the ANALYZE; the vector index is refreshed after the ANALYZE; the case's docstring made to match its assertions |
+| main agent 2 | Seven rows of §3.3 named sets the first run contradicted — §3.4 lists them — and the executor had two defects of its own | The column rewritten from the observation; the executor fixed; the six rows re-run |
+
+Verified after these corrections: the targeted command 51 passed; lint and typecheck clean; `tests-seekdb` 16 passed, twice; the matrix as §3.4 records; the acceptance probe — the case's steps and `drain_statistics()` followed by a dense search at once, 0 empty results in 60 rounds, and the statistics sequence with the index refresh at 406–516 ms for 3 000 rows, 524–761 ms for 30 000 and 618–720 ms for 100 000; the scale benchmark's gate before the change PASS, twenty cases within three times the baseline medians. The benchmark after the change and the repo gates are recorded with the review rounds.
 
 ### Oracle reviews
 
