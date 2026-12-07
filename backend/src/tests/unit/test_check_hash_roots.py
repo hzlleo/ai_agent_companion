@@ -5,7 +5,8 @@
 指针（模式 160000）、合并冲突态的同路径多条去重、双向差集按排序返回、
 集合相等退出 0 / 存在差集退出 1 并点名文件；git 无法执行或返回非零时
 退出 2；真实仓库用例要求 git 已跟踪的每个常规文件都被哈希、被哈希的每个
-文件都被 git 跟踪——任一方向出现差集即退出 1。
+文件都被 git 跟踪——任一方向出现差集即退出 1；继承的 ``GIT_INDEX_FILE`` /
+``GIT_DIR`` 经 ``git_scope`` 剔除，两种指向下入口仍退出 0。
 
 脚本以 ``importlib`` 从仓库 ``scripts/`` 直接加载（脚本不是 backend/src
 包树的成员，无法经包导入；且 conftest 在收集期把 CWD 切到 scratch 目录，
@@ -48,6 +49,11 @@ def _load_script() -> ModuleType:
 
 
 MODULE = _load_script()
+
+
+def _git(repo: Path, *args: str) -> None:
+    """在临时仓库内运行 git 命令（非零退出即抛出）。"""
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
 async def test_parse_tracked_paths_drops_submodule_pointers() -> None:
@@ -125,7 +131,7 @@ async def test_main_exits_two_when_git_fails(
             stderr=b"fatal: not a git repository",
         )
 
-    monkeypatch.setattr(MODULE.subprocess, "run", fake_run)
+    monkeypatch.setattr(MODULE.git_scope.subprocess, "run", fake_run)
     assert MODULE.main([]) == 2
     assert "fatal: not a git repository" in capsys.readouterr().err
 
@@ -138,9 +144,39 @@ async def test_main_exits_two_when_git_is_missing(
     def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         raise FileNotFoundError("No such file or directory: 'git'")
 
-    monkeypatch.setattr(MODULE.subprocess, "run", fake_run)
+    monkeypatch.setattr(MODULE.git_scope.subprocess, "run", fake_run)
     assert MODULE.main([]) == 2
     assert "No such file or directory" in capsys.readouterr().err
+
+
+async def test_main_passes_under_inherited_index_and_git_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """继承的 ``GIT_INDEX_FILE`` / ``GIT_DIR`` 不交给 git：两种指向下入口都退出 0。"""
+    other = tmp_path / "other"
+    other.mkdir()
+    _git(other, "init", "-q", "-b", "main")
+    (other / "seed.txt").write_text("seed\n", encoding="utf-8")
+    _git(other, "add", "seed.txt")
+    _git(
+        other,
+        "-c",
+        "user.name=probe",
+        "-c",
+        "user.email=probe@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "probe",
+    )
+    empty_index = tmp_path / "empty-index"
+    empty_index.write_bytes(b"")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(empty_index))
+    assert MODULE.main([]) == 0
+    monkeypatch.delenv("GIT_INDEX_FILE")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert MODULE.main([]) == 0
+    monkeypatch.delenv("GIT_DIR")
 
 
 async def test_repository_hashes_every_tracked_file_and_nothing_else() -> None:
