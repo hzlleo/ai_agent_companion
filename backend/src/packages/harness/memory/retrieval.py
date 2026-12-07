@@ -712,8 +712,8 @@ async def warm_memory_store(store: MemoryStore) -> None:
     存储形态分派：:class:`SeekDBStore` 执行建表与统计刷新——该刷新的序列在
     ANALYZE 之后刷新向量索引（使刷新调用前已提交的行立即可向量检索）；SQLite
     回退存储没有优化器统计概念，是文档化的 no-op。SeekDB 的建表失败向上
-    抛出（装配期 fail loud），统计刷新失败在存储内部只告警——ANALYZE 失败时
-    dense 检索退回退化计划但仍可用。
+    抛出（装配期 fail loud），统计刷新失败在存储内部只告警——统计未就绪时
+    （如此前从未成功 ANALYZE）ANALYZE 再失败，dense 检索退回退化计划但仍可用。
 
     Args:
         store: 已装配的记忆检索存储（app 启动期由 :func:`build_memory_store`

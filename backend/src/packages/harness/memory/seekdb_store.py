@@ -347,7 +347,7 @@ class SeekDBStore:
             await self.refresh_statistics()
         except Exception:
             logger.opt(exception=True).warning(
-                "SeekDB 启动期统计或向量索引刷新失败（已吞没——统计未刷新时检索退回退化计划）"
+                "SeekDB 启动期统计或向量索引刷新失败（已吞没——统计未就绪时检索退回退化计划）"
             )
 
     async def refresh_statistics(self) -> None:
@@ -510,7 +510,7 @@ class SeekDBStore:
                         except _ERROR_BASE as restore_exc:
                             conn.close()
                             logger.warning(
-                                "SeekDB 会话语句超时恢复失败（统计已刷新）: reason={!r}",
+                                "SeekDB 会话语句超时恢复失败（ANALYZE 成功时统计已刷新）: reason={!r}",
                                 f"{type(restore_exc).__name__}: {restore_exc}",
                             )
         except _ERROR_BASE as exc:
