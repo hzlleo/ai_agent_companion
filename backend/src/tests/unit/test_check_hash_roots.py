@@ -12,8 +12,9 @@
 包树的成员，无法经包导入；且 conftest 在收集期把 CWD 切到 scratch 目录，
 路径一律从本文件位置推导，不依赖工作目录）。建临时仓库的用例在第一条
 git 命令之前把 ``HOME`` 与 ``XDG_CONFIG_HOME`` 指向空目录、把用户级与
-系统级 git 配置指向空设备、清掉环境注入的配置项与模板目录。加载助手在
-本文件内重复一份而非跨测试模块导入——测试模块之间保持零依赖。
+系统级 git 配置指向空设备、清掉环境注入的配置项、模板目录与三个仓库
+定位变量。加载助手在本文件内重复一份而非跨测试模块导入——测试模块
+之间保持零依赖。
 """
 
 from __future__ import annotations
@@ -62,8 +63,8 @@ def _git(repo: Path, *args: str) -> None:
 def _isolate_git_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """隔离 git 环境；须先于第一条 git 命令。
 
-    用户级与系统级配置指向空设备，环境注入的配置项与模板目录一并清掉——
-    用例建的临时仓库因此不受运行它的那台机器的影响。
+    用户级与系统级配置指向空设备，环境注入的配置项、模板目录与三个仓库
+    定位变量一并清掉——用例建的临时仓库因此不受运行它的那台机器的影响。
 
     Args:
         monkeypatch: pytest 的补丁夹具。
@@ -75,8 +76,15 @@ def _isolate_git_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
-    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
-    monkeypatch.delenv("GIT_TEMPLATE_DIR", raising=False)
+    for name in (
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_TEMPLATE_DIR",
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+    ):
+        monkeypatch.delenv(name, raising=False)
     for name in list(os.environ):
         if name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
             monkeypatch.delenv(name, raising=False)
