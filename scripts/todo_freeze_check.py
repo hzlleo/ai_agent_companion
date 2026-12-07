@@ -59,9 +59,12 @@ _MARKERS: tuple[str, ...] = ("TODO", "待办", "待定", "暂未")
 def _iter_docs() -> list[Path]:
     """枚举 docs 下的 Markdown 文件——git 不忽略的那些（排序稳定）。
 
+    Returns:
+        文档路径列表；``docs/`` 不存在时为空表，且不询问 git。
+
     Raises:
-        RuntimeError: git 无法执行或返回非零——扫描范围无法判定（见
-            ``git_scope.run_git``）。
+        RuntimeError: ``docs/`` 存在而 git 无法执行或返回非零——扫描范围
+            无法判定（见 ``git_scope.run_git``）。
     """
     if not DOCS_ROOT.is_dir():
         return []
@@ -79,6 +82,10 @@ def count_markers(docs: list[Path] | None = None) -> dict[str, int]:
 
     Returns:
         ``{相对仓库根路径: 出现次数}``。
+
+    Raises:
+        RuntimeError: 未传入 ``docs`` 且 ``docs/`` 存在时，git 无法执行或
+            返回非零——扫描范围无法判定（见 ``_iter_docs``）。
     """
     counts: dict[str, int] = {}
     for path in docs if docs is not None else _iter_docs():

@@ -10,13 +10,16 @@
 
 脚本以 ``importlib`` 从仓库 ``scripts/`` 直接加载（脚本不是 backend/src
 包树的成员，无法经包导入；且 conftest 在收集期把 CWD 切到 scratch 目录，
-路径一律从本文件位置推导，不依赖工作目录）。加载助手在本文件内重复一份
-而非跨测试模块导入——测试模块之间保持零依赖。
+路径一律从本文件位置推导，不依赖工作目录）。建临时仓库的用例在第一条
+git 命令之前把 ``HOME`` 与 ``XDG_CONFIG_HOME`` 指向空目录、把用户级与
+系统级 git 配置指向空设备、清掉环境注入的配置项与模板目录。加载助手在
+本文件内重复一份而非跨测试模块导入——测试模块之间保持零依赖。
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +57,29 @@ MODULE = _load_script()
 def _git(repo: Path, *args: str) -> None:
     """在临时仓库内运行 git 命令（非零退出即抛出）。"""
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+
+def _isolate_git_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """隔离 git 环境；须先于第一条 git 命令。
+
+    用户级与系统级配置指向空设备，环境注入的配置项与模板目录一并清掉——
+    用例建的临时仓库因此不受运行它的那台机器的影响。
+
+    Args:
+        monkeypatch: pytest 的补丁夹具。
+        tmp_path: 用例的临时目录（空的家目录建在其下）。
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    monkeypatch.delenv("GIT_TEMPLATE_DIR", raising=False)
+    for name in list(os.environ):
+        if name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            monkeypatch.delenv(name, raising=False)
 
 
 async def test_parse_tracked_paths_drops_submodule_pointers() -> None:
@@ -153,22 +179,10 @@ async def test_main_passes_under_inherited_index_and_git_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """继承的 ``GIT_INDEX_FILE`` / ``GIT_DIR`` 不交给 git：两种指向下入口都退出 0。"""
+    _isolate_git_environment(monkeypatch, tmp_path)
     other = tmp_path / "other"
     other.mkdir()
     _git(other, "init", "-q", "-b", "main")
-    (other / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(other, "add", "seed.txt")
-    _git(
-        other,
-        "-c",
-        "user.name=probe",
-        "-c",
-        "user.email=probe@example.invalid",
-        "commit",
-        "-q",
-        "-m",
-        "probe",
-    )
     empty_index = tmp_path / "empty-index"
     empty_index.write_bytes(b"")
     monkeypatch.setenv("GIT_INDEX_FILE", str(empty_index))

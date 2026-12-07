@@ -11,8 +11,9 @@
 导入；且 conftest 在收集期把 CWD 切到 scratch 目录，路径一律从本文件
 位置推导，不依赖工作目录）。仓库用例在 pytest 临时目录内构建真实 git
 仓库（``git init`` + ``git add``），并在第一条 git 命令之前把 ``HOME``
-与 ``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备
-——用户或系统的配置与排除文件（含 XDG 默认排除文件）因此够不着用例。
+与 ``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备、
+清掉环境注入的配置项与模板目录——用户或系统的配置与排除文件（含 XDG
+默认排除文件）因此够不着用例。
 加载助手在本文件内重复一份而非跨测试模块导入——测试模块之间保持零依赖。
 """
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -84,6 +86,11 @@ def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    monkeypatch.delenv("GIT_TEMPLATE_DIR", raising=False)
+    for name in list(os.environ):
+        if name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            monkeypatch.delenv(name, raising=False)
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.setattr(MODULE, "REPO_ROOT", repo)

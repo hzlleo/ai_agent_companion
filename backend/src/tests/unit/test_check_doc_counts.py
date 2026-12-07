@@ -1,26 +1,28 @@
 """文档数字真相门脚本措辞扫描范围的行为自证。
 
-覆盖 ``scripts/check_doc_counts.py`` 的十三个用例：被忽略文件与被忽略
+覆盖 ``scripts/check_doc_counts.py`` 的十四个用例：被忽略文件与被忽略
 目录之下的文件不报、未被忽略的未跟踪文件照报、命中忽略规则的已跟踪
 文件照报、索引里的 gitlink 路径不走树（带或不带 ``.git`` 目录）、未登记
 的嵌套仓库照扫而其路径被忽略后整目录不入扫描面、异处同名目录不受
-gitlink 修剪牵连、gitlink 清单失败时入口退出 2、继承的 ``GIT_WORK_TREE``
-不改变扫描面、git 无法执行时入口退出 2、git 失败时退出 2 并把 git 的
-报错写到 stderr、真实仓库上门禁整体退出 0。
+gitlink 修剪牵连、gitlink 清单失败时入口退出 2、被忽略清单失败时入口
+退出 2、继承的 ``GIT_WORK_TREE`` 不改变扫描面、git 无法执行时入口退出 2、
+git 失败时退出 2 并把 git 的报错写到 stderr、真实仓库上门禁整体退出 0。
 
 脚本以 ``importlib`` 从仓库 ``scripts/`` 直接加载（脚本不是 backend/src
 包树的成员，无法经包导入；且 conftest 在收集期把 CWD 切到 scratch 目录，
 路径一律从本文件位置推导，不依赖工作目录）。仓库用例在 pytest 临时目录
 内构建真实 git 仓库（``git init`` + ``git add``，嵌套仓库需要提交的场合
 以显式身份提交），并在第一条 git 命令之前把 ``HOME`` 与
-``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备——
-用户或系统的配置与排除文件（含 XDG 默认排除文件）因此够不着用例。加载
-助手在本文件内重复一份而非跨测试模块导入——测试模块之间保持零依赖。
+``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备、
+清掉环境注入的配置项与模板目录——用户或系统的配置与排除文件（含 XDG
+默认排除文件）因此够不着用例。加载助手在本文件内重复一份而非跨测试
+模块导入——测试模块之间保持零依赖。
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -85,6 +87,11 @@ def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    monkeypatch.delenv("GIT_TEMPLATE_DIR", raising=False)
+    for name in list(os.environ):
+        if name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            monkeypatch.delenv(name, raising=False)
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.setattr(MODULE, "REPO_ROOT", repo)
@@ -263,6 +270,23 @@ async def test_scope_cannot_be_judged_when_the_gitlink_listing_fails(
 
     def fake_run_git(args: Sequence[str], *, root: Path) -> str:
         if "--stage" in args:
+            raise RuntimeError(
+                "git ls-files 失败（门禁需要在 git 工作区内运行）: "
+                "fatal: not a git repository"
+            )
+        return ""
+
+    monkeypatch.setattr(MODULE.git_scope, "run_git", fake_run_git)
+    assert MODULE.main() == 2
+
+
+async def test_scope_cannot_be_judged_when_the_ignored_listing_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """被忽略清单失败 = 扫描范围无法判定：入口退出 2。"""
+
+    def fake_run_git(args: Sequence[str], *, root: Path) -> str:
+        if "--ignored" in args:
             raise RuntimeError(
                 "git ls-files 失败（门禁需要在 git 工作区内运行）: "
                 "fatal: not a git repository"
