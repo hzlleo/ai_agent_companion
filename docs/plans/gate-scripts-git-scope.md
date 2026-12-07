@@ -374,3 +374,7 @@ Verified after this round: the targeted command 47 passed — clean, under `GIT_
 | P3-2 | The record of the fourth review said that `GIT_ATTR_SOURCE` fails `git add` under any value that is not empty; the empty value fails it as well | "Any value, the empty one included" |
 
 No finding of this round touches code; the code tree of the fourth and the fifth review is `3639889`.
+
+### Oracle review 6 (on `f1984c3`, 2026-12-07; documents only)
+
+**PASS — 0 P0, 0 P1, 0 P2, 3 P3**, the scope of a next round "none". The review read the two phrases of the fifth round and the ledger commit, and found the commit within what R3(b) allows. Its three findings were wording of the ledger's slice record — a direction reversed, the count of rounds that re-ran the matrix, the number of docstrings one commit had touched — and one of them was in the PR body as well; all were corrected before the merge, in a commit of the ledger and this book alone. No finding of this round touches code either.
