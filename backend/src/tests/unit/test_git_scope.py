@@ -14,9 +14,9 @@ gitlink 路径列表来自给定仓库的索引。
 临时目录内构建真实 git 仓库（``git init`` + ``git add``，需要提交的场合
 以显式身份提交），并在第一条 git 命令之前把 ``HOME`` 与
 ``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备、
-清掉环境注入的配置项、模板目录与六个仓库定位变量——用户或系统的配置与
-排除文件（含 XDG 默认排除文件）因此够不着用例。加载助手在本文件内重复
-一份而非跨测试模块导入——测试模块之间保持零依赖。
+清掉环境注入的配置项、模板目录、六个仓库定位变量与 ``GIT_ATTR_SOURCE``
+——用户或系统的配置与排除文件（含 XDG 默认排除文件）因此够不着用例。
+加载助手在本文件内重复一份而非跨测试模块导入——测试模块之间保持零依赖。
 """
 
 from __future__ import annotations
@@ -90,6 +90,7 @@ def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         "GIT_OBJECT_DIRECTORY",
         "GIT_COMMON_DIR",
         "GIT_QUARANTINE_PATH",
+        "GIT_ATTR_SOURCE",
     ):
         monkeypatch.delenv(name, raising=False)
     for name in list(os.environ):

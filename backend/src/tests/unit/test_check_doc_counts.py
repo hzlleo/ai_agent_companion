@@ -12,12 +12,12 @@ git 失败时退出 2 并把 git 的报错写到 stderr、真实仓库上门禁�
 包树的成员，无法经包导入；且 conftest 在收集期把 CWD 切到 scratch 目录，
 路径一律从本文件位置推导，不依赖工作目录）。仓库用例在 pytest 临时目录
 内构建真实 git 仓库（``git init`` + ``git add``，嵌套仓库需要提交的场合
-以显式身份提交）；建仓库的用例在第一条 git 命令之前、在真实仓库上运行
-门禁的用例在第一次门禁调用之前，把 ``HOME`` 与 ``XDG_CONFIG_HOME`` 指向
-空目录、把用户级与系统级 git 配置指向空设备、清掉环境注入的配置项、
-模板目录与六个仓库定位变量——用户或系统的配置与排除文件（含 XDG 默认
-排除文件）因此够不着用例。加载助手在本文件内重复一份而非跨测试模块
-导入——测试模块之间保持零依赖。
+以显式身份提交）；建仓库的用例在第一条 git 命令之前、在真实仓库上让
+门禁问到 git 的用例在第一次门禁调用之前，把 ``HOME`` 与
+``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备、
+清掉环境注入的配置项、模板目录、六个仓库定位变量与 ``GIT_ATTR_SOURCE``
+——用户或系统的配置与排除文件（含 XDG 默认排除文件）因此够不着用例。
+加载助手在本文件内重复一份而非跨测试模块导入——测试模块之间保持零依赖。
 """
 
 from __future__ import annotations
@@ -80,11 +80,11 @@ def _isolate_git_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     """隔离 git 环境；须先于第一条 git 命令或第一次门禁调用。
 
     用户级与系统级配置指向空设备；环境注入的配置（``GIT_CONFIG_COUNT`` 及
-    其条目、``GIT_CONFIG_PARAMETERS``）、模板目录与六个仓库定位变量
+    其条目、``GIT_CONFIG_PARAMETERS``）、模板目录、六个仓库定位变量
     （``GIT_DIR``、``GIT_INDEX_FILE``、``GIT_WORK_TREE``、
     ``GIT_OBJECT_DIRECTORY``、``GIT_COMMON_DIR``、``GIT_QUARANTINE_PATH``）
-    一并清掉——用例里的 git 不带上运行它的那台机器的 git 配置，临时仓库
-    也不写进别的仓库。
+    与属性来源 ``GIT_ATTR_SOURCE`` 一并清掉——用例里的 git 不带上运行它
+    的那台机器的 git 配置，临时仓库也不写进别的仓库。
 
     Args:
         monkeypatch: pytest 的补丁夹具。
@@ -106,6 +106,7 @@ def _isolate_git_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         "GIT_OBJECT_DIRECTORY",
         "GIT_COMMON_DIR",
         "GIT_QUARANTINE_PATH",
+        "GIT_ATTR_SOURCE",
     ):
         monkeypatch.delenv(name, raising=False)
     for name in list(os.environ):
