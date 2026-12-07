@@ -5,8 +5,9 @@ ensure_schema 惰性 once 守卫（DDL 只发一次）/ search 行映射
 （description 列名 → 结果 DTO）/ delete 三谓词参数 / 错误映射（驱动
 异常 → INTERNAL_ERROR）/ 池所有权（注入池 close 不关闭池但先取消在途
 统计刷新任务；自持池 close 关闭——monkeypatch 池创建工厂）/ 统计信息
-维护（阈值触发 / 单飞 / 失败隔离 / 关停取消 / 会话超时捕获恢复 /
-启动预热 / 阈值 0 禁用 / 存储器分派）。
+维护（阈值触发 / 单飞 / 失败隔离（含向量索引刷新失败）/ 关停取消 /
+会话超时捕获恢复 / 向量索引刷新序列 / 启动预热（含索引刷新失败吞没）/
+阈值 0 禁用 / 存储器分派）。
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from packages.harness.memory.sqlite_store import SQLiteFallbackStore
 from packages.harness.memory.store import (
     build_analyze_sql,
     build_ensure_schema_sql,
+    build_index_refresh_sql,
     build_query_timeout_read_sql,
     build_set_query_timeout_sql,
     build_upsert_sql,
@@ -349,7 +351,7 @@ async def test_compat_error_base_is_pymysql_error() -> None:
 
 
 async def test_refresh_statistics_captures_and_restores_query_timeout() -> None:
-    """统计刷新：读取当前会话超时 → 抬升到 60s → ANALYZE → 恢复原值。"""
+    """统计刷新：读取当前会话超时 → 抬升到 60s → ANALYZE → 向量索引刷新 → 恢复原值。"""
     pool = FakeSeekDbPool()
     pool.rows = [(10_000_000,)]
     store = SeekDBStore(_config(), pool=pool)
@@ -360,6 +362,7 @@ async def test_refresh_statistics_captures_and_restores_query_timeout() -> None:
         (build_query_timeout_read_sql(), None),
         (build_set_query_timeout_sql(60_000_000), None),
         (build_analyze_sql(), None),
+        (build_index_refresh_sql(), None),
         (build_set_query_timeout_sql(10_000_000), None),
     ]
 
@@ -378,6 +381,25 @@ async def test_refresh_statistics_restores_timeout_when_analyze_fails() -> None:
 
     assert exc_info.value.code == ErrorCode.INTERNAL_ERROR
     assert exc_info.value.details["operation"] == "analyze"
+    assert (build_set_query_timeout_sql(10_000_000), None) in pool.executed
+    assert build_index_refresh_sql() not in [sql for sql, _ in pool.executed]
+
+
+async def test_refresh_statistics_restores_timeout_when_index_refresh_fails() -> None:
+    """统计刷新：向量索引刷新驱动失败 → INTERNAL_ERROR(index_refresh)，恢复语句仍执行。"""
+    import pymysql
+
+    pool = FakeSeekDbPool()
+    pool.rows = [(10_000_000,)]
+    pool.error_prefixes = {"CALL": pymysql.err.OperationalError(1105, "refresh fail")}
+    store = SeekDBStore(_config(), pool=pool)
+
+    with pytest.raises(BusinessException) as exc_info:
+        await store.refresh_statistics()
+
+    assert exc_info.value.code == ErrorCode.INTERNAL_ERROR
+    assert exc_info.value.details["operation"] == "index_refresh"
+    assert (build_analyze_sql(), None) in pool.executed
     assert (build_set_query_timeout_sql(10_000_000), None) in pool.executed
 
 
@@ -472,6 +494,44 @@ async def test_statistics_failure_does_not_break_upsert() -> None:
     assert len(analyses) == 2
 
 
+async def test_statistics_index_refresh_failure_does_not_break_upsert() -> None:
+    """失败隔离：向量索引刷新失败不拖垮写入；后台任务吞没并告警，下次跨阈值重试。"""
+    import pymysql
+    from loguru import logger
+
+    pool = FakeSeekDbPool()
+    pool.error_prefixes = {"CALL": pymysql.err.OperationalError(1105, "refresh fail")}
+    store = SeekDBStore(_config(analyze_row_threshold=1), pool=pool)
+    vec = [0.1, 0.2, 0.3, 0.4]
+
+    await store.upsert([_entry()], [vec])
+    task = store._stats_task
+    assert task is not None
+    records: list[dict[str, Any]] = []
+    handler_id = logger.add(
+        lambda message: records.append(message.record), level="WARNING"
+    )
+    try:
+        await store.drain_statistics()
+    finally:
+        logger.remove(handler_id)
+    assert task.exception() is None
+    assert store._stats_task is None
+    assert any(
+        record["level"].name == "WARNING"
+        and record["function"] == "_refresh_statistics_quietly"
+        for record in records
+    )
+
+    await store.upsert([_entry(ref_id=12)], [vec])
+    await store.drain_statistics()
+
+    analyses = [sql for sql, _ in pool.executed if sql.startswith("ANALYZE")]
+    assert len(analyses) == 2
+    refreshes = [sql for sql, _ in pool.executed if sql == build_index_refresh_sql()]
+    assert len(refreshes) == 2
+
+
 async def test_delete_counts_toward_threshold() -> None:
     """写路径：删除计入累计变更行（两次删除跨阈值触发一次刷新）。"""
     pool = FakeSeekDbPool()
@@ -532,7 +592,7 @@ async def test_threshold_zero_disables_write_path_refresh() -> None:
 
 
 async def test_warm_up_ensures_schema_then_refreshes() -> None:
-    """启动预热：先建表（DDL）再刷新统计（ANALYZE 在 DDL 之后）。"""
+    """启动预热：先建表（DDL）再刷新统计（ANALYZE 与向量索引刷新都在 DDL 之后）。"""
     pool = FakeSeekDbPool()
     store = SeekDBStore(_config(), pool=pool)
 
@@ -542,6 +602,8 @@ async def test_warm_up_ensures_schema_then_refreshes() -> None:
     assert sqls[0] == build_ensure_schema_sql(4)
     assert build_analyze_sql() in sqls
     assert sqls.index(build_ensure_schema_sql(4)) < sqls.index(build_analyze_sql())
+    assert build_index_refresh_sql() in sqls
+    assert sqls.index(build_analyze_sql()) < sqls.index(build_index_refresh_sql())
 
 
 async def test_warm_up_swallows_analyze_failure() -> None:
@@ -555,6 +617,21 @@ async def test_warm_up_swallows_analyze_failure() -> None:
     await store.warm_up()
 
     assert build_ensure_schema_sql(4) in [sql for sql, _ in pool.executed]
+
+
+async def test_warm_up_swallows_index_refresh_failure() -> None:
+    """启动预热：向量索引刷新失败只告警不抛出（DDL 与索引刷新调用仍已执行）。"""
+    import pymysql
+
+    pool = FakeSeekDbPool()
+    pool.error_prefixes = {"CALL": pymysql.err.OperationalError(1105, "refresh fail")}
+    store = SeekDBStore(_config(), pool=pool)
+
+    await store.warm_up()
+
+    executed_sqls = [sql for sql, _ in pool.executed]
+    assert build_ensure_schema_sql(4) in executed_sqls
+    assert build_index_refresh_sql() in executed_sqls
 
 
 async def test_warm_memory_store_noop_on_sqlite_and_dispatches_on_seekdb() -> None:

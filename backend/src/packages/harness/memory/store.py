@@ -17,6 +17,8 @@ MemoryStore 协议（存储选择见 ``memory.retrieval.build_memory_store``）�
       UPDATE——按引用唯一键幂等覆盖）；
     - :func:`build_delete_sql`        —— 按引用删除（人格 + 类型 + 引用键）；
     - :func:`build_analyze_sql`       —— 刷新优化器统计信息（ANALYZE）；
+    - :func:`build_index_refresh_sql` —— 刷新向量索引（引擎索引管理器
+      调用——使调用前已提交的行立即可向量检索）；
     - :func:`build_query_timeout_read_sql` —— 读取会话语句超时（统计刷新的
       捕获面）；
     - :func:`build_set_query_timeout_sql`  —— 设置会话语句超时（统计刷新的
@@ -70,6 +72,7 @@ __all__ = [
     "build_upsert_sql",
     "build_delete_sql",
     "build_analyze_sql",
+    "build_index_refresh_sql",
     "build_query_timeout_read_sql",
     "build_set_query_timeout_sql",
     "build_hybrid_search_payload",
@@ -276,6 +279,20 @@ def build_analyze_sql() -> str:
         单条 ANALYZE 语句字符串（索引表单表，无绑定参数）。
     """
     return "ANALYZE TABLE ff_memory_index"
+
+
+def build_index_refresh_sql() -> str:
+    """构建向量索引刷新语句（引擎索引管理器调用——统计刷新序列里跟在 ANALYZE 之后的一步）。
+
+    向量索引由引擎按自身异步管道维护（默认 ``SYNC_MODE=ASYNC``——最终一致），
+    刚提交的行不保证立即可向量检索。本调用（live 实测）无参数、不返回行
+    （零行且无列描述），把**调用前已提交**的行使向量检索立即可见；调用
+    期间或之后提交的行仍由引擎自身的异步管道补齐，不归本调用覆盖。
+
+    Returns:
+        单条 CALL 语句字符串（无绑定参数、无结果行）。
+    """
+    return "CALL dbms_index_manager.refresh()"
 
 
 def build_query_timeout_read_sql() -> str:

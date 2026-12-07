@@ -34,6 +34,7 @@ from packages.harness.memory.store import (
     build_delete_sql,
     build_ensure_schema_sql,
     build_hybrid_search_payload,
+    build_index_refresh_sql,
     build_query_timeout_read_sql,
     build_search_sql,
     build_set_query_timeout_sql,
@@ -493,6 +494,7 @@ async def test_hybrid_execution_payload_anomalies_fail_loud() -> None:
 _EXPECTED_ANALYZE_SQL = "ANALYZE TABLE ff_memory_index"
 _EXPECTED_TIMEOUT_READ_SQL = "SELECT @@ob_query_timeout AS query_timeout_us"
 _EXPECTED_TIMEOUT_SET_SQL = "SET SESSION ob_query_timeout = 60000000"
+_EXPECTED_INDEX_REFRESH_SQL = "CALL dbms_index_manager.refresh()"
 
 
 async def test_build_analyze_sql_exact() -> None:
@@ -517,6 +519,11 @@ async def test_build_set_query_timeout_sql_rejects_non_positive() -> None:
             build_set_query_timeout_sql(value)
         assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
         assert exc_info.value.details["timeout_us"] == value
+
+
+async def test_build_index_refresh_sql_exact() -> None:
+    """索引刷新构建器：引擎索引管理器调用语句（无参数、无结果行）。"""
+    assert build_index_refresh_sql() == _EXPECTED_INDEX_REFRESH_SQL
 
 
 async def test_seekdb_store_config_analyze_threshold_bounds() -> None:
