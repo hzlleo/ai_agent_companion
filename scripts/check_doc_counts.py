@@ -26,19 +26,19 @@
 其一，走树期间的固定清单（见下）：清单所列目录名之下的文件、命中路径
 前缀与文件模式的文件，无论 git 是否忽略、无论是否已跟踪，都不入扫描面。
 
-其二，git 的裁定——只对走树所到的文件成立：候选在末尾交由 git 判定，
-运行一次 ``git ls-files -z --others --ignored --exclude-standard
---directory``，候选文件的仓库相对路径是所列文件之一、或位于所列目录
-之一之下，即被剔除。就这部分而言：被忽略的文件不被扫描，被忽略目录
-之下的内容同样不被扫描；未被忽略的未跟踪文件仍被扫描；命中忽略规则的
-已跟踪文件仍被扫描——git 从不忽略已跟踪文件。``ls-files`` 不进入自带
-``.git`` 的目录与索引里的 gitlink 路径，也不裁定其内部文件；例外是本仓库
-索引在其下留有已跟踪文件的目录——那时它进入，逐个列出其中被本仓忽略
-的未跟踪文件。gitlink 路径（含已初始化的子模组）因此照扫——包括被各自
-仓库忽略的文件；未跟踪的嵌套仓库只在本仓库的忽略规则未命中其路径时
-照扫，命中时其路径（例外情形下是其中被忽略的文件）入列、入列者一并
-剔除（``.git`` 目录本身由清单剔除）。git 无法执行或失败时扫描范围无法
-判定，本门退出 2。
+其二，git 的裁定与索引的边界——只对走树所到的文件成立：走树不进入索引里
+的 gitlink 路径（含已初始化的子模组），其内容不属于本仓表述、一律不扫，
+不论其中有无 ``.git``；候选在末尾交由 git 判定，运行一次
+``git ls-files -z --others --ignored --exclude-standard --directory``，
+候选文件的仓库相对路径是所列文件之一、或位于所列目录之一之下，即被
+剔除。就这部分而言：被忽略的文件不被扫描，被忽略目录之下的内容同样
+不被扫描；未被忽略的未跟踪文件仍被扫描；命中忽略规则的已跟踪文件仍
+被扫描——git 从不忽略已跟踪文件。未登记为 gitlink 的嵌套仓库（自带
+``.git`` 的目录）只在本仓库的忽略规则未命中其路径时照扫——``ls-files``
+不裁定其内部文件；例外是本仓库索引在其下留有已跟踪文件的目录：那时
+它进入，列出被本仓忽略的未跟踪文件，以及其中不含已跟踪文件的被忽略
+目录，入列者一并剔除（``.git`` 目录本身由清单剔除）。git 无法执行或
+失败时扫描范围无法判定，本门退出 2。
 
 以下清单在遍历与筛选期间生效，各自理由逐条列明（清单保持不变）。目录
 名各条决定遍历不进入哪些目录，其下文件因此一律不入扫描面，不问 git；
@@ -76,10 +76,8 @@ Exit:
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from collections import Counter
-from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,6 +91,13 @@ from tests.unit.test_prompt_injection_red_team import (
     _POSITIVE_TEMPLATES,
     RED_TEAM_TEMPLATES,
 )
+
+#: scripts 目录（导入同目录的 git 范围助手用）。
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import git_scope
 
 #: 仓库根（本脚本位于 <repo>/scripts/）。
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -163,18 +168,6 @@ _INNODB_GENERIC = re.compile(r"\bInnoDB\b", re.IGNORECASE)
 
 #: 措辞扫描的自身排除（规则定义文本包含被禁字面本身）。
 _WORDING_SELF_EXCLUDED = frozenset({Path(__file__).resolve()})
-
-#: 询问 git 被忽略条目的参数——走树所到的候选文件是否被忽略由 git 裁定，
-#: 本脚本不自行猜测哪些文件被忽略（走树期间的固定清单另算，见模块
-#: docstring）。
-_GIT_IGNORED_ARGS: tuple[str, ...] = (
-    "ls-files",
-    "-z",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--directory",
-)
 
 
 @dataclass(frozen=True)
@@ -364,96 +357,18 @@ def _table_data_rows(block: str) -> list[str]:
     ]
 
 
-def parse_ignored_entries(ls_files_output: str) -> tuple[frozenset[str], frozenset[str]]:
-    """解析 ``git ls-files -z`` 输出的忽略条目为目录前缀与文件两个集合。
-
-    Args:
-        ls_files_output: git 的原始输出文本（以 NUL 分隔，已按 UTF-8 解码）。
+def _wording_files() -> list[Path]:
+    """枚举措辞扫描文件（仓库根全树经走树期间的过滤，再按 git 的裁定剔除）。
 
     Returns:
-        二元组（目录前缀集合，文件集合）：以 ``/`` 结尾的条目归入目录
-        前缀，其余归入文件；两者均为相对仓库根的 POSIX 路径。
-    """
-    directories: set[str] = set()
-    files: set[str] = set()
-    for entry in ls_files_output.split("\0"):
-        if not entry:
-            continue
-        if entry.endswith("/"):
-            directories.add(entry)
-        else:
-            files.add(entry)
-    return frozenset(directories), frozenset(files)
-
-
-def drop_ignored_files(
-    files: Iterable[Path],
-    ignored_dirs: frozenset[str],
-    ignored_files: frozenset[str],
-    *,
-    root: Path,
-) -> list[Path]:
-    """按 git 报告的忽略条目剔除候选文件，保持传入顺序。
-
-    Args:
-        files: 候选文件路径（按遍历顺序给出）。
-        ignored_dirs: 被忽略的目录前缀集合（保留尾部 ``/``）。
-        ignored_files: 被忽略的文件集合。
-        root: 用于计算相对路径的仓库根。
-
-    Returns:
-        未被忽略的候选文件列表（顺序与传入一致）。
-    """
-    kept: list[Path] = []
-    for path in files:
-        relative = path.relative_to(root).as_posix()
-        if relative in ignored_files:
-            continue
-        if any(relative.startswith(prefix) for prefix in ignored_dirs):
-            continue
-        kept.append(path)
-    return kept
-
-
-def _git_ignored_entries() -> tuple[frozenset[str], frozenset[str]]:
-    """运行一次 git 询问当前被忽略的目录前缀与文件。
-
-    Returns:
-        二元组（目录前缀集合，文件集合），与
-        :func:`parse_ignored_entries` 的返回值同义。
+        待扫描文件路径列表（去重、稳定排序）——范围由走树期间的过滤与
+        git 的裁定共同决定，见模块 docstring。
 
     Raises:
-        RuntimeError: git 无法执行或返回非零（门禁需要在带 git 的 git
-            工作区内运行，扫描范围无法判定）。
+        RuntimeError: git 无法执行或返回非零——扫描范围无法判定（见
+            ``git_scope.run_git``；入口据此退出 2）。
     """
-    try:
-        completed = subprocess.run(
-            ["git", *_GIT_IGNORED_ARGS],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            check=False,
-        )
-    except OSError as exc:
-        raise RuntimeError(
-            f"无法执行 git（门禁需要在带 git 的 git 工作区内运行）: {exc}"
-        ) from exc
-    if completed.returncode != 0:
-        stderr = completed.stderr.decode("utf-8", errors="surrogateescape")
-        raise RuntimeError(
-            f"git ls-files 失败（门禁需要在 git 工作区内运行）: {stderr}"
-        )
-    return parse_ignored_entries(
-        completed.stdout.decode("utf-8", errors="surrogateescape")
-    )
-
-
-def _wording_files() -> list[Path]:
-    """枚举措辞扫描文件（仓库根全树经固定清单过滤，再按 git 的裁定剔除）。
-
-    Returns:
-        待扫描文件路径列表（去重、稳定排序）——范围由两道过滤共同决定，
-        见模块 docstring。
-    """
+    gitlinks = git_scope.gitlink_paths(REPO_ROOT)
     files: set[Path] = set()
     for directory, dirnames, filenames in _WORDING_ROOT.walk():
         dirnames[:] = sorted(
@@ -461,6 +376,7 @@ def _wording_files() -> list[Path]:
             for name in dirnames
             if name not in _WORDING_SKIP_DIRS
             and not name.startswith(_WORDING_SKIP_DIR_PREFIXES)
+            and (directory / name).relative_to(REPO_ROOT).as_posix() not in gitlinks
         )
         for name in filenames:
             path = directory / name
@@ -477,7 +393,10 @@ def _wording_files() -> list[Path]:
             if path.resolve() in _WORDING_SELF_EXCLUDED:
                 continue
             files.add(path)
-    return drop_ignored_files(sorted(files), *_git_ignored_entries(), root=REPO_ROOT)
+    ignored_dirs, ignored_files = git_scope.ignored_entries(REPO_ROOT)
+    return git_scope.drop_ignored_files(
+        sorted(files), ignored_dirs, ignored_files, root=REPO_ROOT
+    )
 
 
 def _wording_problems() -> list[str]:

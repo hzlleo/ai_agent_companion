@@ -2,9 +2,9 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10765,
-    "raises": 809,
-    "files": 249
+    "asserts": 10805,
+    "raises": 811,
+    "files": 251
   },
   "files": {
     "backend/src/tests/unit/test_admin_auth.py": {
@@ -288,14 +288,14 @@
       "digest": "1286b1ebe933fa34fd4875d5934d17a71246317a5b12d05805cf8a8745985361"
     },
     "backend/src/tests/unit/test_check_doc_counts.py": {
-      "asserts": 11,
+      "asserts": 20,
       "raises": 0,
-      "digest": "356f97d1ddf4f3642c467b4c04ec232bb46afa08d0b4b7d83111efec6f72ded0"
+      "digest": "5c71f8c402c023f8df619174e090742b632f50fb5ff5e770f94c23a6a0185e35"
     },
     "backend/src/tests/unit/test_check_hash_roots.py": {
-      "asserts": 15,
+      "asserts": 17,
       "raises": 0,
-      "digest": "740cfddc5314faf1b7e46dbaafe2e9b6146b5ecd7255ddc694e4c4686b3f946b"
+      "digest": "c7f649fe6c258d268eb326deb1eb1c80a94c5290a4f9b9b178abc1b3ecd5cd92"
     },
     "backend/src/tests/unit/test_compliance_guard.py": {
       "asserts": 51,
@@ -546,6 +546,11 @@
       "asserts": 75,
       "raises": 0,
       "digest": "7023b4c3c694f44bd7d49c287db7272d2742e12af3bd3c7efc49b635bbe5fa4a"
+    },
+    "backend/src/tests/unit/test_git_scope.py": {
+      "asserts": 16,
+      "raises": 2,
+      "digest": "15a342656e0821b27127b55a44ae67a92ca978261ce8e736f040a3f5c6d00abd"
     },
     "backend/src/tests/unit/test_inbound_body_structure.py": {
       "asserts": 4,
@@ -1046,6 +1051,11 @@
       "asserts": 103,
       "raises": 2,
       "digest": "71fadf4a851d819fecf833c567841707b573f28b46687da28c76fd3e32e57458"
+    },
+    "backend/src/tests/unit/test_todo_freeze_check.py": {
+      "asserts": 13,
+      "raises": 0,
+      "digest": "1386b89faad018013a96432323f74343055c35cb2c93e4f98f3588e0d6eb4340"
     },
     "backend/src/tests/unit/test_tools_browser_sidecar_client.py": {
       "asserts": 44,
