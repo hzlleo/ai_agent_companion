@@ -7,11 +7,11 @@
 3. T42 (first option): the document gate's walk does not enter a gitlink path of the index — an initialized submodule included — so submodule content is no longer scanned; an untracked nested repository is treated as today.
 4. T43: the three scripts hand git a copy of the process environment without `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_WORK_TREE`. Measured before this slice: an inherited `GIT_INDEX_FILE` turns the hash-roots gate's verdict into exit 1, an inherited `GIT_WORK_TREE` widens the document gate's scan from 870 to 951 files, and with the work tree pointed at a subdirectory of the repository git lists no ignored entry at all — a gate that trusted it would count every ignored document.
 5. One module, `scripts/git_scope.py`, standard library only: the environment, one `run_git`, two parsers and the filter. The three functions the T40 slice put into `check_doc_counts.py` move there unchanged.
-6. Nothing changes in what a clean checkout gates: 869 files scanned, 43 documents counted, 889 hashed; exit codes keep their meaning, and the todo gate's exit 2 gains one reason (git cannot be run or fails).
+6. Nothing changes in what a clean checkout gates beyond the four files this slice adds — before it, 869 files scanned, 43 documents counted, 889 hashed; exit codes keep their meaning, and the todo gate's exit 2 gains one reason (git cannot be run or fails).
 7. The docstring sentence the fourth review of T40 found too narrow is corrected here, as that review allowed.
 8. Tests: one new file for the module, one new file for the todo gate, two existing files adapted and extended; every case `async def`, on real temporary git repositories where a repository is needed.
 9. Out of this slice: the engine's other gates, the red-probe manifest (it covers `backend/src/{packages,app}` only), `docs/README.md` (its three rows stay true).
-10. The mutation matrix is listed by clause below, before the implementation: thirty-three rows and one control.
+10. The mutation matrix is listed by clause below, before the implementation: thirty-six rows and one control.
 11. Commits as landed: ledger first (branch status, the three decisions, T38–T41 rows), then this book, the implementer's changes with the refreshed assertion baseline, the review records; the LEDGER slice record last.
 12. The book of the T40 slice describes the tree of its own slice and is not rewritten, except the two sentences its fourth review asked to have synced.
 
@@ -37,7 +37,7 @@ Three scripts, one implementation. `check_doc_counts.py` imports the application
 
 `scripts/check_hash_roots.py` (154 lines): standard library only plus `verify_slice`; the `sys.path` idiom for importing a sibling script is at 24–29; `_SUBMODULE_MODE` 32; `parse_tracked_paths` 35–57; `main` 112–150 runs `git ls-files -z --stage` through `subprocess.run` at 122–128 with `cwd=verify_slice.REPO_ROOT` and no `env`, maps `OSError` and a non-zero code to exit 2.
 
-The index of this repository lists four gitlinks, all under `models/`, and the four directories are empty on disk; `docs/` holds no ignored Markdown file today (the ignored files under it are evidence JSON and logs). Today's numbers: the document gate scans 869 files, the todo gate counts 43 documents and 7 hits, the hash-roots gate compares 889 files.
+The index of this repository lists four gitlinks, all under `models/`, and the four directories are empty on disk; `docs/` holds no ignored Markdown file today (the ignored files under it are evidence JSON and logs). Today's numbers: the document gate scans 869 files, the todo gate counts 43 documents and 7 hits, the hash-roots gate compares 889 files. The environment table below was measured a little later, with this book already in the tree — hence its 870.
 
 Environment, measured on this tree before any change — the three gates run from the repository root:
 
@@ -96,7 +96,7 @@ def drop_ignored_files(files, ignored_dirs, ignored_files, *, root) -> list[Path
 
 **Decision — the hash-roots gate.** It imports `git_scope`. `parse_tracked_paths` returns the first element of `parse_stage_entries`; `_SUBMODULE_MODE` and the `subprocess` import go. `main()` runs `run_git` with the stage arguments from `verify_slice.REPO_ROOT`; a `RuntimeError` is printed on stderr with the gate's prefix and returns 2 — the messages keep git's own error text. Its docstring gains one sentence: the three variables are not handed to git, so an inherited one cannot point the gate at another repository or index.
 
-**Decision — tests.** Shapes as today: scripts loaded with `importlib`, cases `async def`, machine values only, temporary repositories built with `git init -q -b main` and `git add`, isolation set before the first git command. The failure branches replace `subprocess.run` of the module that owns it — `git_scope` — so each gate is tested through the shared path it really takes. The environment cases set the hostile variable in the process environment with `monkeypatch.setenv`: on the real repository for the document gate and the hash-roots gate, which compare with the clean result; on a temporary repository for the module's own case and the todo gate's, which hold an ignored file.
+**Decision — tests.** Shapes as today: scripts loaded with `importlib`, cases `async def`, machine values only, temporary repositories built with `git init -q -b main` and `git add`, isolation set before the first git command of a case: `HOME` and `XDG_CONFIG_HOME` at an empty directory, the two git configuration variables at the null device, and the environment-injected configuration removed — `GIT_CONFIG_COUNT` with its `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*` entries, and `GIT_TEMPLATE_DIR` — which the ledger's row of T43 registered as part of this slice. The failure branches replace `subprocess.run` of the module that owns it — `git_scope` — so each gate is tested through the shared path it really takes. The environment cases set the hostile variable in the process environment with `monkeypatch.setenv`: on the real repository for the document gate and the hash-roots gate, which compare with the clean result; on a temporary repository for the module's own case and the todo gate's, which hold an ignored file.
 
 ---
 
@@ -124,7 +124,7 @@ def drop_ignored_files(files, ignored_dirs, ignored_files, *, root) -> list[Path
 
 - `backend/src/tests/unit/test_git_scope.py` (new): twelve cases.
 - `backend/src/tests/unit/test_todo_freeze_check.py` (new): ten cases.
-- `backend/src/tests/unit/test_check_doc_counts.py`: the two cases of the moved functions go to the new file; five cases are added.
+- `backend/src/tests/unit/test_check_doc_counts.py`: the two cases of the moved functions go to the new file; seven cases are added.
 - `backend/src/tests/unit/test_check_hash_roots.py`: the two failure cases are re-pointed; one case is added.
 
 ### §2.6 Docs
@@ -145,11 +145,11 @@ cd backend && TMPDIR=/dev/shm/aac-tmp pixi run pytest \
   src/tests/unit/test_check_hash_roots.py -q --asyncio-mode=auto
 ```
 
-Expected for the implementer: exit 1, `2 failed, 44 passed` — forty-six cases in the four files. The two failures are the two hash-roots cases that run the gate on the real repository, `test_repository_hashes_every_tracked_file_and_nothing_else` and `test_main_passes_under_inherited_index_and_git_dir`: both report the new, not yet tracked files as hashed but untracked, and both pass once the main agent adds them to git. (The first version of this line promised one failure, having forgotten that the second case also runs the real gate — it cited the T40 lesson about over-promised results and repeated it in the same sentence.)
+Expected for the implementer: exit 1, `2 failed, 44 passed` — forty-six cases in the four files at the delivery (the first review added one, §7, so the command now reports forty-seven). The two failures are the two hash-roots cases that run the gate on the real repository, `test_repository_hashes_every_tracked_file_and_nothing_else` and `test_main_passes_under_inherited_index_and_git_dir`: both report the new, not yet tracked files as hashed but untracked, and both pass once the main agent adds them to git. (The first version of this line promised one failure, having forgotten that the second case also runs the real gate — it cited the T40 lesson about over-promised results and repeated it in the same sentence.)
 
 ### §3.2 Cases
 
-"Phrase" below is the forbidden bare storage-engine name, written to a file on its first line as a join of two literals. "Isolated" means the environment of §0.2's `_use_repo`: `HOME` and `XDG_CONFIG_HOME` at an empty directory, the two git configuration variables at the null device, set before the first git command.
+"Phrase" below is the forbidden bare storage-engine name, written to a file on its first line as a join of two literals. "Isolated" means the environment of §0.2's `_use_repo` as §1 states it: `HOME` and `XDG_CONFIG_HOME` at an empty directory, the two git configuration variables at the null device, the environment-injected configuration entries and the template directory removed — set before the first git command of the case.
 
 **`test_git_scope.py`** — the module is loaded as `git_scope_under_test`; a temporary repository is created under `tmp_path / "repo"`.
 
@@ -177,6 +177,7 @@ Expected for the implementer: exit 1, `2 failed, 44 passed` — forty-six cases 
 | `test_untracked_nested_repository_is_scanned_unless_its_path_is_ignored` | isolated; a nested repository `vendor/tool` (made with `git init`, no gitlink) holding `notes.md` with the phrase; first with an empty `.gitignore`, then with `vendor/` ignored | first `[("vendor/tool/notes.md", 1)]`; then `[]` |
 | `test_directory_named_like_a_gitlink_elsewhere_is_still_scanned` | isolated; gitlink `vendor/lib` as in the first case; `tools/lib/keep.md` untracked with the phrase | the reduced problems are `[("tools/lib/keep.md", 1)]` |
 | `test_scope_cannot_be_judged_when_the_gitlink_listing_fails` | `run_git` of the module's `git_scope` replaced by one that raises `RuntimeError` for the stage arguments and returns an empty string otherwise | `main() == 2` |
+| `test_scope_cannot_be_judged_when_the_ignored_listing_fails` | `run_git` of the module's `git_scope` replaced by one that raises `RuntimeError` for the ignored arguments and returns an empty string otherwise | `main() == 2` |
 | `test_scan_scope_is_unchanged_under_inherited_work_tree` | the real repository; the clean list of `_wording_files()` taken first; then `GIT_WORK_TREE` set at `<repo>/backend` in the process environment | the list equals the clean one |
 
 **`test_todo_freeze_check.py`** (new) — the module is loaded as `todo_freeze_check_under_test`; `_use_repo` isolates the environment as above and points `REPO_ROOT`, `DOCS_ROOT` and `BASELINE_PATH` at a temporary repository; a helper writes a baseline file.
@@ -194,11 +195,11 @@ Expected for the implementer: exit 1, `2 failed, 44 passed` — forty-six cases 
 | `test_ignored_file_stays_uncounted_under_an_inherited_work_tree` | isolated; `.gitignore` holds `docs/evidence/`; `docs/evidence/x.md` and `docs/a.md` each hold a marker; a subdirectory `sub/` exists; `GIT_WORK_TREE` set at `<repo>/sub` in the process environment | `{"docs/a.md": 1}` — the ignored document is not counted although git, so pointed, lists no ignored entry |
 | `test_repository_gate_passes` | the real repository, nothing replaced | `main(["--enforce"]) == 0` |
 
-**`test_check_hash_roots.py`** — the two failure cases replace `subprocess.run` of the module's `git_scope`; their assertions do not change. Added:
+**`test_check_hash_roots.py`** — the two failure cases replace `subprocess.run` of the module's `git_scope`; their assertions do not change. The file gains an isolation helper of its own, which the added case calls before it builds a repository. Added:
 
 | Case | Arrangement | Expected |
 |---|---|---|
-| `test_main_passes_under_inherited_index_and_git_dir` | the real repository; `GIT_INDEX_FILE` set at an empty temporary file in the process environment, the gate run, the variable removed; then `GIT_DIR` set at another temporary repository's `.git`, run, removed | `main([]) == 0` under each |
+| `test_main_passes_under_inherited_index_and_git_dir` | isolated before its first git command; the gate runs on the real repository; `GIT_INDEX_FILE` set at an empty temporary file in the process environment, the gate run, the variable removed; then `GIT_DIR` set at the `.git` of an initialised, empty temporary repository, run, removed | `main([]) == 0` under each |
 
 ### §3.3 Mutation matrix (one row per clause of §1; listed before the implementation; observed by the main agent with a local executor, then reverted)
 
@@ -210,39 +211,42 @@ Expected for the implementer: exit 1, `2 failed, 44 passed` — forty-six cases 
 | 4 | the environment is handed to git | `git_scope`: `run_git` without `env=` | the inherited-variables case of `run_git`; the environment case of each gate |
 | 5 | a failing git is an error | `git_scope`: the return code not looked at | its failing-git case; the failing-git case of each gate — the missing-git cases take the other branch and stay green |
 | 6 | a git that cannot run is an error | `git_scope`: `OSError` caught, empty string returned | `test_run_git_raises_when_git_cannot_run`; the missing-git cases of the document gate and of the hash-roots gate |
-| 7 | git runs from the root | `git_scope`: `run_git` without `cwd=` | its case, the inherited-variables case and the two helper cases — and every other case that runs real git in the four files, twenty-one more: without the working directory git runs in pytest's scratch directory, which is no repository |
+| 7 | git runs from the root | `git_scope`: `run_git` without `cwd=` | its case, the inherited-variables case and the two helper cases — and every other case that runs real git and does not expect a failure, twenty-one more (the one exception is `test_run_git_raises_with_gits_stderr_when_git_fails`, which wants that failure): without the working directory git runs in pytest's scratch directory, which is no repository |
 | 8 | git's stderr travels | `git_scope`: the failure message without the stderr | `test_run_git_raises_with_gits_stderr_when_git_fails`; the failure case of each gate |
-| 9 | directory entries keep their slash | `git_scope`: `parse_ignored_entries` tests `not entry.endswith("/")` | its case; the ignored-directory, nested-repository and work-tree cases of the document gate; the ignored-file and report-count cases of the todo gate and its work-tree case; `test_ignored_entries_asks_git_for_the_given_root` |
-| 10 | a gitlink is a gitlink | `git_scope`: `parse_stage_entries` treats mode `160000` as a regular file and the others as gitlinks | both `parse_stage_entries` cases; the three gitlink cases of the document gate; `test_parse_tracked_paths_drops_submodule_pointers` and `test_parse_tracked_paths_deduplicates_conflict_stages`; the environment case and the real-repository case of the hash-roots gate |
+| 9 | directory entries keep their slash | `git_scope`: `parse_ignored_entries` tests `not entry.endswith("/")` | its case; the ignored-directory and nested-repository cases of the document gate; the ignored-file and report-count cases of the todo gate and its work-tree case; `test_ignored_entries_asks_git_for_the_given_root` |
+| 10 | a gitlink is a gitlink | `git_scope`: `parse_stage_entries` treats mode `160000` as a regular file and the others as gitlinks | both `parse_stage_entries` cases and `test_gitlink_paths_lists_the_index_gitlinks`; the three gitlink cases of the document gate; `test_parse_tracked_paths_drops_submodule_pointers` and `test_parse_tracked_paths_deduplicates_conflict_stages`; the environment case and the real-repository case of the hash-roots gate |
 | 11 | conflict stages are one path | `git_scope`: `parse_stage_entries` without the set | `test_parse_stage_entries_deduplicates_conflict_stages`; `test_parse_tracked_paths_deduplicates_conflict_stages` |
 | 12 | regular files come sorted | `git_scope`: `parse_stage_entries` returns the list unsorted and in file order | `test_parse_stage_entries_separates_regular_files_from_gitlinks` (its arrangement prints the docker entry first; see the note below) |
 | 13 | ignored means untracked and ignored | `git_scope`: `ignored_entries` with `--cached` instead of `--others` | the ignored-file, tracked-pattern, ignored-directory and nested-repository cases of the document gate; the ignored-file, tracked-pattern and report-count cases of the todo gate and its work-tree case; `test_ignored_entries_asks_git_for_the_given_root` |
-| 14 | ignored means ignored | `git_scope`: `ignored_entries` without `--ignored` | the ignored-file, untracked-not-ignored, tracked-pattern, ignored-directory, first gitlink, nested-repository and lookalike-directory cases of the document gate; the per-file count, the untracked and the regression cases of the todo gate, its report-count and work-tree cases; `test_ignored_entries_asks_git_for_the_given_root` |
-| 15 | the standard excludes apply | `git_scope`: `ignored_entries` without `--exclude-standard` | the real-repository cases of the document gate and of the todo gate (git exits 128) |
-| 16 | gitlinks, not files | `git_scope`: `gitlink_paths` returns the regular files | `test_gitlink_paths_lists_the_index_gitlinks`; the two gitlink cases of the document gate |
+| 14 | ignored means ignored | `git_scope`: `ignored_entries` without `--ignored` | the ignored-file, untracked-not-ignored, tracked-pattern, ignored-directory, first gitlink, nested-repository and lookalike-directory cases of the document gate; the per-file count, the untracked and the regression cases of the todo gate, its report-count and work-tree cases; `test_ignored_entries_asks_git_for_the_given_root`; and `test_scope_cannot_be_judged_when_the_ignored_listing_fails`, whose replacement keys on the argument the mutant removes |
+| 15 | the standard excludes apply | `git_scope`: `ignored_entries` without `--exclude-standard` | every case of the document gate and of the todo gate that runs real git — ten and nine — and `test_ignored_entries_asks_git_for_the_given_root`: git exits 128 for any repository (`ls-files --ignored needs some exclude pattern`) |
+| 16 | gitlinks, not files | `git_scope`: `gitlink_paths` returns the regular files | `test_gitlink_paths_lists_the_index_gitlinks`; the three gitlink cases of the document gate |
 | 17 | directories drop what lies beneath | `git_scope`: `drop_ignored_files` without the prefix branch | `test_drop_ignored_files_keeps_lookalike_paths`; the ignored-directory and nested-repository cases of the document gate; the ignored-file and report-count cases of the todo gate and its work-tree case |
 | 18 | files drop themselves | `git_scope`: `drop_ignored_files` without the file-set branch | `test_drop_ignored_files_keeps_lookalike_paths`; the ignored-file and tracked-pattern cases of the document gate |
 | 19 | the prefix keeps its slash | `git_scope`: `prefix.rstrip("/")` | `test_drop_ignored_files_keeps_lookalike_paths` |
-| 20 | the document gate drops ignored files | `check_doc_counts`: `_wording_files` returns `sorted(files)` | the ignored-file, tracked-pattern, ignored-directory and nested-repository cases |
-| 21 | the walk stays out of gitlinks | `check_doc_counts`: the gitlink test removed from the `dirnames` filter | the two gitlink cases |
+| 20 | the document gate drops ignored files | `check_doc_counts`: `_wording_files` returns `sorted(files)` | the ignored-file, tracked-pattern, ignored-directory and nested-repository cases; and `test_scope_cannot_be_judged_when_the_ignored_listing_fails`, whose failing call the mutant removes |
+| 21 | the walk stays out of gitlinks | `check_doc_counts`: the gitlink test removed from the `dirnames` filter | the three gitlink cases |
 | 22 | and out of nothing else with a `.git` | `check_doc_counts`: the filter also drops every directory that holds a `.git` | `test_untracked_nested_repository_is_scanned_unless_its_path_is_ignored` |
 | 23 | by whole path | `check_doc_counts`: the filter compares the last path component only | `test_directory_named_like_a_gitlink_elsewhere_is_still_scanned` |
 | 24 | a failed gitlink listing is a failed scope | `check_doc_counts`: the `RuntimeError` of the gitlink call caught, the walk run without gitlinks | `test_scope_cannot_be_judged_when_the_gitlink_listing_fails` |
-| 25 | exit 2, not 1 | `check_doc_counts`: the scope branch returns 1 | its two failure cases |
+| 25 | exit 2, not 1 | `check_doc_counts`: the scope branch returns 1 | its three failure cases |
 | 26 | the failure is reported on stderr | `check_doc_counts`: the message printed to stdout | `test_main_exits_two_when_git_fails` |
-| 27 | the todo gate counts no ignored file | `todo_freeze_check`: `_iter_docs` without the filter | `test_ignored_file_is_not_counted`; `test_report_counts_only_files_that_are_counted` |
-| 28 | and still counts the others | `todo_freeze_check`: the listing filtered to tracked files only | the untracked case of the todo gate; `test_report_counts_only_files_that_are_counted` |
+| 27 | the todo gate counts no ignored file | `todo_freeze_check`: `_iter_docs` without the filter | the ignored-file and report-count cases and the work-tree case of the todo gate; and its failing-git case, which no longer reaches git |
+| 28 | and still counts the others | `todo_freeze_check`: the listing filtered to tracked files only | the per-file count, the untracked and the regression cases of the todo gate, its report-count and work-tree cases |
 | 29 | a failed git is a failed scope | `todo_freeze_check`: `RuntimeError` caught, `0` returned | `test_enforce_exits_two_when_git_fails` |
 | 30 | exit 2, not 1 | `todo_freeze_check`: the scope branch returns 1 | `test_enforce_exits_two_when_git_fails` |
 | 31 | the report counts what it counts | `todo_freeze_check`: the report's count taken from a new unfiltered listing | `test_report_counts_only_files_that_are_counted` |
 | 32 | the hash-roots gate fails closed | `check_hash_roots`: `main` lets the `RuntimeError` propagate | its two failure cases |
-| 33 | with git's error | `check_hash_roots`: the failure printed without the exception's text | `test_main_exits_two_when_git_fails` |
+| 33 | with git's error | `check_hash_roots`: the failure printed without the exception's text | the two failure cases of the hash-roots gate — the missing-git case asserts git's text as well |
+| 34 | the kept list keeps its order | `git_scope`: `drop_ignored_files` returns the kept list reversed | `test_drop_ignored_files_keeps_lookalike_paths` |
+| 35 | the ignored listing comes from git | `git_scope`: `ignored_entries` parses an empty output and asks no git | `test_ignored_entries_asks_git_for_the_given_root`; the ignored-file, tracked-pattern, ignored-directory and nested-repository cases of the document gate; the ignored-file and report-count cases of the todo gate, its work-tree case and its failing-git case, which no longer reaches git; `test_scope_cannot_be_judged_when_the_ignored_listing_fails` |
+| 36 | a failed ignored listing is a failed scope | `git_scope`: `ignored_entries` catches the `RuntimeError` and drops everything | `test_scope_cannot_be_judged_when_the_ignored_listing_fails`; the failing-git case of the todo gate |
 
 Control that is not a row: `ignored_entries` without `--directory`. It is green for every case of the three gates — the same files are dropped through a longer output — and red for one case of the module, `test_ignored_entries_asks_git_for_the_given_root`, which asserts the listing's shape: git then prints `scratch/x.md` instead of `scratch/`. That case is what keeps `--directory` in the arguments; it is not counted as a row because the gates' verdicts do not depend on it.
 
 Note on row 12: the case's arrangement prints the `docker/` entry before the `backend/` entry, so that an unsorted return in the file's order differs from the sorted one.
 
-Observed, by the main agent with a local executor, on the tree of `90af53f`: thirty-three rows, each red exactly on the cases named — required cases plus the collateral failures the rows describe — and the control as described above; every row restored to the state it found. The first version of this table named sets that the first run contradicted in five places: row 9 and row 18 counted the todo gate's tracked-pattern case, whose file is tracked and therefore never in the ignored listing — it belongs to row 13; row 14 counted the todo gate's ignored-file case, which stays green because git, asked without `--ignored`, collapses the all-ignored directory and so drops the file anyway; row 17 and row 20 missed the nested-repository case, whose second phase relies on a directory entry; and row 4 counted the module's inherited-variables case, which could not fail until its arrangement was changed (§7).
+Observed, by the main agent with a local executor, on the tree of the corrections to the first review: thirty-six rows, each red on the cases the column names and on no others, and the control as described above; every row restored to the state it found. The column was corrected three times. The first run contradicted five rows: row 9 and row 18 counted the todo gate's tracked-pattern case, whose file is tracked and therefore never in the ignored listing — it belongs to row 13; row 14 counted the todo gate's ignored-file case, which stays green because git, asked without `--ignored`, collapses the all-ignored directory and so drops the file anyway; row 17 and row 20 missed the nested-repository case, whose second phase relies on a directory entry; and row 4 counted the module's inherited-variables case, which could not fail until its arrangement was changed (§7). The first review contradicted eight more: in six the executor's set was right and the column was rewritten from it; in two, rows 12 and 22, the executor had been running a mutation other than the one the column describes, and was changed to it. The third run contradicted row 36, whose mutant drops everything only when git fails, and added one collateral failure to row 14 and two to row 20. Rows 34–36 were added after the first review, which found three clauses of the T40 matrix without a successor here (§5).
 
 ---
 
@@ -250,8 +254,8 @@ Observed, by the main agent with a local executor, on the tree of `90af53f`: thi
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1, after the new files are added to git | exit 0, 46 passed |
-| The gates on a clean checkout | `cd backend && pixi run docs-truth`; `pixi run doc-counts`; `pixi run hash-roots` | all exit 0; the counts are those before the slice plus the files it adds — the document gate scans 873 files (870 before), the todo gate counts 43 documents and 7 hits, the hash-roots gate compares 893 files (889 before, plus this book) |
+| Unit (targeted) | §3.1, after the new files are added to git | exit 0, 47 passed |
+| The gates on a clean checkout | `cd backend && pixi run docs-truth`; `pixi run doc-counts`; `pixi run hash-roots` | all exit 0; the counts are those before the slice plus the four files it adds — this book, the module and the two new test files: the document gate scans 873 files (869 plus the four), the todo gate counts 44 documents and 7 hits (43 plus this book), the hash-roots gate compares 893 files (889 plus the four) |
 | The gates under a hostile environment | each of the three gates with `GIT_INDEX_FILE` at an empty file, with `GIT_DIR` at another repository's `.git`, with `GIT_WORK_TREE` at `<repo>/backend` | all exit 0 in every combination, with the same counts |
 | Repo gates | `TMPDIR=/dev/shm/aac-tmp pixi run gates` (after the assertion baseline refresh) | exit 0 |
 | Static | `cd backend && pixi run lint`; `pixi run typecheck` | clean |
@@ -259,7 +263,7 @@ Observed, by the main agent with a local executor, on the tree of `90af53f`: thi
 | Mutations | §3.3 | every row red for the stated reason |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice gate-scripts-git-scope` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "Three gate scripts ask git for their scope through one module. It hands git a copy of the environment without the three variables that would point it at another repository, index or work tree; it reads the untracked entries that are ignored and the gitlink paths of the index. The document gate drops the ignored entries, as since T40, and its walk no longer enters a gitlink path — an initialized submodule included; an untracked nested repository is scanned only while the repository's ignore rules do not match its path. The todo gate counts no ignored document. Every gate exits 2 when git cannot be run or fails. Thirty-three mutants each turn the case of their clause red."
+Acceptance narrative for the LEDGER: "Three gate scripts ask git for their scope through one module. It hands git a copy of the environment without the three variables that would point it at another repository, index or work tree; it reads the untracked entries that are ignored and the gitlink paths of the index. The document gate drops the ignored entries, as since T40, and its walk no longer enters a gitlink path — an initialized submodule included; an untracked nested repository is scanned only while the repository's ignore rules do not match its path. The todo gate counts no ignored document. Every gate exits 2 when git cannot be run or fails. Thirty-six mutants each turn the case of their clause red."
 
 ---
 
@@ -269,7 +273,7 @@ Acceptance narrative for the LEDGER: "Three gate scripts ask git for their scope
 2. **Submodule content is no longer scanned by the document gate.** That is the decision; the four model directories are empty here and in CI, so the scanned set does not change today. On the machine that has the submodules initialized, their files were never the repository's own text.
 3. **One more git call per scan of the document gate** (`_wording_files()` runs twice per invocation): a few milliseconds each, measured in T40.
 4. **`gitlink_paths` prunes by path.** A directory that merely carries the same last name as a gitlink elsewhere is not pruned — row 23 pins it; a gitlink path is pruned whether or not it holds a `.git`.
-5. **The moved functions change the anchors of the T40 matrix.** The main agent's executor is re-pointed to `git_scope.py`; rows 9, 13–15 and 17–19 of this matrix are those rows, and the rest of the T40 rows reappear as rows 20–26 here.
+5. **The moved functions change the anchors of the T40 matrix.** The main agent's T40 executor no longer runs, except its rows 9 and 13, which never touched the moved functions. Every clause it pinned is pinned here: its rows 1–6 are rows 20 and 27, 14, 13, 17, 18 and 19 of this matrix; its rows 7–9 are rows 6, 5 and 25; its row 10 and its row 17 — a failure that drops everything — are row 36, and its row 11 — a listing that never asks git — is row 35, both added after the first review; its rows 12–14 are rows 9, 26 and 15; its row 15 — the order of the kept list — is row 34, added after the first review; its row 16 is row 8.
 6. **The environment cases run the real gates**: the document gate's listing once clean and once under the variable, the hash-roots gate twice under a variable — it hashes every tracked file per run, about one second each on this machine. The todo gate's case runs on a temporary repository, because the real `docs/` holds no ignored Markdown file and nothing there could fail.
 7. **A nested repository in a temporary repository needs a commit** before it can be registered as a gitlink; the cases make one with an explicit identity, as the T40 probes did.
 8. **A prefix can reach a whole directory.** With `--directory`, git lists a directory together with the ignored directory beneath it when the directory holds nothing but ignored content (§0.2) — the prefix `docs/` then drops everything beneath it. It cannot touch a tracked file: git lists a directory only when nothing tracked is in it, and lists the ignored entries individually as soon as one is (measured).
@@ -300,14 +304,29 @@ The implementer reported four points; each was judged against the code before an
 | implementer 1 | The prompt's detail for the module's eleventh case contradicted itself — an ignore file holding only `scratch/` cannot make `notes.local.md` ignored — while the book's words said "an ignored `notes.local.md`". The implementer followed the book and probed the result | The book's arrangement made precise (§3.2); the prompt was wrong |
 | implementer 2 | The book promised the implementer `1 failed, 45 passed`; the new hash-roots environment case also runs the real gate and fails on the same ground, so `2 failed, 44 passed` is the only result reachable before the main agent adds the files | The book corrected (§3.1); the missed count was the main agent's oversight |
 | implementer 3 | The book's §1 said "Six public functions" above seven signatures | Corrected |
-| implementer 4 | The book's line anchors were off by a few lines | Left as they are: the anchors orient the reader, and the implementer followed the files |
+| implementer 4 | The implementer reported that the book's line anchors were off by a few lines | Checked after the first review: §0.2's numbers match `ebebae5` in more than twenty places, and the few that were off belonged to the prompt. The book's were right; the first version of this row said the opposite |
 | main agent 1 | **The environment argument of `run_git` and of the two helpers had no caller and could not be tested.** Matrix row 4 — `run_git` without `env=` — left the module's inherited-variables case green: the case injected the hostile variables through that very argument, and the mutant was to ignore it. | The argument removed from the three functions; the case sets the variables in the process environment instead (§1, §3.2). Row 4 now fails that case. `git_environment` keeps its argument — its case is a pure one |
 | main agent 2 | Five expected sets of §3.3 were wrong at the first run; the paragraph below the matrix lists them | Corrected from the observation; each contradiction was traced to git's behaviour and, where that behaviour was new, measured with a probe (§0.2) |
 | main agent 3 | The control row was described as staying green; it turns red for the module's raw-listing case — which is what keeps `--directory` in the arguments | Rewritten below the matrix |
 | main agent 4 | The local executor filed failures by case name alone; two test files hold cases of the same name, so four rows reported phantom failures of the hash-roots gate | The executor files by file and name; the second run matched every row |
 
-Verified after these corrections: the targeted command 46 passed; lint and typecheck clean; the matrix as the paragraph below it records; the three gates under the four environments of §4.
+Verified after these corrections, on `90af53f`: the targeted command 46 passed; lint and typecheck clean; the matrix as it stood after them; the three gates under the four environments of §4.
 
-### Oracle reviews
+### Oracle review 1 (on `5ae2fea`, 2026-12-07)
 
-Recorded when they happen.
+**FAIL — 0 P0, 0 P1, 2 P2, 4 P3.** The three decisions hold in behaviour: nine environments per gate, and every gate red once the stripping is removed. The findings and what was done about them:
+
+| Finding | What it was | Disposition |
+|---|---|---|
+| P2-1 | The hash-roots environment case built a repository without the isolation set; a `GIT_CONFIG_GLOBAL` holding `commit.gpgsign = true` turned it falsely red | Isolated before its `git init` by a helper of its own; the `add` and the `commit` removed — the case needs only the other repository's `.git` to exist |
+| P2-2 | The ledger's row of T43 promises to clear the tests' sensitivity to `GIT_CONFIG_COUNT` entries and `GIT_TEMPLATE_DIR`; the book named only the two null-device variables, and the cases cleared nothing else — the review measured six cases falsely red under a signed-commit injection or a failing template hook, five under an injected exclude file | The three `_use_repo` helpers and the new hash-roots helper remove those names; §1 and §3.2 say so. Measured afterwards: 47 passed under the signed-commit injection and under the failing hook |
+| P3-1 | Eight rows of §3.3 named sets the observation contradicted, and the executor's rows 12 and 22 ran mutations other than the ones the column describes | The column rewritten from the executor for the eight; the executor changed to the column's mutations for rows 12 and 22, and the column now states their smaller sets |
+| P3-2 | Three clauses of the T40 matrix had no successor here: a listing that drops everything on failure, one that never asks git, and the order of the kept list — the last had a test but no row | Rows 36, 35 and 34 added; the first needed a case that fails only the ignored listing, the fourteenth case of the document gate; §5 states the mapping |
+| P3-3 | Four sentences of the book were untrue: five added cases for six, 43 documents for 44, one added hashed file for four, and the fourth implementer point recorded the wrong way round | Each corrected in place |
+| P3-4 | `_iter_docs` promised a `RuntimeError` it cannot raise when `docs/` is missing and had no `Returns`; `count_markers` had no `Raises`; the module's docstring counted two questions where the gates ask three | Each docstring completed or made conditional |
+
+Verified after this round: the targeted command 47 passed — also under the two injections of P2-2; lint and typecheck clean; the matrix as the paragraph below it records.
+
+### Oracle review 2
+
+Recorded when it happens.
