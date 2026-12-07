@@ -338,15 +338,16 @@ class SeekDBStore:
         生产升级路径可能是「部署到已有大量数据、但从未刷新统计」的表，累计
         计数从 0 起步——没有这次无条件刷新，退化计划会一直持续到下一次阈值
         触发；这次刷新在 ANALYZE 之后刷新向量索引（使刷新调用前已提交的行
-        立即可向量检索）。统计刷新失败只告警并吞没（dense 退回全表计划但仍可用）；
-        schema 创建失败仍向上抛出，让装配期 fail loud。
+        立即可向量检索）。统计刷新失败只告警并吞没——ANALYZE 失败时 dense
+        退回全表计划但仍可用；索引刷新失败时统计已就绪，新提交的行由引擎
+        自身的异步管道补齐。schema 创建失败仍向上抛出，让装配期 fail loud。
         """
         await self.ensure_schema()
         try:
             await self.refresh_statistics()
         except Exception:
             logger.opt(exception=True).warning(
-                "SeekDB 启动期索引统计刷新失败（已吞没——检索退回退化计划）"
+                "SeekDB 启动期统计或向量索引刷新失败（已吞没——统计未刷新时检索退回退化计划）"
             )
 
     async def refresh_statistics(self) -> None:
@@ -363,9 +364,10 @@ class SeekDBStore:
         """等待在途统计刷新任务结束（无在途任务时 no-op）。
 
         写路径触发的刷新是后台任务；采样与断言路径在读取统计前必须经此
-        汇合，否则会读到刷新前的统计状态。被排空的刷新已完成向量索引刷新
-        ——刷新调用前已提交的行在 drain 返回后即可向量检索（调用期间或之后
-        提交的行由引擎异步管道补齐）。关停走取消路径（``close``）。
+        汇合，否则会读到刷新前的统计状态。被排空的刷新成功结束时已完成向量
+        索引刷新——刷新调用前已提交的行在 drain 返回后即可向量检索（调用
+        期间或之后提交的行由引擎异步管道补齐）；刷新失败时任务内的异常已被
+        吞没，本方法不报告。关停走取消路径（``close``）。
         """
         task = self._stats_task
         if task is None:

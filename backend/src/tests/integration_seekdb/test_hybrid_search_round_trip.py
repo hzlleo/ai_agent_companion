@@ -8,8 +8,8 @@
 
     ensure_schema（DDL 建表——VECTOR / ik 全文 / hnsw / HEAP）→
     upsert（ON DUPLICATE KEY 批量——运行期语法验证）→ refresh_statistics
-    （统计 + 向量索引刷新——检索前使已提交行可向量检索）→ keyword 检索
-    回读 → hybrid 检索回读（Form B——DBMS_HYBRID_SEARCH.SEARCH 官方
+    （统计 + 向量索引刷新——检索前使已提交行可向量检索）→ dense 立即回读
+    两行 → keyword 检索回读 → hybrid 检索回读（Form B——DBMS_HYBRID_SEARCH.SEARCH 官方
     融合排序，``_score`` 越大越相关）→ 同键覆盖幂等 → 人格隔离谓词 →
     delete 清理。
 
@@ -35,7 +35,10 @@ pytestmark = [pytest.mark.seekdb]
 
 
 async def test_hybrid_search_round_trip(seekdb_scratch: SeekDbTestTarget) -> None:
-    """全链路：建表 → 批量 upsert → 统计 + 向量索引刷新 → keyword / hybrid 检索 → 覆盖 → 隔离 → 删除。
+    """全链路：建表 → 批量 upsert → 统计 + 向量索引刷新 → dense 立即回读两行 → keyword / hybrid 检索 → 覆盖 → 隔离 → 删除。
+
+    dense 回读是刷新这一步的钉子：向量索引由引擎异步维护，不刷新时刚提交的
+    两行要等引擎管道追上才可向量检索，立即检索为空。
 
     Args:
         seekdb_scratch: scratch 库目标（空库起步——ff_memory_index 由
@@ -83,6 +86,13 @@ async def test_hybrid_search_round_trip(seekdb_scratch: SeekDbTestTarget) -> Non
         vectors = [[0.1, 0.2, 0.3, 0.4], [0.4, 0.3, 0.2, 0.1]]
         await store.upsert(entries, vectors)
         await store.refresh_statistics()
+
+        # dense 立即回读两行（刷新使刚提交的行可向量检索——去掉刷新即红）。
+        dense = await store.search(
+            MemorySearchQueryDTO(persona_id=900001, query="小鱼干", mode=MemorySearchMode.DENSE),
+            [0.1, 0.2, 0.3, 0.4],
+        )
+        assert {result.ref_id for result in dense} == {1, 2}
 
         # keyword 检索回读（MATCH 相关度——「小鱼干」两行命中）。
         keyword = await store.search(
