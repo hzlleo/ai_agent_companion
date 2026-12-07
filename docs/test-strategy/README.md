@@ -51,8 +51,8 @@ xdist 并行（`-n` 非 0）时禁止相对路径收集参数：本仓 `src/conf
 
 - 迁移链 round-trip：alembic 0001→0008 升级 head（`SHOW TABLES` 收敛 9 表集含 `alembic_version`，版本戳 0008）→ 降级 base → 复升 head；
 - 并发不变式：`uq_ff_personas_primary` 单主人格（NULL 标记多行共存 + 第二 `'primary'` 被 1062 点名拒绝）、`uq_ff_curated_active` 复合单 active（superseded NULL 多代共存）、`uq_ff_chat_messages_seq` 会话内序号唯一、跨连接 `SELECT ... FOR UPDATE` 持锁 / 等锁超时（错误 1205）/ 释放正控、表情双形态收敛（旧快照表预读 → 6235 → 调用方重试收敛 / 无旧快照 → 1062 → 共享锁定读解析胜者）——全部 raw SQL / 服务层共用插入函数经 aiomysql 直击真引擎；
-- 混合检索往返：`SeekDBStore` 生产路径 `ensure_schema` → 批量 upsert → 统计刷新（含向量索引刷新——写入后立刻检索不依赖引擎异步索引的追赶）→ keyword / hybrid（Form B 融合排序）检索回读 → 同键覆盖幂等 → 人格隔离 → delete 清理；
-- 写路径统计刷新可观测：`warm_up` 建表后灌 1 500 行（低于阈值）时 `SHOW TABLE STATUS.Rows == 0`，再灌至 3 000 行跨过阈值并排空后台刷新后 `Rows >= 2000` ——非空表仍读回 0 才证明统计未刷新，跨阈值后才变为行数；排空后的 dense 检索有结果——统计刷新序列顺带刷新向量索引，该断言有引擎契约背书；
+- 混合检索往返：`SeekDBStore` 生产路径 `ensure_schema` → 批量 upsert → 统计刷新（含向量索引刷新——写入后立刻检索不依赖引擎异步索引的追赶）→ dense 立即回读两行（命中集 `{1, 2}`——钉住刷新这一步）→ keyword / hybrid（Form B 融合排序）检索回读 → 同键覆盖幂等 → 人格隔离 → delete 清理；
+- 写路径统计刷新可观测：`warm_up` 建表后灌 1 500 行（低于阈值）时 `SHOW TABLE STATUS.Rows == 0`，再灌至 3 000 行跨过阈值并排空后台刷新后 `Rows >= 2000` ——非空表仍读回 0 才证明统计未刷新，跨阈值后才变为行数；排空的刷新成功结束时，dense 检索有结果——统计刷新序列顺带刷新向量索引，该断言有引擎契约背书；
 - 单栈权威引擎：`DatabaseConfig(type=mysql, host/port=真引擎, name=专用 scratch 库)` 走 `init_database` + Alembic 升级 head + 人格创建 / 读取 / 删除 round-trip（权威存储实际跑在 SeekDB，不触碰套件库）。
 
 **方言 bug 起源（制度化理由）**：迁移降级序在 MySQL 协议系引擎（含 SeekDB）受错误 5320（外键列须保有索引——须先删外键约束再删其索引）约束，SQLite 方言永不暴露该序错误，真引擎 round-trip 验证即为此制度化；同理行锁等待的生效旋钮是 `ob_trx_lock_timeout`（微秒）——`innodb_lock_wait_timeout` 在 SeekDB 为 mock 变量（live 实测读回恒 50、`SET SESSION` 无效）。
