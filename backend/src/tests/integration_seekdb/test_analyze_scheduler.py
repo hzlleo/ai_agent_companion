@@ -8,6 +8,11 @@
 后仍读回 ``0`` 才证明统计未刷新（本镜像的 ``INSERT`` 不自动更新统计），
 跨阈值后才变为真实行数。断言只读 ``SHOW TABLE STATUS.Rows``——该镜像
 ``SHOW INDEX.CARDINALITY`` 恒为 ``None``，``EXPLAIN.EST.ROWS`` 是外推估计。
+
+向量索引前提：被排空的统计刷新成功结束时已在 ANALYZE 之后执行过引擎索引
+管理器调用——刷新调用前已提交的行在 drain 返回后即可向量检索，dense 检索据此
+成立的是引擎契约（向量索引异步维护，该调用是文档化的立即可见手段）；最后
+两批是在刷新运行期间写入的，不在该调用覆盖面内，由引擎自身的异步管道补齐。
 """
 
 from __future__ import annotations
@@ -115,6 +120,10 @@ async def test_write_path_refresh_makes_statistics_observable(
     seekdb_scratch: SeekDbTestTarget,
 ) -> None:
     """灌库跨阈值后统计可观测（写入路径自动刷新，无需手工 ANALYZE）。
+
+    被排空的刷新成功结束时已同时刷新向量索引——刷新调用前已提交的行在 drain
+    返回后即可向量检索（引擎契约，非测试内重试或轮询的成果）；刷新运行期间
+    写入的最后两批不在该调用覆盖面内，不影响其检索面。
 
     Args:
         seekdb_scratch: scratch 库目标（空库起步——索引表由 warm_up 建表）。

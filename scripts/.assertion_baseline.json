@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10805,
-    "raises": 811,
+    "asserts": 10821,
+    "raises": 812,
     "files": 251
   },
   "files": {
@@ -678,9 +678,9 @@
       "digest": "91b48336f209378e682a89585f8bb1a8d9df4cb852955c391d9998eb08547c82"
     },
     "backend/src/tests/unit/test_memory_retrieval_sql.py": {
-      "asserts": 59,
+      "asserts": 60,
       "raises": 10,
-      "digest": "962721854ce92be2c339297a296554eaa0169415534a6f45746ad8be4b39a957"
+      "digest": "bf434fc8b4cb7c1e9d27e9299dc9cc80e39a96180793dd37866a963bd917e60f"
     },
     "backend/src/tests/unit/test_memory_search_api.py": {
       "asserts": 34,
@@ -688,9 +688,9 @@
       "digest": "8a006810b138cc5715249a0b83bb47a2f7330660455580953834ea1f523dab2b"
     },
     "backend/src/tests/unit/test_memory_seekdb_store.py": {
-      "asserts": 69,
-      "raises": 5,
-      "digest": "34904700a4626f9479cfeae48ff6e6b96e047f29799bcdd988ae4b5ff29382e4"
+      "asserts": 84,
+      "raises": 6,
+      "digest": "27b48d3171f172200bc6f32f1243e1490b484ff203338f78033b5f81b76e8838"
     },
     "backend/src/tests/unit/test_memory_service.py": {
       "asserts": 115,

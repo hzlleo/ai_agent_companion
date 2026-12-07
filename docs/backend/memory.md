@@ -19,7 +19,7 @@
 | `dtos.py` | 事件 / 策展 / 会话的创建 / 记录 / 查询 / 批量删除 DTO | `EpisodeCreateDTO` / `CuratedUpsertDTO` / `ChatSessionDetailDTO` 等 |
 | `service.py` | `MemoryService`（情景 + 策展；可选 indexer 联动）+ `ChatSessionService`（会话） | `MemoryService` / `ChatSessionService` |
 | `retrieval_models.py` | 检索层契约（模式 / 引用类型枚举 + 索引条目 / 检索查询 / 检索结果 / 请求体 DTO + SeekDBStoreConfig） | `MemorySearchQueryDTO` / `SeekDBStoreConfig` 等 |
-| `store.py` | `MemoryStore` 协议 + 纯 SQL 构建器（SeekDB 事实卡逐字对齐；hybrid = Form B JSON DSL 载荷构建；统计刷新 = ANALYZE + 会话超时读 / 设） | `build_search_sql` / `build_hybrid_search_payload` / `build_upsert_sql` / `build_ensure_schema_sql` / `build_analyze_sql` / `build_query_timeout_read_sql` / `build_set_query_timeout_sql` |
+| `store.py` | `MemoryStore` 协议 + 纯 SQL 构建器（SeekDB 事实卡逐字对齐；hybrid = Form B JSON DSL 载荷构建；统计刷新 = ANALYZE + 向量索引刷新 + 会话超时读 / 设） | `build_search_sql` / `build_hybrid_search_payload` / `build_upsert_sql` / `build_ensure_schema_sql` / `build_analyze_sql` / `build_index_refresh_sql` / `build_query_timeout_read_sql` / `build_set_query_timeout_sql` |
 | `seekdb_store.py` | SeekDB 生产存储（aiomysql raw SQL——自有池 / 注入池两形态 + 写路径统计刷新调度） | `SeekDBStore` |
 | `sqlite_store.py` | SQLite 回退存储（keyword-only + `ff_memory_index_lite` 表） | `SQLiteFallbackStore` |
 | `retrieval.py` | 检索编排（MemoryIndexer 索引管道含按引用删除 + MemorySearchService 含写读强化 + `build_memory_store` 装配工厂 + `warm_memory_store` 启动预热 + 条目构建辅助） | `MemoryIndexer` / `MemorySearchService` / `CuratedAccessReinforcerFace` / `build_memory_store` / `warm_memory_store` |
@@ -532,19 +532,28 @@ POST /api/v1/memories/search          检索（body: query / mode / kinds / prov
   独立场景）时由存储自跟踪，`close` 取消。刷新失败只记录 warning，不阻断
   写入；计数在调度时已清零，下一次跨阈值自然重试。
 - **执行形态**：单条池连接上「读取当前会话超时 → 抬升到 60 秒 →
-  `ANALYZE TABLE ff_memory_index` → 恢复原超时」。抬升是会话语句超时的安全
-  阀（默认 10 秒会在较大表上中断 ANALYZE）；会话变量随连接归还池而残留，恢复
-  语句放在 `finally`。任务被取消（关停）时先关闭连接再继续抛出，避免带在途
-  结果的连接归还共享池。
+  `ANALYZE TABLE ff_memory_index` → `CALL dbms_index_manager.refresh()` →
+  恢复原超时」。抬升是会话语句超时的安全阀（默认 10 秒会在较大表上中断
+  ANALYZE）；会话变量随连接归还池而残留，恢复语句放在 `finally`。
+  任务被取消（关停）时先关闭连接再继续抛出，避免带在途结果的连接归还共享池。
+- **向量索引刷新**：表的向量索引按引擎缺省 `SYNC_MODE=ASYNC` 维护——行落表
+  后由引擎的后台管道异步追进索引（最终一致）。统计刷新在 ANALYZE 之后顺带
+  执行引擎的索引刷新调用：**调用之前已提交的行**在刷新返回后即可经向量索引
+  检索；调用期间或之后提交的行仍交给引擎自己的管道。粒度是每次统计刷新一次
+  ——启动一次、写路径每过阈值一次、显式调用一次。该调用不带参数、不返回行；
+  失败以 `operation=index_refresh` 上抛（后台任务与启动路径只告警），会话超时
+  的恢复语句照常执行。
 
 ### 启动行为
 
 app 启动在 `build_memory_store` 之后调用 `warm_memory_store`：SeekDB 形态执行
-`ensure_schema` + 一次**无条件**统计刷新（不按阈值门控），覆盖「升级部署到
+`ensure_schema` + 一次**无条件**统计刷新（不按阈值门控；含向量索引刷新），覆盖「升级部署到
 已有大量数据、统计从未刷新」的表；SQLite 回退形态是 no-op（无优化器统计）。
-建表失败向上抛出（装配期 fail loud），统计刷新失败只告警（dense 退回退化计划
-但仍可用）。刷新耗时随表规模增长（空表至 0.98 秒、10 万行约 1.3 秒、百万行
-约 13 秒，受压时更慢），是每次启动的固定成本。
+建表失败向上抛出（装配期 fail loud），统计刷新失败只告警（统计未就绪时
+——如此前从未成功 ANALYZE——ANALYZE 再失败，dense 退回退化计划但仍可用；
+索引刷新失败时统计已就绪，新提交的行由引擎的异步管道补齐）。刷新耗时随表规模增长（空表至 0.98 秒、10 万行约 1.3 秒、百万行
+约 13 秒，受压时更慢），是每次启动的固定成本；其中的向量索引刷新调用在实测
+范围内不随行数增长（见下「成本」）。
 
 ### 成本（同一容器实测）
 
@@ -556,6 +565,19 @@ app 启动在 `build_memory_store` 之后调用 `warm_memory_store`：SeekDB 形
 
 百万行级接近线性（约 13 微秒/行）；十万行以内主要受主机负载支配。批量导入
 100k 行按默认阈值约触发 10 次后台刷新，总代价在秒级且不占用调用方等待。
+
+每次统计刷新还包含向量索引刷新调用（见上文「向量索引刷新」）。该调用的时长
+不随行数增长，而是按约 100 毫秒一级一级跳——取值随引擎管道自身的节奏，机制
+未测：同一容器 2026-12-07 实测，3 000 至 300 000 行共 12 个样本落在
+200.7–801.4 毫秒之间（观测到的取值 200.7、301.1、400.9、701.1、801.3、
+801.4），同一规模的三个样本之间的差别大于不同规模之间。含它的完整统计刷新序列随行数增长（连跑三轮的范围）：
+
+| 行数 | 含索引刷新的统计刷新序列毫秒 |
+|---:|---:|
+| 3k | 324–431 |
+| 30k | 377–485 |
+| 100k | 609–624 |
+| 300k | 1007–1219 |
 
 ### 观测
 

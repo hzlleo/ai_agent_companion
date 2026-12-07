@@ -19,12 +19,14 @@
       永不逐行抛出；空集 = SQL NULL 单元格 → 空列表，live 实测形态）；
     - 错误映射：驱动异常（pymysql.err.Error 族）与 hybrid 载荷形态
       异常 → ``INTERNAL_ERROR`` BusinessException（携带 operation /
-      reason——write / fetch / create_pool / analyze / hybrid_parse；错误码
-      纪律：不新增 SEEKB_* 成员，复用既有通用码）；
+      reason——write / fetch / create_pool / analyze / index_refresh /
+      hybrid_parse；错误码纪律：不新增 SEEKB_* 成员，复用既有通用码）；
     - 统计信息维护：索引表统计信息不会随写入自动更新。写路径按累计变更行
-      阈值在后台任务中执行 ``ANALYZE``（单飞；失败只告警），启动期无条件
-      刷新一次；刷新在单条池连接上以会话语句超时抬升 / 恢复包裹（语句形态
-      见 ``memory.store`` 构建器），避免大表 ANALYZE 被默认超时中断。
+      阈值在后台任务中执行 ``ANALYZE`` 及其后的向量索引刷新（单飞；失败只
+      告警），启动期无条件刷新一次；刷新在单条池连接上以会话语句超时抬升 /
+      恢复包裹（语句形态见 ``memory.store`` 构建器），避免大表 ANALYZE 被
+      默认超时中断。向量索引刷新是引擎索引管理器调用——使该调用前已提交
+      的行立即可向量检索；调用期间或之后提交的行由引擎自身的异步管道补齐。
 
 人格隔离：索引表无 PersonaMixin 概念——``persona_id`` 是显式 BigInt
 列 + 每条查询的必带谓词（构建器保证——见 memory.store 模块 docstring）。
@@ -54,6 +56,7 @@ from packages.harness.memory.store import (
     build_analyze_sql,
     build_delete_sql,
     build_ensure_schema_sql,
+    build_index_refresh_sql,
     build_query_timeout_read_sql,
     build_search_sql,
     build_set_query_timeout_sql,
@@ -330,27 +333,29 @@ class SeekDBStore:
         return [_result_from_row(row) for row in rows]
 
     async def warm_up(self) -> None:
-        """启动期预热：确保 schema 后执行一次统计刷新（不按阈值门控）。
+        """启动期预热：确保 schema 后执行一次统计刷新（含向量索引刷新；不按阈值门控）。
 
         生产升级路径可能是「部署到已有大量数据、但从未刷新统计」的表，累计
         计数从 0 起步——没有这次无条件刷新，退化计划会一直持续到下一次阈值
-        触发。统计刷新失败只告警并吞没（dense 退回全表计划但仍可用）；schema
-        创建失败仍向上抛出，让装配期 fail loud。
+        触发；这次刷新在 ANALYZE 之后刷新向量索引（使刷新调用前已提交的行
+        立即可向量检索）。统计刷新失败只告警并吞没——ANALYZE 失败时 dense
+        退回全表计划但仍可用；索引刷新失败时统计已就绪，新提交的行由引擎
+        自身的异步管道补齐。schema 创建失败仍向上抛出，让装配期 fail loud。
         """
         await self.ensure_schema()
         try:
             await self.refresh_statistics()
         except Exception:
             logger.opt(exception=True).warning(
-                "SeekDB 启动期索引统计刷新失败（已吞没——检索退回退化计划）"
+                "SeekDB 启动期统计或向量索引刷新失败（已吞没——统计未就绪时检索退回退化计划）"
             )
 
     async def refresh_statistics(self) -> None:
-        """刷新索引表优化器统计信息（单飞锁内执行 ANALYZE 序列）。
+        """刷新索引表优化器统计信息与向量索引（单飞锁内执行 ANALYZE + 索引刷新序列）。
 
         Raises:
             BusinessException: 驱动执行失败（``INTERNAL_ERROR``——operation=
-                ``analyze``）。
+                ``analyze`` 或 ``index_refresh``）。
         """
         async with self._stats_lock:
             await self._run_statistics_refresh()
@@ -359,7 +364,10 @@ class SeekDBStore:
         """等待在途统计刷新任务结束（无在途任务时 no-op）。
 
         写路径触发的刷新是后台任务；采样与断言路径在读取统计前必须经此
-        汇合，否则会读到刷新前的统计状态。关停走取消路径（``close``）。
+        汇合，否则会读到刷新前的统计状态。被排空的刷新成功结束时已完成向量
+        索引刷新——刷新调用前已提交的行在 drain 返回后即可向量检索（调用
+        期间或之后提交的行由引擎异步管道补齐）；刷新失败时任务内的异常已被
+        吞没，本方法不报告。关停走取消路径（``close``）。
         """
         task = self._stats_task
         if task is None:
@@ -420,18 +428,20 @@ class SeekDBStore:
         self._stats_task = task
 
     async def _refresh_statistics_quietly(self) -> None:
-        """执行统计刷新并吞没异常（后台任务载荷——恒不抛出）。
+        """执行统计与向量索引刷新并吞没异常（后台任务载荷——恒不抛出）。
 
         ``_stats_lock`` 只由 :meth:`refresh_statistics` 获取一次；本函数不得
-        再包一层锁（``asyncio.Lock`` 不可重入，嵌套会自锁且无报错）。任务
-        结束（含取消）时清除任务引用；若未进入关停且累计计数再次达到阈值，
-        补调度一次，避免一次在途刷新期间写入的尾部数据被饿死。
+        再包一层锁（``asyncio.Lock`` 不可重入，嵌套会自锁且无报错）。统计
+        或向量索引刷新失败只告警——统计已就绪时向量索引由引擎自身的异步
+        管道补齐，无需重试。任务结束（含取消）时清除任务引用；若未进入关停
+        且累计计数再次达到阈值，补调度一次，避免一次在途刷新期间写入的尾部
+        数据被饿死。
         """
         try:
             await self.refresh_statistics()
         except Exception:
             logger.opt(exception=True).warning(
-                "SeekDB 索引统计刷新失败（已吞没——写入不受影响）"
+                "SeekDB 索引统计与向量索引刷新失败（已吞没——写入不受影响）"
             )
         finally:
             self._stats_task = None
@@ -440,20 +450,26 @@ class SeekDBStore:
                 self._schedule_statistics_refresh()
 
     async def _run_statistics_refresh(self) -> None:
-        """在单条池连接上执行「捕获→抬升→ANALYZE→恢复」统计刷新序列。
+        """在单条池连接上执行「捕获→抬升→ANALYZE→索引刷新→恢复」统计刷新序列。
 
         会话变量随连接归还池而保留，必须成对恢复；恢复语句放在内部
-        ``finally``，ANALYZE 失败时也执行。捕获值小于 1 时无法交给
-        ``SET SESSION``（构建器要求 >=1）：跳过抬升与 ANALYZE，关闭连接后抛
-        ``INTERNAL_ERROR``；恢复语句失败说明连接状态未知，同样关闭连接再归还。
-        任务取消（关停）时 aiomysql 会自行关闭连接，取消标记令 ``finally``
-        跳过恢复，避免在已关闭连接上补发语句并记录失实日志。
+        ``finally``，ANALYZE 或索引刷新失败时也执行。捕获值小于 1 时无法交给
+        ``SET SESSION``（构建器要求 >=1）：跳过抬升、ANALYZE 与索引刷新，
+        关闭连接后抛 ``INTERNAL_ERROR``；恢复语句失败说明连接状态未知，同样
+        关闭连接再归还。任务取消（关停）时 aiomysql 会自行关闭连接，取消
+        标记令 ``finally`` 跳过恢复，避免在已关闭连接上补发语句并记录失实
+        日志。索引刷新（引擎索引管理器调用）跟在 ANALYZE 之后于同一连接上
+        执行——ANALYZE 刷新优化器统计、索引刷新使刷新调用前已提交的行立即
+        可向量检索；ANALYZE 失败时不执行索引刷新（其驱动错误映射
+        operation=``analyze``，索引刷新的映射 operation=``index_refresh``）。
 
         Raises:
             BusinessException: 驱动执行失败（``INTERNAL_ERROR``——operation=
-                ``analyze``）；会话超时值不可读取（``INTERNAL_ERROR``）。
+                ``analyze`` 或 ``index_refresh``）；会话超时值不可读取
+                （``INTERNAL_ERROR``）。
         """
         pool = await self._require_pool()
+        operation = "analyze"
         try:
             async with pool.acquire() as conn, conn.cursor() as cur:
                 captured: int | None = None
@@ -480,6 +496,9 @@ class SeekDBStore:
                     )
                     await cur.execute(build_analyze_sql())
                     await cur.fetchall()
+                    operation = "index_refresh"
+                    await cur.execute(build_index_refresh_sql())
+                    await cur.fetchall()
                 except asyncio.CancelledError:
                     cancelled = True
                     conn.close()
@@ -491,11 +510,11 @@ class SeekDBStore:
                         except _ERROR_BASE as restore_exc:
                             conn.close()
                             logger.warning(
-                                "SeekDB 会话语句超时恢复失败（统计已刷新）: reason={!r}",
+                                "SeekDB 会话语句超时恢复失败（ANALYZE 成功时统计已刷新）: reason={!r}",
                                 f"{type(restore_exc).__name__}: {restore_exc}",
                             )
         except _ERROR_BASE as exc:
-            raise self._map_error("analyze", exc) from exc
+            raise self._map_error(operation, exc) from exc
 
     async def _require_pool(self) -> SeekDbPoolProtocol:
         """取连接池（未注入时惰性自建——双检锁防并发冷启动双建）。
@@ -650,8 +669,8 @@ class SeekDBStore:
         """驱动异常 → 业务异常（错误码纪律：复用 INTERNAL_ERROR）。
 
         Args:
-            operation: 失败操作面（write / fetch / create_pool / analyze——入
-                details 供排障）。
+            operation: 失败操作面（write / fetch / create_pool / analyze /
+                index_refresh——入 details 供排障）。
             exc: 驱动原始异常。
 
         Returns:
