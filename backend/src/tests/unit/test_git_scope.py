@@ -14,7 +14,7 @@ gitlink 路径列表来自给定仓库的索引。
 临时目录内构建真实 git 仓库（``git init`` + ``git add``，需要提交的场合
 以显式身份提交），并在第一条 git 命令之前把 ``HOME`` 与
 ``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备、
-清掉环境注入的配置项、模板目录与三个仓库定位变量——用户或系统的配置与
+清掉环境注入的配置项、模板目录与六个仓库定位变量——用户或系统的配置与
 排除文件（含 XDG 默认排除文件）因此够不着用例。加载助手在本文件内重复
 一份而非跨测试模块导入——测试模块之间保持零依赖。
 """
@@ -87,6 +87,9 @@ def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         "GIT_DIR",
         "GIT_INDEX_FILE",
         "GIT_WORK_TREE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_COMMON_DIR",
+        "GIT_QUARANTINE_PATH",
     ):
         monkeypatch.delenv(name, raising=False)
     for name in list(os.environ):
@@ -156,8 +159,14 @@ async def test_run_git_ignores_inherited_git_dir_index_and_work_tree(
     assert "b.txt" not in output
 
 
-async def test_run_git_raises_with_gits_stderr_when_git_fails(tmp_path: Path) -> None:
-    """git 返回非零（根不是仓库）：RuntimeError 携带 git 自己的报错文本。"""
+async def test_run_git_raises_with_gits_stderr_when_git_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git 返回非零（根不是仓库）：RuntimeError 携带 git 自己的报错文本。
+
+    git 按区域设置翻译报错；这里断言英文文本，故把区域设置固定为 ``C``。
+    """
+    monkeypatch.setenv("LC_ALL", "C")
     with pytest.raises(RuntimeError) as excinfo:
         WS.run_git(WS.STAGE_ARGS, root=tmp_path)
     assert "not a git repository" in str(excinfo.value)

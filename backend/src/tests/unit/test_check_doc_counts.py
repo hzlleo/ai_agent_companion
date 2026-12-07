@@ -12,11 +12,12 @@ git 失败时退出 2 并把 git 的报错写到 stderr、真实仓库上门禁�
 包树的成员，无法经包导入；且 conftest 在收集期把 CWD 切到 scratch 目录，
 路径一律从本文件位置推导，不依赖工作目录）。仓库用例在 pytest 临时目录
 内构建真实 git 仓库（``git init`` + ``git add``，嵌套仓库需要提交的场合
-以显式身份提交），并在第一条 git 命令之前把 ``HOME`` 与
-``XDG_CONFIG_HOME`` 指向空目录、把用户级与系统级 git 配置指向空设备、
-清掉环境注入的配置项、模板目录与三个仓库定位变量——用户或系统的配置与
-排除文件（含 XDG 默认排除文件）因此够不着用例。加载助手在本文件内重复
-一份而非跨测试模块导入——测试模块之间保持零依赖。
+以显式身份提交）；建仓库的用例在第一条 git 命令之前、在真实仓库上运行
+门禁的用例在第一次门禁调用之前，把 ``HOME`` 与 ``XDG_CONFIG_HOME`` 指向
+空目录、把用户级与系统级 git 配置指向空设备、清掉环境注入的配置项、
+模板目录与六个仓库定位变量——用户或系统的配置与排除文件（含 XDG 默认
+排除文件）因此够不着用例。加载助手在本文件内重复一份而非跨测试模块
+导入——测试模块之间保持零依赖。
 """
 
 from __future__ import annotations
@@ -75,11 +76,19 @@ def _write(repo: Path, relative: str, text: str) -> Path:
     return path
 
 
-def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """隔离 git 环境并把被测模块的根指向新建的临时仓库；须先于第一条 git 命令。
+def _isolate_git_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """隔离 git 环境；须先于第一条 git 命令或第一次门禁调用。
 
-    Returns:
-        临时仓库路径（尚未 ``git init``——由用例执行）。
+    用户级与系统级配置指向空设备；环境注入的配置（``GIT_CONFIG_COUNT`` 及
+    其条目、``GIT_CONFIG_PARAMETERS``）、模板目录与六个仓库定位变量
+    （``GIT_DIR``、``GIT_INDEX_FILE``、``GIT_WORK_TREE``、
+    ``GIT_OBJECT_DIRECTORY``、``GIT_COMMON_DIR``、``GIT_QUARANTINE_PATH``）
+    一并清掉——用例里的 git 不带上运行它的那台机器的 git 配置，临时仓库
+    也不写进别的仓库。
+
+    Args:
+        monkeypatch: pytest 的补丁夹具。
+        tmp_path: 用例的临时目录（空的家目录建在其下）。
     """
     home = tmp_path / "home"
     home.mkdir()
@@ -94,11 +103,23 @@ def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         "GIT_DIR",
         "GIT_INDEX_FILE",
         "GIT_WORK_TREE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_COMMON_DIR",
+        "GIT_QUARANTINE_PATH",
     ):
         monkeypatch.delenv(name, raising=False)
     for name in list(os.environ):
         if name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
             monkeypatch.delenv(name, raising=False)
+
+
+def _use_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """隔离 git 环境并把被测模块的根指向新建的临时仓库；须先于第一条 git 命令。
+
+    Returns:
+        临时仓库路径（尚未 ``git init``——由用例执行）。
+    """
+    _isolate_git_environment(monkeypatch, tmp_path)
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.setattr(MODULE, "REPO_ROOT", repo)
@@ -305,9 +326,10 @@ async def test_scope_cannot_be_judged_when_the_ignored_listing_fails(
 
 
 async def test_scan_scope_is_unchanged_under_inherited_work_tree(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """继承的 ``GIT_WORK_TREE`` 不交给 git：扫描面与干净时一致。"""
+    _isolate_git_environment(monkeypatch, tmp_path)
     clean = _names(MODULE._wording_files())
     assert clean
     monkeypatch.setenv("GIT_WORK_TREE", str(REPO_ROOT / "backend"))
@@ -342,6 +364,9 @@ async def test_main_exits_two_when_git_is_missing(monkeypatch: pytest.MonkeyPatc
     assert MODULE.main() == 2
 
 
-async def test_repository_gate_passes() -> None:
+async def test_repository_gate_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """真实仓库上门禁整体通过：计数一致、措辞无命中、git 判定可用。"""
+    _isolate_git_environment(monkeypatch, tmp_path)
     assert MODULE.main() == 0
