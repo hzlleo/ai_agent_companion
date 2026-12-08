@@ -44,6 +44,7 @@ from packages.harness.config.models import (
     ChannelsSettings,
     DatabaseConfig,
     QqChannelSettings,
+    ServerConfig,
     Settings,
     TelegramSettings,
 )
@@ -128,19 +129,27 @@ def _reset_fake_client_instances() -> None:
     FakeNapCatClient.instances = []
 
 
-def _settings(tmp_path: Path, *, qq_enabled: bool, telegram_enabled: bool = False) -> Settings:
-    """构造隔离 Settings（tmp SQLite + 可选启用 QQ / telegram 通道）。
+def _settings(
+    tmp_path: Path,
+    *,
+    qq_enabled: bool,
+    telegram_enabled: bool = False,
+    worker_drain_seconds: float = 3.0,
+) -> Settings:
+    """构造隔离 Settings（tmp SQLite + 可选启用 QQ / telegram 通道 + 排水上限）。
 
     Args:
         tmp_path: pytest 内建一次性目录。
         qq_enabled: 是否启用 QQ 通道。
         telegram_enabled: 是否启用 Telegram 通道（双启用测试用）。
+        worker_drain_seconds: 通道停机排水上限秒数（``ServerConfig`` 注入面）。
 
     Returns:
         隔离 :class:`Settings` 实例。
     """
     return build_isolated_settings(
         database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-qq-channels.db")),
+        server=ServerConfig(shutdown_channel_worker_drain_seconds=worker_drain_seconds),
         channels=ChannelsSettings(
             telegram=TelegramSettings(
                 enabled=telegram_enabled,
@@ -266,6 +275,21 @@ class TestEnabledWiring:
         finally:
             await shutdown_app_state(app)
         assert app.state.channels_task is None
+
+    async def test_runner_receives_the_configured_worker_drain_bound(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """装配面接线：ServerConfig 的排水上限原样传入 QQ runner。"""
+        monkeypatch.setattr(app_main, "NapCatOneBotClient", FakeNapCatClient)
+        app = create_app()
+        settings = _settings(tmp_path, qq_enabled=True, worker_drain_seconds=1.5)
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        try:
+            runner = app.state.channels_qq_runner
+            assert isinstance(runner, QqWebhookRunner)
+            assert runner.worker_drain_timeout_seconds == 1.5
+        finally:
+            await shutdown_app_state(app)
 
 
 class TestWarnAndContinue:

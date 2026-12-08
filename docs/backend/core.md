@@ -255,7 +255,7 @@ loop.run_in_executor(pool, lambda: ctx.run(func, *args, **kwargs))
 
 ### BackgroundTaskManager（进程级单例 `background_task_manager`）
 
-注册（`set` 去重 + `add_done_callback` 自动移除）→ 停机（`shutdown(timeout)`）：标记 `is_shutting_down` → `wait_for(gather(*tasks, return_exceptions=True), timeout)` 宽限 drain → 超时对未退任务强制 `cancel()` 并二次 gather 收集。`mark_shutting_down()` 供信号 handler 第一时间置位（不 drain）。
+注册（`set` 去重 + `add_done_callback` 自动移除，并挂终态日志回调——异常终止落 ERROR，正常结束与取消不记）→ 停机（`shutdown(timeout)`，返回 `ShutdownOutcome`（本轮等待的任务数与超时后被取消的迟到任务数——日志与读数同源））：标记 `is_shutting_down` → `wait_for(gather(*tasks, return_exceptions=True), timeout)` 宽限 drain → 超时后本轮任务已收到取消并全部结束（吞掉取消的任务以其自身方式结束），只对等待期间新注册的迟到任务强制 `cancel()` 并二次 gather 收集。`mark_shutting_down()` 供信号 handler 第一时间置位（不 drain）。
 
 ### TaskQueue（内存任务队列，全局单例 `task_queue`）
 

@@ -9,7 +9,9 @@
     - 文本分段：超平台上限时首段回复 + 续段推送；
     - 附件：base64 / 本地路径 / url（共享 HTTP 池）三源上传与推送映射、
       贴纸归图片、上传失败与非法载荷逐附件失败承载、url 无池拒绝；
-    - 生命周期：request_stop 传导到客户端、run 收尾 worker。
+    - 生命周期：request_stop 只停止接单（在途回复有界做完后客户端才停机）、
+      回复超上限被取消并计数、停机后回调丢弃、supervisor 先结束即零等待收口、
+      强制取消收干净 worker 与 supervisor、传导客户端停机。
 """
 
 from __future__ import annotations
@@ -28,19 +30,39 @@ from packages.harness.channels.channel_models import (
     ChannelMessageAttachment,
     OutboundMessageModel,
 )
+from packages.harness.channels.inbound_workers import (
+    INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
+)
 from packages.harness.channels.outbound_guard import (
     OUTBOUND_ATTACHMENT_MAX_BYTES,
     HostAddressResolver,
 )
+from packages.harness.channels.wecom.wecom_client import (
+    WeComConnectionState,
+    WeComLongConnectionClient,
+)
 from packages.harness.channels.wecom.wecom_models import (
+    WECOM_CMD_RESPOND_MSG,
     WECOM_MARKDOWN_MAX_BYTES,
     WeComCallbackFrameModel,
     WeComMediaKind,
 )
 from packages.harness.channels.wecom.wecom_runner import WeComChannelRunner
 from packages.harness.core.errors import BusinessException, ErrorCode
-from tests.async_wait import drain_loop, wait_until
-from tests.wecom_fakes import FakeRouter, FakeWeComClient, make_callback_frame
+from tests.async_wait import (
+    capture_loop_exceptions,
+    drain_loop,
+    unretrieved_exceptions,
+    wait_until,
+)
+from tests.log_capture import capture_log_records
+from tests.wecom_fakes import (
+    FakeRouter,
+    FakeWeComClient,
+    FakeWeComConnector,
+    RecordingSleep,
+    make_callback_frame,
+)
 
 
 class _Clock:
@@ -94,6 +116,7 @@ def _runner(
     inbound_queue_size: int = 16,
     worker_count: int = 1,
     dedup_capacity: int = 1024,
+    worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
 ) -> WeComChannelRunner:
     """构造测试 runner（fake 客户端 / 路由器——零真实连接）。
 
@@ -107,6 +130,7 @@ def _runner(
         inbound_queue_size: 入站队列容量。
         worker_count: 入站 worker 数。
         dedup_capacity: msgid 去重窗口容量。
+        worker_drain_timeout_seconds: 停机等待入站 worker 收尾的上限秒数。
 
     Returns:
         配置好的 runner。
@@ -121,6 +145,7 @@ def _runner(
         worker_count=worker_count,
         dedup_capacity=dedup_capacity,
         clock=clock if clock is not None else _Clock(),
+        worker_drain_timeout_seconds=worker_drain_timeout_seconds,
     )
 
 
@@ -157,6 +182,97 @@ def _text_frame(
         body["chatid"] = chatid
     return WeComCallbackFrameModel.model_validate(
         {"cmd": "aibot_msg_callback", "headers": {"req_id": req_id}, "body": body}
+    )
+
+
+def _text_body(
+    *,
+    msgid: str = "msg-1",
+    userid: str = "u1",
+    content: str = "你好",
+) -> dict[str, Any]:
+    """构造单聊文本回调 body（wire 字段名——经 fake 连接 push 进真实客户端）。"""
+    return {
+        "msgid": msgid,
+        "chattype": "single",
+        "from": {"userid": userid},
+        "msgtype": "text",
+        "text": {"content": content},
+    }
+
+
+def _stop_warnings(records: list[Any]) -> list[Any]:
+    """筛出 stop_inbound_workers 写下的 WARNING 记录（按级别 + 来源函数）。"""
+    return [
+        record
+        for record in records
+        if record["level"].name == "WARNING"
+        and record["function"] == "stop_inbound_workers"
+    ]
+
+
+class _ReplyRouter:
+    """真实客户端回复链路的路由器替身（在途回复闸门 + 三向计数）。
+
+    每条消息先在闸门上等待（模拟 LLM 生成在途），随后经真实长连接客户端
+    发送 ``aibot_respond_msg``——发送、发送失败与处理被取消分别计数。
+    """
+
+    def __init__(self, *, client: WeComLongConnectionClient, gate: asyncio.Event) -> None:
+        self.client = client
+        self.gate = gate
+        self.entered = asyncio.Event()
+        self.sent = 0
+        self.send_failures = 0
+        self.cancelled = 0
+
+    async def handle_inbound(self, message: Any) -> Any:
+        self.entered.set()
+        try:
+            await self.gate.wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+        try:
+            await self.client.send_markdown_reply(callback_req_id="cb-req-1", content="回复")
+            self.sent += 1
+        except Exception:
+            self.send_failures += 1
+        return ""
+
+
+class _CountingRouter(FakeRouter):
+    """在 :class:`FakeRouter` 上补一个在途取消计数（supervisor 先结束用例）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancelled = 0
+
+    async def handle_inbound(self, message: Any) -> Any:
+        self.entered.set()
+        if self.hold is not None:
+            try:
+                await self.hold.wait()
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
+        return await super().handle_inbound(message)
+
+
+def _real_client(connector: FakeWeComConnector) -> WeComLongConnectionClient:
+    """构造真实长连接客户端（fake 传输面——零真实网络；测试参数与客户端用例一致）。"""
+    return WeComLongConnectionClient(
+        bot_id="test-bot-id",
+        secret_env="WECOM_TEST_SECRET",
+        endpoint="wss://fake.example.com",
+        connector=connector,
+        sleep=RecordingSleep(),
+        heartbeat_interval_seconds=30.0,
+        heartbeat_timeout_seconds=0.05,
+        request_timeout_seconds=2.0,
+        backoff_base_seconds=1.0,
+        backoff_max_seconds=60.0,
+        backoff_jitter_ratio=0.0,
     )
 
 
@@ -784,13 +900,234 @@ class TestOutboundAttachments:
 
 
 class TestLifecycle:
-    async def test_stop_propagates_to_client(self) -> None:
-        """request_stop 传导到长连接客户端（supervisor 一并停机）。"""
+    async def test_stop_keeps_the_client_until_inflight_replies_finish(self) -> None:
+        """停机三步：接单即停、在途回复做完（连接与收帧循环仍在服务）、客户端随后才停机。"""
+        connector = FakeWeComConnector()
+        gate = asyncio.Event()
+        client = _real_client(connector)
+        router = _ReplyRouter(client=client, gate=gate)
+        runner = _runner(client=client, router=router)
+        task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+            connection = connector.connections[0]
+            await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
+            connection.push(make_callback_frame(_text_body(msgid="msg-1")))
+            await wait_until(lambda: runner.pending_inbound == 1, description="回调已入队")
+            await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+            connection.push(
+                make_callback_frame(_text_body(msgid="msg-2"), req_id="cb-req-2")
+            )
+            await wait_until(lambda: runner.pending_inbound == 1, description="第二条消息已排队")
+            runner.request_stop()
+            await drain_loop()
+            assert client.stop_requested is False
+            assert connection.closed is False
+            assert task.done() is False
+            gate.set()
+            await asyncio.wait_for(task, timeout=2.0)
+            assert len(connection.commands_for(WECOM_CMD_RESPOND_MSG)) == 1
+            assert router.sent == 1
+            assert router.cancelled == 0
+            assert runner.pending_inbound == 0
+            assert client.stop_requested is True
+            assert connection.closed is True
+            assert client.state is WeComConnectionState.STOPPED
+        finally:
+            gate.set()
+            runner.request_stop()
+            await asyncio.wait_for(task, timeout=2.0)
+
+    async def test_stop_cancels_a_reply_that_exceeds_the_bound(self) -> None:
+        """回复超过排水上限（0）：在途 worker 被取消并计数，排队的消息丢弃，客户端随后才停机。"""
+        connector = FakeWeComConnector()
+        gate = asyncio.Event()
+        client = _real_client(connector)
+        router = _ReplyRouter(client=client, gate=gate)
+        runner = _runner(
+            client=client,
+            router=router,
+            worker_drain_timeout_seconds=0.0,
+        )
+        with (
+            capture_log_records() as records,
+            capture_loop_exceptions() as loop_contexts,
+        ):
+            task = asyncio.create_task(runner.run())
+            try:
+                await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+                connection = connector.connections[0]
+                await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
+                connection.push(make_callback_frame(_text_body(msgid="msg-1")))
+                await wait_until(lambda: runner.pending_inbound == 1, description="回调已入队")
+                await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+                connection.push(
+                    make_callback_frame(_text_body(msgid="msg-2"), req_id="cb-req-2")
+                )
+                await wait_until(lambda: runner.pending_inbound == 1, description="第二条消息已排队")
+                runner.request_stop()
+                await asyncio.wait_for(task, timeout=2.0)
+                assert len(connection.commands_for(WECOM_CMD_RESPOND_MSG)) == 0
+                assert router.cancelled == 1
+                assert client.stop_requested is True
+                assert connection.closed is True
+                assert client.state is WeComConnectionState.STOPPED
+                assert len(_stop_warnings(records)) == 1
+            finally:
+                gate.set()
+                runner.request_stop()
+                await asyncio.wait_for(task, timeout=2.0)
+            await drain_loop()
+            assert unretrieved_exceptions(loop_contexts) == []
+
+    async def test_stop_drops_callbacks_arriving_after_the_stop(self) -> None:
+        """停机后到达的回调不再入队（不再接单——不去重、不登记回复上下文）。"""
         client = FakeWeComClient()
-        runner = _runner(client=client)
+        router = FakeRouter()
+        runner = _runner(client=client, router=router)
+        task = asyncio.create_task(runner.run())
+        try:
+            await wait_until(lambda: client.run_started)
+            runner.request_stop()
+            await drain_loop()
+            await client.emit_frame(_text_frame(msgid="after-stop"))
+            await asyncio.wait_for(task, timeout=2.0)
+            assert router.received == []
+            assert runner.pending_inbound == 0
+        finally:
+            runner.request_stop()
+            await asyncio.wait_for(task, timeout=2.0)
+
+    async def test_supervisor_failure_stops_workers_at_once(self) -> None:
+        """supervisor 先结束（失败）：worker 以 0 上限立即取消，异常原样上抛且客户端未被停机。"""
+        client = FakeWeComClient()
+        client.run_error = RuntimeError("boom")
+        router = _CountingRouter()
+        router.hold = asyncio.Event()
+        runner = _runner(
+            client=client,
+            router=router,
+            worker_drain_timeout_seconds=5.0,
+        )
+        task = asyncio.create_task(runner.run())
+        try:
+            await wait_until(lambda: client.run_started)
+            await client.emit_frame(_text_frame())
+            await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+            client.fail_now.set()
+            with pytest.raises(RuntimeError, match="boom"):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert router.cancelled == 1
+            assert client.stop_requested is False
+        finally:
+            router.hold.set()
+            runner.request_stop()
+
+    async def test_a_supervisor_that_ends_during_the_drain_ends_the_wait(self) -> None:
+        """停机收尾期间 supervisor 先结束：不再等上限，在途回复立即取消，异常原样上抛。"""
+        client = FakeWeComClient()
+        client.run_error = RuntimeError("boom")
+        router = _CountingRouter()
+        router.hold = asyncio.Event()
+        runner = _runner(
+            client=client,
+            router=router,
+            worker_drain_timeout_seconds=5.0,
+        )
+        with capture_loop_exceptions() as loop_contexts:
+            task = asyncio.create_task(runner.run())
+            try:
+                await wait_until(lambda: client.run_started)
+                await client.emit_frame(_text_frame())
+                await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+                runner.request_stop()
+                await drain_loop()
+                assert task.done() is False
+                client.fail_now.set()
+                with pytest.raises(RuntimeError, match="boom"):
+                    await asyncio.wait_for(task, timeout=2.0)
+                assert router.cancelled == 1
+            finally:
+                router.hold.set()
+                runner.request_stop()
+            await drain_loop()
+        assert unretrieved_exceptions(loop_contexts) == []
+
+    async def test_cancel_without_a_stop_collects_inflight_workers(self) -> None:
+        """未请求停机时 runner 任务被强制取消：在途 worker 见到取消，连接关闭，supervisor 不残留。"""
+        connector = FakeWeComConnector()
+        gate = asyncio.Event()
+        client = _real_client(connector)
+        router = _ReplyRouter(client=client, gate=gate)
+        runner = _runner(client=client, router=router)
+        task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+            connection = connector.connections[0]
+            await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
+            connection.push(make_callback_frame(_text_body(msgid="msg-1")))
+            await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert runner.stop_requested is False
+            assert router.cancelled == 1
+            assert connection.closed is True
+            supervisors = [
+                t for t in asyncio.all_tasks() if t.get_name() == "wecom-supervisor"
+            ]
+            assert supervisors == []
+        finally:
+            gate.set()
+            runner.request_stop()
+
+    async def test_forced_cancel_during_the_drain_collects_workers_and_supervisor(self) -> None:
+        """强制取消落在有界排水途中：worker 与 supervisor 都被收干净、连接关闭。"""
+        connector = FakeWeComConnector()
+        gate = asyncio.Event()
+        client = _real_client(connector)
+        router = _ReplyRouter(client=client, gate=gate)
+        runner = _runner(client=client, router=router)
+        with capture_loop_exceptions() as loop_contexts:
+            task = asyncio.create_task(runner.run())
+            try:
+                await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+                connection = connector.connections[0]
+                await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
+                connection.push(make_callback_frame(_text_body(msgid="msg-1")))
+                await wait_until(lambda: runner.pending_inbound == 1, description="回调已入队")
+                await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+                runner.request_stop()
+                await drain_loop()
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, timeout=2.0)
+                assert router.cancelled == 1
+                assert connection.closed is True
+                supervisors = [
+                    t for t in asyncio.all_tasks() if t.get_name() == "wecom-supervisor"
+                ]
+                assert supervisors == []
+            finally:
+                gate.set()
+                runner.request_stop()
+            await drain_loop()
+        assert unretrieved_exceptions(loop_contexts) == []
+
+    async def test_stop_propagates_to_client(self) -> None:
+        """request_stop 只停止接单；在途收尾完成后客户端才停机（传导保留）。"""
+        client = FakeWeComClient()
+        router = FakeRouter()
+        router.hold = asyncio.Event()
+        runner = _runner(client=client, router=router)
         task = asyncio.create_task(runner.run())
         await wait_until(lambda: client.run_started)
+        await client.emit_frame(_text_frame())
+        await asyncio.wait_for(router.entered.wait(), timeout=2.0)
         runner.request_stop()
+        await drain_loop()
+        assert client.stop_requested is False
+        router.hold.set()
         await asyncio.wait_for(task, timeout=2.0)
         assert client.stop_requested is True
         assert runner.stop_requested is True

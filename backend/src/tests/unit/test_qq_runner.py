@@ -21,7 +21,8 @@ from packages.harness.channels.qq.qq_runner import (
     QQ_STATS_INTERVAL_MS,
     QqWebhookRunner,
 )
-from tests.async_wait import wait_until
+from tests.async_wait import drain_loop, wait_until
+from tests.log_capture import capture_log_records
 
 _WAIT_TIMEOUT: float = 5.0
 
@@ -40,17 +41,22 @@ class _Clock:
 
 
 class RecordingRouter:
-    """fake 路由器（记录入站；可选闸门阻塞在途处理）。"""
+    """fake 路由器（记录入站；可选闸门阻塞在途处理；记录在途取消）。"""
 
     def __init__(self, *, hold: asyncio.Event | None = None) -> None:
         self.received: list[InboundMessageModel] = []
         self.started = asyncio.Event()
+        self.cancelled = 0
         self._hold = hold
 
     async def handle_inbound(self, message: InboundMessageModel) -> ChannelDeliveryResultModel:
         self.started.set()
         if self._hold is not None:
-            await self._hold.wait()
+            try:
+                await self._hold.wait()
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
         self.received.append(message)
         return ChannelDeliveryResultModel(
             channel=ChannelType.QQ, chat_id=message.chat_id, message_ids=["1"]
@@ -99,12 +105,14 @@ def _runner(
     clock: _Clock,
     inbound_queue_size: int = 4,
     worker_count: int = 1,
+    worker_drain_timeout_seconds: float = 3.0,
 ) -> QqWebhookRunner:
     return QqWebhookRunner(
         router=router,
         inbound_queue_size=inbound_queue_size,
         worker_count=worker_count,
         clock=clock,
+        worker_drain_timeout_seconds=worker_drain_timeout_seconds,
     )
 
 
@@ -202,22 +210,50 @@ class TestLifecycle:
             runner.request_stop()
             await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
 
-    async def test_stop_cancels_inflight_worker_and_clears_queue(self) -> None:
-        """停机取消在途 worker 并清空待处理队列（零残留）。"""
+    async def test_stop_lets_the_inflight_message_finish_and_drops_the_queued(self) -> None:
+        """停机：在途消息有界做完、排队未开始的丢弃并计数（队列清空、丢弃一条 WARNING）。"""
         hold = asyncio.Event()
         router = RecordingRouter(hold=hold)
         runner = _runner(router=router, clock=_Clock(), inbound_queue_size=4)
         task = asyncio.create_task(runner.run())
+        with capture_log_records() as records:
+            try:
+                assert runner.submit(_message_event(50)) is True
+                await wait_until(lambda: router.started.is_set())
+                assert runner.submit(_message_event(51)) is True
+                assert runner.pending_inbound == 1
+                runner.request_stop()
+                await drain_loop()
+                hold.set()
+                await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
+            finally:
+                hold.set()
+        assert [message.message_id for message in router.received] == ["50"]
+        assert runner.pending_inbound == 0
+        stop_warnings = [
+            record
+            for record in records
+            if record["level"].name == "WARNING"
+            and record["function"] == "stop_inbound_workers"
+        ]
+        assert len(stop_warnings) == 1
+
+    async def test_stop_cancels_a_handler_that_exceeds_the_bound(self) -> None:
+        """超过排水上限（0）的在途 handler 被取消（取消计数可见），队列清空。"""
+        hold = asyncio.Event()
+        router = RecordingRouter(hold=hold)
+        runner = _runner(router=router, clock=_Clock(), worker_drain_timeout_seconds=0.0)
+        task = asyncio.create_task(runner.run())
         try:
-            assert runner.submit(_message_event(50)) is True
+            assert runner.submit(_message_event(52)) is True
             await wait_until(lambda: router.started.is_set())
-            assert runner.submit(_message_event(51)) is True
-            assert runner.pending_inbound == 1
-        finally:
             runner.request_stop()
             await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
-        assert runner.pending_inbound == 0
+        finally:
+            hold.set()
         assert router.received == []
+        assert router.cancelled == 1
+        assert runner.pending_inbound == 0
 
 
 class TestPeriodicObservation:

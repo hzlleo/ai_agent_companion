@@ -3,7 +3,9 @@
 覆盖矩阵：
 
     - ``BackgroundTaskManager``：注册幂等 / done_callback 自动移除 /
-      ``mark_shutting_down`` / ``shutdown``（无任务 / 自然退出 / 超时强杀）；
+      异常终态恰一条 ERROR（完成与取消零日志）/ ``mark_shutting_down`` /
+      ``shutdown``（无任务零读数 / 自然退出按快照计数 / 超时本轮已收尾、
+      迟到注册任务强制取消并计数）；
     - ``TaskQueue``：生命周期（start 幂等 / 未启动 stop 安全 / 未启动
       submit 拒绝 / 停机期 submit 拒绝）；
     - 任务执行：completed / failed / cancelled（超时停机触发）状态机 +
@@ -15,11 +17,13 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 
 from packages.harness.core.background_tasks import (
     BackgroundTaskManager,
+    ShutdownOutcome,
     TaskQueue,
     TaskRecord,
     background_task_manager,
@@ -28,6 +32,18 @@ from packages.harness.core.background_tasks import (
 from packages.harness.core.context import session_id_var
 from packages.harness.core.enums import TaskStatus
 from packages.harness.core.errors import BusinessException
+from tests.async_wait import drain_loop
+from tests.log_capture import capture_log_records
+
+
+def _termination_records(records: list[Any], *, level: str | None = None) -> list[Any]:
+    """筛出终态回调的记录（按来源函数；可选再按级别过滤）。"""
+    return [
+        record
+        for record in records
+        if record["function"] == "_log_task_termination"
+        and (level is None or record["level"].name == level)
+    ]
 
 
 class TestBackgroundTaskManagerRegistration:
@@ -70,6 +86,49 @@ class TestBackgroundTaskManagerRegistration:
         mgr.mark_shutting_down()
         assert mgr.is_shutting_down is True
 
+    async def test_failed_registered_task_logs_error_once(self) -> None:
+        """异常终态的注册任务：终态回调恰落一条 ERROR（不重复）。"""
+        mgr = BackgroundTaskManager()
+
+        async def _boom() -> None:
+            raise RuntimeError("注册任务崩溃")
+
+        task = asyncio.create_task(_boom(), name="boom-task")
+        with capture_log_records() as records:
+            mgr.register(task)
+            with pytest.raises(RuntimeError, match="注册任务崩溃"):
+                await task
+            await drain_loop()
+        errors = _termination_records(records, level="ERROR")
+        assert len(errors) == 1
+
+    async def test_cancelled_and_completed_tasks_log_nothing(self) -> None:
+        """完成与取消的注册任务：终态回调零记录（sink 捕获每一级别）。"""
+        mgr = BackgroundTaskManager()
+
+        async def _quick() -> None:
+            await asyncio.sleep(0)
+
+        gate = asyncio.Event()
+
+        async def _wait_gate() -> None:
+            await gate.wait()
+
+        completed = asyncio.create_task(_quick(), name="quick-task")
+        cancelled = asyncio.create_task(_wait_gate(), name="cancelled-task")
+        with capture_log_records() as records:
+            try:
+                mgr.register(completed)
+                mgr.register(cancelled)
+                await completed
+                cancelled.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await cancelled
+                await drain_loop()
+            finally:
+                gate.set()
+        assert _termination_records(records) == []
+
 
 class TestBackgroundTaskManagerShutdown:
     async def test_shutdown_without_tasks_returns(self) -> None:
@@ -111,6 +170,50 @@ class TestBackgroundTaskManagerShutdown:
         await mgr.shutdown(timeout=0.05)
         assert task.cancelled() is True
         assert cancelled_flags == [True]
+
+    async def test_shutdown_reports_the_tasks_it_waited_for(self) -> None:
+        """自然退出路径：读数按快照计（本轮等待数 / 零迟到取消）。"""
+        mgr = BackgroundTaskManager()
+
+        async def _quick() -> None:
+            await asyncio.sleep(0)
+
+        for index in range(3):
+            mgr.register(asyncio.create_task(_quick(), name=f"quick-{index}"))
+        outcome = await mgr.shutdown(timeout=5.0)
+        assert isinstance(outcome, ShutdownOutcome)
+        assert outcome.waited == 3
+        assert outcome.late_cancelled == 0
+
+    async def test_shutdown_timeout_cancels_tasks_registered_during_the_drain(self) -> None:
+        """超时路径：本轮任务已被收尾，等待期间新注册的迟到任务被取消并计数。"""
+        mgr = BackgroundTaskManager()
+        late_tasks: list[asyncio.Task[None]] = []
+
+        async def _hang() -> None:
+            await asyncio.sleep(30.0)
+
+        async def _register_late_then_hang() -> None:
+            late = asyncio.create_task(_hang(), name="late-hang")
+            late_tasks.append(late)
+            mgr.register(late)
+            await asyncio.sleep(30.0)
+
+        outer = asyncio.create_task(_register_late_then_hang(), name="outer-hang")
+        mgr.register(outer)
+        # 超时机制本身是被测对象——短宽限期 + 长挂起任务（既有用例同口径）
+        outcome = await mgr.shutdown(timeout=0.05)
+        assert outcome.waited == 1
+        assert outcome.late_cancelled == 1
+        assert len(late_tasks) == 1
+        assert late_tasks[0].cancelled() is True
+
+    async def test_shutdown_without_tasks_reports_zero(self) -> None:
+        """无在途任务：零读数。"""
+        mgr = BackgroundTaskManager()
+        outcome = await mgr.shutdown(timeout=1.0)
+        assert outcome.waited == 0
+        assert outcome.late_cancelled == 0
 
     async def test_global_singleton_importable(self) -> None:
         """全局单例可导入且为管理器实例。"""

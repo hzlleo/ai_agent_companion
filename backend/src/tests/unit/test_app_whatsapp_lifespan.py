@@ -26,6 +26,7 @@ from packages.harness.channels.whatsapp.whatsapp_runner import WhatsAppWebhookRu
 from packages.harness.config.models import (
     ChannelsSettings,
     DatabaseConfig,
+    ServerConfig,
     Settings,
     WhatsAppChannelSettings,
 )
@@ -49,10 +50,12 @@ def _settings(
     *,
     enabled: bool,
     owner_numbers: str = "",
+    worker_drain_seconds: float = 3.0,
 ) -> Settings:
-    """构造隔离 Settings（tmp SQLite + WhatsApp 开关面；base 本机不可路由）。"""
+    """构造隔离 Settings（tmp SQLite + WhatsApp 开关面 + 排水上限；base 本机不可路由）。"""
     return build_isolated_settings(
         database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-whatsapp.db")),
+        server=ServerConfig(shutdown_channel_worker_drain_seconds=worker_drain_seconds),
         channels=ChannelsSettings(
             whatsapp=WhatsAppChannelSettings(
                 enabled=enabled,
@@ -122,3 +125,17 @@ class TestEnabledWiring:
         assert app.state.channels_whatsapp_runner is None
         assert app.state.channels_whatsapp_task is None
         assert app.state.channels_router is None
+
+    async def test_runner_receives_the_configured_worker_drain_bound(
+        self, tmp_path: Path
+    ) -> None:
+        """装配面接线：ServerConfig 的排水上限原样传入 WhatsApp runner。"""
+        app = create_app()
+        settings = _settings(tmp_path, enabled=True, worker_drain_seconds=1.5)
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        try:
+            runner = app.state.channels_whatsapp_runner
+            assert isinstance(runner, WhatsAppWebhookRunner)
+            assert runner.worker_drain_timeout_seconds == 1.5
+        finally:
+            await shutdown_app_state(app)

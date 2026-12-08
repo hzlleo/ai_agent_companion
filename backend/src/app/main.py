@@ -632,8 +632,25 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
     Raises:
         BusinessException: telegram token 环境变量缺失 / 为空
             （``CHANNEL_TOKEN_MISSING``——fail loud）；公共池未启动
-            （``INTERNAL_ERROR``——调用顺序契约破坏面）。
+            （``INTERNAL_ERROR``——调用顺序契约破坏面）；通道停机排水上限
+            不小于通道停机等待（``CONFIG_INVALID``——达到等待上限会让 app
+            在 runner 排水途中强制取消任务，跨值校验 fail loud）。
     """
+    if settings.server.shutdown_channel_worker_drain_seconds >= _CHANNELS_STOP_TIMEOUT_SECONDS:
+        raise BusinessException(
+            code=ErrorCode.CONFIG_INVALID,
+            message=(
+                "SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS 须小于通道停机等待 "
+                f"{_CHANNELS_STOP_TIMEOUT_SECONDS:g} 秒（当前 "
+                f"{settings.server.shutdown_channel_worker_drain_seconds:g}s ≥ "
+                f"{_CHANNELS_STOP_TIMEOUT_SECONDS:g}s——排水上限达到等待上限会让 app 在 "
+                "runner 停机排水途中强制取消任务）"
+            ),
+            details={
+                "worker_drain_seconds": settings.server.shutdown_channel_worker_drain_seconds,
+                "channels_stop_timeout_seconds": _CHANNELS_STOP_TIMEOUT_SECONDS,
+            },
+        )
     app.state.channels_runner = None
     app.state.channels_task = None
     app.state.channels_qq_runner = None
@@ -862,7 +879,6 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
         router.register_adapter(ChannelType.TELEGRAM, runner)
         task = asyncio.create_task(runner.run(), name="telegram-channel-runner")
         background_task_manager.register(task)
-        task.add_done_callback(_log_channel_task_termination)
         app.state.channels_runner = runner
         app.state.channels_task = task
         logger.info(
@@ -879,10 +895,12 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
         adapter = NapCatQQAdapter(client=qq_client)
         router.register_adapter(ChannelType.QQ, adapter)
         await _validate_qq_startup(qq_client)
-        qq_runner = QqWebhookRunner(router=router)
+        qq_runner = QqWebhookRunner(
+            router=router,
+            worker_drain_timeout_seconds=settings.server.shutdown_channel_worker_drain_seconds,
+        )
         qq_task = asyncio.create_task(qq_runner.run(), name="qq-channel-runner")
         background_task_manager.register(qq_task)
-        qq_task.add_done_callback(_log_channel_task_termination)
         app.state.channels_qq_runner = qq_runner
         app.state.channels_qq_task = qq_task
         logger.info(
@@ -901,7 +919,6 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             sms_runner.run(), name="sms-forwarder-channel-runner"
         )
         background_task_manager.register(sms_task)
-        sms_task.add_done_callback(_log_channel_task_termination)
         app.state.channels_sms_forwarder_runner = sms_runner
         app.state.channels_sms_forwarder_task = sms_task
         logger.info(
@@ -924,6 +941,7 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             router=router,
             service_window=whatsapp_window,
             owner_numbers=whatsapp_owner_numbers,
+            worker_drain_timeout_seconds=settings.server.shutdown_channel_worker_drain_seconds,
         )
         router.register_adapter(
             ChannelType.WHATSAPP,
@@ -933,7 +951,6 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             whatsapp_runner.run(), name="whatsapp-channel-runner"
         )
         background_task_manager.register(whatsapp_task)
-        whatsapp_task.add_done_callback(_log_channel_task_termination)
         app.state.channels_whatsapp_runner = whatsapp_runner
         app.state.channels_whatsapp_task = whatsapp_task
         logger.info(
@@ -1029,11 +1046,11 @@ async def _startup_wecom_channel(
         router=router,
         reply_window_seconds=wecom.reply_window_seconds,
         http_client=http_client,
+        worker_drain_timeout_seconds=settings.server.shutdown_channel_worker_drain_seconds,
     )
     router.register_adapter(ChannelType.WECOM, runner)
     task = asyncio.create_task(runner.run(), name="wecom-channel-runner")
     background_task_manager.register(task)
-    task.add_done_callback(_log_channel_task_termination)
     app.state.channels_wecom_runner = runner
     app.state.channels_wecom_task = task
     logger.info(
@@ -1097,7 +1114,6 @@ async def _startup_douyin_channel(
     router.register_adapter(ChannelType.DOUYIN, runner)
     task = asyncio.create_task(runner.run(), name="douyin-channel-runner")
     background_task_manager.register(task)
-    task.add_done_callback(_log_channel_task_termination)
     app.state.channels_douyin_runner = runner
     app.state.channels_douyin_task = task
     logger.info(
@@ -1191,7 +1207,6 @@ async def _startup_wechat_gui_channel(
     router.register_adapter(ChannelType.WECHAT_GUI, adapter)
     task = asyncio.create_task(runner.run(), name="wechat-gui-channel-runner")
     background_task_manager.register(task)
-    task.add_done_callback(_log_channel_task_termination)
     app.state.channels_wechat_gui_runner = runner
     app.state.channels_wechat_gui_task = task
     logger.info(
@@ -1313,21 +1328,6 @@ async def _stop_managed_channel_task(
     except Exception as exc:
         logger.warning("{} 任务以异常收尾: {}", label, exc)
     logger.info("{} runner 已停机", label)
-
-
-def _log_channel_task_termination(task: asyncio.Task[None]) -> None:
-    """通道后台任务终态日志（异常终止 / 取消均落日志——不留哑任务）。
-
-    Args:
-        task: 已完成（或已取消）的后台任务（任务名标识通道——``telegram-channel-runner``
-            / ``wecom-channel-runner``）。
-    """
-    if task.cancelled():
-        logger.info("{} 已被取消（停机兜底路径）", task.get_name())
-        return
-    exc = task.exception()
-    if exc is not None:
-        logger.error("{} 异常终止: {}", task.get_name(), exc)
 
 
 def _register_extensions(
@@ -1498,7 +1498,6 @@ async def _startup_scheduler(app: FastAPI, settings: Settings) -> None:
         app.state.reminder_service = reminder_service
     task = asyncio.create_task(scheduler.run(), name="central-scheduler")
     background_task_manager.register(task)
-    task.add_done_callback(_log_scheduler_task_termination)
     app.state.scheduler = scheduler
     app.state.scheduler_task = task
     logger.info(
@@ -1602,8 +1601,6 @@ async def _shutdown_scheduler(app: FastAPI) -> None:
     app.state.reminder_service = None
     app.state.duty_registry = None
     if task is None or task.done():
-        if task is not None and not task.cancelled():
-            _log_scheduler_task_termination(task)
         return
     if scheduler is not None:
         scheduler.request_stop()
@@ -1615,20 +1612,6 @@ async def _shutdown_scheduler(app: FastAPI) -> None:
     except Exception as exc:
         logger.warning("中央调度器任务以异常收尾: {}", exc)
     logger.info("中央调度器已停机")
-
-
-def _log_scheduler_task_termination(task: asyncio.Task[None]) -> None:
-    """调度器后台任务终态日志（异常终止 / 取消均落日志——不留哑任务）。
-
-    Args:
-        task: 已完成（或已取消）的后台任务。
-    """
-    if task.cancelled():
-        logger.info("中央调度器任务已被取消（停机兜底路径）")
-        return
-    exc = task.exception()
-    if exc is not None:
-        logger.error("中央调度器任务异常终止: {}", exc)
 
 
 @asynccontextmanager

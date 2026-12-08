@@ -18,8 +18,8 @@
     ChannelRouter.handle_inbound（会话懒建 / 人格绑定 / 心流门控 / ChatService）
 
 容量与 worker 数为**代码常量非 env**（与企微一致）：部署形态由通道开关
-决定，过载丢弃是既定降级策略，不暴露成运营旋钮。关闭时取消 worker 并
-清空队列（会话级资源零残留）。
+决定，过载丢弃是既定降级策略，不暴露成运营旋钮。关闭时在途消息有界做完、
+未开始的丢弃并计数，队列清空（会话级资源零残留）。
 """
 
 from __future__ import annotations
@@ -33,6 +33,12 @@ from loguru import logger
 from packages.harness.channels.channel_models import (
     ChannelDeliveryResultModel,
     InboundMessageModel,
+)
+from packages.harness.channels.inbound_workers import (
+    INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
+    InboundStop,
+    next_inbound_or_stop,
+    stop_inbound_workers,
 )
 from packages.harness.channels.qq.qq_webhook import (
     QqMessageDedupWindow,
@@ -86,6 +92,7 @@ class QqWebhookRunner:
         inbound_queue_size: int = QQ_INBOUND_QUEUE_SIZE,
         worker_count: int = QQ_INBOUND_WORKER_COUNT,
         clock: Callable[[], int] = time_utils.now_ms,
+        worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
     ) -> None:
         """初始化 runner（未启动——``run()`` 由装配方以后台任务驱动）。
 
@@ -95,6 +102,9 @@ class QqWebhookRunner:
             inbound_queue_size: 入站队列容量（≤0 视为 1）。
             worker_count: 入站 worker 数（≤0 视为 1）。
             clock: 时钟（epoch 毫秒——周期观测节流，测试注入固定值）。
+            worker_drain_timeout_seconds: 停机等待入站 worker 收尾的上限秒数
+                （在途消息有界做完，超时才取消——须小于 app 层通道停机等待；
+                测试置 0 覆盖取消路径）。
         """
         self._router = router
         self._dedup = QqMessageDedupWindow(dedup_capacity)
@@ -102,8 +112,9 @@ class QqWebhookRunner:
             maxsize=max(1, inbound_queue_size)
         )
         self._worker_count = max(1, worker_count)
+        self._worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self._clock = clock
-        self._stop_event = asyncio.Event()
+        self._stop = InboundStop()
         self._workers: list[asyncio.Task[None]] = []
         self._dropped_inbound = 0
         self._last_stats_ms = self._clock()
@@ -120,9 +131,14 @@ class QqWebhookRunner:
         return self._inbound_queue.qsize()
 
     @property
+    def worker_drain_timeout_seconds(self) -> float:
+        """停机等待入站 worker 收尾的上限秒数（装配观测面）。"""
+        return self._worker_drain_timeout_seconds
+
+    @property
     def stopping(self) -> bool:
         """是否已请求停机（停机后 submit 拒绝新事件）。"""
-        return self._stop_event.is_set()
+        return self._stop.is_set()
 
     def submit(self, payload: dict[str, Any]) -> bool:
         """解析并尝试入队单条 webhook 事件（恒不抛、不阻塞）。
@@ -134,7 +150,7 @@ class QqWebhookRunner:
             True = 已入队（或重复投递被去重吸收）；False = 不可路由 /
             已停机 / 队列满丢弃。
         """
-        if self._stop_event.is_set():
+        if self._stop.is_set():
             logger.debug("QQ runner 已停机（确认丢弃）: pending={}", self.pending_inbound)
             return False
         inbound = parse_webhook_event(payload)
@@ -163,8 +179,8 @@ class QqWebhookRunner:
         return True
 
     def request_stop(self) -> None:
-        """请求停机（worker 在 ``run()`` 收尾路径取消）。"""
-        self._stop_event.set()
+        """请求停机（关闭时在途消息有界做完、未开始的丢弃并计数，队列清空——会话级资源零残留）。"""
+        self._stop.set()
 
     async def run(self) -> None:
         """启动入站 worker 并等待停机请求（由装配方托管为后台任务）。"""
@@ -180,7 +196,7 @@ class QqWebhookRunner:
             self._inbound_queue.maxsize,
         )
         try:
-            await self._stop_event.wait()
+            await self._stop.wait()
         finally:
             await self._shutdown_workers()
             logger.info(
@@ -190,22 +206,21 @@ class QqWebhookRunner:
             )
 
     async def _shutdown_workers(self) -> None:
-        """取消 worker、清空待处理队列（会话级资源零残留）。"""
-        for worker in self._workers:
-            worker.cancel()
-        if self._workers:
-            await asyncio.gather(*self._workers, return_exceptions=True)
-        self._workers.clear()
-        while True:
-            try:
-                self._inbound_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
+        """停放入站 worker（在途消息有界做完、未开始的丢弃并计数，队列清空）。"""
+        await stop_inbound_workers(
+            self._workers,
+            self._inbound_queue,
+            timeout=self._worker_drain_timeout_seconds,
+            channel="QQ",
+            stop=self._stop,
+        )
 
     async def _worker_loop(self) -> None:
-        """入站 worker（逐条交给路由器；路由器自身恒不抛——双重隔离）。"""
+        """入站 worker（停机感知取数；路由器自身恒不抛——双重隔离）。"""
         while True:
-            inbound = await self._inbound_queue.get()
+            inbound = await next_inbound_or_stop(self._inbound_queue, self._stop)
+            if inbound is None:
+                return
             try:
                 await self._router.handle_inbound(inbound)
             except Exception:

@@ -11,6 +11,9 @@ import os
 import pytest
 from pydantic import ValidationError
 
+from packages.harness.channels.inbound_workers import (
+    INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
+)
 from packages.harness.config.models import (
     DatabaseConfig,
     LlmEndpointConfig,
@@ -244,6 +247,18 @@ async def test_settings_unknown_env_keys_tolerated() -> None:
         assert config.port == 8000
     finally:
         del os.environ["AI_COMPANION_UNKNOWN_TEST_VAR"]
+
+
+async def test_server_worker_drain_bound_defaults_to_three_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """通道排水上限：字段缺省 3 秒（去掉测试硬覆盖后生效值即缺省）且与共享常量同值。"""
+    monkeypatch.delenv("SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS", raising=False)
+    effective = ServerConfig(env_file=None).shutdown_channel_worker_drain_seconds
+    default = ServerConfig.model_fields["shutdown_channel_worker_drain_seconds"].default
+    assert effective == 3.0
+    assert default == 3.0
+    assert effective == INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS
 
 
 async def test_llm_logprobs_env_surface_and_validation() -> None:

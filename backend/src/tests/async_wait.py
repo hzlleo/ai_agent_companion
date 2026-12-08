@@ -7,14 +7,24 @@
 
 需要真实时间的场景（退避 / 超时语义 / 线程池往返）不使用本工具，由调用
 方显式 ``asyncio.sleep(正数)`` / ``wait_for`` 并就地注明理由。
+
+事件循环的异常报备（如「异常从未被取回」）默认只打到日志：``capture_loop_exceptions``
+在块内收集报备上下文，``unretrieved_exceptions`` 从中筛出未被取回的异常。
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any
 
-__all__ = ["drain_loop", "wait_until"]
+__all__ = [
+    "capture_loop_exceptions",
+    "drain_loop",
+    "unretrieved_exceptions",
+    "wait_until",
+]
 
 
 async def wait_until(
@@ -53,3 +63,36 @@ async def drain_loop(*, iterations: int = 50) -> None:
     """
     for _ in range(iterations):
         await asyncio.sleep(0)
+
+
+@contextmanager
+def capture_loop_exceptions() -> Iterator[list[dict[str, Any]]]:
+    """在 ``with`` 块内收集事件循环的异常报备（如「异常从未被取回」）。
+
+    Yields:
+        报备上下文列表（每项是传给异常处理器的 ``context``；块结束时恢复原处理器）。
+    """
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+    contexts: list[dict[str, Any]] = []
+    loop.set_exception_handler(lambda _loop, context: contexts.append(context))
+    try:
+        yield contexts
+    finally:
+        loop.set_exception_handler(previous)
+
+
+def unretrieved_exceptions(loop_contexts: list[dict[str, Any]]) -> list[str]:
+    """筛出事件循环「异常从未被取回」的报备消息。
+
+    Args:
+        loop_contexts: :func:`capture_loop_exceptions` 收集到的报备上下文。
+
+    Returns:
+        命中的报备消息（空 = 没有未被取回的异常）。
+    """
+    return [
+        str(context["message"])
+        for context in loop_contexts
+        if "never retrieved" in str(context.get("message"))
+    ]

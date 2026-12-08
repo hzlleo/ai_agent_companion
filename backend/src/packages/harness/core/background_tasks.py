@@ -8,12 +8,13 @@
 
 1. 设置 ``is_shutting_down = True`` —— 后续代码可通过此标志感知停机，
    避免注册新任务或启动新的后台循环。
-2. ``asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout)``
-   —— 给所有在途后台任务一段宽限期自然退出。
-3. 超时仍未退出的任务调用 ``task.cancel()`` 强制取消，并再次 ``gather``
-   收集 ``CancelledError``（用 ``return_exceptions=True`` 避免抛出）。
+2. 以注册集快照执行 ``asyncio.wait_for(asyncio.gather(..., return_exceptions=True),
+   timeout)`` —— 给本轮在途后台任务一段宽限期自然退出。
+3. 超时后 ``wait_for`` 已对本轮任务发出取消并等到它们全部结束（吞掉取消的任务
+   以其自身方式结束）；等待期间新注册的迟到任务调用 ``task.cancel()`` 强制取消，
+   并再次 ``gather`` 收集 ``CancelledError``（用 ``return_exceptions=True`` 避免抛出）。
 4. 完成回调 ``add_done_callback`` 会在任务正常结束后自动从 ``_tasks``
-   集合中移除，避免集合无限增长。
+   集合中移除，避免集合无限增长；异常终态在终态回调中落 ERROR 日志。
 
 全局单例
 -------
@@ -83,8 +84,8 @@ class BackgroundTaskManager:
 
     完成回调
     -------
-    每个 task 通过 ``add_done_callback(self._tasks.discard)`` 注册回调，
-    任务结束后自动从集合中移除，避免集合无限增长。
+    每个 task 通过 ``add_done_callback`` 注册两个回调（集合自动移除 +
+    异常终态日志），任务结束后自动从集合中移除，避免集合无限增长；
     回调在 loop 线程同步执行（``asyncio.Future`` 的语义），开销极低。
     """
 
@@ -101,6 +102,8 @@ class BackgroundTaskManager:
 
         - 同一 task 多次注册幂等（``set`` 去重）。
         - 注册时立即挂上 ``done_callback``，任务结束后自动从集合移除。
+        - 任务以异常终态时由注册期挂上的终态回调落 ERROR 日志
+          （正常结束与取消不记——不留哑任务）。
         - 停机阶段（``is_shutting_down=True``）仍允许注册——调用方负责
           决定是否在停机时启动新任务；管理器只负责跟踪与终止。
 
@@ -112,6 +115,20 @@ class BackgroundTaskManager:
             return
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._log_task_termination)
+
+    @staticmethod
+    def _log_task_termination(task: asyncio.Task[object]) -> None:
+        """任务终态日志（异常终止落 ERROR——不留哑任务；正常结束与取消不记）。
+
+        Args:
+            task: 已结束的后台任务。
+        """
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("后台任务异常终止: name={}, error={}", task.get_name(), exc)
 
     @property
     def tasks(self) -> Set[asyncio.Task[object]]:
@@ -147,62 +164,107 @@ class BackgroundTaskManager:
     # 优雅停机
     # ------------------------------------------------------------------
 
-    async def shutdown(self, timeout: float = _DEFAULT_SHUTDOWN_TIMEOUT) -> None:
+    async def shutdown(
+        self, timeout: float = _DEFAULT_SHUTDOWN_TIMEOUT
+    ) -> ShutdownOutcome:
         """优雅终止所有已注册的后台任务。
 
         流程：
             1. 标记 ``is_shutting_down=True``
-            2. 若无任务，直接返回
-            3. ``wait_for(gather(*tasks, return_exceptions=True), timeout=timeout)``
-               给在途任务一段宽限期自然退出
-            4. 超时后对仍未退出的任务调用 ``cancel()``，并再次 ``gather``
-               收集 ``CancelledError``（``return_exceptions=True``）
+            2. 若无任务，直接返回零读数
+            3. 快照当前任务集，``wait_for(gather(快照, return_exceptions=True),
+               timeout=timeout)`` 给本轮任务一段宽限期自然退出
+            4. 超时后：本轮任务已被 ``wait_for`` 取消并等待收尾——仅对等待
+               期间新注册的迟到任务强制 ``cancel()`` 并二次 ``gather`` 收集
 
         Args:
             timeout: 宽限期超时秒数（默认 30s）。
 
+        Returns:
+            收尾读数（本轮等待的任务数与超时后被取消的迟到任务数——
+            日志与该读数同源）。
+
         注意:
             - ``return_exceptions=True`` 确保 ``gather`` 不因单个任务异常而
               提前返回，所有任务都能被等待。
-            - 超时分支中二次 ``gather`` 也用 ``return_exceptions=True``，
+            - 任务集以快照参与等待——完成回调会在等待期间收缩集合，日志与
+              返回读数按「本轮真正等待的任务数」计。
+            - 迟到注册（等待期间 ``register``）的任务只被超时分支收集——
+              停机期间注册属契约允许，放弃即泄漏。
+            - 超时分支二次 ``gather`` 也用 ``return_exceptions=True``，
               避免 ``CancelledError`` 上抛污染调用方。
-            - 已通过 ``done_callback`` 自动移出集合的完成任务不会重复处理。
         """
         self._shutting_down = True
 
         if not self._tasks:
             logger.info("BackgroundTaskManager.shutdown: 无在途后台任务，直接返回")
-            return
+            return ShutdownOutcome(waited=0, late_cancelled=0)
 
+        awaited = list(self._tasks)
         logger.info(
             "BackgroundTaskManager.shutdown: 等待 {} 个后台任务退出（timeout={}s）",
-            len(self._tasks),
+            len(awaited),
             timeout,
         )
 
         try:
             await asyncio.wait_for(
-                asyncio.gather(*self._tasks, return_exceptions=True),
+                asyncio.gather(*awaited, return_exceptions=True),
                 timeout=timeout,
             )
             logger.info(
-                "BackgroundTaskManager.shutdown: 所有后台任务已自然退出（共 {} 个）",
-                len(self._tasks),
+                "BackgroundTaskManager.shutdown: 本轮 {} 个后台任务均已结束",
+                len(awaited),
             )
+            return ShutdownOutcome(waited=len(awaited), late_cancelled=0)
         except TimeoutError:
-            # 超时——对仍未退出的任务强制 cancel
-            pending = [t for t in self._tasks if not t.done()]
+            # wait_for 超时路径已对本轮全部任务发出取消并等到它们结束——此处只剩
+            # 等待期间新注册的迟到任务需要收集
+            late = [task for task in self._tasks if not task.done()]
+            if late:
+                logger.warning(
+                    "BackgroundTaskManager.shutdown: 宽限期 {}s 超时，本轮 {} 个任务均已结束"
+                    "（超时时仍在运行的已收到取消），等待期间新注册且未结束的 {} 个任务强制 cancel",
+                    timeout,
+                    len(awaited),
+                    len(late),
+                )
+                for task in late:
+                    task.cancel()
+                # 收集 cancel 结果（CancelledError 不会上抛）
+                await asyncio.gather(*late, return_exceptions=True)
+                return ShutdownOutcome(waited=len(awaited), late_cancelled=len(late))
             logger.warning(
-                "BackgroundTaskManager.shutdown: 超时 {}s 后仍有 {} 个任务未退出，强制 cancel",
+                "BackgroundTaskManager.shutdown: 宽限期 {}s 超时，本轮 {} 个任务均已结束"
+                "（超时时仍在运行的已收到取消）",
                 timeout,
-                len(pending),
+                len(awaited),
             )
-            for task in pending:
-                task.cancel()
-            # 收集 cancel 结果（CancelledError 不会上抛）
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-            logger.info("BackgroundTaskManager.shutdown: 强制 cancel 完成")
+            return ShutdownOutcome(waited=len(awaited), late_cancelled=0)
+
+
+class ShutdownOutcome:
+    """一次 ``shutdown`` 的收尾读数（日志与该读数同源）。
+
+    Attributes:
+        waited: 本轮 ``shutdown`` 实际等待（并收尾）的任务数。
+        late_cancelled: 超时后发现并强制取消的迟到注册任务数。
+    """
+
+    __slots__ = (
+        "waited",
+        "late_cancelled",
+    )
+
+    def __init__(self, waited: int, late_cancelled: int) -> None:
+        """初始化收尾读数。
+
+        Args:
+            waited: 本轮等待的任务数。
+            late_cancelled: 超时后被取消的迟到任务数。
+        """
+        self.waited = waited
+        self.late_cancelled = late_cancelled
 
 
 # 全局单例——供 app 层 lifespan 与各业务模块共享
