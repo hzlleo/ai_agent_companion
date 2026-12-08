@@ -70,6 +70,9 @@ def _wire() -> Any:
             "base_url": "http://embed.test/v1",
             "api_key_env": "TEST_EMBED_KEY",
             "model": "test-embed",
+            "max_context_length": 8192,
+            "max_input_tokens": 8192,
+            "max_output_tokens": 0,
             "roles": ["embed"],
         }
     )
@@ -248,6 +251,9 @@ def _embed_entry() -> Any:
             "name": "local-embed",
             "base_url": "http://embed.test/v1",
             "model": "test-embed",
+            "max_context_length": 8192,
+            "max_input_tokens": 8192,
+            "max_output_tokens": 0,
             "roles": ["embed"],
         }
     )

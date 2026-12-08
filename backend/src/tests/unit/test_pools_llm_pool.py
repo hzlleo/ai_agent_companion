@@ -41,6 +41,9 @@ def _entry(name: str = "e", *, concurrency: int | None = None, model: str = "m")
         "name": name,
         "base_url": f"http://{name}/v1",
         "model": model,
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
     }
     if concurrency is not None:
         raw["concurrency"] = concurrency
@@ -161,10 +164,15 @@ async def test_breaker_minimum_bounds() -> None:
 
 async def test_entry_key_normalization() -> None:
     """条目键：base_url 去尾斜杠（/v1/ 与 /v1 同端点同键）。"""
-    entry_a = parse_model_entry({"name": "a", "base_url": "http://h/v1", "model": "m"})
-    entry_b = parse_model_entry({"name": "b", "base_url": "http://h/v1/", "model": "m"})
+    limits = {
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
+    }
+    entry_a = parse_model_entry({"name": "a", "base_url": "http://h/v1", "model": "m", **limits})
+    entry_b = parse_model_entry({"name": "b", "base_url": "http://h/v1/", "model": "m", **limits})
     assert make_entry_key(entry_a) == make_entry_key(entry_b)
-    entry_c = parse_model_entry({"name": "c", "base_url": "http://h/v1", "model": "m2"})
+    entry_c = parse_model_entry({"name": "c", "base_url": "http://h/v1", "model": "m2", **limits})
     assert make_entry_key(entry_a) != make_entry_key(entry_c)  # 同端点不同 model 分键
 
 

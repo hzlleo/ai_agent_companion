@@ -181,6 +181,9 @@ def _model_entry_lines(model: dict[str, object]) -> list[str]:
     else:
         lines.append('  api_key_env: ""  # 本地免鉴权端点')
     lines.append(f"  model: {_yaml_quote(str(model['model']))}")
+    lines.append(f"  max_context_length: {model['max_context_length']}")
+    lines.append(f"  max_input_tokens: {model['max_input_tokens']}")
+    lines.append(f"  max_output_tokens: {model['max_output_tokens']}")
     roles_raw = model.get("roles", [])
     roles = roles_raw if isinstance(roles_raw, list) else []
     if roles:
@@ -323,12 +326,18 @@ def generate_config_example_yaml() -> str:
             '      base_url: "http://127.0.0.1:8001/v1"',
             '      api_key_env: ""  # 本地免鉴权端点',
             '      model: "qwen2.5-vl-7b"',
+            "      max_context_length: 8192",
+            "      max_input_tokens: 7168",
+            "      max_output_tokens: 1024",
             "      multimodal: true",
             "    remote:",
             '      name: "remote-vision-fallback"',
             '      base_url: "https://api.example.com/v1"',
             '      api_key_env: "REMOTE_VISION_API_KEY"',
             '      model: "glm-4.6v"',
+            "      max_context_length: 65536",
+            "      max_input_tokens: 61440",
+            "      max_output_tokens: 4096",
             "      multimodal: true",
         ]
     )

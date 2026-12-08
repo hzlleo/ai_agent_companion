@@ -114,6 +114,9 @@ def _entry() -> Any:
             "base_url": _DEFAULT_BASE_URL,
             "api_key_env": "",
             "model": "test-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
             "roles": ["chat"],
         }
     )
@@ -136,6 +139,9 @@ def _tool_definition() -> ToolDefinitionModel:
 def _complete_config(**overrides: Any) -> IntimateChannelConfig:
     """构造配置齐全的亲密通道（默认开启——调用方按需覆盖）。
 
+    配置齐全 = 六项必填（base_url / api_key / model + 三个能力字段，
+    能力字段默认 131072 / 122880 / 8192 满足 I + O ≤ C）。
+
     Args:
         **overrides: 字段覆盖值。
 
@@ -147,6 +153,9 @@ def _complete_config(**overrides: Any) -> IntimateChannelConfig:
         "base_url": _INTIMATE_BASE_URL,
         "api_key": SecretStr(_INTIMATE_API_KEY),
         "model": "intimate-model",
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
     }
     payload.update(overrides)
     return IntimateChannelConfig(**payload)
@@ -287,9 +296,17 @@ def _builtin_policy_decision(
 
 
 async def test_config_defaults_disabled_and_incomplete() -> None:
-    """缺省形态：关闭 + 三项必填全缺（不依赖环境——显式空值构造）。"""
+    """缺省形态：关闭 + 三项必填全缺（不依赖环境——显式空值构造；
+    三个能力字段显式给值，缺项清单只列原三项）。"""
     config = IntimateChannelConfig(
-        enabled=False, base_url="", api_key=SecretStr(""), model="", temperature=None
+        enabled=False,
+        base_url="",
+        api_key=SecretStr(""),
+        model="",
+        temperature=None,
+        max_context_length=131072,
+        max_input_tokens=122880,
+        max_output_tokens=8192,
     )
     assert config.enabled is False
     assert config.is_configured is False
@@ -304,13 +321,28 @@ async def test_config_defaults_disabled_and_incomplete() -> None:
 async def test_config_partial_missing_keys_matrix() -> None:
     """半配置矩阵：任一项缺失即未配置，缺项清单只列真实缺失项。"""
     assert IntimateChannelConfig(
-        base_url="", api_key=SecretStr("k"), model="m"
+        base_url="",
+        api_key=SecretStr("k"),
+        model="m",
+        max_context_length=131072,
+        max_input_tokens=122880,
+        max_output_tokens=8192,
     ).missing_env_keys == ("LLM_INTIMATE_BASE_URL",)
     assert IntimateChannelConfig(
-        base_url=_INTIMATE_BASE_URL, api_key=SecretStr("  "), model="m"
+        base_url=_INTIMATE_BASE_URL,
+        api_key=SecretStr("  "),
+        model="m",
+        max_context_length=131072,
+        max_input_tokens=122880,
+        max_output_tokens=8192,
     ).missing_env_keys == ("LLM_INTIMATE_API_KEY",)
     assert IntimateChannelConfig(
-        base_url=_INTIMATE_BASE_URL, api_key=SecretStr("k"), model=""
+        base_url=_INTIMATE_BASE_URL,
+        api_key=SecretStr("k"),
+        model="",
+        max_context_length=131072,
+        max_input_tokens=122880,
+        max_output_tokens=8192,
     ).missing_env_keys == ("LLM_INTIMATE_MODEL",)
     assert _complete_config().is_configured is True
 
@@ -337,13 +369,16 @@ async def test_config_strips_whitespace_and_rejects_out_of_range() -> None:
 
 
 async def test_config_reads_intimate_env_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    """env 面解析：LLM_INTIMATE_* 六键映射到配置字段（全量显式设置）。"""
+    """env 面解析：LLM_INTIMATE_* 九键映射到配置字段（全量显式设置）。"""
     monkeypatch.setenv("LLM_INTIMATE_ENABLED", "true")
     monkeypatch.setenv("LLM_INTIMATE_BASE_URL", _INTIMATE_BASE_URL)
     monkeypatch.setenv("LLM_INTIMATE_API_KEY", _INTIMATE_API_KEY)
     monkeypatch.setenv("LLM_INTIMATE_MODEL", "intimate-model")
     monkeypatch.setenv("LLM_INTIMATE_TEMPERATURE", "1.1")
     monkeypatch.setenv("LLM_INTIMATE_MIN_INTIMACY_LEVEL", "3")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_CONTEXT_LENGTH", "65536")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_INPUT_TOKENS", "61440")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_OUTPUT_TOKENS", "4096")
 
     config = IntimateChannelConfig()
     assert config.enabled is True
@@ -351,6 +386,60 @@ async def test_config_reads_intimate_env_keys(monkeypatch: pytest.MonkeyPatch) -
     assert config.api_key.get_secret_value() == _INTIMATE_API_KEY
     assert config.temperature == 1.1
     assert config.min_intimacy_level == 3
+    assert config.max_context_length == 65536
+    assert config.max_input_tokens == 61440
+    assert config.max_output_tokens == 4096
+
+
+# ---------------------------------------------------------------------------
+# 能力字段（LLM_INTIMATE_MAX_* 三键——缺项清单 / 条目透传 / 不一致拒绝）
+# ---------------------------------------------------------------------------
+
+
+async def test_missing_limits_are_missing_env_keys() -> None:
+    """原六键齐全、三个能力字段缺（显式 None 覆盖进程 env）→ 缺项清单恰为三新键。"""
+    config = IntimateChannelConfig(
+        enabled=True,
+        base_url=_INTIMATE_BASE_URL,
+        api_key=SecretStr(_INTIMATE_API_KEY),
+        model="intimate-model",
+        temperature=None,
+        max_context_length=None,
+        max_input_tokens=None,
+        max_output_tokens=None,
+    )
+    assert config.is_configured is False
+    assert config.missing_env_keys == (
+        "LLM_INTIMATE_MAX_CONTEXT_LENGTH",
+        "LLM_INTIMATE_MAX_INPUT_TOKENS",
+        "LLM_INTIMATE_MAX_OUTPUT_TOKENS",
+    )
+
+
+async def test_configured_limits_reach_the_built_entry() -> None:
+    """九键齐全：build_intimate_entry 条目携带三个能力字段原值。"""
+    config = _complete_config(
+        max_context_length=65536,
+        max_input_tokens=61440,
+        max_output_tokens=4096,
+    )
+    entry = build_intimate_entry(config)
+    assert entry.max_context_length == 65536
+    assert entry.max_input_tokens == 61440
+    assert entry.max_output_tokens == 4096
+
+
+async def test_inconsistent_intimate_limits_are_config_invalid() -> None:
+    """能力字段不一致（I + O > C）：CONFIG_INVALID（启动路径无包装 try——就地转换）。"""
+    config = _complete_config(
+        max_context_length=8192,
+        max_input_tokens=7168,
+        max_output_tokens=4096,
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        build_intimate_entry(config)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    assert isinstance(exc_info.value.details["reason"], str)
 
 
 # ---------------------------------------------------------------------------
@@ -575,6 +664,9 @@ async def test_alias_conflict_keeps_yaml_entry_credentials(
             "base_url": "http://yaml-intimate.test/v1",
             "api_key_env": "YAML_INTIMATE_KEY",
             "model": "yaml-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
         }
     )
     resolver = ModelResolver([_entry(), yaml_entry])
@@ -619,6 +711,9 @@ async def test_same_name_admin_entry_keeps_own_credentials(
             "base_url": "http://same-name.test/v1",
             "api_key_env": "SAME_NAME_KEY",
             "model": "admin-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
         }
     )
     resolver = ModelResolver([_entry(), admin_entry])

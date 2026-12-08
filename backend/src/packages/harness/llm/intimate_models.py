@@ -12,7 +12,9 @@
 config 域 ``Settings`` 聚合，与 ``COMPLIANCE_`` / ``INJECTION_`` 同形态）：
 
     - 通道**默认关闭**：``LLM_INTIMATE_ENABLED=false``，且通道只在本类
-      三个必填项（base_url / api_key / model）全部非空时才算配置齐全；
+      六个必填项（base_url / api_key / model + 三个能力字段
+      max_context_length / max_input_tokens / max_output_tokens）全部
+      非空时才算配置齐全；
     - 半配置策略（锁定）：全局开关为真但必填项缺任一项时，**整通道视为
       未启用**并回退默认通道；半配置 warning 每进程一次
       （``config/model_resolver._log_incomplete_once``），指出缺失的环境
@@ -71,6 +73,10 @@ class IntimateChannelConfig(BaseSettings):
             端点默认；调用方显式 temperature 优先）。
         min_intimacy_level: 触发亲密通道的最低亲密等级（0-3；默认 2——
             与关系摘要的 intimacy_level 同轴）。
+        max_context_length: 亲密端点模型上下文总长（token；≥ 1；空 =
+            未配置——通道按半配置处理）。
+        max_input_tokens: 亲密端点模型最大输入 token 数（≥ 1；空 = 未配置）。
+        max_output_tokens: 亲密端点模型最大输出 token 数（≥ 0；空 = 未配置）。
     """
 
     enabled: bool = Field(default=False, description="是否开启亲密通道路由（默认关闭；需配置齐全）")
@@ -89,6 +95,15 @@ class IntimateChannelConfig(BaseSettings):
         ge=0,
         le=3,
         description="触发亲密通道的最低亲密等级（0-3）",
+    )
+    max_context_length: int | None = Field(
+        default=None, ge=1, description="亲密端点模型上下文总长（token；空=未配置）"
+    )
+    max_input_tokens: int | None = Field(
+        default=None, ge=1, description="亲密端点模型最大输入 token 数（空=未配置）"
+    )
+    max_output_tokens: int | None = Field(
+        default=None, ge=0, description="亲密端点模型最大输出 token 数（空=未配置）"
     )
 
     model_config = SettingsConfigDict(
@@ -126,7 +141,7 @@ class IntimateChannelConfig(BaseSettings):
 
     @property
     def is_configured(self) -> bool:
-        """通道必填项是否齐全（base_url / api_key / model 三项全部非空）。
+        """通道必填项是否齐全（base_url / api_key / model 与三个能力字段全部就绪）。
 
         Returns:
             True 表示配置齐全（仍须 ``enabled=True`` 才会被路由选中）。
@@ -139,7 +154,8 @@ class IntimateChannelConfig(BaseSettings):
 
         Returns:
             缺失项对应的 ``LLM_INTIMATE_*`` 变量名元组（按 base_url /
-            api_key / model 固定顺序；空元组 = 配置齐全）。
+            api_key / model / max_context_length / max_input_tokens /
+            max_output_tokens 固定顺序；空元组 = 配置齐全）。
         """
         missing: list[str] = []
         if not self.base_url:
@@ -148,4 +164,10 @@ class IntimateChannelConfig(BaseSettings):
             missing.append(f"{INTIMATE_ENV_PREFIX}API_KEY")
         if not self.model:
             missing.append(f"{INTIMATE_ENV_PREFIX}MODEL")
+        if self.max_context_length is None:
+            missing.append(f"{INTIMATE_ENV_PREFIX}MAX_CONTEXT_LENGTH")
+        if self.max_input_tokens is None:
+            missing.append(f"{INTIMATE_ENV_PREFIX}MAX_INPUT_TOKENS")
+        if self.max_output_tokens is None:
+            missing.append(f"{INTIMATE_ENV_PREFIX}MAX_OUTPUT_TOKENS")
         return tuple(missing)

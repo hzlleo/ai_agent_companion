@@ -344,6 +344,9 @@ async def test_gateway_chat_by_role_passes_tools_through() -> None:
             "base_url": "http://llm.test/v1",
             "api_key_env": "",
             "model": "test-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
             "roles": ["duty"],
         }
     )

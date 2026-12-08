@@ -18,7 +18,10 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from loguru import logger
+from pydantic import ValidationError
 
 from packages.harness.config.model_entry import LlmModelEntry
 from packages.harness.core.errors import BusinessException, ErrorCode
@@ -36,8 +39,10 @@ __all__ = [
 def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
     """由已配置完整的亲密通道构建模型条目（池门控 / 用量归属的条目键）。
 
-    条目只承载寻址与观测字段：``api_key_env`` 留空（密钥不经环境变量再次
-    解析——调用方用 :meth:`IntimateChannelConfig.api_key` 的值直接注入
+    条目承载寻址与观测字段加三个能力字段（上下文总长 / 最大输入 /
+    最大输出——来自 ``LLM_INTIMATE_MAX_*`` 三个 env 键，与注册表条目
+    同规则裁决）：``api_key_env`` 留空（密钥不经环境变量再次解析——
+    调用方用 :meth:`IntimateChannelConfig.api_key` 的值直接注入
     wire 配置），并发上限沿用全局默认，多模态关闭（对话通道不消费图像
     分块）。
 
@@ -49,7 +54,10 @@ def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
 
     Raises:
         BusinessException: 配置不齐全（``INTERNAL_ERROR``——调用方在
-            装配内置策略之前不应构建条目）。
+            装配内置策略之前不应构建条目）；三个能力字段不一致
+            （``CONFIG_INVALID``——如 I + O > C；启动路径经
+            ``loader._rebuild_runtime_resolver`` 调用本函数、位于其
+            ``CONFIG_INVALID`` 包装 try 之外，故在此处就地转换）。
     """
     if not config.is_configured:
         raise BusinessException(
@@ -57,13 +65,25 @@ def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
             message="亲密通道配置不完整，不能构建模型条目",
             details={"missing_env_keys": list(config.missing_env_keys)},
         )
-    return LlmModelEntry(
-        name=INTIMATE_CHANNEL_ENTRY_NAME,
-        provider="openai_compatible",
-        base_url=config.base_url,
-        api_key_env="",
-        model=config.model,
-    )
+    try:
+        return LlmModelEntry(
+            name=INTIMATE_CHANNEL_ENTRY_NAME,
+            provider="openai_compatible",
+            base_url=config.base_url,
+            api_key_env="",
+            model=config.model,
+            # is_configured 已保证三个能力字段非 None（cast 仅为类型收窄，
+            # 残留 None 由声明约束拒绝——下方 ValidationError 兜底）。
+            max_context_length=cast(int, config.max_context_length),
+            max_input_tokens=cast(int, config.max_input_tokens),
+            max_output_tokens=cast(int, config.max_output_tokens),
+        )
+    except ValidationError as exc:
+        raise BusinessException(
+            code=ErrorCode.CONFIG_INVALID,
+            message="亲密通道能力字段非法",
+            details={"reason": str(exc)[:300]},
+        ) from exc
 
 
 def log_incomplete_intimate_config(config: IntimateChannelConfig) -> None:

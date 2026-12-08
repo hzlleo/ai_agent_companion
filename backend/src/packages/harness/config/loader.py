@@ -40,7 +40,11 @@ import yaml
 from loguru import logger
 from pydantic import ValidationError
 
-from packages.harness.config.model_entry import SUPPORTED_MODEL_ROLES, parse_model_entry
+from packages.harness.config.model_entry import (
+    SUPPORTED_MODEL_ROLES,
+    LlmModelEntry,
+    parse_model_entry,
+)
 from packages.harness.config.model_resolver import (
     rebuild_model_resolver,
     reset_route_policy_warning,
@@ -302,7 +306,8 @@ def _parse_llm_section(llm_section: dict[str, object]) -> LlmConfig:
         解析后的 :class:`LlmConfig`。
 
     Raises:
-        BusinessException: 模型条目非法（``CONFIG_INVALID``）。
+        BusinessException: 模型条目非法（``CONFIG_INVALID``——含每个未通过
+            校验条目的 name / index / reason 清单）。
         ValidationError: 角色绑定等容器字段校验失败。
     """
     raw_models = llm_section.get("models", [])
@@ -313,7 +318,33 @@ def _parse_llm_section(llm_section: dict[str, object]) -> LlmConfig:
             code=ErrorCode.CONFIG_INVALID,
             details={"reason": "llm.models 必须是列表"},
         )
-    models = [parse_model_entry(entry) for entry in raw_models]
+    # 逐条目收集 ValidationError（不 fail fast）——运维手工修文件与向导
+    # 回填都需要完整清单；非 mapping 条目仍由 parse_model_entry 以
+    # ``CONFIG_INVALID`` 即刻拒绝（结构错误不进收集面）。
+    models: list[LlmModelEntry] = []
+    invalid_entries: list[dict[str, object]] = []
+    for index, raw_entry in enumerate(raw_models):
+        try:
+            models.append(parse_model_entry(raw_entry))
+        except ValidationError as exc:
+            name = raw_entry.get("name") if isinstance(raw_entry, dict) else None
+            invalid_entries.append(
+                {
+                    "name": name if isinstance(name, str) else None,
+                    "index": index,
+                    "reason": str(exc)[:200],
+                }
+            )
+    if invalid_entries:
+        raise BusinessException(
+            code=ErrorCode.CONFIG_INVALID,
+            message=(
+                f"llm.models 中 {len(invalid_entries)} 个条目未通过校验"
+                "（能力字段 max_context_length / max_input_tokens /"
+                " max_output_tokens 必填且须一致）"
+            ),
+            details={"entries": invalid_entries},
+        )
 
     raw_bindings = llm_section.get("role_bindings", {})
     if raw_bindings is None:
@@ -333,7 +364,20 @@ def _parse_llm_section(llm_section: dict[str, object]) -> LlmConfig:
             code=ErrorCode.CONFIG_INVALID,
             details={"reason": "llm.multimodal_fallback 必须是 mapping"},
         )
-    fallback = MultimodalFallbackConfig.model_validate(raw_fallback)
+    try:
+        fallback = MultimodalFallbackConfig.model_validate(raw_fallback)
+    except ValidationError as exc:
+        # 回退链条目与 models 同规则（直接经 model_validate，不经
+        # parse_model_entry）；reason（pydantic 文本）含 local / remote 定位。
+        raise BusinessException(
+            code=ErrorCode.CONFIG_INVALID,
+            message=(
+                "llm.multimodal_fallback 条目未通过校验"
+                "（能力字段 max_context_length / max_input_tokens /"
+                " max_output_tokens 必填且须一致）"
+            ),
+            details={"section": "multimodal_fallback", "reason": str(exc)[:300]},
+        ) from exc
 
     raw_policies = llm_section.get("route_policies", [])
     if raw_policies is None:

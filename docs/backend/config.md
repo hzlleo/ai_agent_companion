@@ -17,7 +17,7 @@
 | `model_resolver.py` | 角色 → 条目解析器（热重建安全） | `ModelResolver` / `get_model_resolver` |
 | `llm_wire.py` | 条目 → 网关 wire 配置（密钥解析收口） | `build_llm_wire_config` |
 | `multimodal_fallback_loader.py` | look_at 非多模态时的回退链裁决 | `resolve_multimodal_chain` |
-| `wizard.py`（facade）+ `wizard_ui/_fields/_parsers/_generators/_dtos` | 交互式配置向导六件套 | `run_wizard` / `main` |
+| `wizard.py`（facade）+ `wizard_ui/_fields/_parsers/_generators/_dtos/_limits` | 交互式配置向导七件套（`wizard_limits` 承载模型条目能力字段回填） | `run_wizard` / `main` / `back_fill_model_limits` |
 
 依赖方向：config → core（合法）；core 不 import config（依赖边界，`LogConfig.to_core_config()` 完成映射接线）。
 
@@ -48,7 +48,7 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 | LOG — 日志配置（三 sink：console + 文本 + JSON） | `LOG_` | `LOG_LEVEL`(INFO) · `LOG_FILE`(logs/app.log) · `LOG_JSON_FILE`(logs/app.json.log) · `LOG_ROTATION`(1 day) · `LOG_RETENTION`(30 days) · `LOG_MODULE_LEVELS`(空) · `LOG_TEXT_FORMAT`(空) · `LOG_COLORIZE_CONSOLE`(true) · `LOG_DIAGNOSE_EXCEPTIONS`(false) |
 | POOLS — 共享池配置（线程池 / HTTP 池 / LLM 信号量 / 熔断） | `POOLS_` | `POOLS_THREAD_POOL_SIZE`(8) · `POOLS_HTTP_MAX_CONNECTIONS`(100) · `POOLS_HTTP_MAX_KEEPALIVE_CONNECTIONS`(20) · `POOLS_HTTP_CONNECT_TIMEOUT_SECONDS`(5.0) · `POOLS_HTTP_TIMEOUT_SECONDS`(30.0) · `POOLS_LLM_SEMAPHORE_LIMIT`(5) · `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`(120) · `POOLS_CB_FAIL_MAX`(5) · `POOLS_CB_RESET_TIMEOUT_SECONDS`(60) |
 | LLM — 默认端点 env 面（模型注册表经 config.yaml 配置） | `LLM_` | `LLM_BASE_URL`(空) · `LLM_API_KEY`(空) · `LLM_MODEL`(空) · `LLM_TOP_LOGPROBS`(20) · `LLM_PROMPT_LOGPROBS`(20) · `LLM_DAILY_BUDGET_GLOBAL`(0) · `LLM_DAILY_BUDGET_PERSONA`(0) |
-| LLM.INTIMATE — 亲密回复独立通道（默认关闭；base_url / api_key / model 三项齐全且开关开启才生效） | `LLM_INTIMATE_` | `LLM_INTIMATE_ENABLED`(false) · `LLM_INTIMATE_BASE_URL`(空) · `LLM_INTIMATE_API_KEY`(空) · `LLM_INTIMATE_MODEL`(空) · `LLM_INTIMATE_TEMPERATURE`(空) · `LLM_INTIMATE_MIN_INTIMACY_LEVEL`(2) |
+| LLM.INTIMATE — 亲密回复独立通道（默认关闭；base_url / api_key / model 与三个能力字段 max_context_length / max_input_tokens / max_output_tokens 六项齐全且开关开启才生效） | `LLM_INTIMATE_` | `LLM_INTIMATE_ENABLED`(false) · `LLM_INTIMATE_BASE_URL`(空) · `LLM_INTIMATE_API_KEY`(空) · `LLM_INTIMATE_MODEL`(空) · `LLM_INTIMATE_TEMPERATURE`(空) · `LLM_INTIMATE_MIN_INTIMACY_LEVEL`(2) · `LLM_INTIMATE_MAX_CONTEXT_LENGTH`(空) · `LLM_INTIMATE_MAX_INPUT_TOKENS`(空) · `LLM_INTIMATE_MAX_OUTPUT_TOKENS`(空) |
 | SEEKDB — 检索池配置（单栈：留空字段继承权威库；enabled=False 走 SQLite 回退） | `SEEKDB_` | `SEEKDB_ENABLED`(false) · `SEEKDB_HOST`(空) · `SEEKDB_PORT`(空) · `SEEKDB_USER`(空) · `SEEKDB_PASSWORD_ENV`(空) · `SEEKDB_DATABASE`(ai_agent_companion_search) · `SEEKDB_VECTOR_DIM`(1024) · `SEEKDB_POOL_MIN`(1) · `SEEKDB_POOL_MAX`(4) · `SEEKDB_ANALYZE_ROW_THRESHOLD`(10000) |
 | CHANNELS.TELEGRAM — Telegram 通道配置（机器人令牌经 TELEGRAM_BOT_TOKEN 间接） | `TELEGRAM_` | `TELEGRAM_ENABLED`(false) · `TELEGRAM_BOT_TOKEN_ENV`(空) · `TELEGRAM_API_BASE`(https://api.telegram.org) · `TELEGRAM_POLL_TIMEOUT_SECONDS`(25) · `TELEGRAM_OWNER_CHAT_ID`(空) · `TELEGRAM_BACKOFF_BASE_SECONDS`(1.0) · `TELEGRAM_BACKOFF_MAX_SECONDS`(60.0) · `TELEGRAM_STATE_DIR`(data/channels) |
 | CHANNELS.QQ — QQ 通道配置（NapCat OneBot v11；令牌经 QQ_ACCESS_TOKEN / QQ_WEBHOOK_TOKEN 间接） | `QQ_` | `QQ_ENABLED`(false) · `QQ_HTTP_API_BASE_URL`(http://127.0.0.1:3000) · `QQ_ACCESS_TOKEN_ENV`(空) · `QQ_WEBHOOK_TOKEN_ENV`(空) · `QQ_REQUEST_TIMEOUT_SECONDS`(15.0) |
@@ -134,6 +134,9 @@ llm:
       base_url: "https://api.example.com/v1"
       api_key_env: "MAIN_CHAT_API_KEY"     # 密钥环境变量名（空 = 本地免鉴权）
       model: "glm-5.3"                     # 模型名（provider model 参数）
+      max_context_length: 131072           # 上下文总长（token；必填）
+      max_input_tokens: 122880             # 最大输入 token 数（必填）
+      max_output_tokens: 8192              # 最大输出 token 数（必填；0 仅限 embed 专用条目）
       roles: ["chat", "duty"]              # 条目承接的角色集
       concurrency: 4                       # per-entry 并发上限（空 = 全局默认）
       multimodal: false                    # 多模态输入支持标志
@@ -156,12 +159,18 @@ llm:
       base_url: "http://127.0.0.1:8001/v1"
       api_key_env: ""
       model: "qwen2.5-vl-7b"
+      max_context_length: 8192
+      max_input_tokens: 7168
+      max_output_tokens: 1024
       multimodal: true
     remote:                                # 第二级：远程多模态端点（兜底）
       name: "remote-vision"
       base_url: "https://api.example.com/v1"
       api_key_env: "REMOTE_VISION_API_KEY"
       model: "glm-4.6v"
+      max_context_length: 65536
+      max_input_tokens: 61440
+      max_output_tokens: 4096
       multimodal: true
 ```
 
@@ -174,10 +183,19 @@ llm:
 | `base_url` | `str (min_length=1)` | — | API 基础 URL（含 `/v1`） |
 | `api_key_env` | `str` | `""` | 密钥环境变量名（空 = 本地免鉴权；密钥永不落 yaml） |
 | `model` | `str (min_length=1)` | — | 模型名（provider model 参数） |
+| `max_context_length` | `int (ge=1)` | **必填** | 上下文总长（token——提示 + 补全的上限；C） |
+| `max_input_tokens` | `int (ge=1)` | **必填** | 最大输入 token 数（提示侧上限；I） |
+| `max_output_tokens` | `int (ge=0)` | **必填** | 最大输出 token 数（生成侧上限；O；`O = 0` 仅限 roles 非空且全为 embed 的条目） |
 | `roles` | `list[ModelRole]` | `[]` | 承接角色集；值域 chat / duty / dream / look_at / embed |
 | `concurrency` | `int \| None (ge=1)` | `None` | per-entry 并发上限（None = `POOLS_LLM_SEMAPHORE_LIMIT` 回落） |
 | `multimodal` | `bool` | `false` | 多模态输入支持（look_at 回退判据） |
 | `default_params` | `ChatRequestParams \| None` | `None` | 条目级缺省采样参数（只补齐调用方未设置的字段——内置通道默认温度挂载面） |
+
+条目一致性规则（模型校验器强制——config.yaml / 回退链 / 管理 API / 亲密通道四条构建路径同规则）：
+`max_input_tokens + max_output_tokens ≤ max_context_length`；
+`default_params.max_tokens` 设置时 `≤ max_output_tokens`。缺任一能力字段的
+config.yaml 加载即 `CONFIG_INVALID`，错误一次性列出全部违规条目（name / index /
+reason——见 loader 一节）；示例三件套的 illustrative 数值满足全部规则。
 
 ### 角色解析链（顺序）
 
@@ -385,7 +403,7 @@ alias 映射）；`http` 为 `HttpToolTargetModel`（协议白名单 / 超时上
 | `reset_config_runtime_state()` | 复位全部运行时状态（测试隔离） |
 | `setup_logging_from_settings(settings)` | Settings.log → `core.setup_logging` 接线 |
 
-## 配置向导（wizard 六件套）
+## 配置向导（wizard 七件套）
 
 ```
 pixi run setup                       # 交互式配置（DB / 日志 / 池 / LLM 端点逐项询问）
@@ -393,7 +411,30 @@ pixi run setup -- --dry-run          # 预览不写入
 pixi run setup -- --non-interactive  # 使用模板默认值（CI/自动化）
 ```
 
-主流程：读取 `.env.example` 解析字段 → 已有 `.env` 现值作默认 → 按步骤收集输入（敏感字段 getpass 隐藏 / 布尔 Y·n / 数字校验）→ 摘要（敏感打码）→ 确认后写入 `.env`（值替换）+ `config.yaml` / `extensions_config.json`（模板复制）。字段中文标签从 Settings 各分节 `Field(description=...)` 内省（`wizard_ui._FIELD_LABELS`）——与配置模型零漂移。测试经 `answers` 注入式应答驱动（全量注入面，零真实交互）。
+主流程：读取 `.env.example` 解析字段 → 已有 `.env` 现值作默认 → 按步骤收集输入（敏感字段 getpass 隐藏 / 布尔 Y·n / 数字校验）→ 摘要（敏感打码）→ 确认后写入 `.env`（值替换）+ `config.yaml` / `extensions_config.json`（模板复制）→ **能力字段回填**（见下）。字段中文标签从 Settings 各分节 `Field(description=...)` 内省（`wizard_ui._FIELD_LABELS`）——与配置模型零漂移。测试经 `answers` 注入式应答驱动（全量注入面，零真实交互）。
+
+### 能力字段回填（wizard_limits.py）
+
+三件套写盘后，向导对盘上 `config.yaml` 做一次模型条目能力字段
+（`max_context_length` / `max_input_tokens` / `max_output_tokens`）缺项检查：
+`llm.models` 列表与 `multimodal_fallback.local` / `.remote` 两级逐一扫描，
+缺任一字段（或值为 null）即进入回填——首项询问前打印查证提示
+（vLLM `--max-model-len` / 模型卡 context length / `GET /v1/models` 的
+`max_model_len`；向导不查询端点），随后对每个缺失字段按
+「段 · 条目名 · 字段」逐项询问整数。补齐的条目按注册表同一条目规则
+（`parse_model_entry` / `LlmModelEntry.model_validate`）校验，连续三轮
+不过或非整数连续三次即中止（中止**不写文件、不建备份**）。全部通过后：
+原文件整份复制为同目录 `config.yaml.bak`（覆盖旧备份——保留原注释），
+再以 `yaml.safe_dump` 写回（**文件内注释会丢失**，备份保留）。回填失败时
+向导以错误面报告并退出 1（盘面配置 loader 不认，不以「配置已保存」收尾）。
+`--non-interactive` 模式发现缺项直接失败并列出条目清单（无终端可问询）；
+`--dry-run` 只报告缺项、不写任何文件；注入式应答（测试）按
+`"{条目名}.{字段名}"` 键取值，缺席键视为该条目未填满并中止。
+
+亲密通道（`LLM_INTIMATE_*`，默认关闭）的三个能力上限不走 config.yaml——
+来自同前缀的三个 env 键 `LLM_INTIMATE_MAX_CONTEXT_LENGTH` /
+`LLM_INTIMATE_MAX_INPUT_TOKENS` / `LLM_INTIMATE_MAX_OUTPUT_TOKENS`
+（缺任一键按既有半配置路径处理：通道视为未启用 + 每进程一次 warning）。
 
 ## 示例三件套生成
 

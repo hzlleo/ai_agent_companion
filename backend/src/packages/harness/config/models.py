@@ -1728,6 +1728,9 @@ class LlmConfig(BaseModel):
               base_url: "https://api.example.com/v1"
               api_key_env: "MAIN_CHAT_API_KEY"
               model: "glm-5.3"
+              max_context_length: 131072
+              max_input_tokens: 122880
+              max_output_tokens: 8192
               roles: ["chat", "duty"]
               concurrency: 4
           role_bindings:
@@ -1747,12 +1750,18 @@ class LlmConfig(BaseModel):
               name: "local-vision"
               base_url: "http://127.0.0.1:8001/v1"
               model: "qwen2.5-vl-7b"
+              max_context_length: 8192
+              max_input_tokens: 7168
+              max_output_tokens: 1024
               multimodal: true
             remote:
               name: "remote-vision"
               base_url: "https://api.example.com/v1"
               api_key_env: "REMOTE_VISION_API_KEY"
               model: "glm-4.6v"
+              max_context_length: 65536
+              max_input_tokens: 61440
+              max_output_tokens: 4096
               multimodal: true
 
     Attributes:
@@ -1810,6 +1819,9 @@ class LlmConfig(BaseModel):
 
         Returns:
             示例模型条目 dict 列表（主对话 / 梦境 / 本地视觉 / 本地嵌入）。
+            三个能力字段为示例数值（满足条目模型的一致性规则：最大输出
+            为 0 仅限 embed 专用、最大输入 + 最大输出不超过上下文总长）
+            ——示例数据非推荐配比，部署侧按实际端点核定。
         """
         return [
             {
@@ -1818,6 +1830,9 @@ class LlmConfig(BaseModel):
                 "base_url": "https://api.example.com/v1",
                 "api_key_env": "MAIN_CHAT_API_KEY",
                 "model": "glm-5.3",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": ["chat", "duty"],
                 "concurrency": 4,
             },
@@ -1827,6 +1842,9 @@ class LlmConfig(BaseModel):
                 "base_url": "https://api.example.com/v1",
                 "api_key_env": "DREAM_WRITER_API_KEY",
                 "model": "glm-5.3-mini",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": ["dream"],
                 "concurrency": 2,
             },
@@ -1836,6 +1854,9 @@ class LlmConfig(BaseModel):
                 "base_url": "http://127.0.0.1:8001/v1",
                 "api_key_env": "",
                 "model": "qwen2.5-vl-7b",
+                "max_context_length": 8192,
+                "max_input_tokens": 7168,
+                "max_output_tokens": 1024,
                 "roles": ["look_at"],
                 "concurrency": 2,
                 "multimodal": True,
@@ -1846,6 +1867,9 @@ class LlmConfig(BaseModel):
                 "base_url": "http://127.0.0.1:8002/v1",
                 "api_key_env": "",
                 "model": "bge-m3",
+                "max_context_length": 8192,
+                "max_input_tokens": 8192,
+                "max_output_tokens": 0,
                 "roles": ["embed"],
                 "concurrency": 4,
             },
@@ -1855,6 +1879,9 @@ class LlmConfig(BaseModel):
                 "base_url": "https://api.example.com/v1",
                 "api_key_env": "CHAT_NIGHT_API_KEY",
                 "model": "glm-5.3-night",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": [],
                 "concurrency": 2,
             },

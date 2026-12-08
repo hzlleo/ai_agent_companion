@@ -4,10 +4,13 @@
  * 本工程约定：
  * - 创建与编辑共用一套字段态（编辑期 name 只读——后端不可变标识）；
  * - 校验与后端 DTO 契约对齐（name 1-128 / base_url http(s) / model
- *   1-256 / api_key_env ≤128 / concurrency ≥1 整数或留空），前端先拦
+ *   1-256 / api_key_env ≤128 / concurrency ≥1 整数或留空 / 三个能力
+ *   字段创建必填且满足 I + O ≤ C 与 embed 专用 O=0 规则），前端先拦
  *   一道，后端 400/409 形态仍可能到达（服务端校验兜底）；
  * - concurrency 的三态：留空 = 创建时全局默认 / 编辑时不变；
- *   「重置全局默认」勾选（仅编辑）= 显式 null。
+ *   「重置全局默认」勾选（仅编辑）= 显式 null；
+ * - 三个能力字段：创建必填；编辑留空 = 不变，填了须满足同一边界，
+ *   I + O ≤ C 仅在三者全填时校验（其余留空交给后端合并裁决）。
  */
 
 import type {
@@ -41,6 +44,12 @@ export interface ModelEntryFormState {
   api_key_env: string
   /** 模型名。 */
   model: string
+  /** 上下文总长（token，字符串态；空 = 编辑时不变）。 */
+  max_context_length: string
+  /** 最大输入 token 数（字符串态；空 = 编辑时不变）。 */
+  max_input_tokens: string
+  /** 最大输出 token 数（字符串态；空 = 编辑时不变）。 */
+  max_output_tokens: string
   /** 声明角色集（勾选面）。 */
   roles: ModelRole[]
   /** 并发上限（字符串态；空 = 创建全局默认 / 编辑不变）。 */
@@ -62,6 +71,9 @@ export function createEmptyEntryForm(): ModelEntryFormState {
     base_url: '',
     api_key_env: '',
     model: '',
+    max_context_length: '',
+    max_input_tokens: '',
+    max_output_tokens: '',
     roles: [],
     concurrency: '',
     resetConcurrency: false,
@@ -77,6 +89,9 @@ export function entryToFormState(entry: ModelEntryMasked): ModelEntryFormState {
     base_url: entry.base_url,
     api_key_env: entry.api_key_env,
     model: entry.model,
+    max_context_length: String(entry.max_context_length),
+    max_input_tokens: String(entry.max_input_tokens),
+    max_output_tokens: String(entry.max_output_tokens),
     roles: entry.roles.filter((role): role is ModelRole =>
       (MODEL_ROLES as string[]).includes(role),
     ),
@@ -96,6 +111,13 @@ export function isValidHttpBaseUrl(value: string): boolean {
   }
 }
 
+/** 能力字段表单定义（键 → 边界下限；embed 专用 0 规则单独裁决）。 */
+const CAPABILITY_LIMITS: readonly { key: string; min: number }[] = [
+  { key: 'max_context_length', min: 1 },
+  { key: 'max_input_tokens', min: 1 },
+  { key: 'max_output_tokens', min: 0 },
+]
+
 /**
  * 表单整体校验：
  * - name（仅创建必校验）：1-128 字符；
@@ -103,7 +125,10 @@ export function isValidHttpBaseUrl(value: string): boolean {
  * - base_url：必填且为 http(s) URL；
  * - model：1-256 字符；
  * - api_key_env：≤128 字符；
- * - concurrency：留空合法；填了须为 ≥1 整数。
+ * - concurrency：留空合法；填了须为 ≥1 整数；
+ * - 能力字段：创建必填整数（C ≥ 1 / I ≥ 1 / O ≥ 0，O = 0 仅限只承接
+ *   embed 角色的条目）且 I + O ≤ C；编辑填了须满足同一边界，留空 =
+ *   不变，I + O ≤ C 仅在三者全填时校验。
  *
  * @returns 错误集（空对象 = 校验通过）。
  */
@@ -134,6 +159,40 @@ export function validateEntryForm(form: ModelEntryFormState, mode: 'create' | 'e
       errors['concurrency'] = '并发上限须为不小于 1 的整数（留空 = 全局默认/不变）'
     }
   }
+
+  const limitValues: Record<string, number | undefined> = {}
+  for (const { key, min } of CAPABILITY_LIMITS) {
+    const raw = (form[key as keyof ModelEntryFormState] as string).trim()
+    if (raw === '') {
+      if (mode === 'create') {
+        errors[key] = '能力字段必填（正整数上限，留空 = 编辑时不变）'
+      }
+      continue
+    }
+    const parsed = Number(raw)
+    if (!Number.isInteger(parsed) || parsed < min) {
+      errors[key] =
+        key === 'max_output_tokens'
+          ? '最大输出须为不小于 0 的整数（0 仅限只承接 embed 角色的条目）'
+          : '须为不小于 1 的整数'
+      continue
+    }
+    limitValues[key] = parsed
+  }
+  const output = limitValues['max_output_tokens']
+  if (output === 0 && !(form.roles.length > 0 && form.roles.every((role) => role === 'embed'))) {
+    errors['max_output_tokens'] = '最大输出为 0 仅限只承接 embed 角色的条目'
+    delete limitValues['max_output_tokens']
+  }
+  const context = limitValues['max_context_length']
+  const input = limitValues['max_input_tokens']
+  const outputForSum = limitValues['max_output_tokens']
+  if (context !== undefined && input !== undefined && outputForSum !== undefined) {
+    if (input + outputForSum > context) {
+      errors['max_context_length'] =
+        `最大输入 + 最大输出（${input + outputForSum}）不得超过上下文总长（${context}）`
+    }
+  }
   return errors
 }
 
@@ -150,28 +209,50 @@ function concurrencyToRequestValue(form: ModelEntryFormState): number | null | u
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined
 }
 
+/** 能力字段收敛（表单字符串 → 请求体数值；编辑留空 = 缺席）。 */
+function capabilityLimitToRequestValue(raw: string): number | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === '') {
+    return undefined
+  }
+  const parsed = Number(trimmed)
+  return Number.isInteger(parsed) ? parsed : undefined
+}
+
 /** 表单态 → 创建请求体。 */
 export function formToCreateRequest(form: ModelEntryFormState): ModelEntryCreateRequest {
+  const context = capabilityLimitToRequestValue(form.max_context_length)
+  const input = capabilityLimitToRequestValue(form.max_input_tokens)
+  const output = capabilityLimitToRequestValue(form.max_output_tokens)
   return {
     name: form.name.trim(),
     provider: form.provider.trim(),
     base_url: form.base_url.trim(),
     api_key_env: form.api_key_env.trim(),
     model: form.model.trim(),
+    max_context_length: context ?? 0,
+    max_input_tokens: input ?? 0,
+    max_output_tokens: output ?? 0,
     roles: form.roles,
     concurrency: concurrencyToRequestValue(form) ?? null,
     multimodal: form.multimodal,
   }
 }
 
-/** 表单态 → 部分更新请求体（name 不携带——不可变；concurrency 三态见模块 docstring）。 */
+/** 表单态 → 部分更新请求体（name 不携带——不可变；concurrency 三态 / 能力字段留空 = 缺席）。 */
 export function formToUpdateRequest(form: ModelEntryFormState): ModelEntryUpdateRequest {
   const concurrency = concurrencyToRequestValue(form)
+  const context = capabilityLimitToRequestValue(form.max_context_length)
+  const input = capabilityLimitToRequestValue(form.max_input_tokens)
+  const output = capabilityLimitToRequestValue(form.max_output_tokens)
   return {
     provider: form.provider.trim(),
     base_url: form.base_url.trim(),
     api_key_env: form.api_key_env.trim(),
     model: form.model.trim(),
+    ...(context === undefined ? {} : { max_context_length: context }),
+    ...(input === undefined ? {} : { max_input_tokens: input }),
+    ...(output === undefined ? {} : { max_output_tokens: output }),
     roles: form.roles,
     ...(concurrency === undefined ? {} : { concurrency }),
     multimodal: form.multimodal,

@@ -69,15 +69,21 @@ async def list_roles() -> ResultDTO[list[RoleBindingDTO]]:
 async def create_entry(req: ModelEntryCreateDTO) -> ResultDTO[RegistryStateDTO]:
     """创建模型条目（校验 → 原子持久化 config.yaml → 热重建）。
 
+    请求体须携带三个能力字段（``max_context_length`` / ``max_input_tokens``
+    / ``max_output_tokens``）：缺失或越界的请求体经请求校验以 400
+    拒绝；字段齐备但违反条目一致性规则（如 I + O > C、O = 0 非限定
+    embed 条目）以 422 ``VALIDATION_ERROR`` 拒绝。
+
     Args:
         req: 创建请求（name 全局唯一；base_url 须 http(s)；model 非空；
-            api_key_env 可选——只接受环境变量名）。
+            api_key_env 可选——只接受环境变量名；三个能力字段必填）。
 
     Returns:
         写后注册表状态（脱敏）。
 
     Raises:
-        BusinessException: 条目名已存在（``CONFLICT`` → 409）；持久化
+        BusinessException: 条目名已存在（``CONFLICT`` → 409）；能力字段
+            规则违反（``VALIDATION_ERROR`` → 422）；持久化
             I/O 失败（``INTERNAL_ERROR`` → 500）；热重建失败
             （``CONFIG_INVALID`` → 422，内存已回滚写前快照）。
     """
@@ -96,16 +102,23 @@ async def update_entry(
     持久化目标为进程实际加载的 config.yaml（启动期 ``config_dir`` 注入
     与写路径天然一致——见 ``loader.get_loaded_config_yaml_path``）。
 
+    三个能力字段（``max_context_length`` / ``max_input_tokens`` /
+    ``max_output_tokens``）缺席 / null = 不变；提供时越界为 400（请求
+    校验），合并后条目违反一致性规则（如 I + O > C）为 422
+    ``VALIDATION_ERROR``。
+
     Args:
         name: 目标条目名（路径参数；不可变标识）。
         req: 更新请求（逐字段 null 语义见 DTO docstring——
-            ``concurrency`` 显式 null = 重置全局默认）。
+            ``concurrency`` 显式 null = 重置全局默认；三个能力字段
+            None = 不变）。
 
     Returns:
         写后注册表状态（脱敏）。
 
     Raises:
-        BusinessException: 条目不存在（``NOT_FOUND`` → 404）；持久化 /
+        BusinessException: 条目不存在（``NOT_FOUND`` → 404）；能力字段
+            规则违反（``VALIDATION_ERROR`` → 422）；持久化 /
             重建失败（同创建端点错误面）。
     """
     state = await registry_admin_service.update_entry(name, req)

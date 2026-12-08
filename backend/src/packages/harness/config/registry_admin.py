@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from loguru import logger
+from pydantic import ValidationError
 
 from packages.harness.config import loader as config_loader
 from packages.harness.config.loader import (
@@ -115,6 +116,9 @@ def _entry_to_section(entry: LlmModelEntry) -> dict[str, Any]:
         "base_url": entry.base_url,
         "api_key_env": entry.api_key_env,
         "model": entry.model,
+        "max_context_length": entry.max_context_length,
+        "max_input_tokens": entry.max_input_tokens,
+        "max_output_tokens": entry.max_output_tokens,
         "roles": [role.value for role in entry.roles],
         "multimodal": entry.multimodal,
     }
@@ -237,6 +241,9 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
             base_url=entry.base_url,
             api_key_env=entry.api_key_env,
             model=entry.model,
+            max_context_length=entry.max_context_length,
+            max_input_tokens=entry.max_input_tokens,
+            max_output_tokens=entry.max_output_tokens,
             roles=[role.value for role in entry.roles],
             resolved_roles=resolved_roles,
             concurrency=entry.concurrency,
@@ -325,9 +332,11 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
             写后注册表状态（脱敏）。
 
         Raises:
-            BusinessException: 条目名已存在（``CONFLICT`` → 409）；持久化
-                I/O 失败（``INTERNAL_ERROR`` → 500）；热重建失败
-                （``CONFIG_INVALID`` → 422，内存已回滚写前快照）。
+            BusinessException: 条目名已存在（``CONFLICT`` → 409）；条目
+                能力字段非法（``VALIDATION_ERROR`` → 422，details 携带
+                name 与 reason）；持久化 I/O 失败（``INTERNAL_ERROR``
+                → 500）；热重建失败（``CONFIG_INVALID`` → 422，内存已
+                回滚写前快照）。
         """
         async with self._write_lock:
             path = yaml_path if yaml_path is not None else self._resolve_yaml_path()
@@ -338,16 +347,26 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                     message=f"模型条目名已存在: {req.name}",
                     details={"name": req.name},
                 )
-            entry = LlmModelEntry(
-                name=req.name,
-                provider=req.provider,
-                base_url=req.base_url,
-                api_key_env=req.api_key_env,
-                model=req.model,
-                roles=list(req.roles),
-                concurrency=req.concurrency,
-                multimodal=req.multimodal,
-            )
+            try:
+                entry = LlmModelEntry(
+                    name=req.name,
+                    provider=req.provider,
+                    base_url=req.base_url,
+                    api_key_env=req.api_key_env,
+                    model=req.model,
+                    max_context_length=req.max_context_length,
+                    max_input_tokens=req.max_input_tokens,
+                    max_output_tokens=req.max_output_tokens,
+                    roles=list(req.roles),
+                    concurrency=req.concurrency,
+                    multimodal=req.multimodal,
+                )
+            except ValidationError as exc:
+                raise BusinessException(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="模型条目能力字段非法",
+                    details={"name": req.name, "reason": str(exc)[:300]},
+                ) from exc
             new_config = LlmConfig(
                 models=[*current.models, entry],
                 role_bindings=dict(current.role_bindings),
@@ -376,9 +395,10 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
             写后注册表状态（脱敏）。
 
         Raises:
-            BusinessException: 条目不存在（``NOT_FOUND`` → 404）；持久化
-                I/O 失败（``INTERNAL_ERROR``）；热重建失败
-                （``CONFIG_INVALID``，内存已回滚写前快照）。
+            BusinessException: 条目不存在（``NOT_FOUND`` → 404）；条目
+                能力字段非法（``VALIDATION_ERROR`` → 422，details 携带
+                name 与 reason）；持久化 I/O 失败（``INTERNAL_ERROR``）；
+                热重建失败（``CONFIG_INVALID``，内存已回滚写前快照）。
         """
         async with self._write_lock:
             path = yaml_path if yaml_path is not None else self._resolve_yaml_path()
@@ -401,13 +421,26 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                 merged["api_key_env"] = req.api_key_env
             if req.model is not None:
                 merged["model"] = req.model
+            if req.max_context_length is not None:
+                merged["max_context_length"] = req.max_context_length
+            if req.max_input_tokens is not None:
+                merged["max_input_tokens"] = req.max_input_tokens
+            if req.max_output_tokens is not None:
+                merged["max_output_tokens"] = req.max_output_tokens
             if req.roles is not None:
                 merged["roles"] = [role.value for role in req.roles]
             if req.multimodal is not None:
                 merged["multimodal"] = req.multimodal
             if "concurrency" in req.model_fields_set:
                 merged["concurrency"] = req.concurrency
-            updated = LlmModelEntry.model_validate(merged)
+            try:
+                updated = LlmModelEntry.model_validate(merged)
+            except ValidationError as exc:
+                raise BusinessException(
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="模型条目能力字段非法",
+                    details={"name": name, "reason": str(exc)[:300]},
+                ) from exc
             new_config = LlmConfig(
                 models=[updated if item.name == name else item for item in current.models],
                 role_bindings=dict(current.role_bindings),

@@ -25,6 +25,9 @@ def _entry(name: str, *, multimodal: bool = False) -> LlmModelEntry:
             "name": name,
             "base_url": f"http://{name}/v1",
             "model": f"m-{name}",
+            "max_context_length": 8192,
+            "max_input_tokens": 7168,
+            "max_output_tokens": 1024,
             "multimodal": multimodal,
         }
     )

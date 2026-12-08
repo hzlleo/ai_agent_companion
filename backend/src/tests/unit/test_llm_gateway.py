@@ -93,6 +93,9 @@ def _entry(
             "base_url": base_url,
             "api_key_env": api_key_env,
             "model": "test-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
             "roles": list(roles),
         }
     )

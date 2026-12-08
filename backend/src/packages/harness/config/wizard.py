@@ -22,6 +22,8 @@ extensions_config.example.json 模板生成最终配置文件。
       ``mask_sensitive`` / ``write_config_files`` / ``_STEP_DEFINITIONS``
     - ``wizard_dtos``      — ``SetupSchema`` / ``SetupField`` / ``SetupStep`` /
       ``SetupConfigFileEntry``
+    - ``wizard_limits``    — ``back_fill_model_limits``（写盘后对 config.yaml
+      模型条目做能力字段缺项回填——逐项询问 / 注册表规则校验 / .bak 备份）
     - ``wizard_paths``     — 模板 / 输出文件路径常量（本 facade 与
       ``wizard_generators`` 共享的叶子模块——两模块间无循环依赖，
       均经模块对象限定访问路径属性，测试 monkeypatch 一次即全局生效）
@@ -65,6 +67,7 @@ from packages.harness.config.wizard_generators import (
     mask_sensitive,
     write_config_files,
 )
+from packages.harness.config.wizard_limits import back_fill_model_limits
 from packages.harness.config.wizard_parsers import (
     parse_env_template,
     parse_json_template,
@@ -263,6 +266,10 @@ def run_wizard(
     4. 展示配置摘要
     5. 确认后写入三个文件（config.yaml / extensions_config.json 覆写
        既有相异内容前需经覆写确认通道，见模块 docstring）
+    6. 对盘上 config.yaml 做模型条目能力字段回填
+       （``back_fill_model_limits``——缺项逐项询问并按注册表规则校验，
+       失败以 ``_print_error`` 报告并退出 1；成功留 ``config.yaml.bak``）
+    7. 打印成功收尾
 
     Args:
         dry_run: 为 True 时仅预览不写入。
@@ -271,6 +278,7 @@ def run_wizard(
             命中 key 用注入值（空串视为保留默认值；布尔字段非法值按
             未提供处理并告警），未命中 key 保留当前值，全程零交互。
             ``confirm_overwrite`` 注入键控制管理面文件覆写（默认拒绝）。
+            能力字段回填的应答键为 ``"{条目名}.{字段名}"``。
         confirm: 保存确认应答（默认 "y"；测试注入 "n" 可走取消分支）。
     """
     _print_header()
@@ -348,6 +356,20 @@ def run_wizard(
     # 写入文件（管理面文件覆写经确认通道）
     overwrite_confirm = _make_overwrite_confirm(injected, non_interactive)
     write_config_files(values, confirm_overwrite=overwrite_confirm)
+
+    # 能力字段回填（盘上 config.yaml——覆写被拒时即既有保留内容；
+    # 失败以 error 报告并退出 1——盘面配置 loader 不认，向导不得以
+    # 「配置已保存」收尾）
+    report = back_fill_model_limits(
+        wizard_paths.CONFIG_FILE,
+        dry_run=dry_run,
+        non_interactive=non_interactive,
+        answers=injected,
+    )
+    if not report.ok:
+        _print_error(report.message)
+        sys.exit(1)
+
     _print_success("配置已保存。请运行服务前检查 config.yaml 的模型注册表。")
 
 

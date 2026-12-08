@@ -4575,7 +4575,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "模型条目创建请求（写面）。\n\nAttributes:\n    name: 条目唯一标识（非空；全局唯一校验在服务层——冲突 409）。\n    provider: provider 类型（默认 ``openai_compatible``）。\n    base_url: API 基础 URL（http(s)；OpenAI 兼容端点根路径含 ``/v1``）。\n    api_key_env: API Key 环境变量名（空 = 本地免鉴权端点；**只接受\n        变量名，永不接受密钥明文**）。\n    model: 模型名（非空；传给 provider 的 model 参数）。\n    roles: 条目承接的角色集（默认空——仅供显式角色绑定引用）。\n    concurrency: 条目并发上限（None = 全局默认\n        ``POOLS_LLM_SEMAPHORE_LIMIT``）。注：本工程注册表无 per-entry\n        超时字段——请求超时统一走全局 ``POOLS_LLM_REQUEST_TIMEOUT_SECONDS``。\n    multimodal: 是否支持多模态输入（look_at 链路回退判据）。",
+      "description": "模型条目创建请求（写面）。\n\nAttributes:\n    name: 条目唯一标识（非空；全局唯一校验在服务层——冲突 409）。\n    provider: provider 类型（默认 ``openai_compatible``）。\n    base_url: API 基础 URL（http(s)；OpenAI 兼容端点根路径含 ``/v1``）。\n    api_key_env: API Key 环境变量名（空 = 本地免鉴权端点；**只接受\n        变量名，永不接受密钥明文**）。\n    model: 模型名（非空；传给 provider 的 model 参数）。\n    max_context_length: 上下文总长（token；≥ 1——必填，与注册表条目\n        同规则裁决：I + O ≤ C 等）。\n    max_input_tokens: 最大输入 token 数（≥ 1——必填）。\n    max_output_tokens: 最大输出 token 数（≥ 0——必填；0 仅限只承接\n        embed 角色的条目）。\n    roles: 条目承接的角色集（默认空——仅供显式角色绑定引用）。\n    concurrency: 条目并发上限（None = 全局默认\n        ``POOLS_LLM_SEMAPHORE_LIMIT``）。注：本工程注册表无 per-entry\n        超时字段——请求超时统一走全局 ``POOLS_LLM_REQUEST_TIMEOUT_SECONDS``。\n    multimodal: 是否支持多模态输入（look_at 链路回退判据）。",
       "properties": {
         "api_key_env": {
           "default": "",
@@ -4603,6 +4603,24 @@
           "default": null,
           "description": "条目并发上限（None=全局默认）",
           "title": "Concurrency"
+        },
+        "max_context_length": {
+          "description": "上下文总长（token，必填）",
+          "minimum": 1,
+          "title": "Max Context Length",
+          "type": "integer"
+        },
+        "max_input_tokens": {
+          "description": "最大输入 token 数（必填）",
+          "minimum": 1,
+          "title": "Max Input Tokens",
+          "type": "integer"
+        },
+        "max_output_tokens": {
+          "description": "最大输出 token 数（必填；0 仅限 embed 专用条目）",
+          "minimum": 0,
+          "title": "Max Output Tokens",
+          "type": "integer"
         },
         "model": {
           "description": "模型名（provider model 参数）",
@@ -4642,13 +4660,16 @@
       "required": [
         "name",
         "base_url",
-        "model"
+        "model",
+        "max_context_length",
+        "max_input_tokens",
+        "max_output_tokens"
       ],
       "title": "ModelEntryCreateDTO",
       "type": "object"
     },
     "ModelEntryMaskedDTO": {
-      "description": "模型条目读取面（脱敏）——只携带 ``api_key_env`` 环境变量名，\n**永不携带密钥值**（密钥仅经 .env / 进程环境变量进入，运行时在\nwire 构建点解析）；不含端点健康状态（管理面不探测端点）。\n\nAttributes:\n    name: 条目唯一标识。\n    provider: provider 类型。\n    base_url: API 基础 URL。\n    api_key_env: API Key 环境变量名（空 = 免鉴权端点）。\n    model: 模型名。\n    roles: 条目声明的角色集。\n    resolved_roles: 解析器当前实际解析到本条目的角色集（显式绑定 +\n        声明先注册者胜出的合并结果——解析状态面）。\n    concurrency: 条目并发上限（None = 全局默认）。\n    multimodal: 是否支持多模态输入。",
+      "description": "模型条目读取面（脱敏）——只携带 ``api_key_env`` 环境变量名，\n**永不携带密钥值**（密钥仅经 .env / 进程环境变量进入，运行时在\nwire 构建点解析）；不含端点健康状态（管理面不探测端点）。\n\nAttributes:\n    name: 条目唯一标识。\n    provider: provider 类型。\n    base_url: API 基础 URL。\n    api_key_env: API Key 环境变量名（空 = 免鉴权端点）。\n    model: 模型名。\n    max_context_length: 上下文总长（token）。\n    max_input_tokens: 最大输入 token 数。\n    max_output_tokens: 最大输出 token 数（0 = 只承接 embed 角色的条目）。\n    roles: 条目声明的角色集。\n    resolved_roles: 解析器当前实际解析到本条目的角色集（显式绑定 +\n        声明先注册者胜出的合并结果——解析状态面）。\n    concurrency: 条目并发上限（None = 全局默认）。\n    multimodal: 是否支持多模态输入。",
       "properties": {
         "api_key_env": {
           "description": "API Key 环境变量名（空=免鉴权；永不携带密钥值）",
@@ -4672,6 +4693,21 @@
           "default": null,
           "description": "条目并发上限（None=全局默认）",
           "title": "Concurrency"
+        },
+        "max_context_length": {
+          "description": "上下文总长（token）",
+          "title": "Max Context Length",
+          "type": "integer"
+        },
+        "max_input_tokens": {
+          "description": "最大输入 token 数",
+          "title": "Max Input Tokens",
+          "type": "integer"
+        },
+        "max_output_tokens": {
+          "description": "最大输出 token 数",
+          "title": "Max Output Tokens",
+          "type": "integer"
         },
         "model": {
           "description": "模型名",
@@ -4716,7 +4752,10 @@
         "provider",
         "base_url",
         "api_key_env",
-        "model"
+        "model",
+        "max_context_length",
+        "max_input_tokens",
+        "max_output_tokens"
       ],
       "title": "ModelEntryMaskedDTO",
       "type": "object"
@@ -4737,7 +4776,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "模型条目部分更新请求（``name`` 不可变——字段不存在，请求体携带\n即经 ``extra=\"forbid\"`` 拒绝 400）。\n\n字段 null 语义（逐字段文档化）：\n\n    - ``provider`` / ``base_url`` / ``api_key_env`` / ``model`` /\n      ``multimodal``：null / 缺席 = 不变（``api_key_env`` 置空传\n      ``\"\"``——免鉴权端点显式声明）；\n    - ``roles``：null / 缺席 = 不变；清空传 ``[]``；\n    - ``concurrency``：**缺席 = 不变；显式 null = 重置为全局默认**\n      （经 ``model_fields_set`` 区分——唯一可空重置旋钮）。\n\nAttributes:\n    provider: 新 provider 类型（None = 不变）。\n    base_url: 新 API 基础 URL（None = 不变；提供时须 http(s)）。\n    api_key_env: 新 API Key 环境变量名（None = 不变；\"\" = 免鉴权）。\n    model: 新模型名（None = 不变）。\n    roles: 新角色集（None = 不变；[] = 清空声明）。\n    concurrency: 新并发上限（缺席 = 不变；显式 null = 重置全局默认）。\n    multimodal: 新多模态标志（None = 不变）。",
+      "description": "模型条目部分更新请求（``name`` 不可变——字段不存在，请求体携带\n即经 ``extra=\"forbid\"`` 拒绝 400）。\n\n字段 null 语义（逐字段文档化）：\n\n    - ``provider`` / ``base_url`` / ``api_key_env`` / ``model`` /\n      ``multimodal``：null / 缺席 = 不变（``api_key_env`` 置空传\n      ``\"\"``——免鉴权端点显式声明）；\n    - ``roles``：null / 缺席 = 不变；清空传 ``[]``；\n    - ``concurrency``：**缺席 = 不变；显式 null = 重置为全局默认**\n      （经 ``model_fields_set`` 区分——唯一可空重置旋钮）；\n    - ``max_context_length`` / ``max_input_tokens`` / ``max_output_tokens``：\n      缺席 / null = 不变（提供时为整数，边界同创建面）。\n\nAttributes:\n    provider: 新 provider 类型（None = 不变）。\n    base_url: 新 API 基础 URL（None = 不变；提供时须 http(s)）。\n    api_key_env: 新 API Key 环境变量名（None = 不变；\"\" = 免鉴权）。\n    model: 新模型名（None = 不变）。\n    max_context_length: 新上下文总长（None = 不变）。\n    max_input_tokens: 新最大输入 token 数（None = 不变）。\n    max_output_tokens: 新最大输出 token 数（None = 不变）。\n    roles: 新角色集（None = 不变；[] = 清空声明）。\n    concurrency: 新并发上限（缺席 = 不变；显式 null = 重置全局默认）。\n    multimodal: 新多模态标志（None = 不变）。",
       "properties": {
         "api_key_env": {
           "anyOf": [
@@ -4779,6 +4818,48 @@
           "default": null,
           "description": "新并发上限（缺席=不变；显式 null=重置全局默认）",
           "title": "Concurrency"
+        },
+        "max_context_length": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "新上下文总长（None=不变）",
+          "title": "Max Context Length"
+        },
+        "max_input_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "新最大输入 token 数（None=不变）",
+          "title": "Max Input Tokens"
+        },
+        "max_output_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "新最大输出 token 数（None=不变）",
+          "title": "Max Output Tokens"
         },
         "model": {
           "anyOf": [
@@ -7240,7 +7321,7 @@
     "RegistryStateDTO": {
       "$defs": {
         "ModelEntryMaskedDTO": {
-          "description": "模型条目读取面（脱敏）——只携带 ``api_key_env`` 环境变量名，\n**永不携带密钥值**（密钥仅经 .env / 进程环境变量进入，运行时在\nwire 构建点解析）；不含端点健康状态（管理面不探测端点）。\n\nAttributes:\n    name: 条目唯一标识。\n    provider: provider 类型。\n    base_url: API 基础 URL。\n    api_key_env: API Key 环境变量名（空 = 免鉴权端点）。\n    model: 模型名。\n    roles: 条目声明的角色集。\n    resolved_roles: 解析器当前实际解析到本条目的角色集（显式绑定 +\n        声明先注册者胜出的合并结果——解析状态面）。\n    concurrency: 条目并发上限（None = 全局默认）。\n    multimodal: 是否支持多模态输入。",
+          "description": "模型条目读取面（脱敏）——只携带 ``api_key_env`` 环境变量名，\n**永不携带密钥值**（密钥仅经 .env / 进程环境变量进入，运行时在\nwire 构建点解析）；不含端点健康状态（管理面不探测端点）。\n\nAttributes:\n    name: 条目唯一标识。\n    provider: provider 类型。\n    base_url: API 基础 URL。\n    api_key_env: API Key 环境变量名（空 = 免鉴权端点）。\n    model: 模型名。\n    max_context_length: 上下文总长（token）。\n    max_input_tokens: 最大输入 token 数。\n    max_output_tokens: 最大输出 token 数（0 = 只承接 embed 角色的条目）。\n    roles: 条目声明的角色集。\n    resolved_roles: 解析器当前实际解析到本条目的角色集（显式绑定 +\n        声明先注册者胜出的合并结果——解析状态面）。\n    concurrency: 条目并发上限（None = 全局默认）。\n    multimodal: 是否支持多模态输入。",
           "properties": {
             "api_key_env": {
               "description": "API Key 环境变量名（空=免鉴权；永不携带密钥值）",
@@ -7264,6 +7345,21 @@
               "default": null,
               "description": "条目并发上限（None=全局默认）",
               "title": "Concurrency"
+            },
+            "max_context_length": {
+              "description": "上下文总长（token）",
+              "title": "Max Context Length",
+              "type": "integer"
+            },
+            "max_input_tokens": {
+              "description": "最大输入 token 数",
+              "title": "Max Input Tokens",
+              "type": "integer"
+            },
+            "max_output_tokens": {
+              "description": "最大输出 token 数",
+              "title": "Max Output Tokens",
+              "type": "integer"
             },
             "model": {
               "description": "模型名",
@@ -7308,7 +7404,10 @@
             "provider",
             "base_url",
             "api_key_env",
-            "model"
+            "model",
+            "max_context_length",
+            "max_input_tokens",
+            "max_output_tokens"
           ],
           "title": "ModelEntryMaskedDTO",
           "type": "object"

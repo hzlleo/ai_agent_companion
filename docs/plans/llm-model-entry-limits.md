@@ -10,7 +10,7 @@
 6. The intimate channel's entry is built in code from an env-driven configuration that carries no limits today — the audit's list of surfaces did not include it. Three new keys, `LLM_INTIMATE_MAX_CONTEXT_LENGTH`, `LLM_INTIMATE_MAX_INPUT_TOKENS`, `LLM_INTIMATE_MAX_OUTPUT_TOKENS`, feed it; missing keys take the channel's existing half-configured path (disabled, one warning per process); an inconsistent triple is a `CONFIG_INVALID`.
 7. The wizard's back-fill is new: today the wizard copies the example file verbatim and never looks at a model entry. The new step runs after the three files are written, finds the entries of the existing `config.yaml` that lack a field, asks for the missing numbers with the audit's hints, validates the completed entry through the same rules, writes the file back and keeps a `.bak`. It queries no endpoint in this slice.
 8. No request-time behaviour changes: nothing reads the three numbers yet. The derived-limits slice that follows this one is their first consumer; this slice only adds the fields, the rules and the surfaces.
-9. Tests: thirty-seven backend cases and eight frontend cases are added across eight files; the existing helpers of every test file that builds an entry gain the three keys. The matrix has thirty-seven rows, written before the implementation: thirty-two on the backend, five on the frontend.
+9. Tests: thirty-nine backend cases and eight frontend cases are added across eight files; the existing helpers of every test file that builds an entry gain the three keys. The matrix has thirty-seven rows, written before the implementation and corrected by observation where the first wording could not express its clause (§3.3): thirty-two on the backend, five on the frontend.
 10. Out of this slice: every derived limit of the audit's S1 (request `max_tokens`, budgets, trimming, R4); the admin page's table (the numbers are editable in the dialog and not shown as columns); endpoint queries in the wizard; the three audit calibrations still open for the user (validation bounds, sandbox trees, dead code).
 11. Six readings are put before the user (§1.9), the two defaults first.
 12. Commits as landed: ledger first (`c7c0912`, `34bf6e3`), then this book, the implementation with the regenerated examples and DTO fixture, the review records; the LEDGER slice record last.
@@ -200,7 +200,7 @@ cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pyte
 cd frontend && pixi run test -- src/pages/models src/test/contract
 ```
 
-Expected: `380 passed` — the 343 that exist today and the thirty-seven added; and `36 passed` in the frontend — the 28 that exist today and the eight added.
+Expected: `382 passed` — the 343 that exist today and the thirty-nine added; and `36 passed` in the frontend — the 28 that exist today and the eight added.
 
 ### §3.2 Cases
 
@@ -216,7 +216,7 @@ Every case is `async def` (the backend ones), asserts machine values — never l
 | E4 `test_input_plus_output_must_not_exceed_context` | I = 5, O = 5, C = 9 raises; I = 5, O = 5, C = 10 parses | the first raises `ValidationError` with R2's message in `str(exc)`; the second parses |
 | E5 `test_default_max_tokens_must_not_exceed_output` | O = 10 with `default_params.max_tokens` 11, 10 and absent | 11 raises; 10 and absent parse |
 | E6 `test_zero_output_is_for_embed_only_entries` (parametrized: roles `[embed]` ok; `[]`, `[embed, chat]`, `[chat]` raise) | O = 0 with each role list | as stated per instance |
-| E7 `test_fallback_chain_entries_validate_their_limits` | `MultimodalFallbackConfig.model_validate` with a `local` entry lacking the fields, then with them | raises, then passes |
+| E7 `test_fallback_chain_entries_validate_their_limits` (parametrized over the three keys) | `MultimodalFallbackConfig.model_validate` with a `local` entry lacking that one key, then with all three | raises with the location `local.<key>`, then passes |
 
 **`backend/src/tests/unit/test_config_loader.py`** (the file builds `config.yaml` files under `tmp_path` and loads them with `load_config_yaml`):
 
@@ -285,37 +285,37 @@ The existing cases at 297–343 that assert an exact `missing_env_keys` tuple se
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
-| 1 | C is required | `model_entry`: `max_context_length` given a default | E2 (C), L1 — one member instead of two |
-| 2 | I is required | the same for `max_input_tokens` | E2 (I), L1 |
-| 3 | O is required | the same for `max_output_tokens` | E2 (O), L1 |
+| 1 | C is required | `model_entry`: `max_context_length` given a default, and `parse_model_entry` falling back to it — an explicit `None` defeats a field default, so the default alone changes nothing on the parse road | E2 (C), E7 (local / C), L4 (the report no longer names C), L1 (the first entry's reason no longer names C) |
+| 2 | I is required | the same for `max_input_tokens` | E2 (I), E7 (local / I), L1 (the second entry's reason no longer names I) |
+| 3 | O is required | the same for `max_output_tokens` | E2 (O), E7 (local / O) |
 | 4 | C ≥ 1 | `ge=1` dropped from `max_context_length` | E3 (C = 0) |
 | 5 | I ≥ 1 | `ge=1` dropped from `max_input_tokens` | E3 (I = 0) |
 | 6 | O ≥ 0 | `ge=0` dropped from `max_output_tokens` | E3 (O = −1) |
 | 7 | O = 0 only for embed-only entries | rule 1 of the validator removed | E6 (`[]`, `[embed, chat]`, `[chat]`) |
-| 8 | and allowed for them | rule 1 inverted — O = 0 never allowed | E6 (`[embed]`), X1 |
-| 9 | I + O ≤ C | rule 2 removed | E4, L2, A2, A5, W7 |
-| 10 | inclusive | rule 2's `>` replaced by `>=` | E4 (the C = 10 half) |
+| 8 | and allowed for them | rule 1 inverted — O = 0 never allowed | E6 (`[embed]`), X1; and every fixture of an embed-only entry with O = 0 — X2, W2, W8 and eleven existing cases (two of the example file, seven of the embeddings client, two of the gateway), each rejected by the same message |
+| 9 | I + O ≤ C | rule 2 removed | E4, L2, A2, A5, W7, I3 — the intimate channel's `CONFIG_INVALID` depends on the rule |
+| 10 | inclusive | rule 2's `>` replaced by `>=` | E4; and 195 more as collateral of the same clause — every fixture whose triple sits on the boundary (the shared 131072 / 122880 / 8192, the conftest intimate triple, the `good` entry of L1, the wechat reader's module-level entry), each failure section checked for the rule's message or the loader's wrapper |
 | 11 | `default_params.max_tokens` ≤ O | rule 3 removed | E5 |
 | 12 | against O | rule 3 compares with C | E5 |
 | 13 | every offending entry is named | the loader back to a comprehension | L1, L2 |
 | 14 | every one, not the first | the loop breaks at the first failure | L1 (one member instead of two) |
 | 15 | the fallback is reported by section | its `ValidationError` no longer wrapped | L4 |
-| 16 | limits persist | `_entry_to_section` without the three keys | A3, A4 |
-| 17 | create passes them | `create_entry` without the three arguments | A3 |
+| 16 | limits persist | `_entry_to_section` without the three keys | A3, A4; and A5 with six existing cases of the API file whose create-then-reload flows break when the persisted section lacks the fields |
+| 17 | create passes them | `create_entry` without the three arguments | A3; and every existing case that creates an entry — A4, A5 and nine others |
 | 18 | a violation is a 422 | `create_entry` without the `ValidationError` mapping | A2 |
-| 19 | update passes them | `update_entry` ignoring the three request fields | A4 |
-| 20 | the merged entry is re-validated | `update_entry` validating before the merge | A5 |
+| 19 | update passes them | `update_entry` ignoring the three request fields | A4, A5 |
+| 20 | the merged entry is re-validated | `update_entry` building it with `model_construct` (no validation) | A5; and A4 with three existing update cases — the unvalidated entry keeps uncoerced field types |
 | 21 | the intimate channel reports missing limits | `missing_env_keys` without the three | I1 |
-| 22 | and passes them | `build_intimate_entry` with fixed numbers | I2 |
+| 22 | and passes them | `build_intimate_entry` with fixed, self-consistent numbers (4096 / 3072 / 1024) | I2, I3 — with the configuration's values no longer flowing in, an inconsistent triple no longer raises |
 | 23 | an inconsistent triple is `CONFIG_INVALID` | the conversion removed | I3 |
 | 24 | the back-fill sees the fallback chain | `find_entries_missing_limits` skipping `multimodal_fallback` | W1 |
 | 25 | a backup is kept | the copy to `.bak` removed | W2 |
 | 26 | non-interactive fails loud | the `non_interactive` branch returning `ok=True` | W4, W9 |
 | 27 | dry-run writes nothing | `dry_run` ignored | W5 |
-| 28 | a non-integer is re-asked | the re-ask loop removed, the value taken as is | W6 |
+| 28 | a non-integer is re-asked | the attempt limit 3 → 1 (no re-ask) | W6, W7 — both count the prompts |
 | 29 | the completed entry is validated | the validation of the completed entry removed | W7 |
 | 30 | the wizard runs the back-fill | the call removed from `run_wizard` | W8, W9 |
-| 31 | the example carries limits | `default_models()` without the three keys | X1, X2 |
+| 31 | the example carries limits | `default_models()` without the three keys | X1; the two regeneration comparisons (`test_generated_trio_matches_committed_files`, `test_generated_trio_idempotent`) as collateral — X2 reads the committed file and does not see the function |
 | 32 | the renderer writes them | `_model_entry_lines` without the three lines | the trio case of `test_config_examples_generation.py` |
 | 33 | the form requires the three | the required rule removed | the first frontend case |
 | 34 | the embed rule | the O = 0 rule removed | the third frontend case |
@@ -323,9 +323,56 @@ The existing cases at 297–343 that assert an exact `missing_env_keys` tuple se
 | 36 | the inputs exist | the three inputs removed from the dialog | the seventh frontend case |
 | 37 | the request carries them | `formToCreateRequest` without the three | the sixth and the eighth frontend cases |
 
-### §3.4 Observed
+### §3.4 Observed (main agent, tree of the delivery after review; local executors, every row restored byte-identical)
 
-Recorded by the main agent after the implementation.
+Backend — nineteen files, 382 cases on the unmutated tree; "red" is the set that failed, which must equal the row's must-fail set plus its explained collateral.
+
+| Row | Failed / passed | Red, as specified |
+|---|---|---|
+| 1 | 4 / 378 | E2 (C), E7 (local / C), L4, L1 |
+| 2 | 3 / 379 | E2 (I), E7 (local / I), L1 |
+| 3 | 2 / 380 | E2 (O), E7 (local / O) |
+| 4 | 1 / 381 | E3 `[max_context_length-0]` |
+| 5 | 1 / 381 | E3 `[max_input_tokens-0]` |
+| 6 | 1 / 381 | E3 `[max_output_tokens--1]` |
+| 7 | 3 / 379 | E6 `[roles1-False]`, `[roles2-False]`, `[roles3-False]` |
+| 8 | 16 / 342 | E6 `[roles0-True]`, X1, and the fourteen explained |
+| 9 | 6 / 376 | E4, L2, A2, A5, W7, I3 |
+| 10 | 193 / 143, two setup errors | E4 and the 195 explained, every section carrying the rule's message |
+| 11 | 1 / 381 | E5 |
+| 12 | 1 / 381 | E5 |
+| 13 | 2 / 380 | L1, L2 |
+| 14 | 1 / 381 | L1 |
+| 15 | 1 / 381 | L4 |
+| 16 | 10 / 372 | A3, A4, and A5 with six explained |
+| 17 | 12 / 370 | A3, and A4, A5 with nine explained |
+| 18 | 1 / 381 | A2 |
+| 19 | 2 / 380 | A4, A5 |
+| 20 | 5 / 377 | A5, and A4 with three explained |
+| 21 | 1 / 381 | I1 |
+| 22 | 2 / 380 | I2, I3 |
+| 23 | 1 / 381 | I3 |
+| 24 | 1 / 381 | W1 |
+| 25 | 2 / 380 | W2, W8 |
+| 26 | 2 / 380 | W4, W9 |
+| 27 | 1 / 381 | W5 |
+| 28 | 2 / 380 | W6, W7 |
+| 29 | 1 / 381 | W7 |
+| 30 | 2 / 380 | W8, W9 |
+| 31 | 3 / 379 | X1, T1, `test_generated_trio_idempotent` |
+| 32 | 1 / 381 | T1 |
+
+Frontend — `pixi run test -- src/pages/models src/test/contract`, 36 cases on the unmutated tree.
+
+| Row | Failed / passed | Red, as specified |
+|---|---|---|
+| 33 | 1 / 35 | the first frontend case |
+| 34 | 1 / 35 | the third frontend case |
+| 35 | 1 / 35 | the fourth frontend case |
+| 36 | 4 / 32 | the seventh, the eighth, and the two existing create cases of the dialog |
+| 37 | 2 / 34 | the sixth and the eighth frontend case |
+
+What the first run taught, and what changed in this book because of it: rows 1–3 originally gave the field a default alone — a no-op on the parse road, since `parse_model_entry` passes an explicit `None`; row 22's first fixed numbers (1 / 1 / 1) broke R2 themselves and reddened thirty-two intimate-channel cases; row 31 listed X2, which reads the committed file; row 28's first wording ("take the value as is") was not observable through a case that counts prompts. E7 was strengthened to one instance per key because the single all-missing case could not tell which field the fallback road requires.
 
 ---
 
@@ -333,8 +380,8 @@ Recorded by the main agent after the implementation.
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1 | exit 0, 380 passed; frontend 36 passed |
-| Repo gates | `TMPDIR=/dev/shm/aac-tmp pixi run gates` (after the assertion baseline refresh) | exit 0 |
+| Unit (targeted) | §3.1 | exit 0, 382 passed; frontend 36 passed |
+| Repo gates | from the repository root: `TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run gates` (after the assertion baseline refresh; the task exists at the root only — `backend/` has the individual gates) | exit 0 |
 | Static | `cd backend && pixi run lint`; `pixi run typecheck`; `cd frontend && pixi run lint` | clean |
 | Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0 |
 | Red probe | `cd backend && pixi run red-probe --symbol packages.harness.config.wizard_limits:back_fill_model_limits` | RED through assertion failures |
@@ -367,16 +414,30 @@ Acceptance narrative for the LEDGER: "Every model entry now carries its capabili
 - **1.5 / 15.x**: Google-style Chinese docstrings on the backend, the file's own comment style on the frontend; no metadata in comments (no date, no slice or ledger identifier such as T39, no review reference); read the whole docstring or comment block before editing it; no mechanical replacement.
 - Do **not** run `assertion_freeze.py`, `coverage-gates`, `verify-slice`, `gates`, `red-probe`, `docs-truth`, `doc-counts`, or any gate — the main agent does that.
 - Create exactly one file: `backend/src/packages/harness/config/wizard_limits.py`.
-- **Whitelist (edit only these)**: `backend/src/packages/harness/config/model_entry.py`, `loader.py`, `registry_admin.py`, `registry_admin_dtos.py`, `wizard.py`, `wizard_limits.py` (new), `models.py` (`LlmConfig.default_models()` and the two docstring examples only), `backend/src/packages/harness/llm/intimate_models.py`, `backend/src/packages/harness/llm/intimate_router.py`, `backend/src/app/api/models.py` (docstrings only), `backend/src/conftest.py` (three hard overrides), `backend/red_manifest.toml` (one probe entry), `scripts/generate_examples_yaml.py`, `scripts/generate_examples_env.py` (the section title only), the generated `backend/config.example.yaml`, `backend/.env.example`, `frontend/src/test/contract/dtoSchemas.json` (through the two generator commands), the nineteen backend test files of §3.1, `frontend/src/types/model-registry.ts`, `frontend/src/pages/models/modelsFormModel.ts` and its test, `frontend/src/pages/models/ModelEntryDialog.tsx` and its test, `docs/backend/config.md`, `README.md`.
+- **Whitelist (edit only these)**: `backend/src/packages/harness/config/model_entry.py`, `loader.py`, `registry_admin.py`, `registry_admin_dtos.py`, `wizard.py`, `wizard_limits.py` (new), `models.py` (`LlmConfig.default_models()` and the two docstring examples only), `backend/src/packages/harness/llm/intimate_models.py`, `backend/src/packages/harness/llm/intimate_router.py`, `backend/src/app/api/models.py` (docstrings only), `backend/src/conftest.py` (three hard overrides), `backend/red_manifest.toml` (one probe entry), `scripts/generate_examples_yaml.py`, `scripts/generate_examples_env.py` (the section title only), the generated `backend/config.example.yaml`, `backend/.env.example`, `frontend/src/test/contract/dtoSchemas.json` (through the two generator commands), the nineteen backend test files of §3.1, `frontend/src/types/model-registry.ts`, `frontend/src/pages/models/modelsFormModel.ts` and its test, `frontend/src/pages/models/ModelEntryDialog.tsx` and its test, the three frontend fixtures that build a masked entry or a create request (`frontend/src/test/server.ts`, `frontend/src/api/models.test.ts`, `frontend/src/hooks/useModelsApi.test.ts` — added by the main agent at review, see §7), `docs/backend/config.md`, `README.md`.
 - **Out of scope**: `chat/service.py`, `llm/llm_models.py` (`ChatRequestParams` is read, not changed), the gateway and every consumer of request parameters; `frontend/src/pages/models/ModelsPage.tsx`; `docs/LEDGER.md`, `scripts/.assertion_baseline.json`; any endpoint query in the wizard.
 
 ---
 
 ## §7 Review record
 
-### Main-agent review before Oracle
+### Main-agent review before Oracle (tree of the delivery, 2026-12-08 evening)
 
-Recorded when the implementer's delivery is judged against this book.
+**The delivery against the book.** Backend source, tests and generated files match §1 and §3.2 case by case: the validator's order and messages, the loader's `details` shape, the DTOs and the two mappings, the intimate channel's three keys and its conversion, the example numbers, the back-fill's abort semantics (nothing written, no backup), the call site in `run_wizard`. After review: backend 382 passed, frontend 36 passed, lint and typecheck clean on both sides, `gen-examples` and `export-dto-schemas` idempotent, the red probe RED through seven assertion failures.
+
+**Three disagreements the implementer reported, and how they were settled.**
+
+1. *The frontend types were shipped optional.* Required fields failed `tsc` in three files outside the whitelist, and the implementer made the three fields optional on `ModelEntryMasked` and `ModelEntryCreateRequest`, writing the reason into the type file's doc comments. Settled the other way round: the book's contract stands — the types are required, and compile time is where a fixture that lags behind the wire is caught — and the three fixture sites were fixed instead (the whitelist was the book's omission): `mockModelEntry` in `test/server.ts` carries the three defaults and merges its overrides with `Object.assign`, because a spread of `Partial<>` widens a required field to `| undefined`; the create-request literals of `api/models.test.ts` (two) and `hooks/useModelsApi.test.ts` (one) carry the three numbers. The deviation comments were removed — a review's reasoning is not source documentation. Two consequences of required types were handled: the `=== undefined` guards in `entryToFormState` became always-false under the strict lint and were dropped; and the edit-mode dialog case's three "not on the wire" assertions were the deviation's own reading — a masked entry always carries the three numbers, so the prefilled values go back unchanged — they now assert that.
+2. *The generated env table in `config.md` was stale by process.* The implementer may not run the sync. The main agent ran it (`--sync-docs`); `docs-truth` passes.
+3. *Read-only git by the implementer* (`status --porcelain`, `diff --stat`) to audit the whitelist, against the "no git" rule. No mutating command ran. Recorded; the rule stands as written, because the whitelist audit is the main agent's job and not the implementer's.
+
+**A test strengthened by the main agent.** E7 became one instance per key. The fallback chain's entries are validated from the raw mapping, where a field default would apply — the single all-missing case could not tell which field that road requires, and the matrix's first run showed the gap.
+
+**Matrix-design errors of the main agent, found by observation and corrected before any row was accepted** (§3.4): a field default alone is a no-op on the parse road; fixed numbers for the intimate entry must satisfy R2 themselves; X2 does not read `default_models()`; "take the value as is" is not observable through a case that counts prompts.
+
+**Noted, not changed.** The shared fixture triple 131072 / 122880 / 8192 sits on the inclusive boundary (I + O == C) — legitimate under R2, and the reason row 10's collateral is large. `test_wechat_gui_reader.py` builds an entry at import time, so an entry that breaks a rule fails that file at collection. The admin page's table does not show the three numbers.
+
+**What the root gates caught in the delivery, and what was done.** (1) The comment gate rejects the audit's rule numbers in source docstrings — thirteen places across `model_entry.py`, `models.py` and `wizard_limits.py` said `R1` / `R2` / `R3`; reworded to the rules themselves, numbers stay in the ledger. (2) The prose-pin ratchet was one over its baseline: four cases (E4, E6, L2, I3) quoted an implementation message; each now asserts the error's type and location or the report's shape — which rule failed is settled by the case's arrangement, the other two holding by construction — and the count is back at the baseline. The matrix rows that depend on those cases (7, 9, 22, 23) were re-observed after the change. (3) The hash-roots gate needs a new file in the index before the suite runs; `wizard_limits.py` was added. (4) The repository's `gates` task exists at the root only; §4 said so after a run from `backend/` returned "command not found".
 
 ### Oracle reviews
 

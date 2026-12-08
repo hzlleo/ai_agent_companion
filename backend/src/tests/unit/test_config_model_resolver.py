@@ -15,7 +15,14 @@ from packages.harness.core.errors import BusinessException, ErrorCode
 
 def _entry(name: str, roles: list[str], **kwargs: object) -> LlmModelEntry:
     """构造测试条目（name/roles 必给，其余透传）。"""
-    raw: dict[str, object] = {"name": name, "base_url": "http://h/v1", "model": f"m-{name}"}
+    raw: dict[str, object] = {
+        "name": name,
+        "base_url": "http://h/v1",
+        "model": f"m-{name}",
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
+    }
     raw.update(kwargs)
     raw["roles"] = roles
     return parse_model_entry(raw)

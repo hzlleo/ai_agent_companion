@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { screen } from '@testing-library/react'
 import { ModelEntryDialog } from './ModelEntryDialog'
-import { BACKEND_ORIGIN, errorResult, mockModelEntry, okResult, server } from '@/test/server'
+import { BACKEND_ORIGIN, errorResult, mockModelEntry, mockRegistryState, okResult, server } from '@/test/server'
 import { renderWithProviders } from '@/test/utils'
 
 describe('ModelEntryDialog（创建）', () => {
@@ -20,6 +20,44 @@ describe('ModelEntryDialog（创建）', () => {
     expect(await screen.findByText('表单校验未通过，请检查标红字段')).toBeInTheDocument()
   })
 
+  it('renders three capability-limit inputs in create mode', async () => {
+    renderWithProviders(
+      <ModelEntryDialog open onOpenChange={() => undefined} mode="create" entry={null} />,
+    )
+    await screen.findByRole('heading', { name: '新建模型条目' })
+    expect(screen.getByLabelText('上下文总长（token）')).toHaveAttribute('type', 'number')
+    expect(screen.getByLabelText('最大输入（token）')).toHaveAttribute('type', 'number')
+    expect(screen.getByLabelText('最大输出（token）')).toHaveAttribute('type', 'number')
+  })
+
+  it('submits the three limits on a valid create', async () => {
+    const user = userEvent.setup()
+    let capturedBody: Record<string, unknown> | null = null
+    server.use(
+      http.post(`${BACKEND_ORIGIN}/models/entries`, async ({ request }) => {
+        capturedBody = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json(okResult(mockRegistryState([mockModelEntry({ name: 'aux' })]), '模型条目已创建'))
+      }),
+    )
+    renderWithProviders(
+      <ModelEntryDialog open onOpenChange={() => undefined} mode="create" entry={null} />,
+    )
+    await screen.findByRole('heading', { name: '新建模型条目' })
+    await user.type(screen.getByLabelText(/条目名（唯一标识）/), 'aux')
+    await user.type(screen.getByLabelText('API 基础 URL'), 'http://127.0.0.1:9100/v1')
+    await user.type(screen.getByLabelText('模型名'), 'aux-model')
+    await user.type(screen.getByLabelText('上下文总长（token）'), '131072')
+    await user.type(screen.getByLabelText('最大输入（token）'), '122880')
+    await user.type(screen.getByLabelText('最大输出（token）'), '8192')
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    expect(await screen.findByText(/模型条目「aux」已创建/)).toBeInTheDocument()
+    expect(capturedBody).toMatchObject({
+      max_context_length: 131072,
+      max_input_tokens: 122880,
+      max_output_tokens: 8192,
+    })
+  })
+
   it('合法创建 → 成功 toast + 关闭', async () => {
     const user = userEvent.setup()
     renderWithProviders(
@@ -29,6 +67,9 @@ describe('ModelEntryDialog（创建）', () => {
     await user.type(screen.getByLabelText(/条目名（唯一标识）/), 'aux')
     await user.type(screen.getByLabelText('API 基础 URL'), 'http://127.0.0.1:9100/v1')
     await user.type(screen.getByLabelText('模型名'), 'aux-model')
+    await user.type(screen.getByLabelText('上下文总长（token）'), '131072')
+    await user.type(screen.getByLabelText('最大输入（token）'), '122880')
+    await user.type(screen.getByLabelText('最大输出（token）'), '8192')
     await user.click(screen.getByRole('checkbox', { name: '值班任务' }))
     await user.click(screen.getByRole('button', { name: '创建' }))
     expect(await screen.findByText(/模型条目「aux」已创建/)).toBeInTheDocument()
@@ -48,6 +89,9 @@ describe('ModelEntryDialog（创建）', () => {
     await user.type(screen.getByLabelText(/条目名（唯一标识）/), 'main')
     await user.type(screen.getByLabelText('API 基础 URL'), 'http://127.0.0.1:9100/v1')
     await user.type(screen.getByLabelText('模型名'), 'm')
+    await user.type(screen.getByLabelText('上下文总长（token）'), '131072')
+    await user.type(screen.getByLabelText('最大输入（token）'), '122880')
+    await user.type(screen.getByLabelText('最大输出（token）'), '8192')
     await user.click(screen.getByRole('button', { name: '创建' }))
     expect(await screen.findByText('模型条目名已存在: main')).toBeInTheDocument()
   })
@@ -120,5 +164,11 @@ describe('ModelEntryDialog（编辑）', () => {
     await user.click(screen.getByRole('button', { name: '保存' }))
     expect(await screen.findByText(/模型条目「main」已更新/)).toBeInTheDocument()
     expect(capturedBody).toMatchObject({ roles: [] })
+    // 能力字段预填自条目、未被改动时原样带回（缺席 = 不变；带上现值同为不变）。
+    expect(capturedBody).toMatchObject({
+      max_context_length: 131072,
+      max_input_tokens: 122880,
+      max_output_tokens: 8192,
+    })
   })
 })
