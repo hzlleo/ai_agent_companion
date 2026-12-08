@@ -499,7 +499,7 @@ NapCat HTTP API（POST {http_api_base_url} {"action": ..., "params": {...}}）
 QQ
 ```
 
-与 Telegram 的根本差异：**入站方向相反**。Telegram 是后端长轮询**拉取**（getUpdates + offset 游标 + runner 后台任务）；QQ 是 NapCat 主动**推送**到本后端 webhook（零轮询游标状态文件；后端仅持有一个纯入站消费 runner）。QQ runner 不轮询、不持久化游标——停机时在途消息有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s）、未开始的丢弃并计数（一条 WARNING 点名条数），队列清空（`request_stop` → bounded 等待 → cancel 兜底，零残留）；适配器注册态随 `channels_router` 槽位复位，共享池 client 生命周期归 pools。
+与 Telegram 的根本差异：**入站方向相反**。Telegram 是后端长轮询**拉取**（getUpdates + offset 游标 + runner 后台任务）；QQ 是 NapCat 主动**推送**到本后端 webhook（零轮询游标状态文件；后端仅持有一个纯入站消费 runner）。QQ runner 不轮询、不持久化游标——停机时在途消息有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s）、未开始的丢弃并计数（一条 WARNING 点名条数；收尾读数一条 INFO），队列清空（`request_stop` → bounded 等待 → cancel 兜底，零残留）；适配器注册态随 `channels_router` 槽位复位，共享池 client 生命周期归 pools。
 
 ### chat_id grammar（锁定决策）
 

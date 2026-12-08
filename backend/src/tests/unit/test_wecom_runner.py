@@ -1088,28 +1088,31 @@ class TestLifecycle:
         client = _real_client(connector)
         router = _ReplyRouter(client=client, gate=gate)
         runner = _runner(client=client, router=router)
-        task = asyncio.create_task(runner.run())
-        try:
-            await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
-            connection = connector.connections[0]
-            await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
-            connection.push(make_callback_frame(_text_body(msgid="msg-1")))
-            await wait_until(lambda: runner.pending_inbound == 1, description="回调已入队")
-            await asyncio.wait_for(router.entered.wait(), timeout=2.0)
-            runner.request_stop()
+        with capture_loop_exceptions() as loop_contexts:
+            task = asyncio.create_task(runner.run())
+            try:
+                await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+                connection = connector.connections[0]
+                await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
+                connection.push(make_callback_frame(_text_body(msgid="msg-1")))
+                await wait_until(lambda: runner.pending_inbound == 1, description="回调已入队")
+                await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+                runner.request_stop()
+                await drain_loop()
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, timeout=2.0)
+                assert router.cancelled == 1
+                assert connection.closed is True
+                supervisors = [
+                    t for t in asyncio.all_tasks() if t.get_name() == "wecom-supervisor"
+                ]
+                assert supervisors == []
+            finally:
+                gate.set()
+                runner.request_stop()
             await drain_loop()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, timeout=2.0)
-            assert router.cancelled == 1
-            assert connection.closed is True
-            supervisors = [
-                t for t in asyncio.all_tasks() if t.get_name() == "wecom-supervisor"
-            ]
-            assert supervisors == []
-        finally:
-            gate.set()
-            runner.request_stop()
+        assert unretrieved_exceptions(loop_contexts) == []
 
     async def test_stop_propagates_to_client(self) -> None:
         """request_stop 只停止接单；在途收尾完成后客户端才停机（传导保留）。"""

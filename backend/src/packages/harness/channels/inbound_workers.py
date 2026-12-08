@@ -12,12 +12,13 @@
     1. 有界等待在途 worker 收尾（空闲 worker 经 ``next_inbound_or_stop`` 见停机
        即退出；给了 ``abort_on`` 而它先结束，等待随即终止——连接已不在，回复
        送不出去）；
-    2. 取消仍在运行的 worker（超过上限即强制收口）；
+    2. 取消仍在运行的 worker（等待结束时仍未收尾的）；
     3. 收集全部 worker 终态——此刻每个 worker 手里未交付的消息都已登记；
     4. 清空队列并并入账本，一次计数；丢弃大于零时写一条 WARNING。
 
-步骤 2-4 在 ``finally`` 中执行：停放自身被取消（app 层强制取消路径）时 worker
-仍被取消并收集、未开始的消息仍被计数。调用方的 worker 列表被清空。
+步骤 2-4 在 ``finally`` 中执行：取消落在等待途中（app 层强制取消路径）时 worker
+仍被取消并收集、未开始的消息仍被计数。取消若落在收集步骤里——等待已因上限或
+``abort_on`` 结束之后——停靠即在计数之前结束。调用方的 worker 列表被清空。
 
 为何第 2 处的消息不放回队列而记入 :class:`InboundStop` 的账本：有界队列可能已满
 （放回即丢），放回还会把消息直接交给另一个空闲 worker 的取数——那个 worker 随后
@@ -145,7 +146,7 @@ class WorkerStopOutcome:
 
     Attributes:
         finished: 自然收尾的 worker 数（已结束且未被取消）。
-        cancelled: 超过上限被强制取消的 worker 数。
+        cancelled: 被取消的 worker 数（超过上限、``abort_on`` 先结束、或停放自身被取消）。
         dropped: 停机路径丢弃的未开始入站消息数（队列里的 + 取走未交付的）。
     """
 
@@ -160,25 +161,12 @@ class WorkerStopOutcome:
 
         Args:
             finished: 自然收尾的 worker 数。
-            cancelled: 被强制取消的 worker 数。
+            cancelled: 被取消的 worker 数。
             dropped: 丢弃的未开始入站消息数。
         """
         self.finished = finished
         self.cancelled = cancelled
         self.dropped = dropped
-
-
-def _retrieve_cancellation(future: Any) -> None:
-    """取走被取消的 gather 包装的终态。
-
-    gather 被取消后以 ``CancelledError`` **异常**收尾（不是「已取消」状态）——没人
-    取走它，事件循环会记一笔「异常从未被取回」。
-
-    Args:
-        future: 已结束的 gather 包装。
-    """
-    if not future.cancelled():
-        future.exception()
 
 
 async def _await_inbound_workers(
@@ -189,25 +177,23 @@ async def _await_inbound_workers(
 ) -> None:
     """有界等待在途 worker 收尾；``abort_on`` 给定且先结束时不再等。
 
+    没有在途 worker 时立即返回——即便给了 ``abort_on``，也没有什么可等的。等待
+    结束（上限或 ``abort_on``）时在途 worker 原样留给调用方的收集步骤取消并收集；
+    这里不取消任何东西。
+
     Args:
         workers: 在途 worker 任务。
         timeout: 有界等待上限秒数（0 = 不等待）。
         abort_on: 先结束即终止等待的任务（None = 只看上限）。
     """
+    if not workers:
+        return
     if abort_on is None:
-        if workers:
-            await asyncio.wait(workers, timeout=timeout)
+        await asyncio.wait(workers, timeout=timeout)
         return
     every_worker = asyncio.gather(*workers, return_exceptions=True)
-    every_worker.add_done_callback(_retrieve_cancellation)
-    try:
-        awaited: set[asyncio.Future[Any]] = {every_worker, abort_on}
-        await asyncio.wait(awaited, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        # 包装未完成即不再等它：gather 被取消时在途 worker 一并收到取消，
-        # 由调用方的收集步骤按「已取消」计数
-        if not every_worker.done():
-            every_worker.cancel()
+    awaited: set[asyncio.Future[Any]] = {every_worker, abort_on}
+    await asyncio.wait(awaited, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
 
 
 def _drain_inbound_queue(queue: asyncio.Queue[InboundMessageModel]) -> int:
@@ -241,9 +227,10 @@ async def stop_inbound_workers(
     """停放入站 worker 并返回收尾读数（丢弃非零时写一条 WARNING）。
 
     步骤 2-4（取消仍在运行的 worker / 收集终态 / 清点丢弃）在 ``finally`` 中执行
-    ——停放自身被取消（app 层强制取消路径）时 worker 仍被取消并收集、未开始的
-    消息仍被计数。``abort_on`` 先于 worker 结束时等待随即终止。调用方的 worker
-    列表被清空。
+    ——取消落在等待途中（app 层强制取消路径）时 worker 仍被取消并收集、未开始的
+    消息仍被计数；取消若落在收集步骤里（等待已因上限或 ``abort_on`` 结束之后），
+    停放即在计数之前结束。没有在途 worker 时不等待。``abort_on`` 先于 worker 结束时
+    等待随即终止。调用方的 worker 列表被清空。
 
     Args:
         workers: 在运行的入站 worker 任务列表（原地清空）。
@@ -257,8 +244,7 @@ async def stop_inbound_workers(
         收尾读数（finished / cancelled / dropped）。
     """
     try:
-        if workers or abort_on is not None:
-            await _await_inbound_workers(workers, timeout=timeout, abort_on=abort_on)
+        await _await_inbound_workers(workers, timeout=timeout, abort_on=abort_on)
     finally:
         for worker in workers:
             if not worker.done():
