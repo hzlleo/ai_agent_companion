@@ -119,7 +119,7 @@ WECHAT_GUI_ENABLED / SMS_FORWARDER_ENABLED / WHATSAPP_ENABLED 全为 false（缺
     no-op——零通道对象构造
 ```
 
-停机 LIFO（`shutdown_app_state` 六步）：`_shutdown_channels`（先于公共池——runner 消费共享 HTTP client）→ 后台任务 drain（`background_task_manager.shutdown`——fire-and-forget 在途任务先于池关闭排空）→ `pool_manager.stop()` → `close_database()` → `shutdown_shared_thread_pool()`。通道停机链（telegram / QQ / 企微 / 抖音 / GUI 微信 / SmsForwarder / WhatsApp 逐通道一致）：`request_stop()`（优雅——轮询态在途长轮询最多再等一个窗口；退避态的退避睡眠最长 `backoff_max_seconds`（默认 60s）不可被 request_stop 中断；抖音的长轮询休眠可被停机即时打断）→ bounded 等待（5s）→ 超时 `cancel` 兜底（cancel 语义覆盖两种形态——优雅等待不保证收口，5s 上限后强制终止；offset 已逐批持久化，重启安全）。
+停机 LIFO（`shutdown_app_state` 六步）：`_shutdown_channels`（先于公共池——runner 消费共享 HTTP client）→ 后台任务 drain（`background_task_manager.shutdown`——fire-and-forget 在途任务先于池关闭排空）→ `pool_manager.stop()` → `close_database()` → `shutdown_shared_thread_pool()`。通道停机链（telegram / QQ / 企微 / 抖音 / GUI 微信 / SmsForwarder / WhatsApp 逐通道一致）：`request_stop()`（优雅——轮询态在途长轮询最多再等一个窗口；退避态的退避睡眠最长 `backoff_max_seconds`（默认 60s）：Telegram 的不可被 request_stop 中断，企微 / 抖音 / GUI 微信的可被停机即时打断）→ bounded 等待（5s）→ 超时 `cancel` 兜底（cancel 语义覆盖两种形态——优雅等待不保证收口，5s 上限后强制终止；offset 已逐批持久化，重启安全）。
 
 ## 人格语义（锁定决策）
 
@@ -499,7 +499,7 @@ NapCat HTTP API（POST {http_api_base_url} {"action": ..., "params": {...}}）
 QQ
 ```
 
-与 Telegram 的根本差异：**入站方向相反**。Telegram 是后端长轮询**拉取**（getUpdates + offset 游标 + runner 后台任务）；QQ 是 NapCat 主动**推送**到本后端 webhook（零轮询游标状态文件；后端仅持有一个纯入站消费 runner）。QQ runner 不轮询、不持久化游标——停机即取消 worker 并清空待处理队列（`request_stop` → bounded 等待 → cancel 兜底，零残留）；适配器注册态随 `channels_router` 槽位复位，共享池 client 生命周期归 pools。
+与 Telegram 的根本差异：**入站方向相反**。Telegram 是后端长轮询**拉取**（getUpdates + offset 游标 + runner 后台任务）；QQ 是 NapCat 主动**推送**到本后端 webhook（零轮询游标状态文件；后端仅持有一个纯入站消费 runner）。QQ runner 不轮询、不持久化游标——停机时在途消息有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s）、未开始的丢弃并计数（一条 WARNING 点名条数），队列清空（`request_stop` → bounded 等待 → cancel 兜底，零残留）；适配器注册态随 `channels_router` 槽位复位，共享池 client 生命周期归 pools。
 
 ### chat_id grammar（锁定决策）
 
@@ -868,7 +868,8 @@ IDLE → CONNECTING（wss 握手）→ 订阅（aibot_subscribe：BotID + Secret
     └─ READY（心跳任务 + 收帧接管）
           ├─ 心跳应答超时 / 收帧异常 / 握手失败 → BACKOFF（指数退避 + 抖动）→ 重连
           ├─ disconnected_event（新连接踢掉本连接）→ KICKED（停止重连）
-          └─ request_stop → 关闭连接 → STOPPED（run 正常返回）
+          └─ request_stop → 在途回复有界做完（连接与收帧保持）→ 关闭连接 → STOPPED
+              （握手窗口内停机不再发订阅命令；订阅窗口内停机即时中断应答等待）
 ```
 
 | 语义 | 实现 |
@@ -877,7 +878,7 @@ IDLE → CONNECTING（wss 握手）→ 订阅（aibot_subscribe：BotID + Secret
 | 心跳 | 应用层 `{"cmd": "ping"}` 按 `WECOM_HEARTBEAT_INTERVAL_SECONDS`（默认 30s，官方建议值）发送；单次应答超时 `WECOM_HEARTBEAT_TIMEOUT_SECONDS`（默认 10s）即关闭连接交 supervisor 重连——半死连接不会继续吞消息 |
 | 重连 | `WECOM_BACKOFF_BASE_SECONDS × 2^(n-1)` 指数增长、`WECOM_BACKOFF_MAX_SECONDS` 封顶、叠加 `WECOM_BACKOFF_JITTER_RATIO` 比例抖动（默认 0.3）；成功订阅即复位计数。退避等待可被停机请求即时打断 |
 | 被踢下线 | 收到 `disconnected_event` 记 WARNING、置 KICKED 并停止重连（继续重连会与新连接反复互踢——官方建议主备切换而非多活） |
-| 优雅停机 | `request_stop()` 置位 → 收帧循环与退避等待立即收口 → 关闭 WebSocket → worker 收尾；app 停机路径 bounded 等待 5s，超时 `cancel` 兜底 |
+| 优雅停机 | runner 停机三步：`request_stop()` 只停止接单（后续回调不入队、不去重、不登记回复上下文）→ 在途回复有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s——此窗口内连接与收帧循环仍在服务应答，回复可完成整个发送）→ 才请求客户端停机并关闭 WebSocket；排队未开始的消息丢弃并计数（一条 WARNING 点名条数）；supervisor 先结束（被踢 / 订阅被拒 / 失败）时跳过有界等待、worker 以 0 上限立即收口且异常原样上抛；app 停机路径 bounded 等待 5s，超时 `cancel` 兜底 |
 | 观测 | 连接建立 / 订阅成功 / 就绪 / 断开退避 / 被踢 / 停机均落日志（含 endpoint、BotID、连续失败次数、退避秒数）；`state` / `reconnect_attempt` 暴露状态机读数 |
 
 命令应答关联：订阅 / 心跳 / 推送等主动命令生成独立 `req_id` 并在在途表登记；
@@ -1672,8 +1673,9 @@ Meta（消息投递给 WhatsApp 用户）
 `WhatsAppCloudClient`（凭据来自 Settings 的 SecretStr）、
 `WhatsAppWebhookRunner`（入站有界队列）与 `WhatsAppAdapter`（文本出站）——
 runner 与适配器共享同一服务窗实例；`app.state.channels_whatsapp_runner` /
-`channels_whatsapp_task` 槽位托管后台任务。关闭时零对象构造；停机
-`request_stop` → 取消 worker → 清空队列（零残留）。
+`channels_whatsapp_task` 槽位托管后台任务。关闭时零对象构造；停机时在途
+消息有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s）、
+未开始的丢弃并计数，队列清空（零残留）。
 
 ### Meta 应用配置步骤（部署侧）
 
@@ -1847,7 +1849,9 @@ runner 与适配器共享同一服务窗实例；`app.state.channels_whatsapp_ru
   消息不会被 Meta 再次投递；不登记去重仅为吸收 Meta 偶发重复推送（不是
   恢复通道）。周期观测 INFO 每 60 秒 gate 一次（注入时钟），仅在
   `pending>0` 或丢弃有增量时输出；
-- **停机**：`request_stop` → 取消 worker → 清空待处理队列（会话级资源零残留）。
+- **停机**：`request_stop` → 在途消息有界做完（上限
+  `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`）、未开始的丢弃并计数（一条
+  WARNING 点名条数）→ 队列清空（会话级资源零残留）。
 
 ### 24 小时客户服务窗与模板边界（锁定）
 

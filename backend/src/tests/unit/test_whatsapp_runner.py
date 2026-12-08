@@ -23,7 +23,7 @@ from packages.harness.channels.whatsapp.whatsapp_runner import (
     WHATSAPP_STATS_INTERVAL_MS,
     WhatsAppWebhookRunner,
 )
-from tests.async_wait import wait_until
+from tests.async_wait import drain_loop, wait_until
 
 _WAIT_TIMEOUT: float = 5.0
 
@@ -42,17 +42,22 @@ class _Clock:
 
 
 class RecordingRouter:
-    """fake 路由器（记录入站；可选闸门阻塞在途处理）。"""
+    """fake 路由器（记录入站；可选闸门阻塞在途处理；记录在途取消）。"""
 
     def __init__(self, *, hold: asyncio.Event | None = None) -> None:
         self.received: list[InboundMessageModel] = []
         self.started = asyncio.Event()
+        self.cancelled = 0
         self._hold = hold
 
     async def handle_inbound(self, message: InboundMessageModel) -> ChannelDeliveryResultModel:
         self.started.set()
         if self._hold is not None:
-            await self._hold.wait()
+            try:
+                await self._hold.wait()
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
         self.received.append(message)
         return ChannelDeliveryResultModel(
             channel=ChannelType.WHATSAPP,
@@ -129,6 +134,7 @@ def _runner(
     inbound_queue_size: int = 4,
     worker_count: int = 1,
     owner_numbers: frozenset[str] = frozenset(),
+    worker_drain_timeout_seconds: float = 3.0,
 ) -> WhatsAppWebhookRunner:
     """构造被测 runner（小容量队列——过载用例）。"""
     return WhatsAppWebhookRunner(
@@ -138,6 +144,7 @@ def _runner(
         inbound_queue_size=inbound_queue_size,
         worker_count=worker_count,
         clock=clock,
+        worker_drain_timeout_seconds=worker_drain_timeout_seconds,
     )
 
 
@@ -356,22 +363,52 @@ class TestLifecycle:
             runner.request_stop()
             await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
 
-    async def test_stop_cancels_inflight_worker_and_clears_queue(self) -> None:
-        """停机取消在途 worker 并清空待处理队列（零残留）。"""
+    async def test_stop_lets_the_inflight_message_finish_and_drops_the_queued(self) -> None:
+        """停机：在途消息有界做完、排队未开始的丢弃并计数（队列清空、丢弃一条 WARNING）。"""
         hold = asyncio.Event()
         router = RecordingRouter(hold=hold)
         runner = _runner(router=router, clock=_Clock(), inbound_queue_size=4)
         task = asyncio.create_task(runner.run())
+        records: list[Any] = []
+        sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
         try:
             assert runner.submit(_payload(wamid="wamid.60")) is True
             await wait_until(lambda: router.started.is_set())
             assert runner.submit(_payload(wamid="wamid.61")) is True
             assert runner.pending_inbound == 1
+            runner.request_stop()
+            await drain_loop()
+            hold.set()
+            await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
         finally:
+            hold.set()
+            logger.remove(sink_id)
+        assert [message.message_id for message in router.received] == ["wamid.60"]
+        assert runner.pending_inbound == 0
+        stop_warnings = [
+            record
+            for record in records
+            if record["level"].name == "WARNING"
+            and record["function"] == "stop_inbound_workers"
+        ]
+        assert len(stop_warnings) == 1
+
+    async def test_stop_cancels_a_handler_that_exceeds_the_bound(self) -> None:
+        """超过排水上限（0）的在途 handler 被取消（取消计数可见），队列清空。"""
+        hold = asyncio.Event()
+        router = RecordingRouter(hold=hold)
+        runner = _runner(router=router, clock=_Clock(), worker_drain_timeout_seconds=0.0)
+        task = asyncio.create_task(runner.run())
+        try:
+            assert runner.submit(_payload(wamid="wamid.62")) is True
+            await wait_until(lambda: router.started.is_set())
             runner.request_stop()
             await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
-        assert runner.pending_inbound == 0
+        finally:
+            hold.set()
         assert router.received == []
+        assert router.cancelled == 1
+        assert runner.pending_inbound == 0
 
 
 class TestPeriodicObservation:

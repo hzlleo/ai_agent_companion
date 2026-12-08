@@ -35,6 +35,7 @@ from packages.harness.channels.wecom.wecom_client import WeComLongConnectionClie
 from packages.harness.config.models import (
     ChannelsSettings,
     DatabaseConfig,
+    ServerConfig,
     Settings,
     TelegramSettings,
     WecomChannelSettings,
@@ -51,8 +52,9 @@ def _settings(
     wecom_bot_id: str = "bot-test-1",
     wecom_secret_env: str = "WECOM_TEST_SECRET",
     telegram_enabled: bool = False,
+    worker_drain_seconds: float = 3.0,
 ) -> Settings:
-    """构造隔离 Settings（tmp SQLite + 可选启用企微 / telegram 通道）。
+    """构造隔离 Settings（tmp SQLite + 可选启用企微 / telegram 通道 + 排水上限）。
 
     Args:
         tmp_path: 临时目录（SQLite 文件名落盘）。
@@ -60,12 +62,14 @@ def _settings(
         wecom_bot_id: 企微 BotID。
         wecom_secret_env: 企微密钥环境变量名。
         telegram_enabled: 是否启用 telegram 通道。
+        worker_drain_seconds: 通道停机排水上限秒数（``ServerConfig`` 注入面）。
 
     Returns:
         隔离 Settings 实例。
     """
     return build_isolated_settings(
         database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-wecom.db")),
+        server=ServerConfig(shutdown_channel_worker_drain_seconds=worker_drain_seconds),
         channels=ChannelsSettings(
             telegram=TelegramSettings(
                 enabled=telegram_enabled,
@@ -94,11 +98,13 @@ class FakeWeComRunner:
         router: ChannelRouter,
         reply_window_seconds: float,
         http_client: Any,
+        worker_drain_timeout_seconds: float = 3.0,
     ) -> None:
         self.client = client
         self.router = router
         self.reply_window_seconds = reply_window_seconds
         self.http_client = http_client
+        self.worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self.stop_event = asyncio.Event()
         self.stop_requested = False
         self.ran = False
@@ -234,3 +240,18 @@ class TestEnabledWiring:
             await shutdown_app_state(app)
         assert wecom_runner.stop_requested is True
         assert telegram_runner.stop_requested is True
+
+    async def test_runner_receives_the_configured_worker_drain_bound(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """装配面接线：ServerConfig 的排水上限原样传入企微 runner。"""
+        monkeypatch.setattr(app_main, "WeComChannelRunner", FakeWeComRunner)
+        app = create_app()
+        settings = _settings(tmp_path, wecom_enabled=True, worker_drain_seconds=1.5)
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        try:
+            runner = app.state.channels_wecom_runner
+            assert isinstance(runner, FakeWeComRunner)
+            assert runner.worker_drain_timeout_seconds == 1.5
+        finally:
+            await shutdown_app_state(app)

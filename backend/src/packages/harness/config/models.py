@@ -186,6 +186,9 @@ class ServerConfig(BaseSettings):
             ``SERVER_CORS_ORIGINS='["http://localhost:5173"]'``。
         admin_token_env: 管理面 owner-token 鉴权的环境变量名（实际 token
             从该变量读取；变量为空 = 鉴权关闭——见类 docstring 取舍）。
+        shutdown_channel_worker_drain_seconds: 通道 runner 停机时等待在途
+            入站消息收尾的上限秒数（须小于通道停机等待 5 秒——装配期
+            跨值校验；0 = 不等待，直接取消）。
     """
 
     host: str = Field(default="127.0.0.1", description="服务监听地址")
@@ -202,6 +205,14 @@ class ServerConfig(BaseSettings):
         default="ADMIN_AUTH_TOKEN",
         min_length=1,
         description="管理面 owner-token 鉴权环境变量名（空 = 开发/测试鉴权关闭；生产 ENV=prod 强制非空）",
+    )
+    shutdown_channel_worker_drain_seconds: float = Field(
+        default=3.0,
+        ge=0.0,
+        description=(
+            "通道 runner 停机时等待在途入站消息收尾的上限秒数"
+            "（须小于通道停机等待 5 秒；0 = 不等待）"
+        ),
     )
 
     model_config = SettingsConfigDict(

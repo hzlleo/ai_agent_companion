@@ -183,6 +183,10 @@ async def open_websocket_connection(
     )
 
 
+class _CommandWaitInterrupted(Exception):
+    """命令应答等待被停机请求中断（订阅窗口停机专用——连接由 ``finally`` 收口，不误报平台拒绝）。"""
+
+
 class WeComLongConnectionClient:
     """企微智能机器人长连接客户端（消息面 + 素材上传 + 连接状态机）。
 
@@ -381,6 +385,9 @@ class WeComLongConnectionClient:
     async def _connect_and_serve(self) -> None:
         """建立一次连接并服务到断开（订阅 → 心跳 → 收帧）。
 
+        握手返回时停机请求已置位：订阅命令不再发出，刚建立的连接被立即
+        关闭并返回（``run()`` 见停机请求即退出循环，状态落 ``STOPPED``）。
+
         Raises:
             BusinessException: 订阅被拒（``CHANNEL_TOKEN_MISSING``）。
             Exception: 握手 / 收帧失败（supervisor 退避重连面）。
@@ -392,6 +399,10 @@ class WeComLongConnectionClient:
             self._reconnect_attempt,
         )
         connection = await self._connector(self._endpoint, self._open_timeout_seconds)
+        if self._stop_event.is_set():
+            # 停机请求落在握手窗口：订阅命令不再发出，关闭刚建立的连接即退
+            await self._close_connection(connection)
+            return
         self._connection = connection
         heartbeat_task: asyncio.Task[None] | None = None
         # 收帧循环先于订阅启动：订阅应答（以及任何早到帧）都经同一收帧路径归位，
@@ -427,11 +438,17 @@ class WeComLongConnectionClient:
     async def _subscribe(self, connection: WeComConnectionProtocol) -> None:
         """发送订阅鉴权命令（BotID + Secret；被拒即 fail fast）。
 
+        应答等待可被停机请求中断（``stop_interrupts=True``）：停机先到即
+        以 :class:`_CommandWaitInterrupted` 原样上抛——不等待响应超时、
+        不误报订阅被拒。
+
         Args:
             connection: 已建立的连接（订阅请求经该连接发送）。
 
         Raises:
             BusinessException: 订阅被拒（``CHANNEL_TOKEN_MISSING``）。
+            _CommandWaitInterrupted: 停机请求落在订阅应答等待期（原样上抛
+                ——连接收尾路径关闭连接，supervisor 见停机请求即退出循环）。
         """
         command = build_subscribe_command(
             req_id=self._next_req_id(), bot_id=self._bot_id, secret=self._secret
@@ -441,6 +458,7 @@ class WeComLongConnectionClient:
                 command,
                 connection=connection,
                 error_code=ErrorCode.CHANNEL_TOKEN_MISSING,
+                stop_interrupts=True,
             )
         except BusinessException as exc:
             logger.error("企微长连接订阅被拒（凭据 / 机器人身份无效）: {}", exc.message)
@@ -814,6 +832,43 @@ class WeComLongConnectionClient:
     # 命令执行与退避
     # ------------------------------------------------------------------
 
+    async def _await_ack_or_stop(
+        self, future: asyncio.Future[WeComAckModel], wait_seconds: float
+    ) -> WeComAckModel:
+        """等待应答归位或停机请求先到（订阅窗口停机即时中断等待——不悬挂到超时）。
+
+        Args:
+            future: 在途应答 future（收帧循环按 ``req_id`` 归位）。
+            wait_seconds: 应答等待上限秒数。
+
+        Returns:
+            已归位的应答。
+
+        Raises:
+            TimeoutError: 应答与停机请求均未在期限内到达。
+            _CommandWaitInterrupted: 停机请求先于应答到达。
+        """
+        stop_task: asyncio.Task[bool] = asyncio.create_task(self._stop_event.wait())
+        waiters: set[asyncio.Future[WeComAckModel] | asyncio.Task[bool]] = {
+            future,
+            stop_task,
+        }
+        try:
+            done, _pending = await asyncio.wait(
+                waiters,
+                timeout=wait_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            if not stop_task.done():
+                stop_task.cancel()
+            await asyncio.gather(stop_task, return_exceptions=True)
+        if future in done:
+            return future.result()
+        if not done:
+            raise TimeoutError
+        raise _CommandWaitInterrupted
+
     async def _execute(
         self,
         command: WeComCommandModel,
@@ -821,6 +876,7 @@ class WeComLongConnectionClient:
         connection: WeComConnectionProtocol | None = None,
         timeout: float | None = None,
         error_code: ErrorCode = ErrorCode.CHANNEL_API_ERROR,
+        stop_interrupts: bool = False,
     ) -> WeComAckModel:
         """发送命令并等待平台应答（req_id 关联 + 超时 + 错误码映射）。
 
@@ -829,6 +885,8 @@ class WeComLongConnectionClient:
             connection: 指定连接（None = 当前活跃连接）。
             timeout: 应答超时秒数（None = ``request_timeout_seconds``）。
             error_code: 平台应答失败的映射错误码（订阅面用 ``CHANNEL_TOKEN_MISSING``）。
+            stop_interrupts: 停机请求是否可中断应答等待（订阅面为 True——
+                停机先到即中断等待，不等响应超时；缺省 False，心跳等待不变）。
 
         Returns:
             成功应答（``errcode == 0``）。
@@ -837,6 +895,9 @@ class WeComLongConnectionClient:
             BusinessException: 连接未就绪 / 应答超时 / 传输失败 / 平台拒绝
                 （``error_code``——缺省 ``CHANNEL_API_ERROR``）；``req_id`` 已在途
                 （不覆盖登记中的 future）。
+            _CommandWaitInterrupted: ``stop_interrupts`` 生效时停机请求先于
+                应答到达（在途登记已移除、future 已取消——连接收尾时不会给
+                无人等待的 future 写入异常）。
         """
         target_connection = connection if connection is not None else self._connection
         if target_connection is None:
@@ -858,7 +919,10 @@ class WeComLongConnectionClient:
         try:
             payload = command.model_dump_json(by_alias=True, exclude_none=True)
             await target_connection.send(payload)
-            ack = await asyncio.wait_for(future, timeout=wait_seconds)
+            if stop_interrupts:
+                ack = await self._await_ack_or_stop(future, wait_seconds)
+            else:
+                ack = await asyncio.wait_for(future, timeout=wait_seconds)
         except TimeoutError as exc:
             self._pending.pop(req_id, None)
             raise BusinessException(
@@ -868,6 +932,19 @@ class WeComLongConnectionClient:
             ) from exc
         except BusinessException:
             self._pending.pop(req_id, None)
+            raise
+        except _CommandWaitInterrupted:
+            # 停机落在应答等待：在途登记移除、future 取消后原样上抛（不误报拒绝）
+            self._pending.pop(req_id, None)
+            if not future.done():
+                future.cancel()
+            raise
+        except asyncio.CancelledError:
+            # 强制取消落在应答等待：同样清登记并取消 future——连接收尾的
+            # ``_fail_pending`` 不会给无人等待的 future 写入异常
+            self._pending.pop(req_id, None)
+            if not future.done():
+                future.cancel()
             raise
         except Exception as exc:  # 发送失败（连接已断）——在途 future 同步拒绝
             self._pending.pop(req_id, None)

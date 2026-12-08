@@ -43,7 +43,7 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 
 | 分节 | env 前缀 | 字段（默认值） |
 |---|---|---|
-| SERVER — Web 服务配置 | `SERVER_` | `SERVER_HOST`(127.0.0.1) · `SERVER_PORT`(8000) · `SERVER_WORKERS`(1) · `SERVER_ADMIN_TOKEN_ENV`(空) |
+| SERVER — Web 服务配置 | `SERVER_` | `SERVER_HOST`(127.0.0.1) · `SERVER_PORT`(8000) · `SERVER_WORKERS`(1) · `SERVER_ADMIN_TOKEN_ENV`(空) · `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`(3.0) |
 | DATABASE — 数据库连接配置（SeekDB 权威存储（MySQL 协议，aiomysql 驱动） / SQLite 测试） | `DATABASE_` | `DATABASE_TYPE`(mysql) · `DATABASE_HOST`(127.0.0.1) · `DATABASE_PORT`(2881) · `DATABASE_NAME`(ai_agent_companion) · `DATABASE_USER`(root) · `DATABASE_PASSWORD`(空) · `DATABASE_POOL_SIZE`(10) · `DATABASE_MAX_OVERFLOW`(20) · `DATABASE_POOL_RECYCLE`(3600) · `DATABASE_POOL_PRE_PING`(true) |
 | LOG — 日志配置（三 sink：console + 文本 + JSON） | `LOG_` | `LOG_LEVEL`(INFO) · `LOG_FILE`(logs/app.log) · `LOG_JSON_FILE`(logs/app.json.log) · `LOG_ROTATION`(1 day) · `LOG_RETENTION`(30 days) · `LOG_MODULE_LEVELS`(空) · `LOG_TEXT_FORMAT`(空) · `LOG_COLORIZE_CONSOLE`(true) · `LOG_DIAGNOSE_EXCEPTIONS`(false) |
 | POOLS — 共享池配置（线程池 / HTTP 池 / LLM 信号量 / 熔断） | `POOLS_` | `POOLS_THREAD_POOL_SIZE`(8) · `POOLS_HTTP_MAX_CONNECTIONS`(100) · `POOLS_HTTP_MAX_KEEPALIVE_CONNECTIONS`(20) · `POOLS_HTTP_CONNECT_TIMEOUT_SECONDS`(5.0) · `POOLS_HTTP_TIMEOUT_SECONDS`(30.0) · `POOLS_LLM_SEMAPHORE_LIMIT`(5) · `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`(120) · `POOLS_CB_FAIL_MAX`(5) · `POOLS_CB_RESET_TIMEOUT_SECONDS`(60) |
@@ -107,6 +107,11 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 [llm.md](llm.md#日预算闸与慢调用观测) 与 [usage.md](usage.md#分面日预算asr--tts--voiceprint)）都按进程隔离；NapCat / 企微重投若被负载均衡
 打到不同进程，去重窗各自独立（窗口内的重投可能被另一进程重消费）。
 需要严格单实例语义时保持 `SERVER_WORKERS=1`（默认）；横向扩展前先评估上述放大与隔离面。
+
+`SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`（默认 3.0，最小 0——0 = 停机不等待）是
+通道 runner 停机时等待在途入站消息收尾的上限秒数；装配期跨值校验要求它必须**小于**
+通道停机等待（5 秒），达到等待上限即启动失败（`CONFIG_INVALID`——否则 app 会在 runner
+排水途中强制取消任务）。
 
 ### SeekDBSettings（检索层 env 面）
 

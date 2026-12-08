@@ -7,7 +7,8 @@
       优雅停机（request_stop → 任务收尾）+ 槽位复位；
     - 停机顺序：通道停机先于公共池（LIFO——runner 消费共享 HTTP client）；
     - enabled + 真实类 + token 缺失：启动期 fail fast（CHANNEL_TOKEN_MISSING）；
-    - runner 任务异常终止：停机不抛（异常收割 + 日志面）；
+    - runner 任务异常终止：停机不抛（异常经管理器终态回调恰一条 ERROR）；
+    - 排水上限达到通道停机等待：装配期跨值校验 fail loud（CONFIG_INVALID）；
     - runner 无视停机请求：bounded 等待超时后 cancel 兜底。
 
 零真实网络：fake runner 类注入（真实 client/router 构造无网络副作用）；
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from loguru import logger
 
 import app.main as app_main
 from app.main import create_app, shutdown_app_state, startup_app_state
@@ -34,6 +36,7 @@ from packages.harness.channels.telegram.tg_client import TelegramClient
 from packages.harness.config.models import (
     ChannelsSettings,
     DatabaseConfig,
+    ServerConfig,
     Settings,
     TelegramSettings,
 )
@@ -46,10 +49,16 @@ from packages.harness.rhythm.service import RhythmService
 from tests.async_wait import wait_until
 
 
-def _settings(tmp_path: Path, *, telegram_enabled: bool) -> Settings:
-    """构造隔离 Settings（tmp SQLite + 可选启用 telegram 通道）。"""
+def _settings(
+    tmp_path: Path,
+    *,
+    telegram_enabled: bool,
+    worker_drain_seconds: float = 3.0,
+) -> Settings:
+    """构造隔离 Settings（tmp SQLite + 可选启用 telegram 通道 + 排水上限）。"""
     return build_isolated_settings(
         database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-channels.db")),
+        server=ServerConfig(shutdown_channel_worker_drain_seconds=worker_drain_seconds),
         channels=ChannelsSettings(
             telegram=TelegramSettings(
                 enabled=telegram_enabled,
@@ -296,6 +305,47 @@ class TestFailurePaths:
         assert task.cancelled() is False
         assert app.state.channels_task is None
 
+    async def test_worker_drain_bound_not_below_the_channel_stop_wait_is_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """排水上限达到通道停机等待：装配期 CONFIG_INVALID（fail loud）；停机仍幂等可用。"""
+        monkeypatch.setattr(app_main, "TelegramChannelRunner", FakeRunner)
+        app = create_app()
+        settings = _settings(tmp_path, telegram_enabled=True, worker_drain_seconds=5.0)
+        with pytest.raises(BusinessException) as exc_info:
+            await startup_app_state(app, settings, config_dir=tmp_path)
+        assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+        assert "SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS" in exc_info.value.message
+        await shutdown_app_state(app)
+        assert app.state.channels_runner is None
+
+    async def test_a_crashed_channel_task_is_reported_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """runner 启动即崩溃：终态回调恰落一条 ERROR（重复注册钩子已删除）。
+
+        sink 在 startup 之后挂接（startup 内 ``setup_logging`` 会重置全部
+        handler）；崩溃落在停机等待窗口内（DelayedCrashRunner 同形状），
+        终态回调的 ERROR 因此落在 sink 的观察窗内。
+        """
+        monkeypatch.setattr(app_main, "TelegramChannelRunner", DelayedCrashRunner)
+        app = create_app()
+        settings = _settings(tmp_path, telegram_enabled=True)
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        task = app.state.channels_task
+        assert task is not None
+        records: list[Any] = []
+        sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
+        try:
+            await shutdown_app_state(app)
+        finally:
+            logger.remove(sink_id)
+        assert task.done()
+        assert task.cancelled() is False
+        errors = [record for record in records if record["level"].name == "ERROR"]
+        assert len(errors) == 1
+        assert errors[0]["function"] == "_log_task_termination"
+
     async def test_hanging_task_cancelled_after_bounded_wait(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -303,7 +353,9 @@ class TestFailurePaths:
         monkeypatch.setattr(app_main, "TelegramChannelRunner", HangingRunner)
         monkeypatch.setattr(app_main, "_CHANNELS_STOP_TIMEOUT_SECONDS", 0.05)
         app = create_app()
-        settings = _settings(tmp_path, telegram_enabled=True)
+        settings = _settings(
+            tmp_path, telegram_enabled=True, worker_drain_seconds=0.0
+        )
         await startup_app_state(app, settings, config_dir=tmp_path)
         runner = app.state.channels_runner
         task = app.state.channels_task

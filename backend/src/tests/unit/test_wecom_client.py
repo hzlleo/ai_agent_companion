@@ -4,6 +4,8 @@
 
     - 构造期校验（BotID 必填 / 密钥环境变量缺失 fail loud / 密钥本值不落配置树）；
     - 订阅链路（wire 形状 / 订阅被拒 fail fast / 单连接不变式——重复 run 被忽略）；
+    - 停机窗口（握手窗口内停机不发订阅命令即关闭；订阅应答等待期内停机即时
+      中断等待——不误报订阅被拒、不留无人等待的 future；强制取消同样清干净在途）；
     - 心跳（应用层 ping 间隔与应答超时判定——超时即关闭连接交 supervisor 重连；
       等待期内收到停机请求则循环直接结束、不再发 ping）；
     - 退避重连（指数增长 + 抖动区间 + 成功订阅复位）；
@@ -26,6 +28,7 @@ from loguru import logger
 
 from packages.harness.channels.wecom.wecom_client import (
     WeComConnectionState,
+    WeComConnector,
     WeComLongConnectionClient,
 )
 from packages.harness.channels.wecom.wecom_models import (
@@ -59,7 +62,7 @@ _BOT_ID = "test-bot-id"
 
 def _client(
     *,
-    connector: FakeWeComConnector | None = None,
+    connector: WeComConnector | None = None,
     sleep: RecordingSleep | None = None,
     heartbeat_interval_seconds: float = 30.0,
     heartbeat_timeout_seconds: float = 0.05,
@@ -69,7 +72,7 @@ def _client(
     """构造测试客户端（fake 连接 / 记录式休眠——零真实网络）。
 
     Args:
-        connector: 连接工厂替身（None = 新建）。
+        connector: 连接工厂（None = 新建 fake 工厂；包装函数同样可注入）。
         sleep: 休眠替身（None = 新建）。
         heartbeat_interval_seconds: 心跳间隔。
         heartbeat_timeout_seconds: 心跳应答超时。
@@ -204,6 +207,112 @@ class TestSubscribeAndLifecycle:
         await task
         assert client.state is WeComConnectionState.KICKED
         assert connector.attempts == 1
+
+    async def test_stop_during_handshake_skips_subscribe_and_closes(self) -> None:
+        """握手窗口内停机：订阅命令不再发出，新连接被关闭，状态落 STOPPED。"""
+        connector = FakeWeComConnector()
+        entered = asyncio.Event()
+        gate = asyncio.Event()
+        original_call = connector.__call__
+
+        async def _connector_with_gate(
+            endpoint: str, open_timeout_seconds: float
+        ) -> FakeWeComConnection:
+            entered.set()
+            await gate.wait()
+            return await original_call(endpoint, open_timeout_seconds)
+
+        client = _client(connector=_connector_with_gate, request_timeout_seconds=30.0)
+        task = asyncio.create_task(client.run())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            client.request_stop()
+            gate.set()
+            await asyncio.wait_for(task, timeout=2.0)
+            assert task.exception() is None
+            connection = connector.connections[0]
+            assert connection.commands_for(WECOM_CMD_SUBSCRIBE) == []
+            assert connection.closed is True
+            assert client.state is WeComConnectionState.STOPPED
+            assert connector.attempts == 1
+        finally:
+            client.request_stop()
+            await asyncio.wait_for(task, timeout=2.0)
+
+    async def test_stop_during_subscribe_wait_returns_without_error(self) -> None:
+        """订阅应答等待期内停机：等待即时中断——不误报订阅被拒、不留异常 future。"""
+        connector = FakeWeComConnector()
+        original_call = connector.__call__
+
+        async def _connector_silent_subscribe(
+            endpoint: str, open_timeout_seconds: float
+        ) -> FakeWeComConnection:
+            connection = await original_call(endpoint, open_timeout_seconds)
+            connection.silent_commands = {WECOM_CMD_SUBSCRIBE}
+            return connection
+
+        client = _client(connector=_connector_silent_subscribe, request_timeout_seconds=30.0)
+        records: list[Any] = []
+        sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
+        task = asyncio.create_task(client.run())
+        try:
+            await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+            await wait_until(
+                lambda: len(connector.connections[0].commands_for(WECOM_CMD_SUBSCRIBE)) == 1,
+                description="订阅命令已发出",
+            )
+            connection = connector.connections[0]
+            assert len(client._pending) == 1
+            captured_future = next(iter(client._pending.values()))
+            client.request_stop()
+            await asyncio.wait_for(task, timeout=2.0)
+            assert task.exception() is None
+            assert connection.closed is True
+            assert client.state is WeComConnectionState.STOPPED
+            assert captured_future.cancelled() is True
+            assert client._pending == {}
+            subscribe_errors = [
+                record
+                for record in records
+                if record["level"].name == "ERROR" and record["function"] == "_subscribe"
+            ]
+            assert subscribe_errors == []
+        finally:
+            client.request_stop()
+            await asyncio.wait_for(task, timeout=2.0)
+            logger.remove(sink_id)
+
+    async def test_cancel_during_subscribe_wait_cancels_the_inflight_future(self) -> None:
+        """强制取消落在订阅应答等待期：在途 future 被取消且在途表清空。"""
+        connector = FakeWeComConnector()
+        original_call = connector.__call__
+
+        async def _connector_silent_subscribe(
+            endpoint: str, open_timeout_seconds: float
+        ) -> FakeWeComConnection:
+            connection = await original_call(endpoint, open_timeout_seconds)
+            connection.silent_commands = {WECOM_CMD_SUBSCRIBE}
+            return connection
+
+        client = _client(connector=_connector_silent_subscribe, request_timeout_seconds=30.0)
+        task = asyncio.create_task(client.run())
+        try:
+            await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+            await wait_until(
+                lambda: len(connector.connections[0].commands_for(WECOM_CMD_SUBSCRIBE)) == 1,
+                description="订阅命令已发出",
+            )
+            assert len(client._pending) == 1
+            captured_future = next(iter(client._pending.values()))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert captured_future.cancelled() is True
+            assert client._pending == {}
+        finally:
+            if not task.done():
+                client.request_stop()
+                await asyncio.wait_for(task, timeout=2.0)
 
 
 class TestHeartbeat:

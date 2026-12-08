@@ -335,6 +335,8 @@ class FakeRouter:
         received: 收到的入站消息（按处理顺序）。
         fail_next: 下一条消息处理时抛异常（隔离路径）。
         hold: 处理闸门（非 None 时每条消息先等待该事件——队列过载场景）。
+        entered: 首条消息进入处理时置位（在途处理的事件门控等待面——「队列已空」
+            只说明消息被取走，不说明处理已开始）。
     """
 
     def __init__(self) -> None:
@@ -342,6 +344,7 @@ class FakeRouter:
         self.received: list[Any] = []
         self.fail_next = False
         self.hold: asyncio.Event | None = None
+        self.entered = asyncio.Event()
 
     async def handle_inbound(self, message: Any) -> Any:
         """记录入站消息（可选闸门 / 可选抛错）。
@@ -352,6 +355,7 @@ class FakeRouter:
         Returns:
             空字符串（真实路由器返回投递结果——测试不消费）。
         """
+        self.entered.set()
         if self.hold is not None:
             await self.hold.wait()
         if self.fail_next:
@@ -374,6 +378,8 @@ class FakeWeComClient:
         stop_requested: 是否收到停机请求。
         upload_error: 上传时抛出的业务异常（失败路径注入）。
         media_id: 上传返回值。
+        run_error: ``run`` 抛出的异常（supervisor 失败路径注入——``fail_now`` 置位后才抛）。
+        fail_now: 放行 supervisor 失败的事件（在途回复开始后由用例置位）。
     """
 
     def __init__(self) -> None:
@@ -386,6 +392,8 @@ class FakeWeComClient:
         self.run_started = False
         self.stop_requested = False
         self.upload_error: Exception | None = None
+        self.run_error: Exception | None = None
+        self.fail_now = asyncio.Event()
         self.media_id = "fake-media-id"
         self.handler: Callable[[WeComCallbackFrameModel], Awaitable[None]] | None = None
         self._stop_event = asyncio.Event()
@@ -406,8 +414,16 @@ class FakeWeComClient:
         self._stop_event.set()
 
     async def run(self) -> None:
-        """模拟 supervisor（等待停机请求后返回）。"""
+        """模拟 supervisor（可注入失败——等到 ``fail_now`` 放行才抛；等待停机请求后返回）。
+
+        Raises:
+            Exception: 注入的 supervisor 失败（``fail_now`` 置位后抛出——用例先让
+                在途回复开始，再放行失败）。
+        """
         self.run_started = True
+        if self.run_error is not None:
+            await self.fail_now.wait()
+            raise self.run_error
         await self._stop_event.wait()
 
     async def send_markdown_reply(self, *, callback_req_id: str, content: str) -> str:

@@ -9,7 +9,7 @@
 5. The bound is a configuration key, as the limit audit classified it: `ServerConfig.shutdown_channel_worker_drain_seconds` — env `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`, default 3.0 — passed to the three runners at assembly; one assembly-time check rejects a value that is not below the channel stop wait, which stays the constant five seconds in this slice.
 6. What three seconds means: an in-flight reply completes a whole generation and its send. A generation usually takes longer than that on the deployment machine (the audit's estimate; not measured) — the bound rescues fast replies and cancels slow ones at the bound, counted and without a false error; that is why it is configurable.
 7. T31 and T32 as shelved: `register()` attaches one terminal callback (ERROR for an exception, nothing for completion or cancellation); `shutdown()` counts from a snapshot, logs what happened, returns `ShutdownOutcome`; the app-level hooks that would now duplicate the manager's lines are removed.
-8. Tests: thirty cases are added and three rewritten across eleven files, with a new file for the shared module; the core case runs the real client on fake transport and proves that a reply is sent during the drain and that the client is stopped only afterwards.
+8. Tests: thirty cases are added and four rewritten across eleven files, with a new file for the shared module; the core case runs the real client on fake transport and proves that a reply is sent during the drain and that the client is stopped only afterwards.
 9. Not changed: the heartbeat loop and the backoff (ledger T28), the kicked state, the five-second channel stop wait and the other stop numbers (left to the audit's later slice), the Telegram, Douyin, GUI WeChat and SmsForwarder runners, any wire format.
 10. Out of this slice: the audit's other findings on this path — the three remaining `ServerConfig` stop keys, the scheduler's drain timeout, the `shutdown` default that nobody uses — and the dead `TaskQueue` / `core/cache.py` decision.
 11. The matrix has forty-four rows, listed before the implementation; the acceptance runs the real `ChannelRouter` as the audit asked.
@@ -46,7 +46,7 @@
 
 `backend/src/packages/harness/core/background_tasks.py`: `register` 99–114; `shutdown` 150–205; `TaskRecord` at 217 is the file's precedent for a small record type. With `return_exceptions=True` the gather `shutdown` waits for completes only when every child is done, and `wait_for` cancels what it waits for on a timeout — so on `TimeoutError` every task of the round has finished; only tasks registered during the drain can remain (the existing `test_shutdown_timeout_force_cancels` shows it).
 
-**The configuration key's surfaces.** `ServerConfig` (`backend/src/packages/harness/config/models.py:164`, env prefix `SERVER_`; fields `host` 191, `port` 192, `workers` 193, `cors_origins` 194, `admin_token_env` 201). The test root `backend/src/conftest.py` hard-overrides every key of the section (53–64). The example env template and the env table of `docs/backend/config.md` (line 46) are generated from `_ENV_SECTIONS` (`scripts/generate_examples_env.py:66–67` already lists `ServerConfig`) by `pixi run docs-truth`, which then runs the todo gate. The hand-written part of `config.md` that touches this section is 100–109 (多 worker 语义). A new source file under `backend/src/packages` needs a `[[probes]]` entry in `backend/red_manifest.toml` (the entries end at 498–512: `name`, `symbol`, `tests`).
+**The configuration key's surfaces.** `ServerConfig` (`backend/src/packages/harness/config/models.py:164`, env prefix `SERVER_`; fields `host` 191, `port` 192, `workers` 193, `cors_origins` 194, `admin_token_env` 201). The test root `backend/src/conftest.py` hard-overrides every key of the section (53–64). The example env template and the env table of `docs/backend/config.md` (line 46) are generated from `_ENV_SECTIONS` (`scripts/generate_examples_env.py:66–67` already lists `ServerConfig`) by `pixi run docs-truth`, which then runs the todo gate. The hand-written part of `config.md` that touches this section is 100–109 (多 worker 语义). A new source file under `backend/src/packages` needs a `[[probes]]` entry in `backend/red_manifest.toml` (the entries end at 498–512: `name`, `symbol`, `tests`). The gate that reads it, `scripts/red_probe.py`, takes the first segment after `::` of each test id as a top-level name of the test file — a case inside a class is written `tests/unit/test_x.py::TestX::test_y` — and then stubs the symbol and runs the listed cases: the probe holds when at least one of them fails.
 
 **Tests that exist.** Baseline of the ten files the slice touches — `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run pytest src/tests/unit/test_wecom_client.py src/tests/unit/test_wecom_runner.py src/tests/unit/test_qq_runner.py src/tests/unit/test_whatsapp_runner.py src/tests/unit/test_core_background_tasks.py src/tests/unit/test_app_channels_lifespan.py src/tests/unit/test_app_qq_channels_lifespan.py src/tests/unit/test_app_wecom_channels_lifespan.py src/tests/unit/test_app_whatsapp_lifespan.py src/tests/unit/test_config_settings.py -q --asyncio-mode=auto` → **162 passed** (29 + 42 + 11 + 14 + 21 + 11 + 7 + 4 + 2 + 21). `test_wecom_runner.py`: `_runner` 86–124, `_text_frame` 127–160, `TestLifecycle.test_stop_propagates_to_client` 787–796 (asserts the client was stopped once the runner's task has finished — true under scheme A as well). `test_qq_runner.py`: `RecordingRouter` 42–57 (`received`, `started`, an optional hold), `test_stop_cancels_inflight_worker_and_clears_queue` 205–220. `test_whatsapp_runner.py`: the same case at 359–374. Fakes (`backend/src/tests/wecom_fakes.py`): `FakeWeComConnection` 111–241 (`commands_for` 210, `closed`, `subscribed_event`), `FakeWeComConnector` 244–291, `FakeRouter` 331–361 (`hold`), `FakeWeComClient` 364–430 (`run` 408–411 returns when stopped; `request_stop` 403–406). `tests/async_wait.py`: `wait_until` 20, `drain_loop` 45.
 
@@ -92,7 +92,7 @@ async def stop_inbound_workers(
 ) -> WorkerStopOutcome: …
 ```
 
-- `next_inbound_or_stop` races `queue.get()` against `stop_event.wait()`; when both are ready the message wins; it returns `None` only when the stop came first and nothing was queued. A worker loop that receives `None` returns. Every wait it creates is cancelled and gathered before it returns.
+- `next_inbound_or_stop` races `queue.get()` against `stop_event.wait()`; once the stop is requested it returns `None` — no message starts after a stop — and when the take had already completed at that moment it puts the message back, so that the stop's second drain counts it. A worker loop that receives `None` returns. Every wait it creates is cancelled and gathered before it returns.
 - `stop_inbound_workers`, in this order: (1) drain the queue and count what it drops; (2) `asyncio.wait(workers, timeout=timeout)`; (3) cancel every worker still running; (4) gather them all with `return_exceptions=True`; (5) drain the queue again and count. Steps 2 to 4 sit in a `try` whose `finally` performs 3 and 4, so a cancellation that lands in the wait still collects the workers. It clears the caller's list. When the two counts add up to more than zero it writes one WARNING that names the channel and the number of messages that were queued and never started. `WorkerStopOutcome` carries `finished` (done, not cancelled), `cancelled` and `dropped`.
 - `INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS` is the default of the three runners' constructor parameter; the configuration field's default is the same three seconds. The two are defined in layers that cannot import each other, so a same-value test keeps them equal.
 
@@ -118,6 +118,7 @@ try:
             timeout=self._worker_drain_timeout_seconds, channel="企微",
         )
         self._client.request_stop()             # step 3
+        await supervisor                         # the supervisor is still running here
     supervisor.result()                           # re-raised as before
 finally:
     stop_waiter.cancel()
@@ -205,11 +206,11 @@ The implementer edits the cited text after reading the whole paragraph (LEDGER 1
 
 ### §2.7 `backend/src/packages/harness/config/models.py`, `backend/src/conftest.py`, `backend/red_manifest.toml`
 
-- The `ServerConfig` field (§1.5); the hard override; one `[[probes]]` entry for `packages.harness.channels.inbound_workers:stop_inbound_workers` naming the cases of the new test file, in the format of the entries above it.
+- The `ServerConfig` field (§1.5); the hard override; two `[[probes]]` entries for the new module, one per public function — `stop_inbound_workers` with the six cases of `TestStopInboundWorkers`, `next_inbound_or_stop` with the three of `TestNextInboundOrStop` — each id carrying its class, and no case listed that does not call the function.
 
-### §2.8 Tests — §3. `backend/src/tests/wecom_fakes.py`: `FakeWeComClient` gains `run_error: Exception | None` — `run()` raises it when set.
+### §2.8 Tests — §3. `backend/src/tests/wecom_fakes.py`: `FakeWeComClient` gains `run_error: Exception | None` and a `fail_now` event — `run()` waits for the event and then raises; `FakeRouter` gains an `entered` event set when a handler starts.
 
-### §2.9 Documents — §1.8. The main agent regenerates `docs/backend/config.md`'s table with `pixi run docs-truth`.
+### §2.9 Documents — §1.8. The main agent regenerates the two generated surfaces of the key: the env table of `docs/backend/config.md` with `cd backend && pixi run python ../scripts/generate_examples_env.py --sync-docs`, and the template `backend/.env.example` with `cd backend && pixi run gen-examples` (a task of `backend/`, not of the root). `pixi run docs-truth` only checks the table.
 
 ---
 
@@ -242,11 +243,11 @@ Every case is `async def`, waits through events (`wait_until`, `drain_loop`, `as
 |---|---|---|
 | `test_next_returns_the_message_when_the_queue_has_one` | one item queued, stop not requested | the item; the queue is empty |
 | `test_next_returns_none_when_a_stop_is_requested_on_an_empty_queue` | empty queue, stop requested | `None` |
-| `test_next_prefers_the_message_when_both_are_ready` | one item queued and stop requested | the item |
-| `test_stop_lets_an_inflight_worker_finish_and_ends_idle_workers` | two workers: one held in its handler, one idle; `stop_inbound_workers(timeout=2.0)` as a task; the gate opened during the wait | `finished == 2`, `cancelled == 0`, `dropped == 0`; the handler completed; the caller's list is empty |
+| `test_next_returns_none_when_a_stop_is_requested_and_a_message_is_queued` | one item queued and stop requested | `None`; the item is back in the queue |
+| `test_stop_lets_an_inflight_worker_finish_and_ends_idle_workers` | two workers: one held in its handler, one idle; `stop_inbound_workers(timeout=2.0)` as a task; the gate opened during the wait; a sink captures every level | `finished == 2`, `cancelled == 0`, `dropped == 0`; the handler completed; the caller's list is empty; no WARNING |
 | `test_stop_drops_a_queued_message_before_an_idle_worker_takes_it` | one worker held, one idle, one message queued; bound two seconds; gate opened during the wait | the queued message was never handled; `dropped == 1`; exactly one WARNING from `stop_inbound_workers` |
 | `test_stop_cancels_a_worker_that_exceeds_the_bound` | one worker held for good; `timeout=0.0` | `cancelled == 1`, `finished == 0`; the handler saw its cancellation |
-| `test_stop_counts_what_was_enqueued_during_the_wait` | one worker held; the stop as a task with a two-second bound; after `drain_loop()` one message is queued; the gate opened | `dropped == 1`; the message was never handled |
+| `test_stop_counts_what_was_enqueued_during_the_wait` | one worker held; the stop as a task with a two-second bound; after `drain_loop()` one message is queued; the gate opened; the worker, done with its handler, finds the stop and returns without starting the new message | `dropped == 1`; the new message was never handled; the first was |
 | `test_stop_cancelled_during_the_wait_still_cancels_the_worker` | one worker held; the stop as a task with a two-second bound; `drain_loop()`; the stop task is cancelled | the worker is cancelled; no task of the harness is left pending |
 | `test_stop_without_workers_reports_the_dropped_count` | no workers; one message queued | `finished == 0`, `cancelled == 0`, `dropped == 1` |
 
@@ -258,16 +259,18 @@ Every case is `async def`, waits through events (`wait_until`, `drain_loop`, `as
 | `test_stop_during_subscribe_wait_returns_without_error` | a wrapper that adds the subscribe command to the connection's `silent_commands` before returning it, so the acknowledgement never comes; `run()` started; wait until the subscribe command was sent; the one in-flight future taken from `client._pending`; `request_stop()` | `run()` returns within the budget with `task.exception() is None`; the connection is closed; the state is `STOPPED`; no ERROR record whose function is `_subscribe`; the captured future is cancelled and `client._pending` is empty |
 | `test_cancel_during_subscribe_wait_cancels_the_inflight_future` | the same wrapper and start; the future taken; the run task cancelled | the future is cancelled; `client._pending` is empty |
 
+`test_stop_during_subscribe_wait_returns_without_error` and `test_cancel_during_subscribe_wait_cancels_the_inflight_future` await `connector.connected_event` before they take the first connection — it does not exist before the first connection attempt.
+
 `test_subscribe_rejection_raises` keeps passing unchanged.
 
-**`tests/unit/test_wecom_runner.py`**, class `TestLifecycle` — a local `_ReplyRouter` holds each message on a gate, then calls `client.send_markdown_reply(callback_req_id="cb-req-1", …)` through the real client, counting sends, send failures and cancellations. The real client is built as in `test_wecom_client.py` with `request_timeout_seconds=2.0`; a frame reaches it through `connection.push(make_callback_frame(body))` with the body of `_text_frame`.
+**`tests/unit/test_wecom_runner.py`**, class `TestLifecycle` — a local `_ReplyRouter` holds each message on a gate, then calls `client.send_markdown_reply(callback_req_id="cb-req-1", …)` through the real client, counting sends, send failures and cancellations. The real client is built as in `test_wecom_client.py` with `request_timeout_seconds=2.0`; a frame reaches it through `connection.push(make_callback_frame(body))` with the body of `_text_frame`. **The wait for "the worker holds the message" is an event, not an empty queue**: the routers set an `entered` event when a handler starts (`FakeRouter` in the fakes module, the local routers too), and the cases wait on it. The queue becomes empty the moment the take completes — before the worker has decided whether a stop request arrived with it — so `pending_inbound == 0` is not a signal that the reply is in flight; under the stop-first rule a stop that lands in that window makes the worker put the message back and leave, and a case that waited on the queue would then measure the wrong thing.
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
 | `test_stop_keeps_the_client_until_inflight_replies_finish` | one worker; the first message held, a second queued; `runner.request_stop()`; while the gate is closed: the client's state read; the gate opened | while closed: `client.stop_requested is False`, the connection is open, the runner's task is not done; after: one reply command on the connection, `_ReplyRouter.sent == 1`, `cancelled == 0`; the runner's task finishes within the budget; then `client.stop_requested is True`, the connection is closed, the state is `STOPPED`; `runner.pending_inbound == 0` |
 | `test_stop_cancels_a_reply_that_exceeds_the_bound` | the same with `worker_drain_timeout_seconds=0.0`; the gate never opened | the task finishes within the budget; no reply command; `cancelled == 1`; the client is stopped and the connection closed afterwards; exactly one WARNING from `stop_inbound_workers` |
 | `test_stop_drops_callbacks_arriving_after_the_stop` | `FakeWeComClient` and `FakeRouter`; `request_stop()`; then `client.emit_frame(_text_frame())`; the task awaited | `router.received == []`; `runner.pending_inbound == 0` |
-| `test_supervisor_failure_stops_workers_at_once` | `FakeWeComClient` with `run_error=RuntimeError("boom")`; a held `FakeRouter`; `worker_drain_timeout_seconds=5.0`; one frame emitted; the gate never opened | `runner.run()` raises `RuntimeError`; the task ends within the two-second budget; `router` saw one cancellation; `client.stop_requested is False` — a failed supervisor is not stopped by the runner |
+| `test_supervisor_failure_stops_workers_at_once` | `FakeWeComClient` with `run_error=RuntimeError("boom")` — its `run()` waits for the fake's `fail_now` event before it raises; a held `FakeRouter`; `worker_drain_timeout_seconds=5.0`; one frame emitted; the router's `entered` awaited; then `fail_now` set | `runner.run()` raises `RuntimeError`; the task ends within the two-second budget; `router` saw one cancellation; `client.stop_requested is False` — a failed supervisor is not stopped by the runner |
 | `test_forced_cancel_during_the_drain_collects_workers_and_supervisor` | the real client; one held reply; `request_stop()`; `drain_loop()`; the runner's task cancelled | the worker saw its cancellation; the fake connection is closed; no task named `wecom-supervisor` remains |
 
 `test_stop_propagates_to_client` keeps its final assertion and gains one in the middle, with a held `FakeRouter` so that a reply is in flight: right after `request_stop()` the client is not yet stopped.
@@ -294,11 +297,12 @@ Every case is `async def`, waits through events (`wait_until`, `drain_loop`, `as
 | File | Case | Expected |
 |---|---|---|
 | `test_app_qq_channels_lifespan.py` | `test_runner_receives_the_configured_worker_drain_bound` — the server section built with the key at 1.5; the app started | `app.state.channels_qq_runner.worker_drain_timeout_seconds == 1.5` |
-| `test_app_wecom_channels_lifespan.py` | the same name for the WeCom runner | `app.state.channels_wecom_runner.worker_drain_timeout_seconds == 1.5` |
+| `test_app_wecom_channels_lifespan.py` | the same name for the WeCom runner — the file's `FakeWeComRunner` stands in for the real one, which would open a connection; it stores the keyword argument the assembly passes | `app.state.channels_wecom_runner.worker_drain_timeout_seconds == 1.5` |
 | `test_app_whatsapp_lifespan.py` | the same name for the WhatsApp runner | `app.state.channels_whatsapp_runner.worker_drain_timeout_seconds == 1.5` |
 | `test_app_channels_lifespan.py` | `test_worker_drain_bound_not_below_the_channel_stop_wait_is_rejected` — the server section with the key at 5.0 and a channel enabled; `startup_app_state`; then `shutdown_app_state` | `BusinessException` with `CONFIG_INVALID`; the message names the key; the shutdown is idempotent |
-| `test_app_channels_lifespan.py` | `test_a_crashed_channel_task_is_reported_once` — the shape of `test_inflight_crash_harvested_during_shutdown_wait`; a sink for ERROR records | exactly one ERROR record for the crash, from `_log_task_termination` |
-| `test_config_settings.py` | `test_server_worker_drain_bound_defaults_to_three_seconds` | `ServerConfig(env_file=None).shutdown_channel_worker_drain_seconds == 3.0 == INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS` |
+| `test_app_channels_lifespan.py` | `test_a_crashed_channel_task_is_reported_once` — the shape of `test_inflight_crash_harvested_during_shutdown_wait`; a sink for every record | exactly one ERROR record in the window, and its function is `_log_task_termination` — a hook that was kept would add a second one from another function |
+| `test_app_channels_lifespan.py` | `test_hanging_task_cancelled_after_bounded_wait` (rewritten) — it lowers the channel stop wait to 0.05, which the new check would reject against the default bound; its settings now carry the key at 0.0 | unchanged: the task is cancelled after the bounded wait |
+| `test_config_settings.py` | `test_server_worker_drain_bound_defaults_to_three_seconds` — the hard override of the key removed first, so that the field's default is what takes effect | the effective value, the field's default and `INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS` are all `3.0` |
 
 ### §3.3 Mutation matrix (one row per clause of §1; listed before the implementation; observed by the main agent with a local executor, then reverted)
 
@@ -309,19 +313,19 @@ Codes: W1–W9 are the cases of `test_inbound_workers.py` in the order of §3.2;
 | 1 | no command after a stop in the handshake window | `wecom_client`: the check after the connector removed | C1 |
 | 2 | the subscribe wait is interrupted by a stop | `wecom_client`: `_execute` always takes the plain `wait_for` | C2 |
 | 3 | a cancel leaves no unretrieved future | `wecom_client`: the `CancelledError` branch removed | C3 |
-| 4 | a worker leaves on a stop with nothing queued | `inbound_workers`: `next_inbound_or_stop` always `queue.get()` | W2, W4, W5, W6, W7, W8 |
-| 5 | a message wins a tie | `inbound_workers`: the stop tested before the take | W3 |
-| 6 | queued messages are dropped before the wait | `inbound_workers`: the first drain removed | W5 |
-| 7 | the wait is bounded | `inbound_workers`: `timeout=None` | W6 |
-| 8 | stragglers are cancelled | `inbound_workers`: the cancel loop removed, gather kept | W6 |
-| 9 | and collected | `inbound_workers`: neither cancel nor gather for pending workers | W6, W8 |
+| 4 | the take is where a worker honours a stop | `inbound_workers`: `next_inbound_or_stop` always `queue.get()` | W2, W4, W5, W7; W3; and the nineteen cases of `test_wecom_runner.py` that stop the runner within a two-second budget — with the stop ignored, every stop waits for the bound |
+| 5 | the stop wins a tie | `inbound_workers`: the take wins when it has completed | W3, W7 |
+| 6 | the queue is drained when there are no workers | `inbound_workers`: the first drain removed | W9 — with workers present the stop-first take already keeps an idle worker from a queued message, which is why W5 stays green here and no row of its own pins it |
+| 7 | the wait is bounded | `inbound_workers`: `timeout=None` | W6; and the four cases of a reply or a handler that exceeds the bound — H2, Q2, R2, R4 — whose budgets expire when nothing cancels a stuck worker |
+| 8 | stragglers are cancelled | `inbound_workers`: the cancel loop removed, gather kept | W6, W8 — both bounded at two seconds; without the cancel neither wait ends — and the five cases of the bound: H2, Q2, R2, R4, R5 |
+| 9 | and collected | `inbound_workers`: neither cancel nor gather for pending workers | W6, W8, and the five cases of the bound — H2, Q2, R2, R4, R5 |
 | 10 | what arrives during the wait is counted | `inbound_workers`: the second drain removed | W7 |
 | 11 | the drop is reported | `inbound_workers`: the WARNING removed | W5, R2, Q1, H1 |
 | 12 | and only when something was dropped | `inbound_workers`: the WARNING written unconditionally | W4 |
 | 13 | a cancel in the wait still collects | `inbound_workers`: the `try/finally` removed | W8 |
-| 14 | the counts are measured | `inbound_workers`: `finished` computed from the pending set | W4 |
-| 15 | the client is not stopped by `request_stop` | `wecom_runner`: `request_stop` calls `client.request_stop()` again | R1, R2, P |
-| 16 | the client is stopped after the drain | `wecom_runner`: the order of the drain and `client.request_stop()` swapped | R1 |
+| 14 | the counts are measured | `inbound_workers`: `finished` computed from the cancelled workers | W4, W6 |
+| 15 | the client is not stopped by `request_stop` | `wecom_runner`: `request_stop` calls `client.request_stop()` again | R1, P, R5 |
+| 16 | the client is stopped after the drain | `wecom_runner`: the order of the drain and `client.request_stop()` swapped | R1; and P, which reads the client right after the stop |
 | 17 | callbacks after the stop are not queued | `wecom_runner`: the stop check in `_handle_callback` removed | R3 |
 | 18 | a supervisor that ends first means no wait | `wecom_runner`: the `finally` uses the configured bound instead of zero | R4 |
 | 19 | its exception is re-raised | `wecom_runner`: `supervisor.result()` replaced by `await supervisor` inside a `try/except Exception` | R4 |
@@ -341,7 +345,7 @@ Codes: W1–W9 are the cases of `test_inbound_workers.py` in the order of §3.2;
 | 33 | the bound is checked | `main.py`: the cross-value check removed | A4 |
 | 34 | at the boundary | `main.py`: `>=` replaced by `>` | A4 |
 | 35 | a crash is reported once | `main.py`: `_log_channel_task_termination` kept with one registration | A5 |
-| 36 | a failed task is logged at registration | `background_tasks`: the callback not attached | B1 |
+| 36 | a failed task is logged at registration | `background_tasks`: the callback not attached | B1; and A5, which counts that callback's line |
 | 37 | only failures | `background_tasks`: the callback logs cancelled tasks too | B2 |
 | 38 | the waited count is a snapshot | `background_tasks`: `awaited` is the live set | B3, B4 |
 | 39 | late tasks are cancelled | `background_tasks`: the timeout branch does not cancel them | B4 |
@@ -355,7 +359,16 @@ Rows 42–44 are observed by the main agent with the probe, not by the unit exec
 
 ### §3.4 Observed
 
-Recorded by the main agent after the implementation.
+Rows 1–41 were run by the main agent with a local executor (`.omo/handoff/t30a/mutate.py`; not in the repository) on the final tree: each row applied to one file with its anchor required to match exactly once, the eleven test files run without fail-fast under a limit, the file restored and its digest compared, the working tree's status compared before and after. Every row was red, and every failure was in the stated set or in the explained one. The sets in §3.3 are the observed ones; the list written before the implementation differed in ten rows and was corrected here — row 4 (W8 stays green; W3 and nineteen cases of `test_wecom_runner.py` go red), row 5 (the rule itself was reversed, §7), row 6 (W5 stays green; W9 is the pin), rows 7, 8 and 9 (the cases of the bound), row 14 (W6 as well), row 15 (R4 stays green — it never calls `request_stop` before the failure — and R5 goes red), row 16 (P as well), row 36 (A5 as well).
+
+The probes (`.omo/handoff/t30a/probe_stop.py` and `probe_router.py`), five rounds each, identical within a scenario; before = main `ce7b0c7`, after = this tree:
+
+| Probe | Before (§0.2) | After |
+|---|---|---|
+| row 44 — the real router, a reply in flight, stop, then the gate | the client stopped and the connection closed before the gate; reply commands 0; no log | the client not stopped and the connection open before the gate; reply commands 1; ERROR 0, WARNING 0 |
+| row 42 — the runner, a reply in flight and one queued, stop, the gate opened at once | the reply frame written but its send cancelled; one message and one sentinel left in the queue; no log | reply frames 1; sent 1; cancelled 0; the queue empty |
+| row 43 — the same with the bound at 0.0 | not measured | stop in 0.4 ms; reply frames 0; cancelled 1; one WARNING; the queue empty; ERROR 0 |
+| the bound at 3.0 and the gate never opened | stop in 0.2 ms; nothing logged | stop in 3000.4 ms; reply frames 0; cancelled 1; one WARNING; the queue empty; ERROR 0 |
 
 ---
 
@@ -397,7 +410,7 @@ Acceptance narrative for the LEDGER: "A stop request that lands during the WeCom
 - **16**: evidence files stay in `docs/evidence/` (git-ignored); nothing there is created by the implementer.
 - Do **not** run `assertion_freeze.py --update`, `coverage-gates`, `verify-slice`, `gates`, `docs-truth`, or any gate other than the named commands — the main agent does that.
 - Do **not** create any file other than `backend/src/packages/harness/channels/inbound_workers.py` and `backend/src/tests/unit/test_inbound_workers.py`.
-- **Whitelist (edit only these)**: `backend/src/packages/harness/channels/inbound_workers.py` (new), `backend/src/packages/harness/channels/wecom/wecom_client.py`, `backend/src/packages/harness/channels/wecom/wecom_runner.py`, `backend/src/packages/harness/channels/qq/qq_runner.py`, `backend/src/packages/harness/channels/whatsapp/whatsapp_runner.py`, `backend/src/packages/harness/core/background_tasks.py`, `backend/src/app/main.py`, `backend/src/packages/harness/config/models.py` (the `ServerConfig` field only), `backend/src/conftest.py` (the one hard override), `backend/red_manifest.toml` (the one probe entry), `backend/src/tests/wecom_fakes.py`, `backend/src/tests/unit/test_inbound_workers.py` (new), `test_wecom_client.py`, `test_wecom_runner.py`, `test_qq_runner.py`, `test_whatsapp_runner.py`, `test_core_background_tasks.py`, `test_app_channels_lifespan.py`, `test_app_qq_channels_lifespan.py`, `test_app_wecom_channels_lifespan.py`, `test_app_whatsapp_lifespan.py`, `test_config_settings.py`, `docs/backend/channels.md`, `docs/backend/core.md`, `docs/backend/config.md` (the hand-written sentence only).
+- **Whitelist (edit only these)**: `backend/src/packages/harness/channels/inbound_workers.py` (new), `backend/src/packages/harness/channels/wecom/wecom_client.py`, `backend/src/packages/harness/channels/wecom/wecom_runner.py`, `backend/src/packages/harness/channels/qq/qq_runner.py`, `backend/src/packages/harness/channels/whatsapp/whatsapp_runner.py`, `backend/src/packages/harness/core/background_tasks.py`, `backend/src/app/main.py`, `backend/src/packages/harness/config/models.py` (the `ServerConfig` field only), `backend/src/conftest.py` (the one hard override), `backend/red_manifest.toml` (the two probe entries), `backend/src/tests/wecom_fakes.py`, `backend/src/tests/unit/test_inbound_workers.py` (new), `test_wecom_client.py`, `test_wecom_runner.py`, `test_qq_runner.py`, `test_whatsapp_runner.py`, `test_core_background_tasks.py`, `test_app_channels_lifespan.py`, `test_app_qq_channels_lifespan.py`, `test_app_wecom_channels_lifespan.py`, `test_app_whatsapp_lifespan.py`, `test_config_settings.py`, `docs/backend/channels.md`, `docs/backend/core.md`, `docs/backend/config.md` (the hand-written sentence only).
 - **Out of scope**: every other module — the heartbeat loop of `wecom_client.py`, the Telegram / Douyin / GUI WeChat / SmsForwarder runners, `scheduler.py`, the other stop constants of `app/main.py` — `docs/LEDGER.md`, `scripts/.assertion_baseline.json`, `scripts/.scale_baseline.json`, `frontend/`.
 - The shelved material under `.omo/handoff/t30a/` may be read for the designs of T29, T31 and T32 and for the arrangements of their cases; it must not be applied by patch or by git.
 
@@ -407,7 +420,21 @@ Acceptance narrative for the LEDGER: "A stop request that lands during the WeCom
 
 ### Main-agent review before Oracle
 
-Recorded when the implementer's delivery is judged against this book.
+The delivery was read against this book before any gate was run: thirty cases added and four rewritten inside the whitelist, `192 passed`, lint and typecheck clean. The implementer reported six points where the book and the code disagreed; each was judged on the code, and the outcome is below.
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | §1.3's code block called `supervisor.result()` while the supervisor was still running — it raises `InvalidStateError` instead of re-raising the supervisor's exception. | The implementer's `await supervisor` before `result()` is right; the book's block corrected. |
+| 2 | The book's tie-break — the message wins when a message and a stop are ready together — contradicted its own rule that no message starts after a stop, and W7's arrangement could not hold under it. The implementer kept the rule and bent the case into a real two-second wait. | Root fix, in the rule: the stop wins. `next_inbound_or_stop` returns `None` once the stop is requested, and when the take had already completed it puts the message back so that the second drain counts it. W3 flipped, W7's arrangement restored, rows 4 and 5 rewritten. The module's docstrings follow. |
+| 3 | The new rule exposed a race in five WeCom runner cases: they took "the queue is empty" as "the worker holds the message". The queue empties the moment the take completes — before the worker knows whether a stop arrived with it. Two went red at once. A third, `test_supervisor_failure_stops_workers_at_once`, had passed by scheduling order only: the fake's `run()` raised at once, so the runner's cleanup could cancel the worker before it entered the handler, and the case waited for a queue that the first drain itself emptied. | The routers expose an `entered` event, set when a handler starts; the cases wait on it. The fake client's `run()` raises only after a `fail_now` event, so the reply is in flight when the supervisor fails. Six consecutive runs green. |
+| 4 | W4 had no sink, so row 12 could not fail it. | The implementer's no-WARNING assertion kept; the book's table corrected. |
+| 5 | `test_hanging_task_cancelled_after_bounded_wait` lowers the channel stop wait to 0.05 s, which the new check rejects against the default bound. | Its settings carry the key at 0.0; no assertion weakened. Listed as the fourth rewritten case. |
+| 6 | C2/C3 await `connected_event` before taking the first connection; the WeCom lifespan assembly case asserts on the file's `FakeWeComRunner`, which stores the keyword argument the assembly passes. | Kept; the book says so. |
+| 7 | Rows 28 and 35 stayed green on the first pass of the matrix — blind spots in two cases. S1 read the hard-overridden env value, not the field's default; A5 counted only the records of one function, so a second ERROR from a kept hook was invisible. | S1 removes the override and reads `model_fields[...].default` as well; A5 counts every ERROR record in the window and then names the function. Both rows red since. |
+| 8 | Rows 8 and 20 hung until the executor's limit: the waits in W8 and R5 had no bound. | Both bounded at two seconds; the rows now fail inside the budget. |
+| 9 | Eight further rows differed from the pre-implementation list in which cases go red: 7, 8, 9, 16 and 36 fail the cases of the bound, P or A5 as well; 6 and 14 are pinned by other cases than listed (W9; W6); 15 loses R4 and gains R5. | Same mechanisms; listed in §3.3. The first drain turned out to be pinned by W9 alone, since the stop-first take already keeps an idle worker from a queued message. |
+| 10 | The gates chain stopped at the red-probe gate: the delivery's registration named nine cases without their class, three of them cases that never call `stop_inbound_workers`, and one of a case renamed since. | Two entries, one per public function of the new module, each listing only the cases that call it. Both probes red through assertion failures — six and three, no collection error. |
+| 11 | The book named `pixi run docs-truth` as the regeneration of the env table; it only checks. The table is written by `--sync-docs` and the template `backend/.env.example` by `gen-examples`, a task of `backend/`. The first coverage run failed on the template's drift. | Both surfaces regenerated; §2.9 states the two commands. |
 
 ### Oracle reviews
 

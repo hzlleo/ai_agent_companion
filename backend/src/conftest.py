@@ -54,6 +54,7 @@ import pytest
 os.environ["SERVER_HOST"] = "127.0.0.1"
 os.environ["SERVER_PORT"] = "8000"
 os.environ["SERVER_WORKERS"] = "1"
+os.environ["SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS"] = "3.0"
 # 管理面 owner token 的间接变量名（admin_token_env 字段——指向的变量名
 # 本身也必须硬覆盖：开发者 shell 若导出 SERVER_ADMIN_TOKEN_ENV=OTHER_ENV，
 # 鉴权矩阵读取的变量就会漂移）
