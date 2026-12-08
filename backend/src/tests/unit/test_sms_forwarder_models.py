@@ -3,6 +3,8 @@
 零真实网络与零真实时钟：时钟为可推进伪时钟；去重窗口逐测试复位。
 覆盖：短信默认接收与通知开关、字段别名与缺省、正文优先级、空正文丢弃、
 时间戳秒 / 毫秒 / 非法回落、发送者归一与属主命中、会话键形状、
+通知发送者键按声明 kind 分流（包名形态取原串——点与大小写保留；号码 /
+联系名照旧电话归一；缺 kind 的包名形态按短信处理并每进程告警一次）、
 msgid / 内容去重键、窗口 TTL 与 FIFO 淘汰、直调路径去重与异常隔离。
 """
 
@@ -31,6 +33,7 @@ from packages.harness.channels.sms_forwarder.sms_models import (
     reset_sms_forwarder_state,
     resolve_sms_forwarder_timestamp_ms,
 )
+from tests.log_capture import capture_log_records
 
 
 class _Clock:
@@ -317,6 +320,171 @@ async def test_owner_numbers_match_phone_and_contact_name() -> None:
 async def test_normalize_sms_sender_matrix(raw: str, expected: str) -> None:
     """发送者归一：号码去分隔符 / 国家码；联系名小写。"""
     assert normalize_sms_sender(raw) == expected
+
+
+async def test_notifications_from_package_names_differing_in_dots_get_their_own_sessions() -> None:
+    """仅点位置不同的两个包名通知各归各的会话：键取原串（点与大小写保留）。"""
+    first_payload = _payload(kind="notification", content="应用通知")
+    first_payload["from"] = "com.example.app"
+    first = parse_sms_forwarder_payload(
+        first_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert first is not None
+    assert first.inbound.chat_id == "sms:com.example.app"
+    assert first.inbound.sender_id == "com.example.app"
+    second_payload = _payload(kind="notification", content="应用通知")
+    second_payload["from"] = "com.exampleapp"
+    second = parse_sms_forwarder_payload(
+        second_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert second is not None
+    assert second.inbound.chat_id == "sms:com.exampleapp"
+    assert second.inbound.sender_id == "com.exampleapp"
+
+
+async def test_notification_package_name_keeps_its_case() -> None:
+    """包名通知的会话键保留大小写（Com.Example.App 原串成键）。"""
+    payload = _payload(kind="notification", content="应用通知")
+    payload["from"] = "Com.Example.App"
+    parsed = parse_sms_forwarder_payload(
+        payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert parsed is not None
+    assert parsed.inbound.chat_id == "sms:Com.Example.App"
+
+
+async def test_notification_from_a_number_or_a_contact_name_keeps_the_phone_normalization() -> None:
+    """通知发送者为号码 / 联系名（非包名形态）时照旧电话归一。"""
+    number_payload = _payload(kind="notification", content="应用通知")
+    number_parsed = parse_sms_forwarder_payload(
+        number_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert number_parsed is not None
+    assert number_parsed.inbound.chat_id == "sms:13800138000"
+    contact_payload = _payload(kind="notification", content="应用通知")
+    contact_payload["from"] = "Alice"
+    contact_parsed = parse_sms_forwarder_payload(
+        contact_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert contact_parsed is not None
+    assert contact_parsed.inbound.chat_id == "sms:alice"
+
+
+async def test_sms_contact_name_with_dots_keeps_todays_normalization() -> None:
+    """短信带点联系名沿用今日口径：John.Smith 与 JohnSmith 同会话（短信分支不用通知归一）。"""
+    dotted_payload = _payload(kind="sms", content="短信正文")
+    dotted_payload["from"] = "John.Smith"
+    dotted = parse_sms_forwarder_payload(
+        dotted_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert dotted is not None
+    assert dotted.inbound.chat_id == "sms:johnsmith"
+    plain_payload = _payload(kind="sms", content="短信正文")
+    plain_payload["from"] = "JohnSmith"
+    plain = parse_sms_forwarder_payload(
+        plain_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert plain is not None
+    assert plain.inbound.chat_id == "sms:johnsmith"
+
+
+async def test_notifications_without_msgid_from_two_apps_are_not_deduped_together() -> None:
+    """无 msgid 的两个 App 同文通知：发送者键不同 → 内容去重键不同（不再互相吸收）。"""
+    first_payload = _payload(kind="notification", msgid="", content="同文通知")
+    first_payload["from"] = "com.example.app"
+    first = parse_sms_forwarder_payload(
+        first_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    second_payload = _payload(kind="notification", msgid="", content="同文通知")
+    second_payload["from"] = "com.exampleapp"
+    second = parse_sms_forwarder_payload(
+        second_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+    )
+    assert first is not None
+    assert second is not None
+    assert first.dedup_key != second.dedup_key
+
+
+async def test_a_package_name_sender_is_never_an_owner() -> None:
+    """属主清单经电话归一恒无点、包名键含点：包名发送者结构性不命中属主清单。"""
+    owners = parse_owner_numbers("com.example.app, comexampleapp")
+    assert owners == frozenset({"comexampleapp"})
+    payload = _payload(kind="notification", content="应用通知")
+    payload["from"] = "com.example.app"
+    parsed = parse_sms_forwarder_payload(
+        payload, notifications_enabled=True, owner_numbers=owners, clock=_Clock()
+    )
+    assert parsed is not None
+    assert parsed.inbound.is_owner is False
+
+
+async def test_a_missing_kind_with_a_package_name_sender_warns_once_per_process() -> None:
+    """缺 kind 且发送者呈包名形态：按短信归一（去点小写）且每进程告警一次，复位后再次告警。"""
+    with capture_log_records() as records:
+
+        def _package_sender_warnings() -> int:
+            return sum(
+                1
+                for record in records
+                if record["level"].name == "WARNING"
+                and record["function"] == "_warn_package_sender_without_kind_once"
+            )
+
+        payload = _payload(kind="")
+        payload["from"] = "com.example.app"
+        first = parse_sms_forwarder_payload(
+            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        )
+        assert first is not None
+        assert first.inbound.chat_id == "sms:comexampleapp"
+        second = parse_sms_forwarder_payload(
+            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        )
+        assert second is not None
+        assert second.inbound.chat_id == "sms:comexampleapp"
+        assert _package_sender_warnings() == 1
+        reset_sms_forwarder_state()
+        third = parse_sms_forwarder_payload(
+            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        )
+        assert third is not None
+        assert third.inbound.chat_id == "sms:comexampleapp"
+        assert _package_sender_warnings() == 2
+
+
+async def test_no_warning_without_the_shape_or_with_a_kind() -> None:
+    """非包名形态的缺 kind 载荷与带 kind 的包名载荷：照常路由且零告警。"""
+    with capture_log_records() as records:
+        number_parsed = parse_sms_forwarder_payload(
+            _payload(kind=""),
+            notifications_enabled=True,
+            owner_numbers=frozenset(),
+            clock=_Clock(),
+        )
+        assert number_parsed is not None
+        contact_payload = _payload(kind="")
+        contact_payload["from"] = "妈妈"
+        contact_parsed = parse_sms_forwarder_payload(
+            contact_payload,
+            notifications_enabled=True,
+            owner_numbers=frozenset(),
+            clock=_Clock(),
+        )
+        assert contact_parsed is not None
+        sms_payload = _payload(kind="sms")
+        sms_payload["from"] = "com.example.app"
+        sms_parsed = parse_sms_forwarder_payload(
+            sms_payload,
+            notifications_enabled=True,
+            owner_numbers=frozenset(),
+            clock=_Clock(),
+        )
+        assert sms_parsed is not None
+        assert not any(
+            record["level"].name == "WARNING"
+            and record["function"] == "_warn_package_sender_without_kind_once"
+            for record in records
+        )
 
 
 async def test_dedup_key_shapes() -> None:

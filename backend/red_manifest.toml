@@ -334,6 +334,14 @@ tests = [
 ]
 
 [[probes]]
+name = "notification-sender-normalize-removal"
+symbol = "packages.harness.channels.phone_numbers:normalize_notification_sender"
+tests = [
+    "tests/unit/test_phone_numbers.py::test_normalize_notification_sender_matrix",
+    "tests/unit/test_sms_forwarder_models.py::test_notifications_from_package_names_differing_in_dots_get_their_own_sessions",
+]
+
+[[probes]]
 name = "whatsapp-payload-parse-removal"
 symbol = "packages.harness.channels.whatsapp.whatsapp_models:parse_whatsapp_webhook_payload"
 tests = [

@@ -8,7 +8,7 @@
 |---|---|---|
 | `channel_models.py` | 通道中立 Model Classes（Unit 文件）：通道类型值域 / 附件（v2）/ 入站 / 出站 / 上下文 / 投递结果（含逐附件结果 v2） | `ChannelType` / `ChannelAttachmentKind` / `ChannelMessageAttachment` / `InboundMessageModel` / `OutboundMessageModel` / `ChannelContextModel` / `AttachmentDeliveryResult` / `ChannelDeliveryResultModel` / `ATTACHMENT_BASE64_SIZE_GUIDE_BYTES` |
 | `channel_service.py` | 通道路由器（每聊天会话 + 人格绑定 + 单消息错误隔离）+ 适配器发送面协议 | `ChannelRouter` / `ChannelAdapterProtocol` / `CHANNEL_FALLBACK_REPLY_TEXT` |
-| `phone_numbers.py` | 通道层发送者归一纯函数（SmsForwarder 中国码前缀归一；WhatsApp `wa_id` 保留国家码归一；两侧属主清单各用同口径解析） | `normalize_phone_identifier` / `normalize_whatsapp_wa_id` / `parse_phone_owner_numbers` / `parse_whatsapp_owner_numbers` |
+| `phone_numbers.py` | 通道层发送者归一纯函数（SmsForwarder 中国码前缀归一；WhatsApp `wa_id` 保留国家码归一；两侧属主清单各用同口径解析；`is_android_package_name` / `normalize_notification_sender` 承担通知的包名形态判定与取原串归一） | `is_android_package_name` / `normalize_notification_sender` / `normalize_phone_identifier` / `normalize_whatsapp_wa_id` / `parse_phone_owner_numbers` / `parse_whatsapp_owner_numbers` |
 | `inbound_timestamp.py` | 通道入站时间戳共享解析（SmsForwarder / WhatsApp 同源：秒 / 毫秒 / 非有限 / 溢出 / 非法回落） | `resolve_epoch_ms_timestamp` / `EPOCH_SECONDS_MIN` / `EPOCH_MILLIS_MIN` |
 | `telegram/tg_models.py` | Bot API wire 模型子集（Unit 文件）：update / message（含 v2 媒体字段 + caption）/ 媒体对象 / 响应包裹（泛型） | `TgUpdateModel` / `TgMessageModel` / `TgPhotoSizeModel` / `TgVoiceModel` / `TgAudioModel` / `TgDocumentModel` / `TgStickerModel` / `TgResponseModel[T]` / `TgSendMessageResult` / `TgBotInfoModel` |
 | `telegram/tg_client.py` | 手写 Bot API 客户端（共享 httpx client 注入；4096 分段；v2 免通知 + 媒体发送双形态） | `TelegramClient` / `split_tg_message_text` |
@@ -1488,7 +1488,7 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
 
 | 字段 | 别名 | 类型 | 默认 | 说明 |
 |---|---|---|---|---|
-| `from` | `sender` | string | 空 | 发送者手机号 / 联系名；空时回落 `contact`，仍空归一 `unknown` |
+| `from` | `sender` | string | 空 | 发送者手机号 / 联系名；空时回落 `contact`，仍空归一 `unknown`；`kind=notification` 且发送者呈包名形态时取原串（保留点与大小写） |
 | `contact` | — | string | 空 | 联系名（`from` / `sender` 缺失时的发送者来源） |
 | `body` | — | string | 空 | 正文候选（优先级最高） |
 | `content` | — | string | 空 | 正文候选 |
@@ -1496,7 +1496,7 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
 | `text` | — | string | 空 | 正文候选（模板使用 text 键时） |
 | `timestamp` | — | 数值 / 数值字符串 | 服务端时钟 | 共享解析（与 WhatsApp 同源）：秒级自动 ×1000；毫秒原样；非法 / 缺失 / 非正 / 非有限（`NaN` / `Infinity` / `"inf"` / `"Infinity"` / `"1e999"`）/ 溢出回落服务端时钟 |
 | `device` | — | string | 空 | 设备标识（仅日志观测，不参与路由） |
-| `kind` | — | string | 短信 | `SMS` / `短信` / `short_message` 归一短信；`notification` / `通知` / `notify` 归一通知；未知值确认丢弃 |
+| `kind` | — | string | 短信 | `SMS` / `短信` / `short_message` 归一短信；`notification` / `通知` / `notify` 归一通知；未知值确认丢弃；**App 通知的转发模板必须携带 `kind`**——不带 `kind` 的通知按短信处理（发送者去点，仅点位置不同的包名共用会话），进程会为此告警一次 |
 | `sim` | — | string | 空 | SIM 卡标识（仅日志观测） |
 | `msgid` | `message_id` / `messageId` | string | 空 | 去重首选键；缺失时按内容 + 时间窗去重 |
 
@@ -1507,16 +1507,21 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
 ### 归一与来源语义（锁定决策）
 
 - **会话键**：`sms:<归一发送者>`（如 `sms:13800138000`；号码去空格 / 连字符 /
-  括号 / 点，`+86` / `0086` / `86` 中国码前缀归一为 11 位；联系名小写）。通知
-  转发的发送者为包名形态时沿用同一归一口径：`com.example.app` →
-  `sms:comexampleapp`（点被剥离；仅点位置不同的包名归一到同一会话）。发送者
-  **不是人格 ID**——人格仍由路由器按主人格 / 群聊多人格规则绑定；
+  括号 / 点，`+86` / `0086` / `86` 中国码前缀归一为 11 位；联系名小写）。
+  `kind=notification` 且发送者呈 Android 包名形态（按 `.` 切段、段数 ≥ 2、
+  每段字母开头）时键取原串：`com.example.app` → `sms:com.example.app`、
+  `Com.Example.App` → `sms:Com.Example.App`——仅点位置不同的包名各归各的
+  会话；通知里的号码 / 联系名照旧电话归一。不带 `kind` 的通知走短信口径
+  （点被剥离、包名之间共用会话）——通知模板必须携带 `kind`，进程会在首次
+  遇到时告警一次。发送者**不是人格 ID**——人格仍由路由器按主人格 / 群聊
+  多人格规则绑定；
 - **仅私聊语义**：`is_group_chat=False`（SmsForwarder 无群聊概念；群聊多人格
   路径不适用）；
 - **来源分级**：`synthetic=False`（真实人类消息）；默认 `peer`（第三方发送者
   不自动晋升主人），仅当归一发送者命中 `SMS_FORWARDER_OWNER_NUMBERS`
   （逗号分隔的号码 / 联系名，同一归一口径）时该消息 `is_owner=True`，路由器
-  按主人来源落档；
+  按主人来源落档；包名键含点、清单项经电话归一恒无点——通知的包名发送者
+  结构性地不会命中属主清单；
 - **时间**：`ts_ms` 恒为服务端可用的 epoch 毫秒；时间戳解析与 WhatsApp 共享
   同一实现（`channels/inbound_timestamp.py`）——秒级 ×1000、毫秒原样；缺失 /
   非法 / 微秒级以下 / 非有限值（`NaN` / `Infinity` / `"inf"` / `"Infinity"` /
@@ -1528,7 +1533,8 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
 - **幂等**：带 `msgid` 的载荷按消息号在进程内有界 FIFO 窗口（1024）内吸收；
   无 `msgid` 的载荷按「发送者 + 正文」内容哈希在 120 秒窗口内吸收（手机端
   模板未带消息号时的重投 / 网络重试防线；同发送者同正文在窗口内真实重复
-  到达会被视为重投——需要区分时请让模板携带 `msgid`）；
+  到达会被视为重投——需要区分时请让模板携带 `msgid`）；通知的发送者键取
+  包名原串——不同 App 的同文通知不再互相吸收；
 - **队列**：入站队列容量 64 / worker 2（**代码常量非 env**——与 QQ / 企微
   runner 同风格）。队列满即丢弃并计 `dropped_inbound`，ERROR 含去重键 /
   chat_id / message_id / 队列深度 / 累计丢弃；
@@ -2015,7 +2021,7 @@ settings = build_isolated_settings(
 | `tests/unit/test_app_wecom_channels_lifespan.py` | 企微 enabled / disabled 装配 / 凭据失败仅跳过该通道 / 双通道共用路由器 / 共享 HTTP 池注入 / 停机传导 |
 | `tests/wecom_fakes.py` | 共享 fake 基建：wire 级连接替身（自动应答 / 错误注入 / 断连注入）/ 连接工厂（失败窗口）/ 逐次放行伪休眠 / fake 客户端 / fake 路由器 |
 | `tests/douyin_fakes.py` | 共享 fake 基建：浏览器调用面（navigate 成败 / evaluate 脚本化队列）/ fake 路由器（逐消息异常注入）/ 记录式休眠闸门 |
-| `tests/unit/test_phone_numbers.py` | 发送者归一矩阵（SMS 中国码前缀口径 + WhatsApp 保国家码口径 / 分隔符 / 联系名小写 / 空值）/ 两侧属主清单解析（逗号分隔 / 空项跳过） |
+| `tests/unit/test_phone_numbers.py` | 发送者归一矩阵（SMS 中国码前缀口径 + WhatsApp 保国家码口径 / 分隔符 / 联系名小写 / 空值）/ 包名形态判定矩阵 / 通知发送者归一矩阵（包名取原串、其余电话归一）/ 两侧属主清单解析（逗号分隔 / 空项跳过） |
 | `tests/unit/test_whatsapp_models.py` | 载荷模型化与归一：文本 / 媒体 caption 与占位 / 位置与按钮与交互回退 / 状态回执计数 / 缺字段丢弃 / 秒级与非法与非有限时间戳 / 含国家码 wa_id 的会话键与属主命中 / 非中国号码不变 / 多 entry 展平 / 服务窗边界 / wamid 去重 FIFO / 直调路径去重与异常隔离 |
 | `tests/unit/test_whatsapp_runner.py` | 有界队列过载丢弃（不登记去重）/ wamid 重复推送吸收 / 状态计数 / 多消息推送 / 服务窗入站登记 / 属主落档 / 停机零残留 / worker 隔离 / 周期观测 / 批内满队逐条计数与告警 |
 | `tests/unit/test_channels_whatsapp_api.py` | GET hub 握手矩阵（mode / token / challenge / 恒时比较 / 空 token 关闭）；POST 签名矩阵（合法 / 篡改 / 缺失 / 错密钥 / 空密钥关闭 / 被拒不消耗去重）；非 JSON / 非法 JSON / 非对象 / 超限（声明与实读）/ Content-Length 缺失；chunked 逐块上限（超限即停 / 声明超限不读流）；恒 200 ack / runner 立即确认 / 未装配确认丢弃 / 直调路径国家码属主命中 |

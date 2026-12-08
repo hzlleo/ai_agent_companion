@@ -165,14 +165,14 @@ Every case is `async def`, asserts machine values — never log text — and wai
 
 | Case | Instances (raw → expected) |
 |---|---|
-| P1 `test_is_android_package_name_matrix` | `com.example.app` → True · `com.whatsapp` → True · `Com.Example.App` → True · `com.example_app` → True · ` com.example.app ` → True · `john.smith` → True (the shape alone — the reason a caller needs the `kind`) · `com.exampleapp` → False (no dot) · `john` → False · `138.0013.8000` → False (a segment that starts with a digit) · `com.1example` → False · `com.example-app` → False · `com.example.` → False · `.com.example` → False · `""` → False |
-| P2 `test_normalize_notification_sender_matrix` | `com.example.app` → `com.example.app` · `Com.Example.App` → `Com.Example.App` · ` com.whatsapp ` → `com.whatsapp` · `com.exampleapp` → `comexampleapp` · `+86 138-0013-8000` → `13800138000` · `Alice Wang` → `alicewang` · `John.Smith` → `John.Smith` (package-name shape — raw) · `""` → `""` |
+| P1 `test_is_android_package_name_matrix` | `com.example.app` → True · `com.whatsapp` → True · `Com.Example.App` → True · `com.example_app` → True · ` com.example.app ` → True · `john.smith` → True (the shape alone — the reason a caller needs the `kind`) · `comexampleapp` → False (no dot — one segment) · `john` → False · `138.0013.8000` → False (a segment that starts with a digit) · `com.1example` → False · `com.example-app` → False · `com.example.` → False · `.com.example` → False · `""` → False |
+| P2 `test_normalize_notification_sender_matrix` | `com.example.app` → `com.example.app` · `Com.Example.App` → `Com.Example.App` · ` com.whatsapp ` → `com.whatsapp` · `comexampleapp` → `comexampleapp` · `+86 138-0013-8000` → `13800138000` · `Alice Wang` → `alicewang` · `John.Smith` → `John.Smith` (package-name shape — raw) · `""` → `""` |
 
 **`tests/unit/test_sms_forwarder_models.py`** — through `parse_sms_forwarder_payload` with notifications enabled and an empty owner list unless stated:
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
-| S1 `test_notifications_from_package_names_differing_in_dots_get_their_own_sessions` | two notifications, `from=com.example.app` and `from=com.exampleapp` | `sms:com.example.app` and `sms:comexampleapp`; `sender_id` likewise |
+| S1 `test_notifications_from_package_names_differing_in_dots_get_their_own_sessions` | two notifications, `from=com.example.app` and `from=com.exampleapp` | `sms:com.example.app` and `sms:com.exampleapp`; `sender_id` likewise |
 | S2 `test_notification_package_name_keeps_its_case` | a notification from `Com.Example.App` | `chat_id == "sms:Com.Example.App"` |
 | S3 `test_notification_from_a_number_or_a_contact_name_keeps_the_phone_normalization` | a notification from `+86 138-0013-8000`, then one from `Alice` | `sms:13800138000`, then `sms:alice` |
 | S4 `test_sms_contact_name_with_dots_keeps_todays_normalization` | an SMS from `John.Smith`, then one from `JohnSmith` | `sms:johnsmith` for both |
@@ -185,7 +185,7 @@ Every case is `async def`, asserts machine values — never log text — and wai
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
-| S9 `test_notifications_from_two_apps_are_both_delivered` | the real `SmsForwarderWebhookRunner` through `_runner(notifications_enabled=True)` and a `RecordingRouter`; `run()` as a task; two submissions without `msgid`, the same text, `kind="notification"`, the two package names; `wait_until(len(router.received) == 2)`; the runner stopped in `finally` | both submissions return True; the two chat ids, in order, `sms:com.example.app` and `sms:comexampleapp` |
+| S9 `test_notifications_from_two_apps_are_both_delivered` | the real `SmsForwarderWebhookRunner` through `_runner(notifications_enabled=True)` and a `RecordingRouter`; `run()` as a task; two submissions without `msgid`, the same text, `kind="notification"`, the two package names; `wait_until(len(router.received) == 2)`; the runner stopped in `finally` | both submissions return True; the two chat ids, in order, `sms:com.example.app` and `sms:com.exampleapp` |
 
 The docstring of each new case states the property, conditions included; the coverage docstring at the top of each file gains the new cases.
 
@@ -195,13 +195,13 @@ Codes as in §3.2; "P1 (n)" is instance n of a matrix. The two existing cases na
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
-| 1 | the shape needs at least two valid segments | `phone_numbers`: `is_android_package_name` always True | P1 (7–14); S3 — a number in a notification is kept raw; S8 — a kind-less SMS from a number now warns |
-| 2 | and accepts a package name | `phone_numbers`: `is_android_package_name` always False | P1 (1–6); P2 (1, 2, 3, 7); S1, S2, S5, S7, S9 |
-| 3 | at least two segments | `phone_numbers`: the count check changed to `>= 1` | P1 (7, 8) |
+| 1 | the shape needs at least two valid segments | `phone_numbers`: `is_android_package_name` always True | P1 (7–14); P2 (5, 6) — a number and a two-word contact name in a notification are kept raw; S3; S8 — a kind-less SMS from a number now warns |
+| 2 | and accepts a package name | `phone_numbers`: `is_android_package_name` always False | P1 (1–6); P2 (1, 2, 3, 7); S1, S2, S5, S6, S7, S9 — S6 because the phone normalization puts the package name on the owner list's key |
+| 3 | at least two segments | `phone_numbers`: the count check changed to `>= 1` | P1 (7, 8); S3 — a one-segment contact name becomes package-shaped and keeps its case |
 | 4 | each segment starts with a letter | `phone_numbers`: the segment rule changed to `^[A-Za-z0-9][A-Za-z0-9_]*$` | P1 (9, 10) |
 | 5 | the raw string, stripped | `phone_numbers`: `normalize_notification_sender` returns `raw` instead of `raw.strip()` | P2 (3) |
-| 6 | case preserved | `phone_numbers`: `normalize_notification_sender` returns `raw.strip().lower()` | P2 (2); S2 |
-| 7 | the SMS branch does not use the notification rule | `sms_models`: the notification normalization used for every kind | S4 |
+| 6 | case preserved | `phone_numbers`: `normalize_notification_sender` returns `raw.strip().lower()` | P2 (2, 7); S2 |
+| 7 | the SMS branch does not use the notification rule | `sms_models`: the notification normalization used for every kind | S4; S7 — a kind-less package-shaped message would keep its dots instead of taking the SMS rule |
 | 8 | the notification branch does | `sms_models`: the phone normalization used for every kind (the code before the change) | S1, S2, S5, S6, S9 |
 | 9 | a kind-less package-shaped sender is reported | `sms_models`: the call of the WARNING removed | S7 |
 | 10 | once per process | `sms_models`: the flag never set | S7 — two records after the second parse |
@@ -209,13 +209,17 @@ Codes as in §3.2; "P1 (n)" is instance n of a matrix. The two existing cases na
 | 12 | only when `kind` is missing | `sms_models`: the `kind` condition removed from the WARNING | S8 — the explicit SMS from the package name warns |
 | 13 | and again after a reset | `sms_models`: the flag not reset by `reset_sms_forwarder_state` | S7 — one record after the reset |
 | 14 | the sender chain is `from or sender or contact` | `sms_models`: `raw_sender = parsed_payload.from_value` only | the two existing cases |
-| 15 | the decision, end to end | the probe of §0.2 on the implementation | the first three rows `sms:com.example.app`, `sms:comexampleapp`, `sms:Com.Example.App`; the kind-less one `sms:comexampleapp` with one WARNING; the two dedup keys differ; the three SMS rows unchanged |
+| 15 | the decision, end to end | the probe of §0.2 on the implementation | the first three rows `sms:com.example.app`, `sms:com.exampleapp`, `sms:Com.Example.App`; the kind-less one `sms:comexampleapp` with one WARNING; the two dedup keys differ; the three SMS rows unchanged |
 
 Row 15 is observed by the main agent with the probe, not by the unit executor.
 
 ### §3.4 Observed
 
-Recorded by the main agent after the implementation.
+Rows 1–14 were run by the main agent with a local executor (`.omo/handoff/t13/mutate.py`; not in the repository) on the delivered tree: each row applied to one file with its anchor required to match exactly once, the eight test files run in a process group of their own without fail-fast under a limit, the file restored and its digest compared, the working tree's status compared before and after — `rows=14 rows_mismatched=0`, every row restored clean. The parametrized matrices were compared instance by instance, on the node ids pytest gives them (measured first: the raw strings, unescaped).
+
+The sets in §3.3 are the observed ones. The list written before the implementation was narrower in five rows, each for a mechanism the first run showed: row 1 — with the shape always true, a number and a two-word contact name in a notification are kept raw too (P2 5, 6); row 2 — S6 goes red as well, because the phone normalization puts the package name on the owner list's key; row 3 — S3 goes red, because a one-segment contact name becomes package-shaped and keeps its case; row 6 — P2 7 as well, since `John.Smith` loses its case; row 7 — S7 goes red, because a kind-less package-shaped message would keep its dots instead of taking the SMS rule. The first run also raised a false alarm of the executor's own making — matrix codes compared by instance were reported a second time as unexpected failures — removed before the second run.
+
+The probe (`.omo/handoff/t13/probe_sender.py`) on the delivered tree, against the nine rows of §0.2: `com.example.app` → `sms:com.example.app`; `com.exampleapp` → `sms:com.exampleapp`; `Com.Example.App` → `sms:Com.Example.App`; no `kind` → `sms:comexampleapp`, handled as an SMS as before; `John.Smith` and `JohnSmith` → `sms:johnsmith`; `+86 138-0013-8000` → `sms:13800138000`; the two apps' same text without `msgid` → two different dedup keys. The probe silences the logger, so the once-per-process WARNING is observed by S7 and S8, not by it.
 
 ---
 
@@ -263,7 +267,11 @@ Acceptance narrative for the LEDGER: "An App notification forwarded by SmsForwar
 
 ### Main-agent review before Oracle
 
-Recorded when the implementer's delivery is judged against this book.
+The delivery was read against this book before any gate was run: eleven cases added — 31 instances — inside the whitelist, no new file, `135 passed`, lint and typecheck clean. The implementer reported one point on which the book contradicted itself, and it was right.
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | The matrices marked `com.exampleapp` as not package-shaped, with the note "no dot". The string has a dot and splits into two valid segments — the same shape as `com.whatsapp`, which the same matrix marks True. Under §1.1's rule it is package-shaped, so a notification from it keeps the raw string: `sms:com.exampleapp`, not `sms:comexampleapp`. No function could have satisfied both `com.whatsapp → True` and `com.exampleapp → False`; the book's own rows 2 and 3 already pointed at a dotless input. Both readings end the collision — `sms:com.example.app` is either way distinct from the twin — but the book's was false about the shape. | The implementer kept every case name and arrangement and changed the two matrix inputs to a genuinely dotless `comexampleapp` (P1, P2) and the expectations of S1 and S9 to `sms:com.exampleapp`; the book follows, §3.2 and row 15. The main agent had written the expected values without running the rule on them. |
 
 ### Oracle reviews
 
