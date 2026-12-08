@@ -119,7 +119,7 @@ class SmsForwarderPayloadModel(BaseModel):
     规则由 :func:`parse_sms_forwarder_payload` 承担。
 
     Attributes:
-        from_value: 发送者（别名 ``from``；手机号或联系名）。
+        from_value: 发送者（别名 ``from``；手机号 / 联系名 / 通知的 App 包名）。
         sender: 发送者候选（手机端模板使用 ``sender`` 键时的兜底）。
         contact: 联系名（发送者缺失时的兜底来源）。
         body: 正文候选（首选）。
@@ -139,7 +139,7 @@ class SmsForwarderPayloadModel(BaseModel):
     from_value: str = Field(
         default="",
         validation_alias=AliasChoices("from"),
-        description="发送者（手机号 / 联系名）",
+        description="发送者（手机号 / 联系名 / 通知的 App 包名）",
     )
     sender: str = Field(default="", description="发送者候选（sender 键模板）")
     contact: str = Field(default="", description="联系名（发送者兜底来源）")
@@ -379,7 +379,7 @@ def _warn_package_sender_without_kind_once(raw_sender: str) -> None:
         return
     _PACKAGE_SENDER_WITHOUT_KIND_WARNED = True
     logger.warning(
-        "SmsForwarder 转发模板未携带 kind——请补上，否则 App 通知之间共用会话（本条已按短信归一处理）: from={!r}",
+        "SmsForwarder 转发模板未携带 kind——请补上，否则仅点位置不同的包名通知会共用会话（本条已按短信归一处理）: from={!r}",
         raw_sender,
     )
 

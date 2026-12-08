@@ -44,9 +44,11 @@ def is_android_package_name(raw: str) -> bool:
     """判定发送者是否呈 Android 包名形态（按 ``.`` 切段，段数 ≥ 2 且每段匹配该规则）。
 
     每段须以字母开头、其余为字母 / 数字 / 下划线（Android applicationId 的
-    段规则）。本函数**只判形态**：两段的包名与带点的 ASCII 联系名同形
-    （``com.whatsapp`` 与 ``John.Smith``），形态本身分不清通知与短信——
-    调用方必须先拿到消息声明的 ``kind`` 再使用本函数。
+    段规则），且**整段**匹配：正则的 ``$`` 在结尾换行之前也匹配，按前缀匹配
+    判定会让带换行的段蒙混过关，换行符随之进入会话键。本函数**只判形态**：
+    两段的包名与带点的 ASCII 联系名同形（``com.whatsapp`` 与
+    ``John.Smith``），形态本身分不清通知与短信——调用方必须先拿到消息声明
+    的 ``kind`` 再使用本函数。
 
     Args:
         raw: 原始发送者字符串。
@@ -56,7 +58,7 @@ def is_android_package_name(raw: str) -> bool:
     """
     segments = raw.strip().split(".")
     return len(segments) >= 2 and all(
-        _ANDROID_PACKAGE_SEGMENT_RE.match(segment) for segment in segments
+        _ANDROID_PACKAGE_SEGMENT_RE.fullmatch(segment) for segment in segments
     )
 
 

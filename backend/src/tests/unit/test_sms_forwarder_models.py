@@ -70,7 +70,7 @@ class RecordingRouter:
 
 @pytest.fixture(autouse=True)
 def _reset_direct_dedup() -> None:
-    """每测试复位直调路径的进程内去重窗口。"""
+    """每测试复位直调路径的进程内状态（去重窗口与缺 kind 告警标记）。"""
     reset_sms_forwarder_state()
 
 
@@ -323,7 +323,7 @@ async def test_normalize_sms_sender_matrix(raw: str, expected: str) -> None:
 
 
 async def test_notifications_from_package_names_differing_in_dots_get_their_own_sessions() -> None:
-    """仅点位置不同的两个包名通知各归各的会话：键取原串（点与大小写保留）。"""
+    """仅点位置不同的两个包名通知各归各的会话：键取原串（点保留）。"""
     first_payload = _payload(kind="notification", content="应用通知")
     first_payload["from"] = "com.example.app"
     first = parse_sms_forwarder_payload(

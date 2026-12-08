@@ -68,6 +68,8 @@ async def test_normalize_whatsapp_wa_id_preserves_country_code(
         ("com.example-app", False),
         ("com.example.", False),
         (".com.example", False),
+        ("com.example.app\n.evil", False),
+        ("com\n.example", False),
         ("", False),
     ],
 )

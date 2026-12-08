@@ -8,11 +8,11 @@
 4. Safeguard one, from the decision: a message with no `kind` whose raw sender has the package-name shape is still handled as an SMS — and the process logs one WARNING, the first time only, saying that the forwarding template must carry `kind`. The shape is judged on the raw string, before any normalization.
 5. Safeguard two: `docs/backend/channels.md` states that the forwarding template for App notifications must carry `kind`, and the sentence that today records the collision as a locked decision is rewritten.
 6. Safeguard three: the Live acceptance checklist gains one entry — "confirm that the SmsForwarder template carries `kind`; no such WARNING in the logs after deployment confirms it". No Live acceptance checklist exists in the repository (§0.2), and the decision names no file; the entry goes into a new subsection of LEDGER §6, which is the deployment ledger, when the slice closes.
-7. What does not change: the SMS path, including the merging of dotted and undotted contact names (`John.Smith` ≡ `JohnSmith` — a decided stance); the owner list and its matching; the dedup-key function; sessions that already exist under `sms:comexampleapp`.
-8. Tests: eleven cases are added across three files — two parametrized matrices of fourteen and eight instances for the two new functions, eight cases on the parser, one on the real runner — and one red probe is registered for the new normalization.
+7. What does not change: the SMS path, including the merging of dotted and undotted contact names (`John.Smith` ≡ `JohnSmith` — a decided stance); the owner list's normalization and the dedup-key function; sessions that already exist under `sms:comexampleapp`. One outcome does change with the key and is put before the user (§1.7, reading 6): a package name written into the owner list matched that app's notifications before and no longer does.
+8. Tests: eleven cases are added across three files — two parametrized matrices of sixteen and eight instances for the two new functions, eight cases on the parser, one on the real runner — and one red probe is registered for the new normalization.
 9. Out of this slice: WhatsApp's normalization (it keeps the country code by design); a separate key prefix or owner rule for notifications (another product decision); any migration of old sessions.
-10. Three readings are put before the user (§1.7): where the Live checklist entry lives; the exact condition of the once-per-process WARNING; the old sessions left as they are.
-11. The matrix has fifteen rows, written before the implementation: fourteen on the unit cases and one on the probe.
+10. Six readings are put before the user (§1.7): where the Live checklist entry lives; the exact condition of the once-per-process WARNING; the old sessions left as they are; that the fix holds only for a template that carries `kind`; that the key is the raw string stripped of its surrounding whitespace; that a package name written into the owner list no longer matches its app's notifications.
+11. The matrix has eighteen rows — seventeen on the unit cases and one on the probe; fifteen were written before the implementation, and the rows for the whole-segment match, the every-segment rule and the WARNING's level were added after the first review.
 12. Commits as landed: ledger first (`84c01e0`), the audit of hard-coded limits (`12405df`, not part of this slice — it had waited on this branch for a home), then this book, the implementation, the review records; the LEDGER slice record last.
 
 ---
@@ -48,7 +48,7 @@ The user first chose 甲 — split by shape alone: keep the dots of a package-na
 
 **The red-probe registry.** `backend/red_manifest.toml` holds one probe per public function of `phone_numbers.py` (322–334); a new public function there gets one too.
 
-**Documents.** `docs/backend/channels.md`: the module table's row for `phone_numbers.py` (11); the SmsForwarder section from 1423 — the notification example (1474–1485, `"from": "com.example.app"`, `"kind": "notification"`), the field table (`from` 1492, `kind` 1499), "归一与来源语义（锁定决策）" (1507) whose session-key bullet (1509–1513) records the collision as a locked decision, the 来源分级 bullet (1516–1519), the dedup bullet under "去重 / 队列 / 丢弃" (1528–1531); the test table's row for `test_phone_numbers.py` (2018).
+**Documents.** `docs/backend/channels.md`: the module table's row for `phone_numbers.py` (11); the SmsForwarder section from 1423 — the notification example (1474–1485, `"from": "com.example.app"`, `"kind": "notification"`), the field table (`from` 1491, `kind` 1499), "归一与来源语义（锁定决策）" (1507) whose session-key bullet (1509–1513) records the collision as a locked decision, the 来源分级 bullet (1516–1519), the dedup bullet under "去重 / 队列 / 丢弃" (1528–1531); the test table's row for `test_phone_numbers.py` (2018).
 
 **No Live acceptance checklist exists.** `docs/ACCEPTANCE_SOP.md` (127 lines) is the review procedure — three fixed steps, the reviewer's prompt, the review template — and has never mentioned Live (its git history has no such change); nothing under `docs/` is a Live checklist. LEDGER §6 is titled "遗留与部署台账" and holds the debt table, the mitigation table and one closed-limit record.
 
@@ -62,7 +62,7 @@ WhatsApp's `normalize_whatsapp_wa_id` (keeps the country code — a different st
 
 ### §1.1 `is_android_package_name(raw) -> bool` — `backend/src/packages/harness/channels/phone_numbers.py`
 
-The Android applicationId rule, exactly as the decision states it: split the stripped string on `.`; at least two segments; every segment matches `^[A-Za-z][A-Za-z0-9_]*$`. A module constant `_ANDROID_PACKAGE_SEGMENT_RE: Final[re.Pattern[str]]` holds the segment rule (`re` is already imported). The function judges shape only, and its docstring says so: a two-segment package name and a dotted ASCII contact name have the same shape, which is why a caller must have the declared `kind` before it uses the function.
+The Android applicationId rule, exactly as the decision states it: split the stripped string on `.`; at least two segments; every segment matches `^[A-Za-z][A-Za-z0-9_]*$` **as a whole** — `Pattern.fullmatch`, not `match`. The decision's pattern ends in `$`, which also matches just before a trailing newline; the first delivery applied it with `match`, as this book had prescribed, and a segment ending in `\n` passed as valid, so a line break entered the session key — the first way a control character could (first review, finding 1; §7). A module constant `_ANDROID_PACKAGE_SEGMENT_RE: Final[re.Pattern[str]]` holds the segment rule (`re` is already imported). The function judges shape only, and its docstring says so: a two-segment package name and a dotted ASCII contact name have the same shape, which is why a caller must have the declared `kind` before it uses the function.
 
 ### §1.2 `normalize_notification_sender(raw) -> str` — the same file
 
@@ -90,7 +90,7 @@ if not sender_key:
 
 ### §1.4 The once-per-process WARNING — `sms_models.py`
 
-A module-level flag `_PACKAGE_SENDER_WITHOUT_KIND_WARNED: bool = False` next to `_DEDUP_WINDOW`, and a private function `_warn_package_sender_without_kind_once(raw_sender: str) -> None` that returns at once when the flag is set, sets it, and writes one WARNING at the message's source: `SmsForwarder 转发模板未携带 kind——请补上，否则 App 通知之间共用会话（本条已按短信归一处理）: from={!r}`. The condition is the decision's: `kind` missing or blank, and the **raw** sender — before any normalization — of the package-name shape. The message is handled as an SMS exactly as today; the WARNING is the only difference. `reset_sms_forwarder_state()` also resets the flag, and its docstring says so; the test fixture that calls it before every case keeps the cases independent.
+A module-level flag `_PACKAGE_SENDER_WITHOUT_KIND_WARNED: bool = False` next to `_DEDUP_WINDOW`, and a private function `_warn_package_sender_without_kind_once(raw_sender: str) -> None` that returns at once when the flag is set, sets it, and writes one WARNING at the message's source: `SmsForwarder 转发模板未携带 kind——请补上，否则仅点位置不同的包名通知会共用会话（本条已按短信归一处理）: from={!r}`. The condition is the decision's: `kind` missing or blank, and the **raw** sender — before any normalization — of the package-name shape. The message is handled as an SMS exactly as today; the WARNING is the only difference. The check comes after the three drops: a message that is dropped — an empty body, an unknown `kind` — is never reported; only one that is routed. `reset_sms_forwarder_state()` also resets the flag, and its docstring says so; the test fixture that calls it before every case keeps the cases independent.
 
 **Why the shape is judged on the raw string:** after the phone normalization there is no dot left to see. **Why a kind present as `sms` does not warn:** the decision names the missing `kind`; a template that writes `kind` for every message has made its choice explicit. **What else fires it:** an SMS without `kind` from a contact whose name is a dotted ASCII name of two segments or more (`John.Smith`) — the same shape, indistinguishable; one line per process.
 
@@ -102,7 +102,7 @@ Read each whole paragraph before editing it (LEDGER 15.3–15.4).
 2. The field table: the `from` row says that a notification's package-name-shaped sender is taken as the raw string (dots and case kept); the `kind` row says that **the forwarding template for App notifications must carry `kind`** — a notification without it is handled as an SMS, its sender loses its dots, and package names that differ only in dot positions share one session; the process warns once.
 3. "归一与来源语义（锁定决策）", the session-key bullet: the sentence that records the collision as a locked decision is replaced by the rule — `kind=notification` and a package-name-shaped sender → the raw string, `com.example.app` → `sms:com.example.app`, `Com.Example.App` → `sms:Com.Example.App`; a number or a contact name in a notification keeps the phone normalization; a notification without `kind` takes the SMS rule.
 4. The 来源分级 bullet gains one clause: a package-name key contains dots and every owner-list entry is normalized without them, so a notification's package-name sender never matches the owner list.
-5. The dedup bullet gains one clause: the sender of a notification is its package name, so the same text from two apps is no longer absorbed across apps.
+5. The dedup bullet gains one clause: the sender of a notification is its package name, so without `msgid` the same text from two apps is no longer absorbed across apps — with the same `msgid` it still is, since that key is the message number alone.
 6. The test table's row for `test_phone_numbers.py` (2018) names the two new matrices.
 
 ### §1.6 The Live acceptance entry — LEDGER, at closing (main agent)
@@ -113,9 +113,14 @@ The closing ledger commit adds to §6 a subsection "Live 阶段验收清单（�
 
 ### §1.7 Readings put before the user
 
-1. The Live checklist entry lives in LEDGER §6 (§1.6).
-2. The WARNING fires for any message without `kind` whose raw sender has the package-name shape — including an SMS from a dotted ASCII contact name on a template that carries no `kind` (§1.4); one line per process.
+The decision's words and the code differ, or the decision leaves something open, in six places. Each is put before the user when the slice closes; the default is the code as it stands.
+
+1. The Live checklist entry lives in a new subsection of LEDGER §6 (§1.6); the decision says "Live 验收清单加一条" and names no file, and no such list existed.
+2. The WARNING fires for any message without `kind` whose raw sender has the package-name shape — including an SMS from a dotted ASCII contact name on a template that carries no `kind` (§1.4); one line per process. And it comes after the three drops, so a dropped message is never reported.
 3. Sessions that already exist under `sms:comexampleapp` stay; the router does not restore a session by key, and a mixed history cannot be split.
+4. The fix holds only for a template that carries `kind`: a notification without it is still handled as an SMS, and package names that differ only in dot positions still share a session — accepted by the decision, which adds the three safeguards for exactly that.
+5. 「键取原串」 is `raw.strip()`: the surrounding whitespace is removed, nothing else. What lets `" com.example.app "` be recognised at all; the docstring states it.
+6. 「属主清单不变」 is true of the list's normalization and false of one outcome: the list's entries are normalized without dots, so an operator who wrote an app's package name into `SMS_FORWARDER_OWNER_NUMBERS` had that app's notifications marked `is_owner=True` before, and has them marked `False` now (S6). The decision did not foresee a package name in the owner list.
 
 ---
 
@@ -155,7 +160,7 @@ cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pyte
   src/tests/unit/test_channel_router_owner_flag.py -q --asyncio-mode=auto
 ```
 
-Expected: exit 0, `135 passed` — the 104 that exist today and the 31 added (§0.2 counts the eight files).
+Expected: exit 0, `137 passed` — the 104 that exist today and the 33 added (§0.2 counts the eight files).
 
 ### §3.2 Cases
 
@@ -165,7 +170,7 @@ Every case is `async def`, asserts machine values — never log text — and wai
 
 | Case | Instances (raw → expected) |
 |---|---|
-| P1 `test_is_android_package_name_matrix` | `com.example.app` → True · `com.whatsapp` → True · `Com.Example.App` → True · `com.example_app` → True · ` com.example.app ` → True · `john.smith` → True (the shape alone — the reason a caller needs the `kind`) · `comexampleapp` → False (no dot — one segment) · `john` → False · `138.0013.8000` → False (a segment that starts with a digit) · `com.1example` → False · `com.example-app` → False · `com.example.` → False · `.com.example` → False · `""` → False |
+| P1 `test_is_android_package_name_matrix` | `com.example.app` → True · `com.whatsapp` → True · `Com.Example.App` → True · `com.example_app` → True · ` com.example.app ` → True · `john.smith` → True (the shape alone — the reason a caller needs the `kind`) · `comexampleapp` → False (no dot — one segment) · `john` → False · `138.0013.8000` → False (a segment that starts with a digit) · `com.1example` → False · `com.example-app` → False · `com.example.` → False · `.com.example` → False · `com.example.app\n.evil` → False (a newline inside a segment: `$` also matches before a trailing newline, so this pins the whole-segment match) · `com\n.example` → False · `""` → False |
 | P2 `test_normalize_notification_sender_matrix` | `com.example.app` → `com.example.app` · `Com.Example.App` → `Com.Example.App` · ` com.whatsapp ` → `com.whatsapp` · `comexampleapp` → `comexampleapp` · `+86 138-0013-8000` → `13800138000` · `Alice Wang` → `alicewang` · `John.Smith` → `John.Smith` (package-name shape — raw) · `""` → `""` |
 
 **`tests/unit/test_sms_forwarder_models.py`** — through `parse_sms_forwarder_payload` with notifications enabled and an empty owner list unless stated:
@@ -195,7 +200,7 @@ Codes as in §3.2; "P1 (n)" is instance n of a matrix. The two existing cases na
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
-| 1 | the shape needs at least two valid segments | `phone_numbers`: `is_android_package_name` always True | P1 (7–14); P2 (5, 6) — a number and a two-word contact name in a notification are kept raw; S3; S8 — a kind-less SMS from a number now warns |
+| 1 | the shape needs at least two valid segments | `phone_numbers`: `is_android_package_name` always True | P1 (7–16); P2 (5, 6) — a number and a two-word contact name in a notification are kept raw; S3; S8 — a kind-less SMS from a number now warns |
 | 2 | and accepts a package name | `phone_numbers`: `is_android_package_name` always False | P1 (1–6); P2 (1, 2, 3, 7); S1, S2, S5, S6, S7, S9 — S6 because the phone normalization puts the package name on the owner list's key |
 | 3 | at least two segments | `phone_numbers`: the count check changed to `>= 1` | P1 (7, 8); S3 — a one-segment contact name becomes package-shaped and keeps its case |
 | 4 | each segment starts with a letter | `phone_numbers`: the segment rule changed to `^[A-Za-z0-9][A-Za-z0-9_]*$` | P1 (9, 10) |
@@ -209,13 +214,16 @@ Codes as in §3.2; "P1 (n)" is instance n of a matrix. The two existing cases na
 | 12 | only when `kind` is missing | `sms_models`: the `kind` condition removed from the WARNING | S8 — the explicit SMS from the package name warns |
 | 13 | and again after a reset | `sms_models`: the flag not reset by `reset_sms_forwarder_state` | S7 — one record after the reset |
 | 14 | the sender chain is `from or sender or contact` | `sms_models`: `raw_sender = parsed_payload.from_value` only | the two existing cases |
-| 15 | the decision, end to end | the probe of §0.2 on the implementation | the first three rows `sms:com.example.app`, `sms:com.exampleapp`, `sms:Com.Example.App`; the kind-less one `sms:comexampleapp` with one WARNING; the two dedup keys differ; the three SMS rows unchanged |
+| 15 | a segment must match as a whole | `phone_numbers`: `fullmatch` replaced by `match` | P1 (15, 16) — a segment ending in a newline passes again |
+| 16 | and every segment must | `phone_numbers`: `all` replaced by `any` | P1 (10–13, 15, 16) |
+| 17 | the report is a WARNING | `sms_models`: the report written at INFO | S7 — its sink keeps WARNING records only |
+| 18 | the decision, end to end | the probe of §0.2 on the implementation | the first three rows `sms:com.example.app`, `sms:com.exampleapp`, `sms:Com.Example.App`; the kind-less one `sms:comexampleapp` with one WARNING; the two dedup keys differ; the three SMS rows unchanged |
 
-Row 15 is observed by the main agent with the probe, not by the unit executor.
+Row 18 is observed by the main agent with the probe, not by the unit executor.
 
 ### §3.4 Observed
 
-Rows 1–14 were run by the main agent with a local executor (`.omo/handoff/t13/mutate.py`; not in the repository) on the delivered tree: each row applied to one file with its anchor required to match exactly once, the eight test files run in a process group of their own without fail-fast under a limit, the file restored and its digest compared, the working tree's status compared before and after — `rows=14 rows_mismatched=0`, every row restored clean. The parametrized matrices were compared instance by instance, on the node ids pytest gives them (measured first: the raw strings, unescaped).
+Rows 1–17 were run by the main agent with a local executor (`.omo/handoff/t13/mutate.py`; not in the repository), the last time on the tree after the fixes of the first review: each row applied to one file with its anchor required to match exactly once, the eight test files run in a process group of their own without fail-fast under a limit, the file restored and its digest compared, the working tree's status compared before and after — `rows=17 rows_mismatched=0`, every row restored clean. The parametrized matrices were compared instance by instance, on the node ids pytest gives them (measured first: the raw strings, a newline escaped as `\n`).
 
 The sets in §3.3 are the observed ones. The list written before the implementation was narrower in five rows, each for a mechanism the first run showed: row 1 — with the shape always true, a number and a two-word contact name in a notification are kept raw too (P2 5, 6); row 2 — S6 goes red as well, because the phone normalization puts the package name on the owner list's key; row 3 — S3 goes red, because a one-segment contact name becomes package-shaped and keeps its case; row 6 — P2 7 as well, since `John.Smith` loses its case; row 7 — S7 goes red, because a kind-less package-shaped message would keep its dots instead of taking the SMS rule. The first run also raised a false alarm of the executor's own making — matrix codes compared by instance were reported a second time as unexpected failures — removed before the second run.
 
@@ -227,7 +235,7 @@ The probe (`.omo/handoff/t13/probe_sender.py`) on the delivered tree, against th
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1 | exit 0, 135 passed |
+| Unit (targeted) | §3.1 | exit 0, 137 passed |
 | Repo gates | `TMPDIR=/dev/shm/aac-tmp pixi run gates` (after the assertion baseline refresh) | exit 0 |
 | Static | `cd backend && pixi run lint`; `pixi run typecheck` | clean |
 | Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0; the `harness/channels` group ≥ 80 % |
@@ -235,7 +243,7 @@ The probe (`.omo/handoff/t13/probe_sender.py`) on the delivered tree, against th
 | Mutations | §3.3 | every row red for the stated reason |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice sms-forwarder-notification-key` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "An App notification forwarded by SmsForwarder now gets a session of its own: when the message declares `kind=notification` and its sender has the shape of an Android package name, the sender is the key exactly as the phone sent it — `com.example.app` and `com.exampleapp` are two sessions, `Com.Example.App` keeps its case — and the same text from two apps is no longer deduplicated across them. SMS messages, numbers and contact names keep today's normalization. A message without `kind` whose sender has that shape is still handled as an SMS, and the process warns once that the forwarding template must carry `kind`; the channel document says the same, and the Live acceptance checklist asks for it to be confirmed at deployment."
+Acceptance narrative for the LEDGER: "An App notification forwarded by SmsForwarder now gets a session of its own: when the message declares `kind=notification` and its sender has the shape of an Android package name, the sender is the key exactly as the phone sent it — `com.example.app` and `com.exampleapp` are two sessions, `Com.Example.App` keeps its case — and, without `msgid`, the same text from two apps is no longer deduplicated across them. SMS messages, numbers and contact names keep today's normalization. A message without `kind` whose sender has that shape is still handled as an SMS, and the process warns once that the forwarding template must carry `kind`; the channel document says the same, and the Live acceptance checklist asks for it to be confirmed at deployment."
 
 ---
 
@@ -275,4 +283,21 @@ The delivery was read against this book before any gate was run: eleven cases ad
 
 ### Oracle reviews
 
-Recorded when they happen.
+#### Round 1 — FAIL: P0 0, P1 0, P2 3, P3 7 (the report is kept verbatim in `.omo/handoff/t13/oracle-round-1.md`)
+
+The reviewer ran the targeted command (135 passed), lint and typecheck, the three WhatsApp test files (93 passed), the red probe, the main agent's probe, all fourteen rows of the matrix, and probes of its own: a walk of 960 combinations of kind, sender, sender field, the notifications flag and an empty body with zero violations of the rule; an AST comparison of the sixteen existing functions and classes of the two modules between the two commits with zero changes; the owner list sampled twenty thousand times without one entry containing a dot; the real runner delivering two apps' same text twice. What held: the rule, the WARNING (once per process, on the raw string, rearmed only by the reset that no production code calls), the owner-list and dedup claims, every new case failing for its stated reason, no assertion weakened.
+
+| # | Sev | Finding | Fix |
+|---|---|---|---|
+| 1 | P2 | `$` also matches before a trailing newline, so with `match` a segment ending in `\n` passed as valid and a line break entered the session key — the first way a control character could. The book had prescribed `match`. | `fullmatch`; the two inputs `com.example.app\n.evil` and `com\n.example` join P1 as False; §1.1 says why; rows 15 and 16 pin it. |
+| 2 | P2 | The book's anchor for the `from` row was off by one (1491, not 1492). | Corrected in §0.2. |
+| 3 | P2 | 「the owner list and its matching do not change」 misled: a package name written into the owner list matched its app's notifications before and does not now. | Summary item 7 reworded; reading 6 of §1.7; the PR body and the ledger record follow at closing. No code change. |
+| 4 | P3 | S1's docstring claimed the case was preserved; S1 asserts lowercase inputs only. | The clause dropped — the case is S2's. |
+| 5 | P3 | The fixture's docstring named only the dedup window. | It names both. |
+| 6 | P3 | 「不同 App 的同文通知不再互相吸收」 holds only without `msgid`. | Scoped in `channels.md` and §1.5. |
+| 7 | P3 | The book said three readings, the drafts four, and two more were in neither list; a fifth surfaced in this round. | One list of six, §1.7. |
+| 8 | P3 | `from_value` was documented as a phone number or a contact name. | The package name added, in the docstring and the field's description. |
+| 9 | P3 | The WARNING's 「否则 App 通知之间共用会话」 over-generalised. | 「否则仅点位置不同的包名通知会共用会话」; no case asserts the text. |
+| 10 | P3 | No row for "every segment" or for the WARNING's level. | Rows 16 and 17. |
+
+After the fixes: `137 passed` three times in a row, lint and typecheck clean, rows 1–17 all red for their stated reasons.
