@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 10965,
+    "asserts": 11007,
     "raises": 822,
     "files": 252
   },
@@ -828,9 +828,9 @@
       "digest": "173be0b47ee48a001af1fba816b579c9e90985c5078d4bfbde5a5325885d1c08"
     },
     "backend/src/tests/unit/test_phone_numbers.py": {
-      "asserts": 5,
+      "asserts": 7,
       "raises": 0,
-      "digest": "99ee258007ba1e4937c6ba5ae3f1f564dcdf711a85d0a21aa58c3329b6b6563f"
+      "digest": "f3e5993c97b0cbb55bc8bff8e15374ff091aee2c1701ac0f8bd6c61c1c6a0567"
     },
     "backend/src/tests/unit/test_pools_llm_pool.py": {
       "asserts": 54,
@@ -1013,14 +1013,14 @@
       "digest": "9f64e031aea062675142999d24eb2598be62d092978d6b808e31c7be5c2a3943"
     },
     "backend/src/tests/unit/test_sms_forwarder_models.py": {
-      "asserts": 72,
+      "asserts": 109,
       "raises": 1,
-      "digest": "35b1628d8f2c0443f9f013a2034ced5a0187315579133877ebe1e10b48c80538"
+      "digest": "ff6089c4ee8b170ff4c2c5785b8ee16041b0918e6ecc3873da12ea928603bb2f"
     },
     "backend/src/tests/unit/test_sms_forwarder_runner.py": {
-      "asserts": 52,
+      "asserts": 55,
       "raises": 0,
-      "digest": "040b970ba439c52c643822330e8388a31dcec1c23d43b28f95254dddfacc81ee"
+      "digest": "15957fc1ce5ce04cd3085882b4b1826d4dbedbc6b5413010c3506ff278c6b532"
     },
     "backend/src/tests/unit/test_sms_forwarder_settings.py": {
       "asserts": 16,

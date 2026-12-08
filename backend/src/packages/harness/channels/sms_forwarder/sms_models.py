@@ -38,6 +38,8 @@ from packages.harness.channels.channel_models import (
 )
 from packages.harness.channels.inbound_timestamp import resolve_epoch_ms_timestamp
 from packages.harness.channels.phone_numbers import (
+    is_android_package_name,
+    normalize_notification_sender,
     normalize_phone_identifier,
     parse_phone_owner_numbers,
 )
@@ -117,7 +119,7 @@ class SmsForwarderPayloadModel(BaseModel):
     规则由 :func:`parse_sms_forwarder_payload` 承担。
 
     Attributes:
-        from_value: 发送者（别名 ``from``；手机号或联系名）。
+        from_value: 发送者（别名 ``from``；手机号 / 联系名 / 通知的 App 包名）。
         sender: 发送者候选（手机端模板使用 ``sender`` 键时的兜底）。
         contact: 联系名（发送者缺失时的兜底来源）。
         body: 正文候选（首选）。
@@ -137,7 +139,7 @@ class SmsForwarderPayloadModel(BaseModel):
     from_value: str = Field(
         default="",
         validation_alias=AliasChoices("from"),
-        description="发送者（手机号 / 联系名）",
+        description="发送者（手机号 / 联系名 / 通知的 App 包名）",
     )
     sender: str = Field(default="", description="发送者候选（sender 键模板）")
     contact: str = Field(default="", description="联系名（发送者兜底来源）")
@@ -361,6 +363,27 @@ def _resolve_body(payload: SmsForwarderPayloadModel) -> str:
     return ""
 
 
+def _warn_package_sender_without_kind_once(raw_sender: str) -> None:
+    """对缺 ``kind`` 且发送者呈包名形态的载荷告警一次（每进程一次）。
+
+    调用方保证的条件：``kind`` 缺失或空白，且**原始**发送者（归一前的
+    原串）呈 Android 包名形态——形态必须在归一前判定，电话归一剥点并
+    小写，归一后不再有点可辨。该消息仍按短信口径处理，本告警只提示
+    转发模板补上 ``kind``。
+
+    Args:
+        raw_sender: 归一前的原始发送者字符串。
+    """
+    global _PACKAGE_SENDER_WITHOUT_KIND_WARNED
+    if _PACKAGE_SENDER_WITHOUT_KIND_WARNED:
+        return
+    _PACKAGE_SENDER_WITHOUT_KIND_WARNED = True
+    logger.warning(
+        "SmsForwarder 转发模板未携带 kind——请补上，否则仅点位置不同的包名通知会共用会话（本条已按短信归一处理）: from={!r}",
+        raw_sender,
+    )
+
+
 def build_sms_forwarder_dedup_key(*, msgid: str, sender_key: str, text: str) -> str:
     """构造去重键（msgid 优先；缺省按发送者 + 正文内容哈希）。
 
@@ -390,6 +413,13 @@ def parse_sms_forwarder_payload(
     纯变换与过滤面：不做去重登记、不触路由。不可路由形态（载荷非法 /
     kind 未知 / 通知关闭 / 空正文）返回 None——调用方确认并忽略，且不
     登记去重（手机端重投仍有意义）。
+
+    发送者归一按声明的 ``kind`` 分流：``kind=notification`` 且发送者呈
+    Android 包名形态（按 ``.`` 切段、段数 ≥ 2、每段字母开头）时键取原串
+    （点与大小写保留——仅点位置不同的包名各归各的会话）；其余消息（短信、
+    号码 / 联系名形态的通知）沿用电话归一。``kind`` 缺失或空白且原始
+    发送者呈包名形态的消息按短信处理，进程会告警一次（提示转发模板
+    携带 ``kind``）。
 
     Args:
         payload: HTTP 层已保证为 JSON 对象的载荷。
@@ -425,9 +455,13 @@ def parse_sms_forwarder_payload(
             parsed_payload.sim,
         )
         return None
-    sender_key = normalize_sms_sender(
-        parsed_payload.from_value or parsed_payload.sender or parsed_payload.contact
-    )
+    raw_sender = parsed_payload.from_value or parsed_payload.sender or parsed_payload.contact
+    if not parsed_payload.kind.strip() and is_android_package_name(raw_sender):
+        _warn_package_sender_without_kind_once(raw_sender)
+    if kind is SmsForwarderKind.NOTIFICATION:
+        sender_key = normalize_notification_sender(raw_sender)
+    else:
+        sender_key = normalize_sms_sender(raw_sender)
     if not sender_key:
         sender_key = "unknown"
     now_ms = clock()
@@ -458,15 +492,25 @@ def parse_sms_forwarder_payload(
     )
 
 
+#: 包名形态发送者缺 ``kind`` 的告警标记（每进程只告警一次；测试经
+#: :func:`reset_sms_forwarder_state` 复位）。
+_PACKAGE_SENDER_WITHOUT_KIND_WARNED: bool = False
+
 #: 进程级去重窗口单例（webhook 直调路径与 runner 各自独立——本单例只服务
 #: 未装配 runner 的嵌入形态；测试经 :func:`reset_sms_forwarder_state` 复位）。
 _DEDUP_WINDOW = SmsForwarderDedupWindow()
 
 
 def reset_sms_forwarder_state() -> None:
-    """复位 webhook 直调路径的进程内去重窗口（测试隔离面）。"""
+    """复位 webhook 直调路径的进程内状态（去重窗口与缺 kind 告警标记）。
+
+    测试隔离面：窗口单例整体重建，告警标记回到未告警态（下一条缺
+    ``kind`` 的包名形态载荷会再次告警）。
+    """
     global _DEDUP_WINDOW
+    global _PACKAGE_SENDER_WITHOUT_KIND_WARNED
     _DEDUP_WINDOW = SmsForwarderDedupWindow()
+    _PACKAGE_SENDER_WITHOUT_KIND_WARNED = False
 
 
 async def process_sms_forwarder_payload(

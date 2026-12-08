@@ -9,7 +9,10 @@
       手机号），与手机端模板常见的国内号码形态对齐；
     - WhatsApp：只剥展示分隔符与前导 ``+``，**保留全部数字**——剥掉国家码
       会让 ``+86 138 0013 8000`` 与 Cloud API 的 ``8613800138000`` 互不
-      相认（会话键分裂 / 属主清单失效 / 出站投递到错误号码）。
+      相认（会话键分裂 / 属主清单失效 / 出站投递到错误号码）；
+    - 通知（``kind=notification``）：发送者呈 Android 包名形态（按 ``.`` 切段、
+      段数 ≥ 2、每段字母开头）时键取原串——电话归一剥点并小写，仅点位置
+      不同的包名会互相同化成同一会话键。
 
 本模块只承载归一纯函数（无路由副作用 / 无 I/O / 无配置耦合）；通道模型
 模块经委托消费（SmsForwarder 保留原导出名，WhatsApp 直接复用）。
@@ -22,6 +25,8 @@ from collections.abc import Callable
 from typing import Final
 
 __all__ = [
+    "is_android_package_name",
+    "normalize_notification_sender",
     "normalize_phone_identifier",
     "normalize_whatsapp_wa_id",
     "parse_phone_owner_numbers",
@@ -30,6 +35,31 @@ __all__ = [
 
 #: 手机号分隔符（空格 / 连字符 / 括号 / 点——展示形态归一为纯号码）。
 _SEPARATORS_RE: Final[re.Pattern[str]] = re.compile(r"[\s\-().]")
+
+#: Android 包名单段规则（段以字母开头，其余为字母 / 数字 / 下划线）。
+_ANDROID_PACKAGE_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+def is_android_package_name(raw: str) -> bool:
+    """判定发送者是否呈 Android 包名形态（按 ``.`` 切段，段数 ≥ 2 且每段匹配该规则）。
+
+    每段须以字母开头、其余为字母 / 数字 / 下划线（Android applicationId 的
+    段规则），且**整段**匹配：正则的 ``$`` 在结尾换行之前也匹配，按前缀匹配
+    判定会让带换行的段蒙混过关，换行符随之进入会话键。本函数**只判形态**：
+    两段的包名与带点的 ASCII 联系名同形（``com.whatsapp`` 与
+    ``John.Smith``），形态本身分不清通知与短信——调用方必须先拿到消息声明
+    的 ``kind`` 再使用本函数。
+
+    Args:
+        raw: 原始发送者字符串。
+
+    Returns:
+        True = 呈包名形态（段数 ≥ 2 且每段字母开头）。
+    """
+    segments = raw.strip().split(".")
+    return len(segments) >= 2 and all(
+        _ANDROID_PACKAGE_SEGMENT_RE.fullmatch(segment) for segment in segments
+    )
 
 
 def normalize_phone_identifier(raw: str) -> str:
@@ -69,6 +99,26 @@ def normalize_phone_identifier(raw: str) -> str:
             return cleaned[2:]
         return cleaned
     return cleaned.lower()
+
+
+def normalize_notification_sender(raw: str) -> str:
+    """归一通知发送者键（包名形态取原串，其余沿用电话归一口径）。
+
+    电话归一剥点并小写——仅点位置不同的包名（``com.example.app`` 与
+    ``com.exampleapp``）会归一到同一会话键；通知的发送者是 App 的包名，
+    呈包名形态时取去首尾空白的原串（点与大小写保留，各归各的会话）。
+    号码 / 联系名形态的通知发送者照旧电话归一。短信分支不得使用本函数
+    （带点联系名与无点形态归一到同一键是短信口径的既定决策）。
+
+    Args:
+        raw: 原始发送者（包名 / 手机号 / 联系名）。
+
+    Returns:
+        归一后的发送者键；空串表示无发送者。
+    """
+    if is_android_package_name(raw):
+        return raw.strip()
+    return normalize_phone_identifier(raw)
 
 
 def normalize_whatsapp_wa_id(raw: str) -> str:

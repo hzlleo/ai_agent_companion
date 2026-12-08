@@ -1,4 +1,4 @@
-"""SmsForwarder runner 测试——有界队列 / 去重 / 丢弃计数 / 观测 / 生命周期。
+"""SmsForwarder runner 测试——有界队列 / 去重 / 丢弃计数 / 观测 / 生命周期 / 通知跨 App 投递。
 
 零真实网络与零真实等待：路由器为进程内 fake（事件门控），时钟为可推进
 伪时钟；断言只依赖队列读数与事件门，不使用固定 sleep。
@@ -194,6 +194,29 @@ class TestQueueBackpressure:
         )
         assert runner.submit(_payload(msgid="31", kind="notification")) is True
         assert runner.pending_inbound == 1
+
+    async def test_notifications_from_two_apps_are_both_delivered(self) -> None:
+        """通知开关开启：两个 App 的同文通知（无 msgid）都投递，包名键各归各的会话。"""
+        router = RecordingRouter()
+        runner = _runner(router=router, clock=_Clock(), notifications_enabled=True)
+        task = asyncio.create_task(runner.run())
+        try:
+            first_accepted = runner.submit(
+                _payload(msgid="", text="同文通知", kind="notification", sender="com.example.app")
+            )
+            assert first_accepted is True
+            second_accepted = runner.submit(
+                _payload(msgid="", text="同文通知", kind="notification", sender="com.exampleapp")
+            )
+            assert second_accepted is True
+            await wait_until(lambda: len(router.received) == 2)
+            assert [message.chat_id for message in router.received] == [
+                "sms:com.example.app",
+                "sms:com.exampleapp",
+            ]
+        finally:
+            runner.request_stop()
+            await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
 
 
 class TestOwnerRouting:
