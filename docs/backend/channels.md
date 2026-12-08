@@ -1512,7 +1512,7 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
   每段字母开头）时键取原串：`com.example.app` → `sms:com.example.app`、
   `Com.Example.App` → `sms:Com.Example.App`——仅点位置不同的包名各归各的
   会话；通知里的号码 / 联系名照旧电话归一。不带 `kind` 的通知走短信口径
-  （点被剥离、包名之间共用会话）——通知模板必须携带 `kind`，进程会在首次
+  （点被剥离、仅点位置或大小写不同的包名共用会话）——通知模板必须携带 `kind`，进程会在首次
   遇到时告警一次。发送者**不是人格 ID**——人格仍由路由器按主人格 / 群聊
   多人格规则绑定；
 - **仅私聊语义**：`is_group_chat=False`（SmsForwarder 无群聊概念；群聊多人格

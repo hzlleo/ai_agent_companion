@@ -487,6 +487,27 @@ async def test_no_warning_without_the_shape_or_with_a_kind() -> None:
         )
 
 
+async def test_a_blank_kind_with_a_package_name_sender_warns_once_per_process() -> None:
+    """kind 为纯空白视同缺失：包名形态发送者按短信归一（去点小写）并告警一次。"""
+    with capture_log_records() as records:
+        payload = _payload(kind="   ")
+        payload["from"] = "com.example.app"
+        parsed = parse_sms_forwarder_payload(
+            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        )
+        assert parsed is not None
+        assert parsed.inbound.chat_id == "sms:comexampleapp"
+        assert (
+            sum(
+                1
+                for record in records
+                if record["level"].name == "WARNING"
+                and record["function"] == "_warn_package_sender_without_kind_once"
+            )
+            == 1
+        )
+
+
 async def test_dedup_key_shapes() -> None:
     """msgid 键与内容键形态（内容键含发送者 + 正文哈希）。"""
     assert build_sms_forwarder_dedup_key(msgid="m1", sender_key="1", text="x") == "msgid:m1"

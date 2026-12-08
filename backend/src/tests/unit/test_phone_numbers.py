@@ -70,11 +70,12 @@ async def test_normalize_whatsapp_wa_id_preserves_country_code(
         (".com.example", False),
         ("com.example.app\n.evil", False),
         ("com\n.example", False),
+        ("Jöhn.Smith", False),
         ("", False),
     ],
 )
 async def test_is_android_package_name_matrix(raw: str, expected: bool) -> None:
-    """包名形态判定矩阵：按 ``.`` 切段段数 ≥ 2 且每段字母开头（只判形态——kind 由调用方先行）。"""
+    """包名形态判定矩阵：按 ``.`` 切段段数 ≥ 2 且每段以 ASCII 字母开头、整段匹配（只判形态——kind 由调用方先行）。"""
     assert is_android_package_name(raw) == expected
 
 
