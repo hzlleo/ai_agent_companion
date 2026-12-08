@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from loguru import logger
 
 import app.main as app_main
 from app.main import create_app, shutdown_app_state, startup_app_state
@@ -46,7 +45,8 @@ from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.intent.intent_models import IntentSettings
 from packages.harness.intent.service import IntentShortcutService
 from packages.harness.rhythm.service import RhythmService
-from tests.async_wait import wait_until
+from tests.async_wait import drain_loop, wait_until
+from tests.log_capture import capture_log_records
 
 
 def _settings(
@@ -128,6 +128,21 @@ class DelayedCrashRunner(FakeRunner):
         """模拟在途崩溃（停机 wait_for 等待期间死亡）。"""
         self.ran = True
         await asyncio.sleep(0.05)  # 真时间语义：模拟停机窗口内在途执行
+        raise RuntimeError("在途崩溃（测试注入）")
+
+
+class GatedCrashRunner(FakeRunner):
+    """run() 等到放行事件才抛错的 fake（崩溃时刻由用例掌握——零真实时间）。"""
+
+    def __init__(self, **kwargs: Any) -> None:
+        """初始化（放行事件未置位）。"""
+        super().__init__(**kwargs)
+        self.release = asyncio.Event()
+
+    async def run(self) -> None:
+        """等到放行后在途崩溃（崩溃落在用例选定的观察窗内）。"""
+        self.ran = True
+        await self.release.wait()
         raise RuntimeError("在途崩溃（测试注入）")
 
 
@@ -322,25 +337,23 @@ class TestFailurePaths:
     async def test_a_crashed_channel_task_is_reported_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """runner 启动即崩溃：终态回调恰落一条 ERROR（重复注册钩子已删除）。
+        """runner 在途崩溃：终态回调恰落一条 ERROR（重复注册钩子已删除）。
 
         sink 在 startup 之后挂接（startup 内 ``setup_logging`` 会重置全部
-        handler）；崩溃落在停机等待窗口内（DelayedCrashRunner 同形状），
-        终态回调的 ERROR 因此落在 sink 的观察窗内。
+        handler）；崩溃由用例在 sink 挂好之后放行，ERROR 因此必落在观察窗内。
         """
-        monkeypatch.setattr(app_main, "TelegramChannelRunner", DelayedCrashRunner)
+        monkeypatch.setattr(app_main, "TelegramChannelRunner", GatedCrashRunner)
         app = create_app()
         settings = _settings(tmp_path, telegram_enabled=True)
         await startup_app_state(app, settings, config_dir=tmp_path)
         task = app.state.channels_task
-        assert task is not None
-        records: list[Any] = []
-        sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
-        try:
+        runner = app.state.channels_runner
+        assert task is not None and runner is not None
+        with capture_log_records() as records:
+            runner.release.set()
+            await wait_until(lambda: task.done())
+            await drain_loop()
             await shutdown_app_state(app)
-        finally:
-            logger.remove(sink_id)
-        assert task.done()
         assert task.cancelled() is False
         errors = [record for record in records if record["level"].name == "ERROR"]
         assert len(errors) == 1

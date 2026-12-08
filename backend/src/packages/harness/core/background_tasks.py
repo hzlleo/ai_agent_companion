@@ -10,9 +10,9 @@
    避免注册新任务或启动新的后台循环。
 2. 以注册集快照执行 ``asyncio.wait_for(asyncio.gather(..., return_exceptions=True),
    timeout)`` —— 给本轮在途后台任务一段宽限期自然退出。
-3. 超时后本轮任务已被 ``wait_for`` 取消并等待收尾；等待期间新注册的迟到任务
-   调用 ``task.cancel()`` 强制取消，并再次 ``gather`` 收集 ``CancelledError``
-   （用 ``return_exceptions=True`` 避免抛出）。
+3. 超时后 ``wait_for`` 已对本轮任务发出取消并等到它们全部结束（吞掉取消的任务
+   以其自身方式结束）；等待期间新注册的迟到任务调用 ``task.cancel()`` 强制取消，
+   并再次 ``gather`` 收集 ``CancelledError``（用 ``return_exceptions=True`` 避免抛出）。
 4. 完成回调 ``add_done_callback`` 会在任务正常结束后自动从 ``_tasks``
    集合中移除，避免集合无限增长；异常终态在终态回调中落 ERROR 日志。
 
@@ -213,18 +213,18 @@ class BackgroundTaskManager:
                 timeout=timeout,
             )
             logger.info(
-                "BackgroundTaskManager.shutdown: 所有后台任务已自然退出（共 {} 个）",
+                "BackgroundTaskManager.shutdown: 本轮 {} 个后台任务均已结束",
                 len(awaited),
             )
             return ShutdownOutcome(waited=len(awaited), late_cancelled=0)
         except TimeoutError:
-            # wait_for 超时路径已取消并等待本轮全部任务收尾——此处只剩等待期间
-            # 新注册的迟到任务需要收集
+            # wait_for 超时路径已对本轮全部任务发出取消并等到它们结束——此处只剩
+            # 等待期间新注册的迟到任务需要收集
             late = [task for task in self._tasks if not task.done()]
             if late:
                 logger.warning(
-                    "BackgroundTaskManager.shutdown: 宽限期 {}s 超时，本轮 {} 个任务均已收尾"
-                    "（超时时仍在运行的已被取消），等待期间新注册且未退出的 {} 个任务强制 cancel",
+                    "BackgroundTaskManager.shutdown: 宽限期 {}s 超时，本轮 {} 个任务均已结束"
+                    "（超时时仍在运行的已收到取消），等待期间新注册且未结束的 {} 个任务强制 cancel",
                     timeout,
                     len(awaited),
                     len(late),
@@ -235,8 +235,8 @@ class BackgroundTaskManager:
                 await asyncio.gather(*late, return_exceptions=True)
                 return ShutdownOutcome(waited=len(awaited), late_cancelled=len(late))
             logger.warning(
-                "BackgroundTaskManager.shutdown: 宽限期 {}s 超时，本轮 {} 个任务均已收尾"
-                "（超时时仍在运行的已被取消）",
+                "BackgroundTaskManager.shutdown: 宽限期 {}s 超时，本轮 {} 个任务均已结束"
+                "（超时时仍在运行的已收到取消）",
                 timeout,
                 len(awaited),
             )

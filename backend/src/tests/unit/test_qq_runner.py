@@ -22,6 +22,7 @@ from packages.harness.channels.qq.qq_runner import (
     QqWebhookRunner,
 )
 from tests.async_wait import drain_loop, wait_until
+from tests.log_capture import capture_log_records
 
 _WAIT_TIMEOUT: float = 5.0
 
@@ -215,20 +216,18 @@ class TestLifecycle:
         router = RecordingRouter(hold=hold)
         runner = _runner(router=router, clock=_Clock(), inbound_queue_size=4)
         task = asyncio.create_task(runner.run())
-        records: list[Any] = []
-        sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
-        try:
-            assert runner.submit(_message_event(50)) is True
-            await wait_until(lambda: router.started.is_set())
-            assert runner.submit(_message_event(51)) is True
-            assert runner.pending_inbound == 1
-            runner.request_stop()
-            await drain_loop()
-            hold.set()
-            await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
-        finally:
-            hold.set()
-            logger.remove(sink_id)
+        with capture_log_records() as records:
+            try:
+                assert runner.submit(_message_event(50)) is True
+                await wait_until(lambda: router.started.is_set())
+                assert runner.submit(_message_event(51)) is True
+                assert runner.pending_inbound == 1
+                runner.request_stop()
+                await drain_loop()
+                hold.set()
+                await asyncio.wait_for(task, timeout=_WAIT_TIMEOUT)
+            finally:
+                hold.set()
         assert [message.message_id for message in router.received] == ["50"]
         assert runner.pending_inbound == 0
         stop_warnings = [

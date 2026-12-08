@@ -20,7 +20,6 @@ import asyncio
 from typing import Any
 
 import pytest
-from loguru import logger
 
 from packages.harness.core.background_tasks import (
     BackgroundTaskManager,
@@ -34,13 +33,7 @@ from packages.harness.core.context import session_id_var
 from packages.harness.core.enums import TaskStatus
 from packages.harness.core.errors import BusinessException
 from tests.async_wait import drain_loop
-
-
-def _capture_records() -> tuple[list[Any], Any]:
-    """挂 loguru sink（捕获每一级别，保留 ``message.record``）。"""
-    records: list[Any] = []
-    sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
-    return records, sink_id
+from tests.log_capture import capture_log_records
 
 
 def _termination_records(records: list[Any], *, level: str | None = None) -> list[Any]:
@@ -95,26 +88,22 @@ class TestBackgroundTaskManagerRegistration:
 
     async def test_failed_registered_task_logs_error_once(self) -> None:
         """异常终态的注册任务：终态回调恰落一条 ERROR（不重复）。"""
-        records, sink_id = _capture_records()
         mgr = BackgroundTaskManager()
 
         async def _boom() -> None:
             raise RuntimeError("注册任务崩溃")
 
         task = asyncio.create_task(_boom(), name="boom-task")
-        try:
+        with capture_log_records() as records:
             mgr.register(task)
             with pytest.raises(RuntimeError, match="注册任务崩溃"):
                 await task
             await drain_loop()
-        finally:
-            logger.remove(sink_id)
         errors = _termination_records(records, level="ERROR")
         assert len(errors) == 1
 
     async def test_cancelled_and_completed_tasks_log_nothing(self) -> None:
         """完成与取消的注册任务：终态回调零记录（sink 捕获每一级别）。"""
-        records, sink_id = _capture_records()
         mgr = BackgroundTaskManager()
 
         async def _quick() -> None:
@@ -127,17 +116,17 @@ class TestBackgroundTaskManagerRegistration:
 
         completed = asyncio.create_task(_quick(), name="quick-task")
         cancelled = asyncio.create_task(_wait_gate(), name="cancelled-task")
-        try:
-            mgr.register(completed)
-            mgr.register(cancelled)
-            await completed
-            cancelled.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await cancelled
-            await drain_loop()
-        finally:
-            gate.set()
-            logger.remove(sink_id)
+        with capture_log_records() as records:
+            try:
+                mgr.register(completed)
+                mgr.register(cancelled)
+                await completed
+                cancelled.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await cancelled
+                await drain_loop()
+            finally:
+                gate.set()
         assert _termination_records(records) == []
 
 

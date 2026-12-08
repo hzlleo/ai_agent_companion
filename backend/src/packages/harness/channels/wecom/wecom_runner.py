@@ -75,7 +75,7 @@ from packages.harness.channels.channel_models import (
 from packages.harness.channels.channel_service import ChannelRouter
 from packages.harness.channels.inbound_workers import (
     INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
-    WorkerStopOutcome,
+    InboundStop,
     next_inbound_or_stop,
     stop_inbound_workers,
 )
@@ -237,7 +237,7 @@ class WeComChannelRunner:
         self._worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self._clock = clock
         self._reply_contexts: dict[str, WeComReplyContextModel] = {}
-        self._stop_event = asyncio.Event()
+        self._stop = InboundStop()
         self._workers: list[asyncio.Task[None]] = []
         self._dropped_inbound = 0
         self._last_stats_ms = self._clock()
@@ -289,27 +289,28 @@ class WeComChannelRunner:
 
     def request_stop(self) -> None:
         """停止接单——在途回复的有界收尾与连接关闭由 ``run()`` 完成。"""
-        self._stop_event.set()
+        self._stop.set()
 
     @property
     def stop_requested(self) -> bool:
         """是否已请求停机。"""
-        return self._stop_event.is_set()
+        return self._stop.is_set()
 
     async def run(self) -> None:
         """启动入站消费与长连接 supervisor（长生命周期——装配方托管后台任务）。
 
-        停机三步（本方法掌控顺序——连接存活到 worker 收尾之后）：
+        停机三步（本方法掌控顺序）：
 
-            1. ``request_stop()`` 只停止接单（``_handle_callback`` 丢弃后续回调）；
-            2. 等待「supervisor 结束」与「停机请求」二者先到者——停机先到时
-               以有界等待让在途回复做完（此时连接与收帧循环仍在服务应答），
-               然后才请求客户端停机；
-            3. supervisor 先结束（被踢 / 订阅被拒 / 其它失败）则跳过有界等待
-               ——worker 以 0 上限立即取消收口，supervisor 的异常原样上抛。
+            1. 停止接单——``request_stop()`` 只置停机请求；``_handle_callback``
+               丢弃此后到达的回调，worker 不再开始新的消息；
+            2. 连接与收帧循环保留到 worker 收尾完成——以配置的上限等在途回复
+               做完（收帧循环仍在解析应答）；supervisor 若在此期间先结束（被踢 /
+               重连被拒 / 其它失败），等待随即终止；
+            3. 关连接——请求客户端停机，等 supervisor 结束，其异常原样上抛。
 
-        强制取消路径（app 层 ``cancel`` 兜底落在有界等待途中）：``finally``
-        收干净 stop waiter / supervisor / worker，不留悬空任务。
+        停机请求之前 supervisor 先结束（被踢 / 订阅被拒 / 其它失败）不走三步：
+        worker 以 0 上限立即取消收口。强制取消路径（app 层 ``cancel`` 兜底落在
+        有界等待途中）：``finally`` 收干净 stop waiter / supervisor / worker。
         """
         self._client.set_callback_handler(self._handle_callback)
         for index in range(self._worker_count):
@@ -324,18 +325,19 @@ class WeComChannelRunner:
             self._reply_window_ms,
         )
         supervisor = asyncio.create_task(self._client.run(), name="wecom-supervisor")
-        stop_waiter = asyncio.create_task(self._stop_event.wait())
-        outcome: WorkerStopOutcome | None = None
+        stop_waiter = asyncio.create_task(self._stop.wait())
         try:
             await asyncio.wait(
                 {supervisor, stop_waiter}, return_when=asyncio.FIRST_COMPLETED
             )
             if stop_waiter.done() and not supervisor.done():
-                outcome = await stop_inbound_workers(  # 步骤 2——客户端不动
+                await stop_inbound_workers(  # 步骤 2——客户端不动
                     self._workers,
                     self._inbound_queue,
                     timeout=self._worker_drain_timeout_seconds,
                     channel="企微",
+                    stop=self._stop,
+                    abort_on=supervisor,
                 )
                 self._client.request_stop()  # 步骤 3
                 await supervisor
@@ -346,22 +348,15 @@ class WeComChannelRunner:
                 supervisor.cancel()
             await asyncio.gather(stop_waiter, supervisor, return_exceptions=True)
             if self._workers:
-                outcome = await stop_inbound_workers(  # supervisor 先结束 / 强制取消
+                await stop_inbound_workers(  # supervisor 先结束 / 强制取消
                     self._workers,
                     self._inbound_queue,
                     timeout=0.0,
                     channel="企微",
+                    stop=self._stop,
                 )
-            stopped = outcome if outcome is not None else WorkerStopOutcome(
-                finished=0, cancelled=0, dropped=0
-            )
             logger.info(
-                "企微通道 runner 已停止: dropped_inbound={}, finished={}, "
-                "cancelled={}, dropped_by_stop={}",
-                self._dropped_inbound,
-                stopped.finished,
-                stopped.cancelled,
-                stopped.dropped,
+                "企微通道 runner 已停止: dropped_inbound={}", self._dropped_inbound
             )
 
     # ------------------------------------------------------------------
@@ -377,7 +372,7 @@ class WeComChannelRunner:
         Args:
             frame: 回调帧（消息 / 事件）。
         """
-        if self._stop_event.is_set():
+        if self._stop.is_set():
             logger.debug(
                 "企微 runner 已请求停机（丢弃该回调——不再接单）: cmd={}", frame.cmd
             )
@@ -476,7 +471,7 @@ class WeComChannelRunner:
     async def _worker_loop(self) -> None:
         """入站 worker（停机感知取数；路由器自身恒不抛——双重隔离）。"""
         while True:
-            inbound = await next_inbound_or_stop(self._inbound_queue, self._stop_event)
+            inbound = await next_inbound_or_stop(self._inbound_queue, self._stop)
             if inbound is None:
                 return
             try:

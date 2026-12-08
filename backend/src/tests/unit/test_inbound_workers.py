@@ -1,12 +1,13 @@
-"""inbound_workers 模块测试——共享 worker 停放的五步语义（零真实等待）。
+"""inbound_workers 模块测试——共享 worker 停放的四步语义与取走未交付的账本。
 
 覆盖矩阵：
 
-    - ``next_inbound_or_stop``：取到消息 / 空队列停机退出 / 消息与停机同时
-      就绪时停机胜出（已取出的消息放回队列）；
-    - ``stop_inbound_workers``：在途 worker 有界做完（空闲即退）、未开始的
-      先清即弃并计数、超上限取消、等待期间入队的漏网消息被二次清空兜住、
-      停靠自身被取消仍收干净 worker、无 worker 时只报丢弃数；
+    - ``next_inbound_or_stop``：取到消息 / 空队列停机退出 / 停机先于取数时不取 /
+      取走之后才停机则不交付 / 持有消息时被取消则登记账本；
+    - ``stop_inbound_workers``：在途 worker 有界做完（空闲即退）、队列里的未开始
+      消息一次清点、超过上限取消、等待期间入队的消息照旧计入、``abort_on`` 先
+      结束即终止等待、停靠自身被取消仍收干净 worker 并计数、无 worker 时只报
+      丢弃数、取走未交付的消息并入计数（上限 0 多 worker / 满队列两种形态）；
     - 丢弃非零时恰一条 WARNING（经 loguru sink 按级别与来源函数过滤）。
 
 零真实等待：有界等待以事件门与让出收敛驱动；仅「超过上限被取消」用例以
@@ -19,15 +20,19 @@ import asyncio
 from typing import Any
 
 import pytest
-from loguru import logger
 
 from packages.harness.channels.channel_models import ChannelType, InboundMessageModel
 from packages.harness.channels.inbound_workers import (
-    WorkerStopOutcome,
+    InboundStop,
     next_inbound_or_stop,
     stop_inbound_workers,
 )
-from tests.async_wait import drain_loop
+from tests.async_wait import (
+    capture_loop_exceptions,
+    drain_loop,
+    unretrieved_exceptions,
+)
+from tests.log_capture import capture_log_records
 
 _WAIT_TIMEOUT: float = 2.0
 
@@ -41,6 +46,19 @@ def _message(message_id: str) -> InboundMessageModel:
         sender_id="u1",
         text="你好",
     )
+
+
+class _SignalQueue(asyncio.Queue[InboundMessageModel]):
+    """取走一条消息后立刻置位 ``taken`` 的队列（钉住「取走之后、交付之前」的窗口）。"""
+
+    def __init__(self, maxsize: int = 8) -> None:
+        super().__init__(maxsize)
+        self.taken = asyncio.Event()
+
+    async def get(self) -> InboundMessageModel:
+        item = await super().get()
+        self.taken.set()
+        return item
 
 
 class _Handler:
@@ -63,12 +81,12 @@ class _Handler:
 
 async def _worker_loop(
     queue: asyncio.Queue[InboundMessageModel],
-    stop_event: asyncio.Event,
+    stop: InboundStop,
     handler: _Handler,
 ) -> None:
     """被测 worker 循环（停机感知取数——与三个 runner 同一形态）。"""
     while True:
-        message = await next_inbound_or_stop(queue, stop_event)
+        message = await next_inbound_or_stop(queue, stop)
         if message is None:
             return
         await handler(message)
@@ -78,22 +96,18 @@ def _harness(
     handler: _Handler,
     *,
     worker_count: int,
-) -> tuple[asyncio.Queue[InboundMessageModel], asyncio.Event, list[asyncio.Task[None]]]:
-    """构造被测队列 + 停机事件 + worker 任务组。"""
-    queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(maxsize=8)
-    stop_event = asyncio.Event()
+    queue: asyncio.Queue[InboundMessageModel] | None = None,
+) -> tuple[asyncio.Queue[InboundMessageModel], InboundStop, list[asyncio.Task[None]]]:
+    """构造被测队列 + 停机对象 + worker 任务组。"""
+    inbound_queue: asyncio.Queue[InboundMessageModel] = (
+        queue if queue is not None else asyncio.Queue(maxsize=8)
+    )
+    stop = InboundStop()
     workers = [
-        asyncio.create_task(_worker_loop(queue, stop_event, handler), name=f"worker-{index}")
+        asyncio.create_task(_worker_loop(inbound_queue, stop, handler), name=f"worker-{index}")
         for index in range(worker_count)
     ]
-    return queue, stop_event, workers
-
-
-def _capture_records() -> tuple[list[Any], Any]:
-    """挂 loguru sink（捕获每一级别，保留 ``message.record``）。"""
-    records: list[Any] = []
-    sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
-    return records, sink_id
+    return inbound_queue, stop, workers
 
 
 def _stop_warnings(records: list[Any]) -> list[Any]:
@@ -110,38 +124,55 @@ class TestNextInboundOrStop:
     async def test_next_returns_the_message_when_the_queue_has_one(self) -> None:
         """队列有一条消息且未停机：取到该消息且队列清空。"""
         queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(maxsize=8)
-        stop_event = asyncio.Event()
+        stop = InboundStop()
         await queue.put(_message("m1"))
         message = await asyncio.wait_for(
-            next_inbound_or_stop(queue, stop_event), timeout=_WAIT_TIMEOUT
+            next_inbound_or_stop(queue, stop), timeout=_WAIT_TIMEOUT
         )
         assert message is not None
         assert message.message_id == "m1"
         assert queue.empty() is True
+        assert stop.undelivered == []
 
     async def test_next_returns_none_when_a_stop_is_requested_on_an_empty_queue(self) -> None:
         """空队列且已请求停机：返回 ``None``（worker 循环据此退出）。"""
         queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(maxsize=8)
-        stop_event = asyncio.Event()
-        stop_event.set()
+        stop = InboundStop()
+        stop.set()
         message = await asyncio.wait_for(
-            next_inbound_or_stop(queue, stop_event), timeout=_WAIT_TIMEOUT
+            next_inbound_or_stop(queue, stop), timeout=_WAIT_TIMEOUT
         )
         assert message is None
 
-    async def test_next_returns_none_when_a_stop_is_requested_and_a_message_is_queued(
-        self,
-    ) -> None:
-        """消息与停机同时就绪：停机胜出（返回 ``None``），已取出的消息放回队列。"""
+    async def test_next_leaves_the_message_when_a_stop_is_requested_first(self) -> None:
+        """停机先于取数：不取——返回 ``None``，消息原样留在队列里等停放清点。"""
         queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(maxsize=8)
-        stop_event = asyncio.Event()
+        stop = InboundStop()
         await queue.put(_message("m1"))
-        stop_event.set()
+        stop.set()
         message = await asyncio.wait_for(
-            next_inbound_or_stop(queue, stop_event), timeout=_WAIT_TIMEOUT
+            next_inbound_or_stop(queue, stop), timeout=_WAIT_TIMEOUT
         )
         assert message is None
         assert queue.qsize() == 1
+        assert stop.undelivered == []
+
+    async def test_a_worker_holding_a_message_hands_it_to_the_stop_when_cancelled(
+        self,
+    ) -> None:
+        """取走之后、交付之前 worker 被取消：消息登记账本，不丢也不开始。"""
+        queue = _SignalQueue()
+        stop = InboundStop()
+        handler = _Handler()
+        worker = asyncio.create_task(_worker_loop(queue, stop, handler))
+        await queue.put(_message("m1"))
+        await asyncio.wait_for(queue.taken.wait(), timeout=_WAIT_TIMEOUT)
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(worker, timeout=_WAIT_TIMEOUT)
+        assert handler.handled == []
+        assert queue.empty() is True
+        assert [item.message_id for item in stop.undelivered] == ["m1"]
 
 
 class TestStopInboundWorkers:
@@ -149,20 +180,17 @@ class TestStopInboundWorkers:
         """有界等待：在途 worker 做完、空闲 worker 见停机即退（无人被取消、零丢弃零告警）。"""
         gate = asyncio.Event()
         handler = _Handler(gate=gate)
-        queue, stop_event, workers = _harness(handler, worker_count=2)
+        queue, stop, workers = _harness(handler, worker_count=2)
         await queue.put(_message("held"))
         await drain_loop()
-        stop_event.set()
-        records, sink_id = _capture_records()
-        stop_task = asyncio.create_task(
-            stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试")
-        )
-        try:
+        stop.set()
+        with capture_log_records() as records:
+            stop_task = asyncio.create_task(
+                stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop)
+            )
             await drain_loop()
             gate.set()
             outcome = await asyncio.wait_for(stop_task, timeout=_WAIT_TIMEOUT)
-        finally:
-            logger.remove(sink_id)
         assert outcome.finished == 2
         assert outcome.cancelled == 0
         assert outcome.dropped == 0
@@ -171,45 +199,38 @@ class TestStopInboundWorkers:
         assert _stop_warnings(records) == []
 
     async def test_stop_drops_a_queued_message_before_an_idle_worker_takes_it(self) -> None:
-        """停机后排队未开始的消息在等待前被丢弃（空闲 worker 不会取走它）。
-
-        消息在无取数者注册的窗口入队（在途 worker 已被闸门占住、空闲 worker
-        尚未启动），随后同一同步块内启动空闲 worker 与停靠任务——首次清空
-        在停靠任务第一步同步执行，先于空闲 worker 的取数轮转。
-        """
+        """停机后排队未开始的消息不会被空闲 worker 取走，最后计入丢弃。"""
         gate = asyncio.Event()
         handler = _Handler(gate=gate)
-        queue, stop_event, workers = _harness(handler, worker_count=1)
+        queue, stop, workers = _harness(handler, worker_count=1)
         await queue.put(_message("held"))
         await drain_loop()
         await queue.put(_message("queued"))
-        records, sink_id = _capture_records()
-        try:
-            stop_event.set()
-            idle = asyncio.create_task(_worker_loop(queue, stop_event, handler), name="worker-idle")
+        with capture_log_records() as records:
+            stop.set()
+            idle = asyncio.create_task(_worker_loop(queue, stop, handler), name="worker-idle")
             stop_task = asyncio.create_task(
-                stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试")
+                stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop)
             )
             gate.set()
             outcome = await asyncio.wait_for(stop_task, timeout=_WAIT_TIMEOUT)
             await asyncio.wait_for(idle, timeout=_WAIT_TIMEOUT)
-        finally:
-            logger.remove(sink_id)
         assert handler.handled == ["held"]
         assert outcome.dropped == 1
         assert len(_stop_warnings(records)) == 1
         assert workers == []
+        assert queue.empty() is True
 
     async def test_stop_cancels_a_worker_that_exceeds_the_bound(self) -> None:
         """超过上限（0 = 不等待）的在途 worker 被取消，处理器见到取消。"""
         gate = asyncio.Event()
         handler = _Handler(gate=gate)
-        queue, stop_event, workers = _harness(handler, worker_count=1)
+        queue, stop, workers = _harness(handler, worker_count=1)
         await queue.put(_message("stuck"))
         await drain_loop()
-        stop_event.set()
+        stop.set()
         outcome = await asyncio.wait_for(
-            stop_inbound_workers(workers, queue, timeout=0.0, channel="测试"),
+            stop_inbound_workers(workers, queue, timeout=0.0, channel="测试", stop=stop),
             timeout=_WAIT_TIMEOUT,
         )
         assert outcome.cancelled == 1
@@ -218,19 +239,15 @@ class TestStopInboundWorkers:
         assert workers == []
 
     async def test_stop_counts_what_was_enqueued_during_the_wait(self) -> None:
-        """有界等待期间入队的漏网消息被第二次清空兜住并计数。
-
-        在途 worker 在等待期间做完（闸门放开）后回到取数：停机已到，它不再
-        开始这条新消息而是退出；消息留在队列里，由第二次清空计数。
-        """
+        """有界等待期间入队的消息不会被做完手上消息的 worker 取走，最后计入丢弃。"""
         gate = asyncio.Event()
         handler = _Handler(gate=gate)
-        queue, stop_event, workers = _harness(handler, worker_count=1)
+        queue, stop, workers = _harness(handler, worker_count=1)
         await queue.put(_message("held"))
         await drain_loop()
-        stop_event.set()
+        stop.set()
         stop_task = asyncio.create_task(
-            stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试")
+            stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop)
         )
         await drain_loop()
         await queue.put(_message("late"))
@@ -240,37 +257,156 @@ class TestStopInboundWorkers:
         assert handler.handled == ["held"]
         assert handler.cancelled == 0
 
-    async def test_stop_cancelled_during_the_wait_still_cancels_the_worker(self) -> None:
-        """停靠自身在等待途中被取消：``finally`` 仍取消并收集 worker（不留悬空任务）。"""
+    async def test_stop_cancelled_during_the_wait_still_cancels_and_counts(self) -> None:
+        """停靠自身在等待途中被取消：worker 仍被取消、队列里的消息仍被计数并告警。"""
         gate = asyncio.Event()
         handler = _Handler(gate=gate)
-        queue, stop_event, workers = _harness(handler, worker_count=1)
+        queue, stop, workers = _harness(handler, worker_count=1)
         await queue.put(_message("held"))
         await drain_loop()
-        stop_event.set()
-        stop_task = asyncio.create_task(
-            stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试")
-        )
-        await drain_loop()
-        stop_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(stop_task, timeout=_WAIT_TIMEOUT)
+        await queue.put(_message("queued"))
+        stop.set()
         worker = workers[0]
+        with capture_log_records() as records:
+            stop_task = asyncio.create_task(
+                stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop)
+            )
+            await drain_loop()
+            stop_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(stop_task, timeout=_WAIT_TIMEOUT)
         assert worker.done() is True
         assert worker.cancelled() is True
         assert handler.cancelled == 1
+        assert queue.empty() is True
+        assert len(_stop_warnings(records)) == 1
 
     async def test_stop_without_workers_reports_the_dropped_count(self) -> None:
         """无 worker：零收尾读数 + 丢弃数如实上报。"""
         queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(maxsize=8)
+        stop = InboundStop()
         await queue.put(_message("only"))
         workers: list[asyncio.Task[None]] = []
         outcome = await asyncio.wait_for(
-            stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试"),
+            stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop),
             timeout=_WAIT_TIMEOUT,
         )
-        assert isinstance(outcome, WorkerStopOutcome)
         assert outcome.finished == 0
         assert outcome.cancelled == 0
         assert outcome.dropped == 1
-        assert workers == []
+        assert queue.empty() is True
+
+    async def test_a_stop_requested_right_after_the_take_is_not_delivered(self) -> None:
+        """取走之后一轮才请求停机：不交付——消息由账本计入丢弃，处理器从未见到它。"""
+        queue = _SignalQueue()
+        stop = InboundStop()
+        handler = _Handler()
+        worker = asyncio.create_task(_worker_loop(queue, stop, handler))
+        await queue.put(_message("m1"))
+        await asyncio.wait_for(queue.taken.wait(), timeout=_WAIT_TIMEOUT)
+        stop.set()
+        with capture_log_records() as records:
+            outcome = await asyncio.wait_for(
+                stop_inbound_workers([worker], queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop),
+                timeout=_WAIT_TIMEOUT,
+            )
+        assert handler.handled == []
+        assert outcome.dropped == 1
+        assert outcome.finished == 1
+        assert outcome.cancelled == 0
+        assert len(_stop_warnings(records)) == 1
+        assert queue.empty() is True
+        assert stop.undelivered == []
+
+    async def test_bound_zero_with_two_workers_counts_the_taken_message(self) -> None:
+        """上限 0 且有两个 worker：刚被取走的消息不转手、不开始，计入丢弃。"""
+        queue = _SignalQueue()
+        stop = InboundStop()
+        handler = _Handler()
+        workers = [
+            asyncio.create_task(_worker_loop(queue, stop, handler), name=f"worker-{index}")
+            for index in range(2)
+        ]
+        await drain_loop()
+        await queue.put(_message("m1"))
+        await asyncio.wait_for(queue.taken.wait(), timeout=_WAIT_TIMEOUT)
+        stop.set()
+        with capture_log_records() as records:
+            outcome = await asyncio.wait_for(
+                stop_inbound_workers(workers, queue, timeout=0.0, channel="测试", stop=stop),
+                timeout=_WAIT_TIMEOUT,
+            )
+        assert handler.handled == []
+        assert outcome.dropped == 1
+        assert len(_stop_warnings(records)) == 1
+        assert queue.empty() is True
+        assert stop.undelivered == []
+
+    async def test_a_taken_message_is_counted_even_when_the_queue_is_full(self) -> None:
+        """取走后队列又被填满：取走的那条不回队列（回不去），与队列里的一并计入丢弃。"""
+        queue = _SignalQueue(maxsize=2)
+        stop = InboundStop()
+        handler = _Handler()
+        worker = asyncio.create_task(_worker_loop(queue, stop, handler))
+        await queue.put(_message("m1"))
+        await asyncio.wait_for(queue.taken.wait(), timeout=_WAIT_TIMEOUT)
+        await queue.put(_message("m2"))
+        await queue.put(_message("m3"))
+        stop.set()
+        outcome = await asyncio.wait_for(
+            stop_inbound_workers([worker], queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop),
+            timeout=_WAIT_TIMEOUT,
+        )
+        assert handler.handled == []
+        assert outcome.dropped == 3
+        assert queue.empty() is True
+
+    async def test_the_abort_task_ends_the_wait(self) -> None:
+        """``abort_on`` 先结束：在途 worker 不再等上限，立即取消并计数，且不留未被取回的异常。"""
+        gate = asyncio.Event()
+        handler = _Handler(gate=gate)
+        queue, stop, workers = _harness(handler, worker_count=1)
+        await queue.put(_message("held"))
+        await drain_loop()
+        stop.set()
+        abort_gate = asyncio.Event()
+        abort_task = asyncio.create_task(abort_gate.wait(), name="supervisor")
+        with capture_loop_exceptions() as loop_contexts:
+            stop_task = asyncio.create_task(
+                stop_inbound_workers(
+                    workers, queue, timeout=5.0, channel="测试", stop=stop, abort_on=abort_task
+                )
+            )
+            await drain_loop()
+            assert stop_task.done() is False
+            abort_gate.set()
+            outcome = await asyncio.wait_for(stop_task, timeout=_WAIT_TIMEOUT)
+            await drain_loop()
+        assert outcome.finished == 0
+        assert outcome.cancelled == 1
+        assert handler.cancelled == 1
+        assert unretrieved_exceptions(loop_contexts) == []
+
+    async def test_the_outcome_is_logged_once_per_stop(self) -> None:
+        """收尾读数随恰一条 INFO 写出（来源函数 stop_inbound_workers）。"""
+        gate = asyncio.Event()
+        handler = _Handler(gate=gate)
+        queue, stop, workers = _harness(handler, worker_count=1)
+        await queue.put(_message("held"))
+        await queue.put(_message("queued"))
+        await drain_loop()
+        stop.set()
+        with capture_log_records() as records:
+            stop_task = asyncio.create_task(
+                stop_inbound_workers(workers, queue, timeout=_WAIT_TIMEOUT, channel="测试", stop=stop)
+            )
+            await drain_loop()
+            gate.set()
+            await asyncio.wait_for(stop_task, timeout=_WAIT_TIMEOUT)
+        infos = [
+            record
+            for record in records
+            if record["level"].name == "INFO"
+            and record["function"] == "stop_inbound_workers"
+        ]
+        assert len(infos) == 1

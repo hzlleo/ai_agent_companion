@@ -4,16 +4,16 @@
 
 1. Scope: ledger T29–T32 as the user decided them. T29: a stop request during the WeCom handshake or the subscribe wait no longer sends a command, waits for a timeout or reports a rejection. T30, scheme A: the WeCom runner stops in three steps — stop accepting, let in-flight replies finish while the connection and the receive loop stay up (bounded), then close; the same worker stop is folded into the WhatsApp and QQ runners. T31: a background task that ends with an exception is logged when it ends. T32: the shutdown counts are measured and returned. Branch `fix/stop-path-t30a` on main `ce7b0c7`; slice name `stop-path-t30a`. The slice absorbs the shelved branch `fix/stop-path-t29-t32`, whose T29, T31 and T32 implementations were reviewed twice; its T30 implementation was shown not to deliver what it claimed and is replaced here.
 2. Why the shelved T30 could not work: the runner's `request_stop()` stops the client at once; the client's receive loop exits and the connection closes before the runner's workers are awaited — measured again on this tree (§0.2): an in-flight reply is cancelled outright today. Under the shelved sentinel-first drain the reply would have finished only to fail to send, as that slice's second review showed with the real router.
-3. Scheme A in the runner: `request_stop()` only stops accepting (the runner's own event); `run()` awaits either the client's supervisor or the stop request; on a stop request it finishes the in-flight workers within the bound while the client is untouched, and only then calls `client.request_stop()` and awaits the supervisor. When the supervisor ends first — kicked, rejected, failed — the workers are cancelled at once and the supervisor's exception is re-raised as today.
-4. One worker stop for three runners: a new module `channels/inbound_workers.py` holds `next_inbound_or_stop` (the stop-aware take a worker loop uses) and `stop_inbound_workers` (five steps: drain and count → bounded wait → cancel those still running → gather → drain and count again; one WARNING with the dropped count when it is not zero). WeCom, QQ and WhatsApp use both; WeCom loses its `None` sentinels.
+3. Scheme A in the runner: `request_stop()` only stops accepting (the runner's own stop); `run()` awaits either the client's supervisor or the stop request; on a stop request it finishes the in-flight workers within the bound while the client is untouched, and only then calls `client.request_stop()` and awaits the supervisor. When the supervisor ends first — kicked, rejected, failed, before the stop request or during the drain — the workers are cancelled at once and the supervisor's exception is re-raised as today.
+4. One worker stop for three runners: a new module `channels/inbound_workers.py` holds `InboundStop` (the stop request and the ledger of messages taken but never delivered), `next_inbound_or_stop` (the stop-aware take a worker loop uses) and `stop_inbound_workers` (four steps: bounded wait → cancel those still running → gather → drain the queue, add the ledger, count once; one WARNING with the count when it is not zero, one INFO with the outcome). WeCom, QQ and WhatsApp use all three; WeCom loses its `None` sentinels.
 5. The bound is a configuration key, as the limit audit classified it: `ServerConfig.shutdown_channel_worker_drain_seconds` — env `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`, default 3.0 — passed to the three runners at assembly; one assembly-time check rejects a value that is not below the channel stop wait, which stays the constant five seconds in this slice.
 6. What three seconds means: an in-flight reply completes a whole generation and its send. A generation usually takes longer than that on the deployment machine (the audit's estimate; not measured) — the bound rescues fast replies and cancels slow ones at the bound, counted and without a false error; that is why it is configurable.
 7. T31 and T32 as shelved: `register()` attaches one terminal callback (ERROR for an exception, nothing for completion or cancellation); `shutdown()` counts from a snapshot, logs what happened, returns `ShutdownOutcome`; the app-level hooks that would now duplicate the manager's lines are removed.
-8. Tests: thirty cases are added and four rewritten across eleven files, with a new file for the shared module; the core case runs the real client on fake transport and proves that a reply is sent during the drain and that the client is stopped only afterwards.
+8. Tests: thirty-eight cases are added and four rewritten across eleven files, with a new file for the shared module; the core case runs the real client on fake transport and proves that a reply is sent during the drain and that the client is stopped only afterwards. Eight of the thirty-eight and a conservation probe were added after the first review, which found that the first shape of the take could lose an accepted message (§7).
 9. Not changed: the heartbeat loop and the backoff (ledger T28), the kicked state, the five-second channel stop wait and the other stop numbers (left to the audit's later slice), the Telegram, Douyin, GUI WeChat and SmsForwarder runners, any wire format.
 10. Out of this slice: the audit's other findings on this path — the three remaining `ServerConfig` stop keys, the scheduler's drain timeout, the `shutdown` default that nobody uses — and the dead `TaskQueue` / `core/cache.py` decision.
-11. The matrix has forty-four rows, listed before the implementation; the acceptance runs the real `ChannelRouter` as the audit asked.
-12. Commits as landed: ledger first (`c7d80c5`), then this book, the implementer's changes with the refreshed assertion baseline, the documents, the review records; the LEDGER slice record last.
+11. The matrix has fifty rows — forty-seven on the unit cases, three on probes, one of them a conservation check on the real QQ and WhatsApp runners; the acceptance runs the real `ChannelRouter` as the audit asked.
+12. Commits as landed: ledger first (`c7d80c5`), then this book, the first delivery (`3d28140`), the fixes of the first review with this record, the review records; the LEDGER slice record last.
 
 ---
 
@@ -77,8 +77,16 @@ T28 (the heartbeat keeps its two stop mechanisms), the three remaining `ServerCo
 ```python
 INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS: Final[float] = 3.0
 
+class InboundStop:
+    """The stop request and the ledger of messages taken but never delivered."""
+    event: asyncio.Event
+    undelivered: list[InboundMessageModel]
+    def set(self) -> None: …
+    def is_set(self) -> bool: …
+    async def wait(self) -> bool: …
+
 async def next_inbound_or_stop(
-    queue: asyncio.Queue[InboundMessageModel], stop_event: asyncio.Event
+    queue: asyncio.Queue[InboundMessageModel], stop: InboundStop
 ) -> InboundMessageModel | None: …
 
 class WorkerStopOutcome: …  # finished: int, cancelled: int, dropped: int — the TaskRecord style
@@ -89,18 +97,22 @@ async def stop_inbound_workers(
     *,
     timeout: float,
     channel: str,
+    stop: InboundStop,
+    abort_on: asyncio.Task[None] | None = None,
 ) -> WorkerStopOutcome: …
 ```
 
-- `next_inbound_or_stop` races `queue.get()` against `stop_event.wait()`; once the stop is requested it returns `None` — no message starts after a stop — and when the take had already completed at that moment it puts the message back, so that the stop's second drain counts it. A worker loop that receives `None` returns. Every wait it creates is cancelled and gathered before it returns.
-- `stop_inbound_workers`, in this order: (1) drain the queue and count what it drops; (2) `asyncio.wait(workers, timeout=timeout)`; (3) cancel every worker still running; (4) gather them all with `return_exceptions=True`; (5) drain the queue again and count. Steps 2 to 4 sit in a `try` whose `finally` performs 3 and 4, so a cancellation that lands in the wait still collects the workers. It clears the caller's list. When the two counts add up to more than zero it writes one WARNING that names the channel and the number of messages that were queued and never started. `WorkerStopOutcome` carries `finished` (done, not cancelled), `cancelled` and `dropped`.
+- **Where a message can be when the stop is requested.** In the queue; taken off the queue but not yet delivered to its handler; or delivered — in flight, entitled to the bounded wait. The first review measured the previous shape of this module losing messages of the second kind (§7): a message put back into a bounded queue can meet a full queue, and the put-back hands it to the next idle worker's take, which may be cancelled before it decides. So the second kind never goes back to the queue. `InboundStop` is the stop request and, on the same object, the ledger of such messages — `undelivered` — which the take and the stop share. The three runners hold one instead of a bare `asyncio.Event`.
+- `next_inbound_or_stop`: when the stop is already requested it returns `None` at once and leaves the queue alone. Otherwise it races `queue.get()` against `stop.wait()`; once the take has completed it looks at `stop.is_set()` again before delivering — decided at the moment of the decision, not on the set `asyncio.wait` returned — and does not deliver once the stop is requested. Between the function returning a message and the first line of the handler there is no suspension, so delivered means started. On every exit on which it holds a message and does not deliver it — a cancellation landing at any of its suspension points included — the message goes to `stop.undelivered`; the two waits it creates are cancelled and gathered on the normal paths and cancelled on the cancellation path.
+- `stop_inbound_workers`, four steps: (1) the bounded wait for the workers, `asyncio.wait(workers, timeout=timeout)`; with `abort_on` given — the WeCom supervisor — the wait also ends when that task ends, because a connection that is gone can no longer deliver a reply; (2) cancel every worker still running; (3) gather them all with `return_exceptions=True` — by then every worker has handed over what it held; (4) drain the queue, add the ledger, count once, clear both. Steps 2 to 4 sit in the `finally`, so a cancellation that lands in the wait still cancels and collects the workers and still counts. It clears the caller's list. One WARNING names the channel and the count when it is not zero; one INFO always carries the outcome, for all three runners — the QQ and WhatsApp `run()` lines used to say nothing about a message cancelled at the bound. `WorkerStopOutcome` carries `finished` (done, not cancelled), `cancelled` and `dropped`.
+- On the abort path the wait is a `gather` wrapper that is cancelled when the wait ends. A cancelled gather finishes with a `CancelledError` exception rather than in the cancelled state, and nobody awaits it; a done callback retrieves it. Without that callback the event loop reports an exception that was never retrieved — found by the main agent's own probe after the fix of the first review, and invisible to every case (§7).
 - `INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS` is the default of the three runners' constructor parameter; the configuration field's default is the same three seconds. The two are defined in layers that cannot import each other, so a same-value test keeps them equal.
 
-**Why one module:** the three runners had three copies of the same shutdown, and the defect lived in all three; the audit records the bound as one key for the three ("同一上限"). **Why drain before the wait:** a message that has not started when the stop arrives must not start — an idle worker would otherwise take it during the wait; that is the user's wording for WhatsApp and QQ (队列中未开始的照旧丢弃并计数), and WeCom follows it so that no new generation begins inside the drain. **Why the second drain:** `submit` checks the stop event before it enqueues, but a call that passed the check just before the stop can land just after the first drain.
+**Why one module:** the three runners had three copies of the same shutdown, and the defect lived in all three; the audit records the bound as one key for the three ("同一上限"). **Why one count at the end and no drain before the wait:** the first review showed that both reasons the first drain claimed were false — the take already refuses a queued message once the stop is requested, and no producer has an `await` between its stop check and its `put_nowait`, so no call can straddle the stop; on every reachable path the first drain was dead weight. What the count has to cover is the queue and the ledger, and both are complete only once the workers are collected.
 
 ### §1.3 The WeCom runner — scheme A
 
-- `request_stop()` sets the runner's own event and nothing else. Its docstring: 停止接单——在途回复的有界收尾与连接关闭由 `run()` 完成.
+- `request_stop()` sets the runner's own stop — `self._stop.set()` — and nothing else. Its docstring: 停止接单——在途回复的有界收尾与连接关闭由 `run()` 完成.
 - `_handle_callback` begins with a stop check: once a stop is requested a callback frame is not enqueued, not deduplicated and registers no reply context — one DEBUG line with the command name.
 - `run()`:
 
@@ -108,39 +120,40 @@ async def stop_inbound_workers(
 self._client.set_callback_handler(self._handle_callback)
 # workers as today
 supervisor = asyncio.create_task(self._client.run(), name="wecom-supervisor")
-stop_waiter = asyncio.create_task(self._stop_event.wait())
-outcome: WorkerStopOutcome | None = None
+stop_waiter = asyncio.create_task(self._stop.wait())
 try:
     await asyncio.wait({supervisor, stop_waiter}, return_when=asyncio.FIRST_COMPLETED)
     if stop_waiter.done() and not supervisor.done():
-        outcome = await stop_inbound_workers(  # step 2 — the client is untouched
+        await stop_inbound_workers(               # step 2 — the client is untouched
             self._workers, self._inbound_queue,
             timeout=self._worker_drain_timeout_seconds, channel="企微",
+            stop=self._stop, abort_on=supervisor,  # a supervisor that ends here ends the wait
         )
-        self._client.request_stop()             # step 3
-        await supervisor                         # the supervisor is still running here
-    supervisor.result()                           # re-raised as before
+        self._client.request_stop()                 # step 3
+        await supervisor                            # the supervisor is still running here
+    supervisor.result()                             # re-raised as before
 finally:
     stop_waiter.cancel()
     if not supervisor.done():
         supervisor.cancel()
     await asyncio.gather(stop_waiter, supervisor, return_exceptions=True)
     if self._workers:
-        outcome = await stop_inbound_workers(   # supervisor ended first, or a forced cancel
-            self._workers, self._inbound_queue, timeout=0.0, channel="企微",
+        await stop_inbound_workers(                 # supervisor ended first, or a forced cancel
+            self._workers, self._inbound_queue, timeout=0.0, channel="企微", stop=self._stop,
         )
-    logger.info("企微通道 runner 已停止: dropped_inbound={}, finished={}, cancelled={}, dropped_by_stop={}", …)
+    logger.info("企微通道 runner 已停止: dropped_inbound={}", self._dropped_inbound)
 ```
 
-- `_worker_loop` takes its message from `next_inbound_or_stop(self._inbound_queue, self._stop_event)`; the queue holds `InboundMessageModel` only; `_shutdown_workers` and the sentinels are gone.
+- `_worker_loop` takes its message from `next_inbound_or_stop(self._inbound_queue, self._stop)`; the queue holds `InboundMessageModel` only; `_shutdown_workers` and the sentinels are gone.
 - The constructor gains keyword-only `worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS`, stored, with an `Args` line; a read-only property `worker_drain_timeout_seconds` exposes it for the assembly tests.
 - The client is not changed by scheme A. During the drain its receive loop keeps resolving acknowledgements and its heartbeat keeps running; a stop request during the handshake or the subscribe wait is handled by T29 when step 3 arrives.
+- The `run()` docstring lists the three steps as the user decided them — stop accepting; the connection and the receive loop stay until the workers are done; then the client is stopped and the supervisor awaited — and names the two paths that are not the three steps: a supervisor that ended before the stop request, and a forced cancel.
 
-**Why the runner owns the sequence and not a hook inside the client:** the runner knows when its workers are done; the client should not call back into it. **Why `supervisor.result()`:** keeps the contract that a rejected subscription ends the runner's task with that exception. **Why zero on the supervisor-first path:** a kicked or failed supervisor has no connection to deliver through; waiting would only delay the shutdown.
+**Why the runner owns the sequence and not a hook inside the client:** the runner knows when its workers are done; the client should not call back into it. **Why `await supervisor` before `supervisor.result()`:** the supervisor is still running after the drain; `result()` on a pending task raises `InvalidStateError` instead of the supervisor's exception. **Why `abort_on`:** a supervisor that dies during the drain — kicked, a rejected reconnect, any failure — leaves no connection to deliver through; without it the runner waits the whole bound for nothing (the first review measured 599.8 ms against a 0.6 s bound, §7). **Why zero on the supervisor-first path:** a kicked or failed supervisor has no connection to deliver through; waiting would only delay the shutdown. **Why no outcome variable in the runner:** the helper writes the outcome itself, once, on every path; the runner's `else WorkerStopOutcome(0, 0, 0)` of the first delivery was unreachable and is gone.
 
 ### §1.4 The QQ and WhatsApp runners
 
-- The constructor parameter and the property as in §1.3; `_worker_loop` uses `next_inbound_or_stop`; `_shutdown_workers` becomes a call of `stop_inbound_workers(..., timeout=self._worker_drain_timeout_seconds, channel="QQ" / "WhatsApp")`. `run()` and `submit` do not change.
+- The constructor parameter and the property as in §1.3; the bare stop event becomes an `InboundStop`; `_worker_loop` uses `next_inbound_or_stop`; `_shutdown_workers` becomes a call of `stop_inbound_workers(..., timeout=self._worker_drain_timeout_seconds, channel="QQ" / "WhatsApp", stop=self._stop)`. `run()` and `submit` do not change otherwise — every `self._stop_event` became `self._stop`.
 - The module docstrings' sentence 关闭时取消 worker 并清空队列（会话级资源零残留）becomes 关闭时在途消息有界做完、未开始的丢弃并计数，队列清空（会话级资源零残留）; the docstrings of `request_stop` say the same.
 
 ### §1.5 The configuration key and the cross-value check
@@ -157,7 +170,7 @@ if settings.server.shutdown_channel_worker_drain_seconds >= _CHANNELS_STOP_TIMEO
     )
 ```
 
-**Why the check is at assembly and not on the model:** the five seconds is an application constant in this slice, and the configuration layer does not import the application; the audit leaves moving that constant to a later slice. A bound at or above the wait would let the application cancel the runner's task in the middle of its drain — the very defect scheme A removes. **Why `>=` and not a margin:** five seconds minus the bound must leave room for closing the connection; how much room that takes is not measured, so the rule states only what is certainly false.
+**Why the check is at assembly and not on the model:** the five seconds is an application constant in this slice, and the configuration layer does not import the application; the audit leaves moving that constant to a later slice. A bound at or above the wait would let the application cancel the runner's task in the middle of its drain — the very defect scheme A removes. The message formats the constant once, in both places where it appears — the first delivery wrote 「5 秒」 literally and then the constant, which under a test's 0.05 s override read "须小于通道停机等待 5 秒（当前 3.0s ≥ 0.05s". **Why `>=` and not a margin:** the close of the connection is not bounded by the margin but by the application's wait and its forced cancel. The first review measured it on a loopback with the project's `open_websocket_connection`: a healthy peer closes in 0.3 ms; a half-dead peer takes 10.01 s — the websockets library's `close_timeout`, which the client does not set — longer than any margin below five seconds whatever the bound. So the margin need not be measured for the check to be right, and that ten-second timeout belongs with the audit's later slice.
 
 ### §1.6 T31 — one terminal log callback at registration (as shelved)
 
@@ -165,15 +178,15 @@ if settings.server.shutdown_channel_worker_drain_seconds >= _CHANNELS_STOP_TIMEO
 
 ### §1.7 T32 — truthful shutdown counts, returned as well as logged (as shelved)
 
-`ShutdownOutcome(waited, late_cancelled)` in the `TaskRecord` style, placed right after the manager class; `shutdown()` returns it. The body: no tasks → zero; `awaited = list(self._tasks)` as the snapshot and the number in the "等待 … 个" line; the same `wait_for(gather(*awaited, return_exceptions=True), timeout)`; on success `ShutdownOutcome(waited=len(awaited), late_cancelled=0)`; on `TimeoutError` the late tasks are those in the current set and not done — they can only have been registered during the wait — cancelled and gathered when there are any, with one WARNING that says the grace period timed out, that every task of the round has finished (the ones still running at the timeout were cancelled) and how many late tasks are being cancelled; `ShutdownOutcome(waited=len(awaited), late_cancelled=len(late))`, or `late_cancelled=0` with the same WARNING minus its last clause. No further line on the timeout path.
+`ShutdownOutcome(waited, late_cancelled)` in the `TaskRecord` style, placed right after the manager class; `shutdown()` returns it. The body: no tasks → zero; `awaited = list(self._tasks)` as the snapshot and the number in the "等待 … 个" line; the same `wait_for(gather(*awaited, return_exceptions=True), timeout)`; on success `ShutdownOutcome(waited=len(awaited), late_cancelled=0)`; on `TimeoutError` the late tasks are those in the current set and not done — they can only have been registered during the wait — cancelled and gathered when there are any, with one WARNING that says the grace period timed out, that every task of the round has ended (the ones still running at the timeout had been sent a cancellation — a task that swallows it ends its own way) and how many late tasks are being cancelled; `ShutdownOutcome(waited=len(awaited), late_cancelled=len(late))`, or `late_cancelled=0` with the same WARNING minus its last clause. No further line on the timeout path. The success line says that the round's tasks have ended, not that they "exited naturally": the first review showed the old wording counting a task that had failed in the grace period (§7).
 
 ### §1.8 Documents
 
 The implementer edits the cited text after reading the whole paragraph (LEDGER 15.3–15.4); the main agent regenerates the env table.
 
-1. `docs/backend/channels.md`: the sentence at 122 about the backoff sleep (Telegram's cannot be interrupted by `request_stop`; WeCom's, Douyin's and GUI WeChat's can); the `优雅停机` row at about 880 and the two neighbouring rows — the WeCom stop in three steps, the handshake and subscribe windows, the bound from the configuration key, queued messages dropped and counted; the QQ and WhatsApp stop rows say that an in-flight message finishes within the bound and queued ones are dropped and counted.
-2. `docs/backend/core.md` at about 256–258: the registration line gains the terminal callback; the timeout sentence says that the round's tasks have been cancelled and finished when the timeout fires and that only late-registered tasks are cancelled by the branch; the return value.
-3. `docs/backend/config.md`: the generated table is regenerated; the hand-written part of the section gains one sentence naming the new key and the rule that it must stay below the channel stop wait.
+1. `docs/backend/channels.md`: the sentence at 122 about the backoff sleep (Telegram's cannot be interrupted by `request_stop`; WeCom's, Douyin's and GUI WeChat's can); the `优雅停机` row at about 880 and the two neighbouring rows — the WeCom stop in three steps, the handshake and subscribe windows, the bound from the configuration key, messages not started dropped and counted (in the queue or just taken), the outcome's INFO line, and a supervisor that ends during the drain ending the wait; the QQ and WhatsApp stop passages say that an in-flight message finishes within the bound and queued ones are dropped and counted, and name the WARNING and the INFO line.
+2. `docs/backend/core.md` at about 256–258: the registration line gains the terminal callback; the timeout sentence says that the round's tasks have been sent a cancellation and have all ended when the timeout fires — a task that swallows the cancellation ends its own way — and that only late-registered tasks are cancelled by the branch; the return value.
+3. `docs/backend/config.md`: the generated table is regenerated; the hand-written part of the section gains one sentence naming the new key, the three runners it covers — WeCom, QQ, WhatsApp — and the rule that it must stay below the channel stop wait. The field's description names the same three, and the template's comment line is regenerated from it.
 
 ---
 
@@ -181,7 +194,7 @@ The implementer edits the cited text after reading the whole paragraph (LEDGER 1
 
 ### §2.1 New — `backend/src/packages/harness/channels/inbound_workers.py`
 
-- §1.2 in full: the constant, `next_inbound_or_stop`, `WorkerStopOutcome`, `stop_inbound_workers`; `__all__` with the four names; a module docstring that states the five steps and why the queue is drained first.
+- §1.2 in full: the constant, `InboundStop`, `next_inbound_or_stop`, `WorkerStopOutcome`, `stop_inbound_workers`; `__all__` with the five names; a module docstring that states where a message can be at a stop, the four steps, and why a taken message goes to the ledger and not back to the queue.
 
 ### §2.2 `backend/src/packages/harness/channels/wecom/wecom_client.py`
 
@@ -206,9 +219,9 @@ The implementer edits the cited text after reading the whole paragraph (LEDGER 1
 
 ### §2.7 `backend/src/packages/harness/config/models.py`, `backend/src/conftest.py`, `backend/red_manifest.toml`
 
-- The `ServerConfig` field (§1.5); the hard override; two `[[probes]]` entries for the new module, one per public function — `stop_inbound_workers` with the six cases of `TestStopInboundWorkers`, `next_inbound_or_stop` with the three of `TestNextInboundOrStop` — each id carrying its class, and no case listed that does not call the function.
+- The `ServerConfig` field (§1.5), its description naming WeCom, QQ and WhatsApp; the hard override; two `[[probes]]` entries for the new module, one per public function — `stop_inbound_workers` with eight cases of `TestStopInboundWorkers`, `next_inbound_or_stop` with four of `TestNextInboundOrStop` and the case that hands a message to the stop — each id carrying its class, and no case listed that does not call the function.
 
-### §2.8 Tests — §3. `backend/src/tests/wecom_fakes.py`: `FakeWeComClient` gains `run_error: Exception | None` and a `fail_now` event — `run()` waits for the event and then raises; `FakeRouter` gains an `entered` event set when a handler starts.
+### §2.8 Tests — §3. `backend/src/tests/wecom_fakes.py`: `FakeWeComClient` gains `run_error: Exception | None` and a `fail_now` event — `run()` waits for the event and then raises; `FakeRouter` gains an `entered` event set when a handler starts. Two shared helpers under `tests/` (LEDGER 1.7 — the first delivery had six copies of the loguru sink): `tests/log_capture.py` with `capture_log_records()`, a context manager that keeps every record's `message.record`; and, in `tests/async_wait.py`, `capture_loop_exceptions()` with `unretrieved_exceptions()` for the event loop's exception reports.
 
 ### §2.9 Documents — §1.8. The main agent regenerates the two generated surfaces of the key: the env table of `docs/backend/config.md` with `cd backend && pixi run python ../scripts/generate_examples_env.py --sync-docs`, and the template `backend/.env.example` with `cd backend && pixi run gen-examples` (a task of `backend/`, not of the root). `pixi run docs-truth` only checks the table.
 
@@ -231,25 +244,33 @@ cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pyte
   src/tests/unit/test_config_settings.py -q --asyncio-mode=auto
 ```
 
-Expected for the implementer: exit 0, `192 passed` — the 162 that exist today and the thirty added (§0.2 counts the ten files).
+Expected on the final tree: exit 0, `200 passed` — the 162 that existed before the slice and the thirty-eight added (§0.2 counts the ten files); the first delivery had thirty of them.
 
 ### §3.2 Cases
 
-Every case is `async def`, waits through events (`wait_until`, `drain_loop`, `asyncio.wait_for` with a two-second budget; a real timeout only where the timeout is the subject, as in the existing `test_shutdown_timeout_force_cancels`), and asserts machine values — never log text. Log records are observed through a loguru sink that keeps `message.record` and filters by `record["level"].name` and `record["function"]`; where a case proves that nothing is logged, the sink captures every level. The fake connection sets `subscribed_event` once the subscribe acknowledgement is queued — the gate the WeCom cases wait on instead of polling.
+Every case is `async def`, waits through events (`wait_until`, `drain_loop`, `asyncio.wait_for` with a two-second budget; a real timeout only where the timeout is the subject, as in the existing `test_shutdown_timeout_force_cancels`), and asserts machine values — never log text. Log records are observed through the shared `capture_log_records()` (`tests/log_capture.py`), which keeps `message.record`; the cases filter by `record["level"].name` and `record["function"]`, and where a case proves that nothing is logged the sink captures every level. The event loop's own exception reports are captured with `capture_loop_exceptions()` (`tests/async_wait.py`) wherever a cancelled gather is involved, and `unretrieved_exceptions()` must come back empty. The fake connection sets `subscribed_event` once the subscribe acknowledgement is queued — the gate the WeCom cases wait on instead of polling.
 
-**`tests/unit/test_inbound_workers.py`** (new) — a local harness: a coroutine that loops over `next_inbound_or_stop` and calls a handler that either records, waits on a gate, or counts its cancellation.
+**`tests/unit/test_inbound_workers.py`** (new) — a local harness: a coroutine that loops over `next_inbound_or_stop` and calls a handler that either records, waits on a gate, or counts its cancellation; and a queue subclass whose `get()` sets a `taken` event right after it removes a message. `taken` is the pin for the window between the take and the delivery: `Event.set()` runs inside the take task before that task completes, so the test's wakeup is queued ahead of the worker's, and the test's next line — `stop.set()` or `worker.cancel()` — runs first in every run.
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
-| `test_next_returns_the_message_when_the_queue_has_one` | one item queued, stop not requested | the item; the queue is empty |
+| `test_next_returns_the_message_when_the_queue_has_one` | one item queued, stop not requested | the item; the queue is empty; the ledger is empty |
 | `test_next_returns_none_when_a_stop_is_requested_on_an_empty_queue` | empty queue, stop requested | `None` |
-| `test_next_returns_none_when_a_stop_is_requested_and_a_message_is_queued` | one item queued and stop requested | `None`; the item is back in the queue |
+| `test_next_leaves_the_message_when_a_stop_is_requested_first` | one item queued, the stop requested before the call | `None`; the item is still in the queue; the ledger is empty |
+| `test_a_worker_holding_a_message_hands_it_to_the_stop_when_cancelled` | one worker; the message taken, `taken` awaited; the worker cancelled before it resumed | `CancelledError`; the handler never ran; the ledger holds exactly that message; the queue is empty |
 | `test_stop_lets_an_inflight_worker_finish_and_ends_idle_workers` | two workers: one held in its handler, one idle; `stop_inbound_workers(timeout=2.0)` as a task; the gate opened during the wait; a sink captures every level | `finished == 2`, `cancelled == 0`, `dropped == 0`; the handler completed; the caller's list is empty; no WARNING |
 | `test_stop_drops_a_queued_message_before_an_idle_worker_takes_it` | one worker held, one idle, one message queued; bound two seconds; gate opened during the wait | the queued message was never handled; `dropped == 1`; exactly one WARNING from `stop_inbound_workers` |
 | `test_stop_cancels_a_worker_that_exceeds_the_bound` | one worker held for good; `timeout=0.0` | `cancelled == 1`, `finished == 0`; the handler saw its cancellation |
 | `test_stop_counts_what_was_enqueued_during_the_wait` | one worker held; the stop as a task with a two-second bound; after `drain_loop()` one message is queued; the gate opened; the worker, done with its handler, finds the stop and returns without starting the new message | `dropped == 1`; the new message was never handled; the first was |
-| `test_stop_cancelled_during_the_wait_still_cancels_the_worker` | one worker held; the stop as a task with a two-second bound; `drain_loop()`; the stop task is cancelled | the worker is cancelled; no task of the harness is left pending |
+| `test_stop_cancelled_during_the_wait_still_cancels_and_counts` | one worker held and one message queued; the stop as a task with a two-second bound; `drain_loop()`; the stop task cancelled | `CancelledError`; the worker is cancelled; the queue is empty; exactly one WARNING — the count is written although the stop itself was cancelled |
 | `test_stop_without_workers_reports_the_dropped_count` | no workers; one message queued | `finished == 0`, `cancelled == 0`, `dropped == 1` |
+| `test_a_stop_requested_right_after_the_take_is_not_delivered` | one worker; the message taken; then `stop.set()`; then `stop_inbound_workers(timeout=2.0)` | the handler never ran; `dropped == 1`, `finished == 1`; one WARNING; the queue is empty; the ledger is empty after the count |
+| `test_bound_zero_with_two_workers_counts_the_taken_message` | two workers idle; one message put and taken by the first; then `stop.set()`; `stop_inbound_workers(timeout=0.0)` | the handler never ran; `dropped == 1`; one WARNING |
+| `test_a_taken_message_is_counted_even_when_the_queue_is_full` | a queue of two; one message taken, then two more put, so the queue is full again; then `stop.set()`; the stop with a two-second bound | the handler never ran; `dropped == 3`; the queue is empty |
+| `test_the_abort_task_ends_the_wait` | one worker held; `stop_inbound_workers(timeout=5.0, abort_on=<a task waiting on a gate>)` as a task; `drain_loop()`; the gate opened | the task is not done before the gate; `finished == 0`, `cancelled == 1`; the handler saw its cancellation; no exception reported as never retrieved |
+| `test_the_outcome_is_logged_once_per_stop` | one worker held and one message queued; the gate opened during the wait | exactly one INFO record whose function is `stop_inbound_workers` |
+
+The three shapes the first review measured as losses are the last four of the stop class: a stop requested one loop batch after the take; bound zero with a second idle worker; a queue refilled to full after the take (§7).
 
 **`tests/unit/test_wecom_client.py`**, class `TestSubscribeAndLifecycle` — the client is built like `_client()` with `request_timeout_seconds=30.0`:
 
@@ -263,15 +284,17 @@ Every case is `async def`, waits through events (`wait_until`, `drain_loop`, `as
 
 `test_subscribe_rejection_raises` keeps passing unchanged.
 
-**`tests/unit/test_wecom_runner.py`**, class `TestLifecycle` — a local `_ReplyRouter` holds each message on a gate, then calls `client.send_markdown_reply(callback_req_id="cb-req-1", …)` through the real client, counting sends, send failures and cancellations. The real client is built as in `test_wecom_client.py` with `request_timeout_seconds=2.0`; a frame reaches it through `connection.push(make_callback_frame(body))` with the body of `_text_frame`. **The wait for "the worker holds the message" is an event, not an empty queue**: the routers set an `entered` event when a handler starts (`FakeRouter` in the fakes module, the local routers too), and the cases wait on it. The queue becomes empty the moment the take completes — before the worker has decided whether a stop request arrived with it — so `pending_inbound == 0` is not a signal that the reply is in flight; under the stop-first rule a stop that lands in that window makes the worker put the message back and leave, and a case that waited on the queue would then measure the wrong thing.
+**`tests/unit/test_wecom_runner.py`**, class `TestLifecycle` — a local `_ReplyRouter` holds each message on a gate, then calls `client.send_markdown_reply(callback_req_id="cb-req-1", …)` through the real client, counting sends, send failures and cancellations. The real client is built as in `test_wecom_client.py` with `request_timeout_seconds=2.0`; a frame reaches it through `connection.push(make_callback_frame(body))` with the body of `_text_frame`. **The wait for "the worker holds the message" is an event, not an empty queue**: the routers set an `entered` event when a handler starts (`FakeRouter` in the fakes module, the local routers too), and the cases wait on it. The queue becomes empty the moment the take completes — before the worker has decided whether a stop request arrived with it — so `pending_inbound == 0` is not a signal that the reply is in flight; under the stop-first rule a stop that lands in that window makes the worker hand the message to the ledger and leave, and a case that waited on the queue would then measure the wrong thing.
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
 | `test_stop_keeps_the_client_until_inflight_replies_finish` | one worker; the first message held, a second queued; `runner.request_stop()`; while the gate is closed: the client's state read; the gate opened | while closed: `client.stop_requested is False`, the connection is open, the runner's task is not done; after: one reply command on the connection, `_ReplyRouter.sent == 1`, `cancelled == 0`; the runner's task finishes within the budget; then `client.stop_requested is True`, the connection is closed, the state is `STOPPED`; `runner.pending_inbound == 0` |
-| `test_stop_cancels_a_reply_that_exceeds_the_bound` | the same with `worker_drain_timeout_seconds=0.0`; the gate never opened | the task finishes within the budget; no reply command; `cancelled == 1`; the client is stopped and the connection closed afterwards; exactly one WARNING from `stop_inbound_workers` |
+| `test_stop_cancels_a_reply_that_exceeds_the_bound` | the same with `worker_drain_timeout_seconds=0.0`; the gate never opened | the task finishes within the budget; no reply command; `cancelled == 1`; the client is stopped and the connection closed afterwards; exactly one WARNING from `stop_inbound_workers`; no exception reported as never retrieved |
 | `test_stop_drops_callbacks_arriving_after_the_stop` | `FakeWeComClient` and `FakeRouter`; `request_stop()`; then `client.emit_frame(_text_frame())`; the task awaited | `router.received == []`; `runner.pending_inbound == 0` |
 | `test_supervisor_failure_stops_workers_at_once` | `FakeWeComClient` with `run_error=RuntimeError("boom")` — its `run()` waits for the fake's `fail_now` event before it raises; a held `FakeRouter`; `worker_drain_timeout_seconds=5.0`; one frame emitted; the router's `entered` awaited; then `fail_now` set | `runner.run()` raises `RuntimeError`; the task ends within the two-second budget; `router` saw one cancellation; `client.stop_requested is False` — a failed supervisor is not stopped by the runner |
 | `test_forced_cancel_during_the_drain_collects_workers_and_supervisor` | the real client; one held reply; `request_stop()`; `drain_loop()`; the runner's task cancelled | the worker saw its cancellation; the fake connection is closed; no task named `wecom-supervisor` remains |
+| `test_a_supervisor_that_ends_during_the_drain_ends_the_wait` | `FakeWeComClient` with `run_error=RuntimeError("boom")`; a held `_CountingRouter`; `worker_drain_timeout_seconds=5.0`; `request_stop()`; `drain_loop()` — the task is not done; then `fail_now` set | the task raises `RuntimeError` within the two-second budget — it does not wait the bound; `router.cancelled == 1`; no exception reported as never retrieved |
+| `test_cancel_without_a_stop_collects_inflight_workers` | the real client; one held reply; no stop requested; the runner's task cancelled | `CancelledError`; `runner.stop_requested is False`; the worker saw its cancellation; the fake connection is closed; no task named `wecom-supervisor` remains |
 
 `test_stop_propagates_to_client` keeps its final assertion and gains one in the middle, with a held `FakeRouter` so that a reply is in flight: right after `request_stop()` the client is not yet stopped.
 
@@ -300,75 +323,85 @@ Every case is `async def`, waits through events (`wait_until`, `drain_loop`, `as
 | `test_app_wecom_channels_lifespan.py` | the same name for the WeCom runner — the file's `FakeWeComRunner` stands in for the real one, which would open a connection; it stores the keyword argument the assembly passes | `app.state.channels_wecom_runner.worker_drain_timeout_seconds == 1.5` |
 | `test_app_whatsapp_lifespan.py` | the same name for the WhatsApp runner | `app.state.channels_whatsapp_runner.worker_drain_timeout_seconds == 1.5` |
 | `test_app_channels_lifespan.py` | `test_worker_drain_bound_not_below_the_channel_stop_wait_is_rejected` — the server section with the key at 5.0 and a channel enabled; `startup_app_state`; then `shutdown_app_state` | `BusinessException` with `CONFIG_INVALID`; the message names the key; the shutdown is idempotent |
-| `test_app_channels_lifespan.py` | `test_a_crashed_channel_task_is_reported_once` — the shape of `test_inflight_crash_harvested_during_shutdown_wait`; a sink for every record | exactly one ERROR record in the window, and its function is `_log_task_termination` — a hook that was kept would add a second one from another function |
+| `test_app_channels_lifespan.py` | `test_a_crashed_channel_task_is_reported_once` — a `GatedCrashRunner` whose `run()` raises only once the case releases it; the sink is attached after startup; then the release, `wait_until(task.done())`, `drain_loop()`, and the shutdown | exactly one ERROR record in the window, and its function is `_log_task_termination` — a hook that was kept would add a second one from another function. No real time: the first delivery used `DelayedCrashRunner`'s 50 ms sleep, which happened to end after the sink was attached (§7) |
 | `test_app_channels_lifespan.py` | `test_hanging_task_cancelled_after_bounded_wait` (rewritten) — it lowers the channel stop wait to 0.05, which the new check would reject against the default bound; its settings now carry the key at 0.0 | unchanged: the task is cancelled after the bounded wait |
 | `test_config_settings.py` | `test_server_worker_drain_bound_defaults_to_three_seconds` — the hard override of the key removed first, so that the field's default is what takes effect | the effective value, the field's default and `INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS` are all `3.0` |
 
-### §3.3 Mutation matrix (one row per clause of §1; listed before the implementation; observed by the main agent with a local executor, then reverted)
+### §3.3 Mutation matrix (one row per clause of §1; written before the implementation, rewritten after the first review; observed by the main agent with a local executor, then reverted)
 
-Codes: W1–W9 are the cases of `test_inbound_workers.py` in the order of §3.2; C1–C3 the three client cases; R1–R5 the five runner cases; P is `test_stop_propagates_to_client`; Q1–Q2 and H1–H2 the QQ and WhatsApp cases; B1–B5 the five manager cases; A1–A5 the five assembly cases in their order above; S1 the settings case.
+Codes: N1–N4 the four cases of `TestNextInboundOrStop` and T1–T11 the eleven of `TestStopInboundWorkers`, in the order of §3.2; C1–C3 the three client cases; R1–R7 the seven runner cases (R5 the forced cancel during the drain, R6 the supervisor that ends during the drain, R7 the cancel without a stop); P is `test_stop_propagates_to_client`; Q1–Q2 and H1–H2 the QQ and WhatsApp cases; B1–B5 the five manager cases; A1–A5 the five assembly cases in their order above; S1 the settings case.
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
 | 1 | no command after a stop in the handshake window | `wecom_client`: the check after the connector removed | C1 |
 | 2 | the subscribe wait is interrupted by a stop | `wecom_client`: `_execute` always takes the plain `wait_for` | C2 |
 | 3 | a cancel leaves no unretrieved future | `wecom_client`: the `CancelledError` branch removed | C3 |
-| 4 | the take is where a worker honours a stop | `inbound_workers`: `next_inbound_or_stop` always `queue.get()` | W2, W4, W5, W7; W3; and the nineteen cases of `test_wecom_runner.py` that stop the runner within a two-second budget — with the stop ignored, every stop waits for the bound |
-| 5 | the stop wins a tie | `inbound_workers`: the take wins when it has completed | W3, W7 |
-| 6 | the queue is drained when there are no workers | `inbound_workers`: the first drain removed | W9 — with workers present the stop-first take already keeps an idle worker from a queued message, which is why W5 stays green here and no row of its own pins it |
-| 7 | the wait is bounded | `inbound_workers`: `timeout=None` | W6; and the four cases of a reply or a handler that exceeds the bound — H2, Q2, R2, R4 — whose budgets expire when nothing cancels a stuck worker |
-| 8 | stragglers are cancelled | `inbound_workers`: the cancel loop removed, gather kept | W6, W8 — both bounded at two seconds; without the cancel neither wait ends — and the five cases of the bound: H2, Q2, R2, R4, R5 |
-| 9 | and collected | `inbound_workers`: neither cancel nor gather for pending workers | W6, W8, and the five cases of the bound — H2, Q2, R2, R4, R5 |
-| 10 | what arrives during the wait is counted | `inbound_workers`: the second drain removed | W7 |
-| 11 | the drop is reported | `inbound_workers`: the WARNING removed | W5, R2, Q1, H1 |
-| 12 | and only when something was dropped | `inbound_workers`: the WARNING written unconditionally | W4 |
-| 13 | a cancel in the wait still collects | `inbound_workers`: the `try/finally` removed | W8 |
-| 14 | the counts are measured | `inbound_workers`: `finished` computed from the cancelled workers | W4, W6 |
-| 15 | the client is not stopped by `request_stop` | `wecom_runner`: `request_stop` calls `client.request_stop()` again | R1, P, R5 |
-| 16 | the client is stopped after the drain | `wecom_runner`: the order of the drain and `client.request_stop()` swapped | R1; and P, which reads the client right after the stop |
-| 17 | callbacks after the stop are not queued | `wecom_runner`: the stop check in `_handle_callback` removed | R3 |
-| 18 | a supervisor that ends first means no wait | `wecom_runner`: the `finally` uses the configured bound instead of zero | R4 |
-| 19 | its exception is re-raised | `wecom_runner`: `supervisor.result()` replaced by `await supervisor` inside a `try/except Exception` | R4 |
-| 20 | a forced cancel collects the supervisor | `wecom_runner`: the supervisor not cancelled in the `finally` | R5 |
-| 21 | and the workers | `wecom_runner`: the workers not stopped in the `finally` | R5 |
-| 22 | QQ: in flight finishes | `qq_runner`: workers cancelled before the helper's wait | Q1 |
-| 23 | QQ: within the bound | `qq_runner`: the helper called with `timeout=0.0` | Q1 |
-| 24 | QQ: queued dropped | `qq_runner`: `_shutdown_workers` no longer calls the helper's drain (the call removed, queue left) | Q1 |
-| 25 | WhatsApp: in flight finishes | `whatsapp_runner`: as row 22 | H1 |
-| 26 | WhatsApp: within the bound | `whatsapp_runner`: as row 23 | H1 |
-| 27 | WhatsApp: queued dropped | `whatsapp_runner`: as row 24 | H1 |
-| 28 | the default is three seconds | `models.py`: the field's default changed to `1.0` | S1 |
-| 29 | the two defaults agree | `inbound_workers`: the constant changed to `2.0` | S1 |
-| 30 | QQ receives the setting | `main.py`: the QQ construction without the argument | A1 |
-| 31 | WeCom receives it | `main.py`: the WeCom construction without the argument | A2 |
-| 32 | WhatsApp receives it | `main.py`: the WhatsApp construction without the argument | A3 |
-| 33 | the bound is checked | `main.py`: the cross-value check removed | A4 |
-| 34 | at the boundary | `main.py`: `>=` replaced by `>` | A4 |
-| 35 | a crash is reported once | `main.py`: `_log_channel_task_termination` kept with one registration | A5 |
-| 36 | a failed task is logged at registration | `background_tasks`: the callback not attached | B1; and A5, which counts that callback's line |
-| 37 | only failures | `background_tasks`: the callback logs cancelled tasks too | B2 |
-| 38 | the waited count is a snapshot | `background_tasks`: `awaited` is the live set | B3, B4 |
-| 39 | late tasks are cancelled | `background_tasks`: the timeout branch does not cancel them | B4 |
-| 40 | late means registered during the drain | `background_tasks`: `late` computed from `awaited` | B4 |
-| 41 | no tasks is a zero outcome | `background_tasks`: the early return reports `waited=1` | B5 |
-| 42 | the runner drains before it closes | the probe of §0.2 re-run on the implementation: the reply frame count with a held reply | 1 reply frame, 0 workers cancelled |
-| 43 | the bound rescues fast replies only | the probe with the bound at 0.0 | 0 reply frames, 1 cancellation, one WARNING |
-| 44 | the real router delivers during the drain | a probe with the real `ChannelRouter` on a fake chat service whose reply is gated: the reply reaches the fake connection before the client is stopped | reply command 1; ERROR records 0 |
+| 4 | the delivery is decided on the stop at the moment of the decision | `inbound_workers`: the `not stop.is_set()` condition of the delivery removed | T7, T8, T9 |
+| 5 | a stop that precedes the take leaves the message in the queue | `inbound_workers`: the early return removed | N3 |
+| 6 | a held message is handed over on every exit that does not deliver it | `inbound_workers`: the hand-over in the `finally` removed | T7, T8, T9, N4 |
+| 7 | the wait is bounded when no abort task is given | `inbound_workers`: `asyncio.wait(workers)` without a timeout | T3, R4, R7, Q2, H2 |
+| 8 | and when one is | `inbound_workers`: the abort path's wait with `timeout=None` | R2 |
+| 9 | stragglers are cancelled | `inbound_workers`: the cancel loop of the collect step removed, gather kept | T3, T5, Q2, H2, R4, R7 — the WeCom cases that go through the stop-first drain stay green here, because on that path the gather wrapper's cancellation reaches the workers first |
+| 10 | and collected | `inbound_workers`: neither cancel nor gather in the collect step | T3, T5, T10, Q2, H2, R4, R7 |
+| 11 | what is left in the queue is counted at the end | `inbound_workers`: the final drain removed, the ledger alone counted | T2, T4, T5, T6, T9, Q1, H1, R1, R2 |
+| 12 | and so is what the take handed over | `inbound_workers`: the ledger not counted | T7, T8, T9 |
+| 13 | the ledger is cleared once counted | `inbound_workers`: `undelivered.clear()` removed | T7, T8 |
+| 14 | the drop is reported | `inbound_workers`: the WARNING removed | T2, T5, T7, T8, R2, Q1, H1 |
+| 15 | the outcome leaves a line | `inbound_workers`: the INFO removed | T11 |
+| 16 | the counts are measured | `inbound_workers`: `finished` computed from the cancelled workers | T1, T3; and T7, T10, which read `finished` |
+| 17 | steps 2–4 run even when the stop itself is cancelled | `inbound_workers`: the `try/finally` unfolded into a sequence | T5 |
+| 18 | the abort task ends the wait | `inbound_workers`: the abort task left out of the wait | T10, R6 |
+| 19 | the client is not stopped by `request_stop` | `wecom_runner`: `request_stop` calls `client.request_stop()` again | R1, P, R5 |
+| 20 | the client is stopped after the drain | `wecom_runner`: the order of the drain and `client.request_stop()` swapped | R1; and P, R5, which read the client or the task right after the stop |
+| 21 | callbacks after the stop are not queued | `wecom_runner`: the stop check in `_handle_callback` removed | R3 |
+| 22 | a supervisor that ended before the stop means no wait | `wecom_runner`: the `finally` uses the configured bound instead of zero | R4, R7 |
+| 23 | its exception is re-raised | `wecom_runner`: `supervisor.result()` wrapped in `try/except Exception: pass` | R4 |
+| 24 | a forced cancel collects the supervisor | `wecom_runner`: the supervisor not cancelled in the `finally` | R5, R7 |
+| 25 | and the workers | `wecom_runner`: the workers not stopped in the `finally` | R4, R7 |
+| 26 | a supervisor that ends during the drain ends the wait | `wecom_runner`: `abort_on` not passed | R6 |
+| 27 | QQ: in flight finishes | `qq_runner`: workers cancelled before the helper's wait | Q1 |
+| 28 | QQ: within the bound | `qq_runner`: the helper called with `timeout=0.0` | Q1 |
+| 29 | QQ: what is not started is counted | `qq_runner`: the helper replaced by the old cancel-and-clear | Q1 |
+| 30 | WhatsApp: in flight finishes | `whatsapp_runner`: as row 27 | H1 |
+| 31 | WhatsApp: within the bound | `whatsapp_runner`: as row 28 | H1 |
+| 32 | WhatsApp: what is not started is counted | `whatsapp_runner`: as row 29 | H1 |
+| 33 | the default is three seconds | `models.py`: the field's default changed to `1.0` | S1 |
+| 34 | the two defaults agree | `inbound_workers`: the constant changed to `2.0` | S1 |
+| 35 | QQ receives the setting | `main.py`: the QQ construction without the argument | A1 |
+| 36 | WeCom receives it | `main.py`: the WeCom construction without the argument | A2 |
+| 37 | WhatsApp receives it | `main.py`: the WhatsApp construction without the argument | A3 |
+| 38 | the bound is checked | `main.py`: the cross-value check removed | A4 |
+| 39 | at the boundary | `main.py`: `>=` replaced by `>` | A4 |
+| 40 | a crash is reported once | `main.py`: `_log_channel_task_termination` kept with one registration | A5 |
+| 41 | a failed task is logged at registration | `background_tasks`: the callback not attached | B1; and A5, which counts that callback's line |
+| 42 | only failures | `background_tasks`: the callback logs cancelled tasks too | B2 |
+| 43 | the waited count is a snapshot | `background_tasks`: `awaited` is the live set | B3, B4 |
+| 44 | late tasks are cancelled | `background_tasks`: the timeout branch does not cancel them | B4 |
+| 45 | late means registered during the drain | `background_tasks`: `late` computed from `awaited` | B4 |
+| 46 | no tasks is a zero outcome | `background_tasks`: the early return reports `waited=1` | B5 |
+| 47 | a cancelled gather wrapper is retrieved | `inbound_workers`: the done callback that retrieves it removed | T10, R2, R6 |
+| 48 | every accepted message is accounted for | the conservation probe on the real QQ and WhatsApp runners — 1000 rounds each at bound 3.0 and at 0.0, with random worker counts, queue sizes, holds and stop offsets | LOST 0 in all four, handled twice 0, accepted after stop 0, leftover tasks 0; the shape before the fix of the first review lost 2 and 108 of 500 |
+| 49 | the runner drains before it closes | the probe of §0.2 re-run on the implementation | as §3.4 |
+| 50 | the real router delivers during the drain | the probe with the real `ChannelRouter` | reply command 1 before the client is stopped; ERROR 0; no exception never retrieved |
 
-Rows 42–44 are observed by the main agent with the probe, not by the unit executor.
+Rows 48–50 are observed by the main agent with the probes, not by the unit executor.
 
 ### §3.4 Observed
 
-Rows 1–41 were run by the main agent with a local executor (`.omo/handoff/t30a/mutate.py`; not in the repository) on the final tree: each row applied to one file with its anchor required to match exactly once, the eleven test files run without fail-fast under a limit, the file restored and its digest compared, the working tree's status compared before and after. Every row was red, and every failure was in the stated set or in the explained one. The sets in §3.3 are the observed ones; the list written before the implementation differed in ten rows and was corrected here — row 4 (W8 stays green; W3 and nineteen cases of `test_wecom_runner.py` go red), row 5 (the rule itself was reversed, §7), row 6 (W5 stays green; W9 is the pin), rows 7, 8 and 9 (the cases of the bound), row 14 (W6 as well), row 15 (R4 stays green — it never calls `request_stop` before the failure — and R5 goes red), row 16 (P as well), row 36 (A5 as well).
+Rows 1–47 were run by the main agent with a local executor (`.omo/handoff/t30a/mutate.py`; not in the repository) on the final tree: each row applied to one file with its anchor required to match exactly once, the eleven test files run in a process group of their own without fail-fast under a limit, the file restored and its digest compared, the working tree's status compared before and after — `rows=47 rows_mismatched=0`, every row restored clean. The executor kills the whole process group when a row exceeds its limit; until it did, a row that hung left its pytest process behind — four were found and terminated after the first review.
 
-The probes (`.omo/handoff/t30a/probe_stop.py` and `probe_router.py`), five rounds each, identical within a scenario; before = main `ce7b0c7`, after = this tree:
+The sets in §3.3 are the observed ones. The first pass on the first delivery had already corrected ten rows of the list written before it (§7, row 9); the first review then showed that list wrong in one more place — its row 21 named R5 where the case that failed was R4 — which is why R7 exists. After the fix, six rows differed from what the main agent wrote before running them: row 7 (R7 goes through the wait without an abort task as well); rows 9 and 10 (R2, R5 and R6 stay green, because on the stop-first drain the gather wrapper's cancellation reaches the workers first; and row 10 fails T10, which reads the cancellation before anything has collected it); row 16 (T7 and T10 read `finished`); row 20 (R5 as well as P); row 23 (R6's exception surfaces at `await supervisor`, not at `supervisor.result()`). A row added for that last point stayed green and was dropped: `supervisor.result()` follows the `if` in both branches, so one mutation cannot hide the exception.
 
-| Probe | Before (§0.2) | After |
+The probes (`.omo/handoff/t30a/probe_conservation.py` — the first reviewer's stress probe, kept; `probe_stop.py`; `probe_router.py`); before = main `ce7b0c7`, after = this tree:
+
+| Probe | Before | After |
 |---|---|---|
-| row 44 — the real router, a reply in flight, stop, then the gate | the client stopped and the connection closed before the gate; reply commands 0; no log | the client not stopped and the connection open before the gate; reply commands 1; ERROR 0, WARNING 0 |
-| row 42 — the runner, a reply in flight and one queued, stop, the gate opened at once | the reply frame written but its send cancelled; one message and one sentinel left in the queue; no log | reply frames 1; sent 1; cancelled 0; the queue empty |
-| row 43 — the same with the bound at 0.0 | not measured | stop in 0.4 ms; reply frames 0; cancelled 1; one WARNING; the queue empty; ERROR 0 |
-| the bound at 3.0 and the gate never opened | stop in 0.2 ms; nothing logged | stop in 3000.4 ms; reply frames 0; cancelled 1; one WARNING; the queue empty; ERROR 0 |
+| row 48 — conservation on the real QQ and WhatsApp runners, 1000 rounds × two bounds each | not measured on main; on the first delivery, 500 rounds: 2 lost at bound 3.0 and 108 at bound 0.0, on each runner | LOST 0, handled twice 0, accepted after stop 0, leftover tasks 0, runner not finished 0 — in all four |
+| row 50 — the real router, a reply in flight, stop, then the gate | the client stopped and the connection closed before the gate; reply commands 0; no log | the client not stopped and the connection open before the gate; reply commands 1; ERROR 0, WARNING 0 |
+| row 49 — the runner, a reply in flight and one queued, stop, the gate opened at once | the reply frame written but its send cancelled; one message and one sentinel left in the queue; no log | reply frames 1; sent 1; cancelled 0; the queue empty |
+| the bound at 0.0 and the gate never opened | not measured on main | stop in 0.4–0.5 ms; reply frames 0; cancelled 1; one WARNING; the queue empty; ERROR 0 |
+| the bound at 3.0 and the gate never opened | stop in 0.2 ms; nothing logged | stop in 3000.4–3000.5 ms; reply frames 0; cancelled 1; one WARNING; the queue empty; ERROR 0 |
+| the event loop's exception reports, every scenario | not looked at | none — no "exception was never retrieved" in any run. Before the retrieval callback of §1.2 was added, one per run with a reply cancelled at the bound: ten tracebacks in five rounds |
 
 ---
 
@@ -376,7 +409,8 @@ The probes (`.omo/handoff/t30a/probe_stop.py` and `probe_router.py`), five round
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1 | exit 0, 192 passed |
+| Unit (targeted) | §3.1 | exit 0, 200 passed |
+| Conservation | `cd backend && PYTHONPATH=src pixi run python ../.omo/handoff/t30a/probe_conservation.py 1000` | LOST 0 in all four runs |
 | Repo gates | `TMPDIR=/dev/shm/aac-tmp pixi run gates` (after the assertion baseline refresh and the regeneration of the env table) | exit 0 |
 | Static | `cd backend && pixi run lint`; `pixi run typecheck` | clean |
 | Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0; every `harness/channels` and `harness/core` group ≥ 80 % |
@@ -384,7 +418,7 @@ The probes (`.omo/handoff/t30a/probe_stop.py` and `probe_router.py`), five round
 | Mutations | §3.3 | every row red for the stated reason |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice stop-path-t30a` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "A stop request that lands during the WeCom handshake no longer sends a subscribe command, and one that lands while the subscribe acknowledgement is pending interrupts that wait instead of timing out as a rejection. The WeCom runner stops in three steps: it stops accepting, lets in-flight replies finish within `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS` (default 3 s) while the connection and the receive loop stay up, and only then stops the client; a reply that needs longer is cancelled at the bound and counted, without an error line. The QQ and WhatsApp runners give an in-flight message the same bound and drop the queued ones with one warning that counts them. A background task that ends with an exception is logged when it ends, once; the shutdown counts in the log and in the returned record are measured."
+Acceptance narrative for the LEDGER: "A stop request that lands during the WeCom handshake no longer sends a subscribe command, and one that lands while the subscribe acknowledgement is pending interrupts that wait instead of timing out as a rejection. The WeCom runner stops in three steps: it stops accepting, lets in-flight replies finish within `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS` (default 3 s) while the connection and the receive loop stay up, and only then stops the client; a reply that needs longer is cancelled at the bound and counted, without an error line. The QQ and WhatsApp runners give an in-flight message the same bound and drop the queued ones with one warning that counts them. A message the runners accepted before a stop is handled, counted as dropped, or cancelled in flight — a thousand rounds on each of QQ and WhatsApp at both bounds lose none. A background task that ends with an exception is logged when it ends, once; the shutdown counts in the log and in the returned record are measured."
 
 ---
 
@@ -396,8 +430,10 @@ Acceptance narrative for the LEDGER: "A stop request that lands during the WeCom
 4. **The application cancels the runner's task when a stop lands in a handshake that does not return.** Unchanged from today: the handshake is not interrupted by a stop (the user's remedy is the check after it), and the application's five-second wait ends the task; the `finally` now collects the workers and the supervisor on that path.
 5. **Every registered task now logs on failure, and two application hooks are gone.** Tasks that failed silently before produce one ERROR line; the hooks' INFO line for a cancelled channel task is superseded by the warning `_stop_managed_channel_task` already writes.
 6. **`shutdown` changes its return type.** Callers ignore the value; strict mypy confirms.
-7. **The supervisor runs as a nested task of the runner.** A forced cancel must collect it; the case and rows 20–21 pin that.
+7. **The supervisor runs as a nested task of the runner.** A forced cancel must collect it; rows 24 and 25 and the cases R5 and R7 pin that.
 8. **A generation that finishes after the bound was cancelled still wrote nothing.** The cancellation lands inside the router's generation or the client's send; the reply context expires with the runner.
+9. **A second cancellation landing inside the collection step** — the application cancelling the runner's task twice within one loop iteration — can leave the count short: the workers are already cancelled when it can land, but the drain and the WARNING come after their gather. Not shielded; the application cancels once.
+10. **The abort path cancels in-flight workers one step earlier than the others** — through the gather wrapper when the wait ends, before the collect step's own cancel loop. Same outcome, counted the same way; rows 9 and 10 say which cases see which.
 
 ---
 
@@ -409,8 +445,8 @@ Acceptance narrative for the LEDGER: "A stop request that lands during the WeCom
 - **1.5 / 15.x**: Google-style Chinese docstrings; no metadata in comments (no date, no slice or ledger identifier such as T30 / stop-path, no review reference); read the whole docstring or comment block before editing it; no mechanical replacement.
 - **16**: evidence files stay in `docs/evidence/` (git-ignored); nothing there is created by the implementer.
 - Do **not** run `assertion_freeze.py --update`, `coverage-gates`, `verify-slice`, `gates`, `docs-truth`, or any gate other than the named commands — the main agent does that.
-- Do **not** create any file other than `backend/src/packages/harness/channels/inbound_workers.py` and `backend/src/tests/unit/test_inbound_workers.py`.
-- **Whitelist (edit only these)**: `backend/src/packages/harness/channels/inbound_workers.py` (new), `backend/src/packages/harness/channels/wecom/wecom_client.py`, `backend/src/packages/harness/channels/wecom/wecom_runner.py`, `backend/src/packages/harness/channels/qq/qq_runner.py`, `backend/src/packages/harness/channels/whatsapp/whatsapp_runner.py`, `backend/src/packages/harness/core/background_tasks.py`, `backend/src/app/main.py`, `backend/src/packages/harness/config/models.py` (the `ServerConfig` field only), `backend/src/conftest.py` (the one hard override), `backend/red_manifest.toml` (the two probe entries), `backend/src/tests/wecom_fakes.py`, `backend/src/tests/unit/test_inbound_workers.py` (new), `test_wecom_client.py`, `test_wecom_runner.py`, `test_qq_runner.py`, `test_whatsapp_runner.py`, `test_core_background_tasks.py`, `test_app_channels_lifespan.py`, `test_app_qq_channels_lifespan.py`, `test_app_wecom_channels_lifespan.py`, `test_app_whatsapp_lifespan.py`, `test_config_settings.py`, `docs/backend/channels.md`, `docs/backend/core.md`, `docs/backend/config.md` (the hand-written sentence only).
+- Do **not** create any file other than `backend/src/packages/harness/channels/inbound_workers.py`, `backend/src/tests/unit/test_inbound_workers.py` and `backend/src/tests/log_capture.py`.
+- **Whitelist (edit only these)**: `backend/src/packages/harness/channels/inbound_workers.py` (new), `backend/src/packages/harness/channels/wecom/wecom_client.py`, `backend/src/packages/harness/channels/wecom/wecom_runner.py`, `backend/src/packages/harness/channels/qq/qq_runner.py`, `backend/src/packages/harness/channels/whatsapp/whatsapp_runner.py`, `backend/src/packages/harness/core/background_tasks.py`, `backend/src/app/main.py`, `backend/src/packages/harness/config/models.py` (the `ServerConfig` field only), `backend/src/conftest.py` (the one hard override), `backend/red_manifest.toml` (the two probe entries), `backend/.env.example` (regenerated from the field's description), `backend/src/tests/wecom_fakes.py`, `backend/src/tests/async_wait.py` (the two loop helpers), `backend/src/tests/log_capture.py` (new), `backend/src/tests/unit/test_inbound_workers.py` (new), `test_wecom_client.py`, `test_wecom_runner.py`, `test_qq_runner.py`, `test_whatsapp_runner.py`, `test_core_background_tasks.py`, `test_app_channels_lifespan.py`, `test_app_qq_channels_lifespan.py`, `test_app_wecom_channels_lifespan.py`, `test_app_whatsapp_lifespan.py`, `test_config_settings.py`, `docs/backend/channels.md`, `docs/backend/core.md`, `docs/backend/config.md` (the hand-written sentence only).
 - **Out of scope**: every other module — the heartbeat loop of `wecom_client.py`, the Telegram / Douyin / GUI WeChat / SmsForwarder runners, `scheduler.py`, the other stop constants of `app/main.py` — `docs/LEDGER.md`, `scripts/.assertion_baseline.json`, `scripts/.scale_baseline.json`, `frontend/`.
 - The shelved material under `.omo/handoff/t30a/` may be read for the designs of T29, T31 and T32 and for the arrangements of their cases; it must not be applied by patch or by git.
 
@@ -420,12 +456,12 @@ Acceptance narrative for the LEDGER: "A stop request that lands during the WeCom
 
 ### Main-agent review before Oracle
 
-The delivery was read against this book before any gate was run: thirty cases added and four rewritten inside the whitelist, `192 passed`, lint and typecheck clean. The implementer reported six points where the book and the code disagreed; each was judged on the code, and the outcome is below.
+The delivery was read against this book before any gate was run: thirty cases added and four rewritten inside the whitelist, `192 passed`, lint and typecheck clean. The implementer reported six points where the book and the code disagreed; each was judged on the code, and the outcome is below. The case codes (W1–W9), the row numbers and the counts in this table are those of the first delivery and its matrix, at `3d28140` — not those of §3.3.
 
 | # | Finding | Resolution |
 |---|---|---|
 | 1 | §1.3's code block called `supervisor.result()` while the supervisor was still running — it raises `InvalidStateError` instead of re-raising the supervisor's exception. | The implementer's `await supervisor` before `result()` is right; the book's block corrected. |
-| 2 | The book's tie-break — the message wins when a message and a stop are ready together — contradicted its own rule that no message starts after a stop, and W7's arrangement could not hold under it. The implementer kept the rule and bent the case into a real two-second wait. | Root fix, in the rule: the stop wins. `next_inbound_or_stop` returns `None` once the stop is requested, and when the take had already completed it puts the message back so that the second drain counts it. W3 flipped, W7's arrangement restored, rows 4 and 5 rewritten. The module's docstrings follow. |
+| 2 | The book's tie-break — the message wins when a message and a stop are ready together — contradicted its own rule that no message starts after a stop, and W7's arrangement could not hold under it. The implementer kept the rule and bent the case into a real two-second wait. | Root fix, in the rule: the stop wins. `next_inbound_or_stop` returned `None` once the stop was requested, and when the take had already completed it put the message back so that the second drain counted it. W3 flipped, W7's arrangement restored, rows 4 and 5 rewritten. The module's docstrings follow. **That put-back was itself a defect — it could lose the message; the first review replaced it with the ledger (below).** |
 | 3 | The new rule exposed a race in five WeCom runner cases: they took "the queue is empty" as "the worker holds the message". The queue empties the moment the take completes — before the worker knows whether a stop arrived with it. Two went red at once. A third, `test_supervisor_failure_stops_workers_at_once`, had passed by scheduling order only: the fake's `run()` raised at once, so the runner's cleanup could cancel the worker before it entered the handler, and the case waited for a queue that the first drain itself emptied. | The routers expose an `entered` event, set when a handler starts; the cases wait on it. The fake client's `run()` raises only after a `fail_now` event, so the reply is in flight when the supervisor fails. Six consecutive runs green. |
 | 4 | W4 had no sink, so row 12 could not fail it. | The implementer's no-WARNING assertion kept; the book's table corrected. |
 | 5 | `test_hanging_task_cancelled_after_bounded_wait` lowers the channel stop wait to 0.05 s, which the new check rejects against the default bound. | Its settings carry the key at 0.0; no assertion weakened. Listed as the fourth rewritten case. |
@@ -438,4 +474,29 @@ The delivery was read against this book before any gate was run: thirty cases ad
 
 ### Oracle reviews
 
-Recorded when they happen.
+#### Round 1 — FAIL: P0 1, P1 1, P2 1, P3 11 (the report is kept verbatim in `.omo/handoff/t30a/oracle-round-1.md`)
+
+The reviewer re-ran the targeted command (192 passed), lint and typecheck, the whole unit tree (3979 passed), all forty-one rows of the first matrix, both probes and both red probes, and walked every path of `run()` with probes of its own. What held: the paths of `run()`, QQ and WhatsApp, the six surfaces of the key, T29, T31 and T32 (all eight hook sites registered with the manager), every added case failing for its stated reason, the documents, the record's counts and anchors.
+
+| # | Sev | Finding | Fix |
+|---|---|---|---|
+| 1 | P0 | `next_inbound_or_stop` could lose an accepted message with no count and no log, and could start one after the stop. The decision read the set `asyncio.wait` returned — frozen one batch too early; the `QueueFull` branch dropped the message and counted nothing; with bound 0 the put-back woke the next idle worker's getter, which took the message and was cancelled before its own put-back. Measured on the real QQ and WhatsApp runners: 2 lost of 500 at bound 3.0 and 108 at bound 0.0, on each. | The ledger (§1.2): a stop is an `InboundStop` carrying the request and `undelivered`; the delivery is decided on `stop.is_set()` at the moment of the decision; a held message goes to the ledger on every exit that does not deliver it. Reproduced with the reviewer's probe before the fix (2 and 108 of 500) and measured after it (0 of 1000, four runs). One case per shape — T7, T8, T9 — and N4 for the cancellation path. |
+| 2 | P1 | Both stated reasons for draining before the wait were false of the code; the first drain was dead weight on every reachable path. | The first drain removed; one count at the end, in the `finally`, covering the queue and the ledger. The two sentences rewritten in the module docstring and in §1.2. Rows 11–13. |
+| 3 | P2 | The matrix's row 21 said R5 must fail where the case that failed was R4 — R5 did not pin "a forced cancel collects the workers" — and the record claimed every failure was in the stated set. | The row corrected (rows 22 and 25 now); R7 added — a cancel with no stop requested, asserting that the worker saw its cancellation; §3.4 says what the record got wrong. |
+| 4 | P3 | A supervisor that dies during the drain was not noticed; the runner waited the whole bound (599.8 ms against a 0.6 s bound). | `abort_on=supervisor` on the drain; R6; row 26. |
+| 5 | P3 | QQ and WhatsApp discarded the outcome — a message cancelled at the bound left no line. | The helper writes one INFO with the outcome, for all three runners; T11; row 15. |
+| 6 | P3 | A docstring said steps 2–4 were in the `finally`; only 3–4 were. | Rewritten with the module — steps 2–4 are now. |
+| 7 | P3 | `run()`'s "three steps" listed a branch as the third step. | The docstring lists the three steps as decided and names the two paths that are not the three steps. |
+| 8 | P3 | An unreachable `else WorkerStopOutcome(0, 0, 0)` default. | Gone with the outcome variable — the helper logs the outcome itself. |
+| 9 | P3 | The cross-value message wrote 「5 秒」 literally and then the constant. | Formatted once, with `:g`. |
+| 10 | P3 | A5's window depended on `DelayedCrashRunner`'s real 50 ms sleep. | A `GatedCrashRunner` that raises when the case releases it. |
+| 11 | P3 | Six copies of the loguru sink capture. | `tests/log_capture.py`; the six sites use it. |
+| 12 | P3 | A cancel inside the drain propagated before the count and the WARNING. | Steps 2–4 in the `finally`; T5 reads the WARNING after a cancelled stop. |
+| 13 | P3 | 「所有后台任务已自然退出」 counted tasks that had failed in the grace period; 「已被取消」 described a task that had swallowed the cancel. | Reworded in the code and in `core.md`. |
+| 14 | P3 | 「通道 runner」 without naming the three. | Named in the field's description, the template's comment and `config.md`. |
+
+Found by the main agent while re-running the probes after these fixes, and by no case: the cancelled gather wrapper of the abort path ends with a `CancelledError` exception that nobody retrieved — the event loop reported "exception was never retrieved" once per run with a reply cancelled at the bound. A done callback retrieves it; three cases assert that the loop reports nothing (T10, R2, R6); row 47. Row 48, the conservation probe, is the reviewer's, kept.
+
+#### Round 2
+
+Recorded when it returns.

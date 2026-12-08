@@ -49,7 +49,13 @@ from packages.harness.channels.wecom.wecom_models import (
 )
 from packages.harness.channels.wecom.wecom_runner import WeComChannelRunner
 from packages.harness.core.errors import BusinessException, ErrorCode
-from tests.async_wait import drain_loop, wait_until
+from tests.async_wait import (
+    capture_loop_exceptions,
+    drain_loop,
+    unretrieved_exceptions,
+    wait_until,
+)
+from tests.log_capture import capture_log_records
 from tests.wecom_fakes import (
     FakeRouter,
     FakeWeComClient,
@@ -193,13 +199,6 @@ def _text_body(
         "msgtype": "text",
         "text": {"content": content},
     }
-
-
-def _capture_records() -> tuple[list[Any], Any]:
-    """挂 loguru sink（捕获每一级别，保留 ``message.record``）。"""
-    records: list[Any] = []
-    sink_id = logger.add(lambda message: records.append(message.record), level="DEBUG")
-    return records, sink_id
 
 
 def _stop_warnings(records: list[Any]) -> list[Any]:
@@ -950,32 +949,36 @@ class TestLifecycle:
             router=router,
             worker_drain_timeout_seconds=0.0,
         )
-        records, sink_id = _capture_records()
-        task = asyncio.create_task(runner.run())
-        try:
-            await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
-            connection = connector.connections[0]
-            await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
-            connection.push(make_callback_frame(_text_body(msgid="msg-1")))
-            await wait_until(lambda: runner.pending_inbound == 1, description="回调已入队")
-            await asyncio.wait_for(router.entered.wait(), timeout=2.0)
-            connection.push(
-                make_callback_frame(_text_body(msgid="msg-2"), req_id="cb-req-2")
-            )
-            await wait_until(lambda: runner.pending_inbound == 1, description="第二条消息已排队")
-            runner.request_stop()
-            await asyncio.wait_for(task, timeout=2.0)
-            assert len(connection.commands_for(WECOM_CMD_RESPOND_MSG)) == 0
-            assert router.cancelled == 1
-            assert client.stop_requested is True
-            assert connection.closed is True
-            assert client.state is WeComConnectionState.STOPPED
-            assert len(_stop_warnings(records)) == 1
-        finally:
-            gate.set()
-            runner.request_stop()
-            logger.remove(sink_id)
-            await asyncio.wait_for(task, timeout=2.0)
+        with (
+            capture_log_records() as records,
+            capture_loop_exceptions() as loop_contexts,
+        ):
+            task = asyncio.create_task(runner.run())
+            try:
+                await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+                connection = connector.connections[0]
+                await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
+                connection.push(make_callback_frame(_text_body(msgid="msg-1")))
+                await wait_until(lambda: runner.pending_inbound == 1, description="回调已入队")
+                await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+                connection.push(
+                    make_callback_frame(_text_body(msgid="msg-2"), req_id="cb-req-2")
+                )
+                await wait_until(lambda: runner.pending_inbound == 1, description="第二条消息已排队")
+                runner.request_stop()
+                await asyncio.wait_for(task, timeout=2.0)
+                assert len(connection.commands_for(WECOM_CMD_RESPOND_MSG)) == 0
+                assert router.cancelled == 1
+                assert client.stop_requested is True
+                assert connection.closed is True
+                assert client.state is WeComConnectionState.STOPPED
+                assert len(_stop_warnings(records)) == 1
+            finally:
+                gate.set()
+                runner.request_stop()
+                await asyncio.wait_for(task, timeout=2.0)
+            await drain_loop()
+            assert unretrieved_exceptions(loop_contexts) == []
 
     async def test_stop_drops_callbacks_arriving_after_the_stop(self) -> None:
         """停机后到达的回调不再入队（不再接单——不去重、不登记回复上下文）。"""
@@ -1018,6 +1021,64 @@ class TestLifecycle:
             assert client.stop_requested is False
         finally:
             router.hold.set()
+            runner.request_stop()
+
+    async def test_a_supervisor_that_ends_during_the_drain_ends_the_wait(self) -> None:
+        """停机收尾期间 supervisor 先结束：不再等上限，在途回复立即取消，异常原样上抛。"""
+        client = FakeWeComClient()
+        client.run_error = RuntimeError("boom")
+        router = _CountingRouter()
+        router.hold = asyncio.Event()
+        runner = _runner(
+            client=client,
+            router=router,
+            worker_drain_timeout_seconds=5.0,
+        )
+        with capture_loop_exceptions() as loop_contexts:
+            task = asyncio.create_task(runner.run())
+            try:
+                await wait_until(lambda: client.run_started)
+                await client.emit_frame(_text_frame())
+                await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+                runner.request_stop()
+                await drain_loop()
+                assert task.done() is False
+                client.fail_now.set()
+                with pytest.raises(RuntimeError, match="boom"):
+                    await asyncio.wait_for(task, timeout=2.0)
+                assert router.cancelled == 1
+            finally:
+                router.hold.set()
+                runner.request_stop()
+            await drain_loop()
+        assert unretrieved_exceptions(loop_contexts) == []
+
+    async def test_cancel_without_a_stop_collects_inflight_workers(self) -> None:
+        """未请求停机时 runner 任务被强制取消：在途 worker 见到取消，连接关闭，supervisor 不残留。"""
+        connector = FakeWeComConnector()
+        gate = asyncio.Event()
+        client = _real_client(connector)
+        router = _ReplyRouter(client=client, gate=gate)
+        runner = _runner(client=client, router=router)
+        task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(connector.connected_event.wait(), timeout=2.0)
+            connection = connector.connections[0]
+            await asyncio.wait_for(connection.subscribed_event.wait(), timeout=2.0)
+            connection.push(make_callback_frame(_text_body(msgid="msg-1")))
+            await asyncio.wait_for(router.entered.wait(), timeout=2.0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2.0)
+            assert runner.stop_requested is False
+            assert router.cancelled == 1
+            assert connection.closed is True
+            supervisors = [
+                t for t in asyncio.all_tasks() if t.get_name() == "wecom-supervisor"
+            ]
+            assert supervisors == []
+        finally:
+            gate.set()
             runner.request_stop()
 
     async def test_forced_cancel_during_the_drain_collects_workers_and_supervisor(self) -> None:

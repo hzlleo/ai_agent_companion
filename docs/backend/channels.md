@@ -878,7 +878,7 @@ IDLE → CONNECTING（wss 握手）→ 订阅（aibot_subscribe：BotID + Secret
 | 心跳 | 应用层 `{"cmd": "ping"}` 按 `WECOM_HEARTBEAT_INTERVAL_SECONDS`（默认 30s，官方建议值）发送；单次应答超时 `WECOM_HEARTBEAT_TIMEOUT_SECONDS`（默认 10s）即关闭连接交 supervisor 重连——半死连接不会继续吞消息 |
 | 重连 | `WECOM_BACKOFF_BASE_SECONDS × 2^(n-1)` 指数增长、`WECOM_BACKOFF_MAX_SECONDS` 封顶、叠加 `WECOM_BACKOFF_JITTER_RATIO` 比例抖动（默认 0.3）；成功订阅即复位计数。退避等待可被停机请求即时打断 |
 | 被踢下线 | 收到 `disconnected_event` 记 WARNING、置 KICKED 并停止重连（继续重连会与新连接反复互踢——官方建议主备切换而非多活） |
-| 优雅停机 | runner 停机三步：`request_stop()` 只停止接单（后续回调不入队、不去重、不登记回复上下文）→ 在途回复有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s——此窗口内连接与收帧循环仍在服务应答，回复可完成整个发送）→ 才请求客户端停机并关闭 WebSocket；排队未开始的消息丢弃并计数（一条 WARNING 点名条数）；supervisor 先结束（被踢 / 订阅被拒 / 失败）时跳过有界等待、worker 以 0 上限立即收口且异常原样上抛；app 停机路径 bounded 等待 5s，超时 `cancel` 兜底 |
+| 优雅停机 | runner 停机三步：`request_stop()` 只停止接单（后续回调不入队、不去重、不登记回复上下文）→ 在途回复有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s——此窗口内连接与收帧循环仍在服务应答，回复可完成整个发送）→ 才请求客户端停机并关闭 WebSocket；未开始的消息丢弃并计数（队列里的与刚被取走、尚未开始处理的——合计一条 WARNING 点名条数，收尾读数另有一条 INFO）；supervisor 先结束（被踢 / 订阅被拒 / 失败——无论在停机请求之前还是收尾期间）时不再等待、worker 立即收口且异常原样上抛；app 停机路径 bounded 等待 5s，超时 `cancel` 兜底 |
 | 观测 | 连接建立 / 订阅成功 / 就绪 / 断开退避 / 被踢 / 停机均落日志（含 endpoint、BotID、连续失败次数、退避秒数）；`state` / `reconnect_attempt` 暴露状态机读数 |
 
 命令应答关联：订阅 / 心跳 / 推送等主动命令生成独立 `req_id` 并在在途表登记；
@@ -1675,7 +1675,7 @@ Meta（消息投递给 WhatsApp 用户）
 runner 与适配器共享同一服务窗实例；`app.state.channels_whatsapp_runner` /
 `channels_whatsapp_task` 槽位托管后台任务。关闭时零对象构造；停机时在途
 消息有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s）、
-未开始的丢弃并计数，队列清空（零残留）。
+未开始的丢弃并计数（丢弃非零时一条 WARNING，收尾读数一条 INFO），队列清空（零残留）。
 
 ### Meta 应用配置步骤（部署侧）
 
@@ -1851,7 +1851,7 @@ runner 与适配器共享同一服务窗实例；`app.state.channels_whatsapp_ru
   `pending>0` 或丢弃有增量时输出；
 - **停机**：`request_stop` → 在途消息有界做完（上限
   `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`）、未开始的丢弃并计数（一条
-  WARNING 点名条数）→ 队列清空（会话级资源零残留）。
+  WARNING 点名条数；收尾读数一条 INFO）→ 队列清空（会话级资源零残留）。
 
 ### 24 小时客户服务窗与模板边界（锁定）
 

@@ -36,6 +36,7 @@ from packages.harness.channels.channel_models import (
 )
 from packages.harness.channels.inbound_workers import (
     INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
+    InboundStop,
     next_inbound_or_stop,
     stop_inbound_workers,
 )
@@ -113,7 +114,7 @@ class QqWebhookRunner:
         self._worker_count = max(1, worker_count)
         self._worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self._clock = clock
-        self._stop_event = asyncio.Event()
+        self._stop = InboundStop()
         self._workers: list[asyncio.Task[None]] = []
         self._dropped_inbound = 0
         self._last_stats_ms = self._clock()
@@ -137,7 +138,7 @@ class QqWebhookRunner:
     @property
     def stopping(self) -> bool:
         """是否已请求停机（停机后 submit 拒绝新事件）。"""
-        return self._stop_event.is_set()
+        return self._stop.is_set()
 
     def submit(self, payload: dict[str, Any]) -> bool:
         """解析并尝试入队单条 webhook 事件（恒不抛、不阻塞）。
@@ -149,7 +150,7 @@ class QqWebhookRunner:
             True = 已入队（或重复投递被去重吸收）；False = 不可路由 /
             已停机 / 队列满丢弃。
         """
-        if self._stop_event.is_set():
+        if self._stop.is_set():
             logger.debug("QQ runner 已停机（确认丢弃）: pending={}", self.pending_inbound)
             return False
         inbound = parse_webhook_event(payload)
@@ -179,7 +180,7 @@ class QqWebhookRunner:
 
     def request_stop(self) -> None:
         """请求停机（关闭时在途消息有界做完、未开始的丢弃并计数，队列清空——会话级资源零残留）。"""
-        self._stop_event.set()
+        self._stop.set()
 
     async def run(self) -> None:
         """启动入站 worker 并等待停机请求（由装配方托管为后台任务）。"""
@@ -195,7 +196,7 @@ class QqWebhookRunner:
             self._inbound_queue.maxsize,
         )
         try:
-            await self._stop_event.wait()
+            await self._stop.wait()
         finally:
             await self._shutdown_workers()
             logger.info(
@@ -211,12 +212,13 @@ class QqWebhookRunner:
             self._inbound_queue,
             timeout=self._worker_drain_timeout_seconds,
             channel="QQ",
+            stop=self._stop,
         )
 
     async def _worker_loop(self) -> None:
         """入站 worker（停机感知取数；路由器自身恒不抛——双重隔离）。"""
         while True:
-            inbound = await next_inbound_or_stop(self._inbound_queue, self._stop_event)
+            inbound = await next_inbound_or_stop(self._inbound_queue, self._stop)
             if inbound is None:
                 return
             try:

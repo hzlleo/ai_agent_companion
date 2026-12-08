@@ -109,9 +109,9 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 需要严格单实例语义时保持 `SERVER_WORKERS=1`（默认）；横向扩展前先评估上述放大与隔离面。
 
 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`（默认 3.0，最小 0——0 = 停机不等待）是
-通道 runner 停机时等待在途入站消息收尾的上限秒数；装配期跨值校验要求它必须**小于**
-通道停机等待（5 秒），达到等待上限即启动失败（`CONFIG_INVALID`——否则 app 会在 runner
-排水途中强制取消任务）。
+企微 / QQ / WhatsApp 三个通道 runner 停机时等待在途入站消息收尾的上限秒数；装配期跨值校验要求它
+必须**小于**通道停机等待（5 秒），达到等待上限即启动失败（`CONFIG_INVALID`——否则 app 会在
+runner 停机收尾途中强制取消任务）。
 
 ### SeekDBSettings（检索层 env 面）
 

@@ -640,9 +640,10 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
             message=(
-                "SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS 须小于通道停机等待 5 秒"
-                f"（当前 {settings.server.shutdown_channel_worker_drain_seconds}s ≥ "
-                f"{_CHANNELS_STOP_TIMEOUT_SECONDS}s——排水上限达到等待上限会让 app 在 "
+                "SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS 须小于通道停机等待 "
+                f"{_CHANNELS_STOP_TIMEOUT_SECONDS:g} 秒（当前 "
+                f"{settings.server.shutdown_channel_worker_drain_seconds:g}s ≥ "
+                f"{_CHANNELS_STOP_TIMEOUT_SECONDS:g}s——排水上限达到等待上限会让 app 在 "
                 "runner 停机排水途中强制取消任务）"
             ),
             details={

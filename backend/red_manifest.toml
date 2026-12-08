@@ -519,8 +519,10 @@ tests = [
     "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_stop_drops_a_queued_message_before_an_idle_worker_takes_it",
     "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_stop_cancels_a_worker_that_exceeds_the_bound",
     "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_stop_counts_what_was_enqueued_during_the_wait",
-    "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_stop_cancelled_during_the_wait_still_cancels_the_worker",
+    "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_stop_cancelled_during_the_wait_still_cancels_and_counts",
     "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_stop_without_workers_reports_the_dropped_count",
+    "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_bound_zero_with_two_workers_counts_the_taken_message",
+    "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_the_abort_task_ends_the_wait",
 ]
 
 [[probes]]
@@ -529,5 +531,7 @@ symbol = "packages.harness.channels.inbound_workers:next_inbound_or_stop"
 tests = [
     "tests/unit/test_inbound_workers.py::TestNextInboundOrStop::test_next_returns_the_message_when_the_queue_has_one",
     "tests/unit/test_inbound_workers.py::TestNextInboundOrStop::test_next_returns_none_when_a_stop_is_requested_on_an_empty_queue",
-    "tests/unit/test_inbound_workers.py::TestNextInboundOrStop::test_next_returns_none_when_a_stop_is_requested_and_a_message_is_queued",
+    "tests/unit/test_inbound_workers.py::TestNextInboundOrStop::test_next_leaves_the_message_when_a_stop_is_requested_first",
+    "tests/unit/test_inbound_workers.py::TestNextInboundOrStop::test_a_worker_holding_a_message_hands_it_to_the_stop_when_cancelled",
+    "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_a_stop_requested_right_after_the_take_is_not_delivered",
 ]
