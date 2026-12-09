@@ -16,17 +16,19 @@ CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；
 
 流程（``back_fill_model_limits``）：读文件（loader 纯函数）→ 缺项检测 →
 dry-run 只报告（顺带检查既有文件能否被加载器接受；不问询、不写任何文件）
-→ 非交互失败返回清单 → 逐条目不可修复预检（缺项以占位三元组填满后按
-注册表同一条目规则预检，models 与回退链两级同规则——无名条目 / 角色面
-被拒 / 校验失败指向能力字段之外均不进入问询；占位值自身引发的规则违反
-按可修复放行，其余异常同样视为不可修复并携带类型与原文）→ 逐字段问询
-（单字段非整数就地重询，上限内未得到整数即中止）→ 整条目按注册表规则
-校验（预检已拦下能力字段之外的失败，此处仅能力字段问题的失败整条目
-重询，上限轮后中止）→ 渲染 ``yaml.safe_dump`` → 以渲染文本整段经加载器
-校验（渲染产物仍是加载器拒绝的形态时不写盘）→ 临时文件 + fsync → 留
-``config.yaml.bak`` 备份 → ``os.replace`` 原子换名（备份 / 临时写 / 换名
-任一 ``OSError`` → 失败报告返回：原文件不动、不留临时文件；该文件为
-safe_dump 重写——原注释丢失，备份保留）。
+→ 非交互失败返回清单 → 全部缺口条目统一不可修复预检（首问之前一次过
+——任一条目不可修复即中止，不发生任何问询、不打印查证提示；缺项以占位
+三元组填满后按注册表同一条目规则预检，models 与回退链两级同规则——无名
+条目 / 角色面被拒 / 校验失败指向能力字段之外 / 其余异常均不进入问询；
+占位值自身引发的规则违反按可修复放行，其余异常视为不可解析并携带类型
+与原文）→ 逐字段问询（单字段非整数就地重询，上限内未得到整数即中止）
+→ 整条目按注册表规则校验（预检已拦下能力字段之外的失败，此处仅能力
+字段问题的失败整条目重询，上限轮后中止）→ 渲染 ``yaml.safe_dump`` → 以
+渲染文本整段经加载器校验（渲染产物仍是加载器拒绝的形态时不写盘）→
+临时文件 + fsync → 留 ``config.yaml.bak`` 备份（备份复制同样经自身临时
+文件 + ``os.replace`` 原子换名——复制中断不截断旧备份）→ ``os.replace``
+原子换名（备份 / 临时写 / 换名任一 ``OSError`` → 失败报告返回：原文件
+不动、不留临时文件；该文件为 safe_dump 重写——原注释丢失，备份保留）。
 
 注入模式（``answers``）与 ``wizard.py`` 既有形态一致：提示应答取自
 ``answers["{条目名}.{字段名}"]``，全程零真实交互；``non_interactive`` 模式
@@ -49,6 +51,7 @@ from pydantic import BaseModel, ValidationError
 
 from packages.harness.config.loader import (
     LLM_SECTION_KEY,
+    format_validation_reason,
     load_config_structures,
     parse_llm_config_section,
 )
@@ -245,8 +248,12 @@ def _validate_entry(section: str, raw_entry: dict[str, object]) -> LlmModelEntry
         校验通过的 :class:`LlmModelEntry`。
 
     Raises:
+        BusinessException: 条目结构面被拒（非 mapping / roles 形态非法 /
+            未知角色）——数值无法触及，预检按不可修复中止。
         ValidationError: 条目违反注册表契约（能力字段缺失 / 越界 /
-            一致性规则不符）。
+            一致性规则不符）——失败位置决定预检裁决与补齐后整条目重询。
+        Exception: 其余归一化异常（如 ``concurrency`` 不可解析的
+            ``ValueError`` / ``TypeError``）——预检一律按不可解析中止。
     """
     if section == "models":
         return parse_model_entry(raw_entry)
@@ -279,7 +286,8 @@ def _describe_rejection(exc: BusinessException) -> str:
     的违规定位（哪个条目 / 哪条规则）在 ``details``——直接打印 message 只见
     ``CONFIG_INVALID`` 裸码。渲染规则：``entries`` 逐条以
     ``#<index> <name>: <reason>`` 拼接；``multimodal_fallback`` 取其
-    ``reason``；其余结构键以 ``<key>=<value>`` 附入括号。
+    ``reason``；其余结构键以 ``<key>=<value>`` 附入括号；``reason`` 已被
+    message 嵌入时（loader 包装形态的 message 携带原始异常全文）不再重复。
 
     Args:
         exc: loader / :func:`parse_model_entry` 产出的拒绝异常。
@@ -304,8 +312,11 @@ def _describe_rejection(exc: BusinessException) -> str:
         parts.append(f"multimodal_fallback: {fallback.get('reason')}")
     for key in _DETAIL_RENDER_KEYS:
         value = exc.details.get(key)
-        if value is not None:
-            parts.append(f"{key}={value}")
+        if value is None:
+            continue
+        if key == "reason" and str(value) in exc.message:
+            continue
+        parts.append(f"{key}={value}")
     if not parts:
         return exc.message
     return f"{exc.message}（{'; '.join(parts)}）"
@@ -355,14 +366,14 @@ def _pre_check_unfixable_reason(
         if _validation_failure_is_unfixable(exc):
             return (
                 "条目存在回填无法修复的缺陷（校验失败指向能力字段之外），已中止（未写盘）：\n"
-                f"  - {gap.describe()}\n  原因：{str(exc)[:300]}"
+                f"  - {gap.describe()}\n  原因：{format_validation_reason(exc, 300)}"
             )
         # 占位三元组在既有字段组合下可能引发规则违反——那是可修复面
         # （真实数值补齐后再裁决），预检不据此中止。
         return None
     except Exception as exc:
         return (
-            "条目预检出现无法归类的异常（不进入问询），已中止（未写盘）：\n"
+            "条目无法解析（不进入问询），已中止（未写盘）：\n"
             f"  - {gap.describe()}\n  原因：{type(exc).__name__}: {exc}"
         )
     return None
@@ -371,9 +382,11 @@ def _pre_check_unfixable_reason(
 def _validation_failure_is_unfixable(exc: ValidationError) -> bool:
     """补齐后的条目校验失败是否指向能力字段之外（回填无法修复）。
 
-    失败位置全部落在三个能力字段内（或缺项三元组引发的模型级规则——
-    空位置）属于可修复面：整条目重询；其余（name / roles / base_url /
-    条目级参数等）问询无法触及——立即中止。
+    失败位置全部落在三个能力字段内属于可修复面；空位置仅模型级规则
+    （校验器抛出的 ``ValueError``——缺项三元组在既有字段组合下引发的
+    规则违反）可修复；其余（name / roles / base_url / 条目级参数等，以及
+    空位置的非规则失败——如条目级参数整体形态非契约）问询无法触及
+    ——立即中止。
 
     Args:
         exc: 补齐后条目的 pydantic 校验异常。
@@ -382,16 +395,22 @@ def _validation_failure_is_unfixable(exc: ValidationError) -> bool:
         True 表示存在能力字段之外的失败位置（不可修复）。
     """
     return any(
-        bool(error["loc"]) and any(part not in LIMIT_KEYS for part in error["loc"])
+        (
+            bool(error["loc"])
+            and any(part not in LIMIT_KEYS for part in error["loc"])
+        )
+        or (not error["loc"] and error["type"] != "value_error")
         for error in exc.errors()
     )
 
 
 def _atomic_write_with_backup(config_path: Path, content: str) -> Path:
-    """渲染内容落盘：先经临时文件写好新版，再备份原文件，最后原子换名。
+    """渲染内容落盘：先经临时文件写好新版，再原子备份原文件，最后原子换名。
 
-    步骤顺序（锁定）：临时文件（write + flush + fsync）→ 备份复制
-    （``config.yaml.bak``——覆盖旧备份；临时写失败时旧备份原样保留）→
+    步骤顺序（锁定）：目标临时文件（write + flush + fsync）→ 备份复制
+    （``config.yaml.bak``——覆盖旧备份；备份同样经自身临时文件 + fsync +
+    ``os.replace`` 原子换名：备份复制中途中断不截断旧备份，旧备份要么被
+    整份替换、要么原样保留；目标临时写失败时旧备份原样保留）→
     ``os.replace`` 原子换名（在 ``try`` 内——换名失败同样清理临时文件）。
     成功 / 失败路径均不留临时文件；任一步失败目标文件恒为完整旧版。
 
@@ -407,15 +426,21 @@ def _atomic_write_with_backup(config_path: Path, content: str) -> Path:
     """
     tmp_path = config_path.with_name(f"{config_path.name}.tmp-{now_ms()}")
     backup_path = config_path.parent / (config_path.name + ".bak")
+    backup_tmp_path = config_path.with_name(f"{config_path.name}.bak.tmp-{now_ms()}")
     try:
         with tmp_path.open("w", encoding="utf-8") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        backup_path.write_bytes(config_path.read_bytes())
+        with backup_tmp_path.open("wb") as backup_handle:
+            backup_handle.write(config_path.read_bytes())
+            backup_handle.flush()
+            os.fsync(backup_handle.fileno())
+        os.replace(backup_tmp_path, backup_path)
         os.replace(tmp_path, config_path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
+        backup_tmp_path.unlink(missing_ok=True)
         raise
     return backup_path
 
@@ -433,14 +458,16 @@ def back_fill_model_limits(
     流程：读文件（loader 纯函数——解析失败即失败返回）→ 缺项检测 →
     dry-run 只报告（顺带检查既有文件能否被加载器接受；不问询、不写任何
     文件）→ 无缺项整段经加载器校验（loader 拒绝的文件不以成功收尾）→
-    非交互失败返回清单 → 逐条目不可修复预检（占位三元组填满缺项后按
-    注册表规则预检，models 与回退链两级同规则——无名 / 角色非法 / 校验
-    失败指向能力字段之外不进问询）→ 逐字段问询（注入模式取 ``answers``；
-    单字段非整数就地重询，上限内未得到整数即中止）→ 整条目按注册表规则
-    校验（预检已拦下能力字段之外的失败，仅能力字段问题的失败整条目重询，
-    连续上限轮不过即中止）→ 渲染 → 以渲染文本整段经加载器校验 → 临时
-    文件 + fsync → 备份 → ``os.replace`` 原子换名（写回 ``OSError`` 以
-    失败报告返回——原文件不动、不留临时文件）。
+    非交互失败返回清单 → 全部缺口条目统一不可修复预检（首问之前一次过
+    ——任一条目不可修复即中止，不打印查证提示、不发生任何问询；占位
+    三元组填满缺项后按注册表规则预检，models 与回退链两级同规则——无名 /
+    角色非法 / 校验失败指向能力字段之外 / 条目无法解析不进问询）→ 逐字段
+    问询（注入模式取 ``answers``；单字段非整数就地重询，上限内未得到整数
+    即中止）→ 整条目按注册表规则校验（预检已拦下能力字段之外的失败，
+    仅能力字段问题的失败整条目重询，连续上限轮不过即中止）→ 渲染 →
+    以渲染文本整段经加载器校验 → 临时文件 + fsync → 备份（经自身临时
+    文件原子换名）→ ``os.replace`` 原子换名（写回 ``OSError`` 以失败报告
+    返回——原文件不动、不留临时文件）。
 
     Args:
         config_path: 目标 config.yaml 路径（备份写在同目录
@@ -527,14 +554,17 @@ def back_fill_model_limits(
             ),
         )
 
-    _print_info(_LOOKUP_HINT)
-    read_line = input_fn if input_fn is not None else input
-
+    # 全部缺口条目统一预检（首问之前一次过）：任一条目不可修复即中止
+    # ——查证提示与首问都不发生（提示只在确有可修复问询时才有意义）。
     for gap, raw_entry in gap_pairs:
         unfixable_reason = _pre_check_unfixable_reason(gap, raw_entry)
         if unfixable_reason is not None:
             return _abort_report(gaps, unfixable_reason)
 
+    _print_info(_LOOKUP_HINT)
+    read_line = input_fn if input_fn is not None else input
+
+    for gap, raw_entry in gap_pairs:
         completed = False
         abort_reason = ""
         for _round in range(_LIMIT_PROMPT_MAX_ATTEMPTS):
@@ -593,9 +623,12 @@ def back_fill_model_limits(
                     raw_entry.pop(key, None)
                 abort_reason = (
                     "条目补齐后未通过注册表校验，已中止（未写盘）：\n"
-                    f"  - {gap.describe()}\n  原因：{str(exc)[:300]}"
+                    f"  - {gap.describe()}\n"
+                    f"  原因：{format_validation_reason(exc, 300)}"
                 )
-                _print_info(f"条目校验未通过，请重新输入该条目（原因：{str(exc)[:200]}）。")
+                _print_info(
+                    f"条目校验未通过，请重新输入该条目（原因：{format_validation_reason(exc, 200)}）。"
+                )
                 continue
             completed = True
             break

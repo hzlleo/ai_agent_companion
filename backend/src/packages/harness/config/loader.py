@@ -75,6 +75,7 @@ __all__ = [
     "load_config_yaml",
     "load_config_structures",
     "parse_llm_config_section",
+    "format_validation_reason",
     "load_extensions_config",
     "load_all_config",
     "register_reload_callback",
@@ -345,12 +346,14 @@ def _rebuild_runtime_resolver(
                 resolver.register_route_target(role, entry)
 
 
-def _format_validation_reason(exc: ValidationError, limit: int) -> str:
+def format_validation_reason(exc: ValidationError, limit: int) -> str:
     """把 pydantic ``ValidationError`` 收敛为「定位: 原因」分号清单（有界截断）。
 
     逐条取 ``exc.errors()`` 的 ``loc``（点号拼接——模型级规则 loc 为空元组，
     记为「条目」）与 ``msg``——不携带 pydantic 的说明 URL，缺失字段与规则
-    违反的每个位置都逐一命名。
+    违反的每个位置都逐一命名。公共纯函数：loader 自身的 ``details`` 渲染
+    与非运行时消费方（配置向导的能力字段回填——中止 / 重询原因面）共用，
+    保证两处拒绝文案同源不漂移。
 
     Args:
         exc: pydantic 校验异常。
@@ -405,13 +408,21 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
     for index, raw_entry in enumerate(raw_models):
         try:
             models.append(parse_model_entry(raw_entry))
+        except BusinessException as exc:
+            # 非 mapping 成员：parse_model_entry 即刻拒绝（结构错误不进
+            # 收集面），而拒绝面拿不到成员位置——re-raise 前把下标补进
+            # details；parse_model_entry 的其余结构拒绝（roles 形态 /
+            # 未知角色）自带条目名定位，保持原样上抛。
+            if exc.details is not None and "got" in exc.details:
+                exc.details["index"] = index
+            raise
         except ValidationError as exc:
             name = raw_entry.get("name") if isinstance(raw_entry, dict) else None
             invalid_entries.append(
                 {
                     "name": name if isinstance(name, str) else None,
                     "index": index,
-                    "reason": _format_validation_reason(exc, 200),
+                    "reason": format_validation_reason(exc, 200),
                 }
             )
 
@@ -440,7 +451,7 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
         # 回退链条目与 models 同规则（直接经 model_validate，不经
         # parse_model_entry）；与 models 的违规清单合并为同一异常上抛。
         fallback = MultimodalFallbackConfig()
-        fallback_failure = _format_validation_reason(exc, 300)
+        fallback_failure = format_validation_reason(exc, 300)
 
     if invalid_entries or fallback_failure is not None:
         details: dict[str, object] = {}

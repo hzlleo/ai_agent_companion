@@ -346,8 +346,15 @@ async def test_role_binding_rejects_a_zero_output_entry_for_a_generating_role() 
     assert parsed.role_bindings == {"embed": "emb0"}
 
 
-async def test_fallback_chain_entries_must_be_able_to_generate() -> None:
-    """回退链条目必须能够生成：O = 0 的 local 条目以容器级模型错误拒绝；同形态 O > 0 放行。"""
+@pytest.mark.parametrize(
+    "level",
+    [
+        pytest.param("local", id="local"),
+        pytest.param("remote", id="remote"),
+    ],
+)
+async def test_fallback_chain_entries_must_be_able_to_generate(level: str) -> None:
+    """回退链两级条目都必须能够生成：O = 0 的任一级条目以容器级模型错误拒绝；同形态 O > 0 放行。"""
     base = {
         "name": "lv",
         "base_url": "http://lv/v1",
@@ -359,7 +366,7 @@ async def test_fallback_chain_entries_must_be_able_to_generate() -> None:
     zero_output = dict(base)
     zero_output["max_output_tokens"] = 0
     with pytest.raises(ValidationError) as exc_info:
-        MultimodalFallbackConfig.model_validate({"local": zero_output, "remote": None})
+        MultimodalFallbackConfig.model_validate({level: zero_output})
     errors = exc_info.value.errors()
     assert len(errors) == 1
     assert errors[0]["type"] == "value_error"
@@ -367,9 +374,11 @@ async def test_fallback_chain_entries_must_be_able_to_generate() -> None:
 
     generative = dict(base)
     generative["max_output_tokens"] = 1024
-    fallback = MultimodalFallbackConfig.model_validate({"local": generative, "remote": None})
-    assert fallback.local is not None
-    assert fallback.local.max_output_tokens == 1024
+    fallback = MultimodalFallbackConfig.model_validate({level: generative})
+    parsed = {"local": fallback.local, "remote": fallback.remote}
+    entry = parsed[level]
+    assert entry is not None
+    assert entry.max_output_tokens == 1024
 
 
 async def test_binding_check_follows_the_last_of_duplicate_names() -> None:

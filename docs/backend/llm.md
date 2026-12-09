@@ -704,7 +704,7 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
 
 仍承接任一角色的条目禁止删除（409 `CONFLICT`，`details.bound_roles` 为显式绑定 + 条目声明合并的绑定集）。解除路径（两步）：
 
-1. 条目**声明**的角色：`PUT /api/v1/models/entries/{name}` 置 `roles: []`；
+1. 条目**声明**的角色：`PUT /api/v1/models/entries/{name}` 置 `roles: []`（O = 0 的条目须在同一请求把 `max_output_tokens` 提到 0 以上——零输出条目不允许声明空角色面）；
 2. **显式 `role_bindings`** 指向的条目：先在 config.yaml 手工移除该绑定（本管理面不提供显式绑定编辑端点——显式绑定编辑属后续评审面）。
 
 再执行 `DELETE`。

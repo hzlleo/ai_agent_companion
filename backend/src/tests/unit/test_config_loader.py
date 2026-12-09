@@ -690,6 +690,29 @@ async def test_loader_reason_covers_a_non_limit_failure(tmp_path: Path) -> None:
     assert "name" in reason
 
 
+async def test_loader_reports_the_index_of_a_non_mapping_member(tmp_path: Path) -> None:
+    """llm.models 混入非 mapping 成员（字符串）：CONFIG_INVALID 定位到成员下标。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    _model_entry_raw("good"),
+                    "a-string-entry",
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    details = exc_info.value.details
+    assert details["index"] == 1
+    reason = details["reason"]
+    assert isinstance(reason, str)
+    assert reason
+
+
 async def test_loader_loads_when_limit_env_values_are_blank(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

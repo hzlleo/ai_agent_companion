@@ -210,7 +210,8 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
         构造期校验把关（create / update 路径 ``ValidationError`` 就地映射
         422，发生在持久化之前）——这两类违反都会拒绝持久化。其余跨操作
         的节级形态（重名条目 / 悬挂显式绑定）在本域为**告警容错**语义
-        （解析器 ``rebuild`` 告警并保持先注册者，见 model_resolver），
+        （解析器 ``rebuild`` 对重名条目告警且名称索引按后注册者覆盖——
+        同名条目解析以最后注册者生效，见 model_resolver），
         不构成拒绝持久化的闸门——故本钩子无额外校验。
         """
         return None
@@ -549,7 +550,8 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                         "bound_roles": sorted(bound_roles),
                         "fix": (
                             "两步操作：PUT /api/v1/models/entries/{name} 将 roles 置空"
-                            "（条目声明角色）；显式 role_bindings 指向的条目需先在"
+                            "（O = 0 的条目须在同一请求把 max_output_tokens 提到 0 以上"
+                            "——条目声明角色）；显式 role_bindings 指向的条目需先在"
                             " config.yaml 移除该绑定"
                         ),
                     },

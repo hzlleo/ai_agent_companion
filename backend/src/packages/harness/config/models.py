@@ -1728,11 +1728,13 @@ class MultimodalFallbackConfig(BaseModel):
 
         Raises:
             ValueError: ``local`` / ``remote`` 任一存在且其
-                ``max_output_tokens`` 为 0。
+                ``max_output_tokens`` 为 0（消息点名违规条目名）。
         """
         for entry in (self.local, self.remote):
             if entry is not None and entry.max_output_tokens == 0:
-                raise ValueError("回退链条目必须能够生成：max_output_tokens 不得为 0")
+                raise ValueError(
+                    f"回退链条目必须能够生成（{entry.name}）：max_output_tokens 不得为 0"
+                )
         return self
 
 

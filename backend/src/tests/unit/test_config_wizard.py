@@ -1200,7 +1200,7 @@ class TestBackFillModelLimits:
         assert prompts == []
         assert config.read_bytes() == original_bytes
 
-    async def test_back_fill_aborts_when_a_completed_entry_fails_outside_the_limits(
+    async def test_back_fill_refuses_a_fallback_entry_with_an_unknown_role(
         self, tmp_path: Path
     ) -> None:
         """回退链条目角色非法（能力字段之外的缺陷）：预检即中止——零问询、不写盘。"""
@@ -1336,59 +1336,103 @@ class TestBackFillModelLimits:
             "config.yaml.bak",
         ]
 
+    @pytest.mark.parametrize(
+        ("content", "answers", "expected_markers", "expect_source_path"),
+        [
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: alien\n"
+                "      base_url: http://a/v1\n"
+                "      model: ma\n"
+                "      max_context_length: 8192\n"
+                "      max_input_tokens: 8192\n"
+                "      max_output_tokens: 1024\n"
+                "      roles: [vip]\n",
+                {},
+                ("alien", "vip"),
+                False,
+                id="no-gaps-unknown-role",
+            ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: gap\n"
+                "      base_url: http://g/v1\n"
+                "      model: mg\n"
+                "    - name: over\n"
+                "      base_url: http://o/v1\n"
+                "      model: mo\n"
+                "      max_context_length: 9\n"
+                "      max_input_tokens: 5\n"
+                "      max_output_tokens: 5\n",
+                {
+                    "gap.max_context_length": "8192",
+                    "gap.max_input_tokens": "7168",
+                    "gap.max_output_tokens": "1024",
+                },
+                ("over", "#1"),
+                False,
+                id="after-fill-index",
+            ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: alien\n"
+                "      base_url: http://a/v1\n"
+                "      model: ma\n"
+                "      roles: [vip]\n",
+                {},
+                ("alien", "vip"),
+                False,
+                id="pre-check-unknown-role",
+            ),
+            pytest.param(
+                "llm:\n"
+                "  models: []\n"
+                "  multimodal_fallback:\n"
+                "    local:\n"
+                "      name: fb\n"
+                "      base_url: http://fb/v1\n"
+                "      model: mfb\n"
+                "      max_context_length: 9\n"
+                "      max_input_tokens: 7168\n"
+                "      max_output_tokens: 1024\n",
+                {},
+                ("local", "max_context_length"),
+                False,
+                id="fallback-rendering",
+            ),
+            pytest.param(
+                "- just\n- a\n- list\n",
+                {},
+                (),
+                True,
+                id="read-site-source-path",
+            ),
+        ],
+    )
     async def test_back_fill_message_names_the_offending_entry_and_role(
-        self, tmp_path: Path
+        self,
+        tmp_path: Path,
+        content: str,
+        answers: dict[str, str],
+        expected_markers: tuple[str, ...],
+        expect_source_path: bool,
     ) -> None:
-        """拒绝报告携带 details 摘要：条目名 / 角色名 / 位置序号进 message（非裸码）。"""
+        """拒绝报告携带 details 摘要：条目名 / 角色名 / 位置序号 / 段与字段定位 / 来源路径进 message（非裸码）。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
-        # 无缺项但加载器拒绝（未知角色）：报告点名条目名与角色名。
         config = tmp_path / "config.yaml"
-        config.write_text(
-            "llm:\n"
-            "  models:\n"
-            "    - name: alien\n"
-            "      base_url: http://a/v1\n"
-            "      model: ma\n"
-            "      max_context_length: 8192\n"
-            "      max_input_tokens: 8192\n"
-            "      max_output_tokens: 1024\n"
-            "      roles: [vip]\n",
-            encoding="utf-8",
-        )
-        report = back_fill_model_limits(config, non_interactive=False, dry_run=False, answers={})
-        assert report.ok is False
-        assert "alien" in report.message
-        assert "vip" in report.message
-
-        # 缺口条目补齐后整段仍拒绝（另一条目 I + O > C）：报告点名条目名与位置序号。
-        config.write_text(
-            "llm:\n"
-            "  models:\n"
-            "    - name: gap\n"
-            "      base_url: http://g/v1\n"
-            "      model: mg\n"
-            "    - name: over\n"
-            "      base_url: http://o/v1\n"
-            "      model: mo\n"
-            "      max_context_length: 9\n"
-            "      max_input_tokens: 5\n"
-            "      max_output_tokens: 5\n",
-            encoding="utf-8",
-        )
+        config.write_text(content, encoding="utf-8")
         report = back_fill_model_limits(
-            config,
-            non_interactive=False,
-            dry_run=False,
-            answers={
-                "gap.max_context_length": "8192",
-                "gap.max_input_tokens": "7168",
-                "gap.max_output_tokens": "1024",
-            },
+            config, non_interactive=False, dry_run=False, answers=answers
         )
         assert report.ok is False
-        assert "over" in report.message
-        assert "#1" in report.message
+        for marker in expected_markers:
+            assert marker in report.message
+        if expect_source_path:
+            assert str(config) in report.message
 
     @pytest.mark.parametrize(
         ("concurrency_raw", "expected_marker"),
@@ -1447,12 +1491,22 @@ class TestBackFillModelLimits:
                 "      model: mf\n",
                 id="fallback-blank-base-url",
             ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: bad-params\n"
+                "      base_url: http://p/v1\n"
+                "      model: mp\n"
+                "      default_params: 5\n"
+                "      roles: [chat]\n",
+                id="models-bad-default-params",
+            ),
         ],
     )
     async def test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault(
         self, tmp_path: Path, content: str
     ) -> None:
-        """缺口条目能力字段之外的缺陷（base_url 留空）：预检即中止——零问询、字节不变。"""
+        """缺口条目能力字段之外的缺陷（base_url 留空 / 条目级参数形态非契约）：预检即中止——零问询、字节不变。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -1468,16 +1522,50 @@ class TestBackFillModelLimits:
         assert config.read_bytes() == original_bytes
         assert not (tmp_path / "config.yaml.bak").exists()
 
+    async def test_back_fill_refuses_the_whole_file_before_any_question(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """全部缺口条目在首问前一遍预检：第二条不可修复时零提问、不打印查证提示、文件不动。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: fine\n"
+            "      base_url: http://f/v1\n"
+            "      model: mf\n"
+            "    - name: alien\n"
+            "      base_url: http://a/v1\n"
+            "      model: ma\n"
+            "      roles: [vip]\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config, non_interactive=False, dry_run=False, input_fn=_read, answers={}
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert prompts == []
+        assert capsys.readouterr().out == ""
+        assert config.read_bytes() == original_bytes
+
     async def test_back_fill_reports_a_write_failure_and_leaves_no_temp_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """os.replace 注入 OSError：失败报告返回——原文件字节不变、无临时文件残留。"""
+        """os.replace 注入 OSError：失败报告返回——原文件与旧备份字节不变、无临时残留、换名恰好一次。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = _config_missing_limits(tmp_path)
         original_bytes = config.read_bytes()
+        backup = tmp_path / "config.yaml.bak"
+        backup.write_bytes(b"sentinel-backup-bytes")
+        replace_calls: list[tuple[object, object]] = []
 
         def raise_replace(src: object, dst: object) -> None:
+            replace_calls.append((src, dst))
             raise OSError("forced replace failure")
 
         monkeypatch.setattr(os, "replace", raise_replace)
@@ -1486,8 +1574,65 @@ class TestBackFillModelLimits:
         )
         assert report.ok is False
         assert report.written is False
+        assert len(replace_calls) == 1
+        assert config.read_bytes() == original_bytes
+        assert backup.read_bytes() == b"sentinel-backup-bytes"
+        assert list(tmp_path.glob("config.yaml.tmp-*")) == []
+        assert list(tmp_path.glob("config.yaml.bak.tmp-*")) == []
+
+    async def test_back_fill_cleans_its_temp_file_when_the_final_replace_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """备份换名放行、最终换名注入 OSError：失败报告返回——原文件不动、无临时残留。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = _config_missing_limits(tmp_path)
+        original_bytes = config.read_bytes()
+        real_replace = os.replace
+        replace_calls: list[tuple[object, object]] = []
+
+        def fail_second_replace(src: object, dst: object) -> None:
+            replace_calls.append((src, dst))
+            if len(replace_calls) == 1:
+                real_replace(src, dst)
+                return
+            raise OSError("forced replace failure")
+
+        monkeypatch.setattr(os, "replace", fail_second_replace)
+        report = back_fill_model_limits(
+            config, non_interactive=False, dry_run=False, answers={**_A_LIMITS, **_B_LIMITS}
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert len(replace_calls) == 2
         assert config.read_bytes() == original_bytes
         assert list(tmp_path.glob("config.yaml.tmp-*")) == []
+        assert list(tmp_path.glob("config.yaml.bak.tmp-*")) == []
+
+    async def test_back_fill_keeps_an_older_backup_when_the_temp_write_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """临时写失败（os.fsync 注入 OSError）：旧 .bak 哨兵字节原样保留、原文件不动、无临时残留。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = _config_missing_limits(tmp_path)
+        original_bytes = config.read_bytes()
+        backup = tmp_path / "config.yaml.bak"
+        backup.write_bytes(b"sentinel-backup-bytes")
+
+        def raise_fsync(fd: object) -> None:
+            raise OSError("forced fsync failure")
+
+        monkeypatch.setattr(os, "fsync", raise_fsync)
+        report = back_fill_model_limits(
+            config, non_interactive=False, dry_run=False, answers={**_A_LIMITS, **_B_LIMITS}
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert config.read_bytes() == original_bytes
+        assert backup.read_bytes() == b"sentinel-backup-bytes"
+        assert list(tmp_path.glob("config.yaml.tmp-*")) == []
+        assert list(tmp_path.glob("config.yaml.bak.tmp-*")) == []
 
 
 def _redirect_wizard_files(
