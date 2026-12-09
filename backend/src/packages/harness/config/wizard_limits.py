@@ -276,7 +276,7 @@ _PLACEHOLDER_LIMITS: Final[dict[str, int]] = {
 
 #: ``_describe_rejection`` 以 ``<key>=<value>`` 形态逐项附入括号的结构键
 #: （loader 合并异常与 :func:`parse_model_entry` 结构拒绝共有的定位键）。
-_DETAIL_RENDER_KEYS: Final[tuple[str, ...]] = ("reason", "entry", "invalid_roles", "got")
+_DETAIL_RENDER_KEYS: Final[tuple[str, ...]] = ("reason", "entry", "index", "invalid_roles", "got")
 
 
 def _describe_rejection(exc: BusinessException) -> str:

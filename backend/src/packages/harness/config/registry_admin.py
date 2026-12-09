@@ -513,9 +513,10 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
         """删除模型条目（角色绑定守卫：仍承接任一角色的条目禁止删除）。
 
         两步操作约定（删除守卫的解除路径）：条目**声明**的角色经
-        ``PUT /entries/{name}`` 置 ``roles: []`` 解绑；**显式
-        role_bindings** 指向的条目须先在 config.yaml 手工移除该绑定
-        （本管理面不提供显式绑定编辑端点）。
+        ``PUT /entries/{name}`` 置 ``roles: []`` 解绑——输出为 0 的条目须在
+        同一请求把 ``max_output_tokens`` 提到 0 以上（首条规则对「输出为 0
+        且角色为空」答 422）；**显式 role_bindings** 指向的条目须先在
+        config.yaml 手工移除该绑定（本管理面不提供显式绑定编辑端点）。
 
         Args:
             name: 目标条目名（路径参数）。
@@ -550,8 +551,8 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                         "bound_roles": sorted(bound_roles),
                         "fix": (
                             "两步操作：PUT /api/v1/models/entries/{name} 将 roles 置空"
-                            "（O = 0 的条目须在同一请求把 max_output_tokens 提到 0 以上"
-                            "——条目声明角色）；显式 role_bindings 指向的条目需先在"
+                            "（条目声明的角色；O = 0 的条目须在同一请求把 max_output_tokens"
+                            " 提到 0 以上）；显式 role_bindings 指向的条目需先在"
                             " config.yaml 移除该绑定"
                         ),
                     },

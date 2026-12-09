@@ -411,6 +411,7 @@ alias 映射）；`http` 为 `HttpToolTargetModel`（协议白名单 / 超时上
 | `load_config_yaml(path=None, config_dir=None)` | 解析 llm 段 → 更新 `runtime_llm_config` + 重建解析器索引 + 记录回退链 |
 | `load_config_structures(config_path)` | 纯函数：读取 config.yaml + 顶层结构检查（零全局状态——向导回填等非运行时消费方复用） |
 | `parse_llm_config_section(data, source=...)` | 纯函数：解析顶层 mapping 的 `llm` 段为 `LlmConfig`（零全局状态——与 `load_config_yaml` 同解析规则同异常形态） |
+| `format_validation_reason(exc, limit)` | 纯函数：把 pydantic `ValidationError` 收敛为「定位: 原因」分号清单（有界截断——loader 的 `details.reason` 与向导拒绝文案同源） |
 | `load_extensions_config(path=None, config_dir=None)` | 解析 tools → 更新 `extensions_config` |
 | `load_all_config(config_dir=None)` | 一次性加载两文件 + 通知全部重载回调（app lifespan 最先调用，先于 `pool_manager.start()`） |
 | `register_reload_callback(cb)` | 注册重载后回调（轻量状态重置；单回调失败 best-effort 不阻断） |
@@ -452,8 +453,9 @@ pixi run setup -- --non-interactive  # 使用模板默认值（CI/自动化）
 `max_input_tokens` / `max_output_tokens`）缺项检查：读取与整段校验经 loader
 的公共纯函数入口（`load_config_structures` / `parse_llm_config_section`），
 `llm.models` 列表与 `multimodal_fallback.local` / `.remote` 两级逐一扫描。
-`--dry-run` 只报告缺项并检查既有文件能否被加载器接受；不问询、不写任何
-文件。真实运行进入回填时：首项询问前打印查证提示（vLLM `--max-model-len`
+`--dry-run` 只报告缺项；无缺项时顺带检查既有文件能否被加载器接受（有缺项时
+其余问题留待真实运行——首问前的预检或补齐后的整段校验会裁决）；不问询、不写
+任何文件。真实运行进入回填时：首项询问前打印查证提示（vLLM `--max-model-len`
 / 模型卡 context length / `GET /v1/models` 的 `max_model_len`；向导不查询
 端点）；首问之前对**全部**缺口条目统一做不可修复预检（一次过——任一条目
 不可修复即中止，查证提示与问询均不发生）：缺项以占位三元组

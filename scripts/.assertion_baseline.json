@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 11295,
+    "asserts": 11299,
     "raises": 843,
     "files": 252
   },
@@ -318,9 +318,9 @@
       "digest": "17251a73e5508fe47120a26fb4146fc1b27d5b33810d5d7dd624225a37e2c90d"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
-      "asserts": 61,
+      "asserts": 62,
       "raises": 15,
-      "digest": "3dab0d6deac73a6ea761b4ad14c260f2ab3b0a7bb715a00fa5ef0e45a2821c94"
+      "digest": "391618e9d757481258da516d71d5f50bb63fa12f012b196585071413f3052646"
     },
     "backend/src/tests/unit/test_config_model_resolver.py": {
       "asserts": 31,
@@ -343,9 +343,9 @@
       "digest": "778fd0b5a94893b846c13bf2b5d57569a02a3adae4c8da784172ce87d1f7bcfa"
     },
     "backend/src/tests/unit/test_config_wizard.py": {
-      "asserts": 266,
+      "asserts": 269,
       "raises": 7,
-      "digest": "d261bc4eb63a561327ccffc33386bf7b3319cec793dbfe7393e879b96296dbbe"
+      "digest": "dde1d00d5a229a683f73ec373fe7141396e53a5e1c68bbf0239afa0c14bd491b"
     },
     "backend/src/tests/unit/test_conftest_env_hardening.py": {
       "asserts": 16,

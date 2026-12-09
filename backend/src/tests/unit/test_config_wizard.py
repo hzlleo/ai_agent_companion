@@ -1236,9 +1236,11 @@ class TestBackFillModelLimits:
         assert config.read_bytes() == original_bytes
         assert not (tmp_path / "config.yaml.bak").exists()
 
-    async def test_back_fill_reasks_only_the_bad_key(self, tmp_path: Path) -> None:
-        """单字段非整数就地重询：坏键恰好问两次、其余键各一次，成功写盘。"""
-        from packages.harness.config.wizard_limits import back_fill_model_limits
+    async def test_back_fill_reasks_only_the_bad_key(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """单字段非整数就地重询：坏键恰好问两次、其余键各一次，成功写盘；查证提示恰好打印一次。"""
+        from packages.harness.config.wizard_limits import _LOOKUP_HINT, back_fill_model_limits
 
         config = _config_missing_limits(tmp_path)
         _read, prompts = _recording_input()
@@ -1279,6 +1281,7 @@ class TestBackFillModelLimits:
         assert len([p for p in prompts if "main-a" in p and "max_input_tokens" in p]) == 1
         assert len([p for p in prompts if "main-a" in p and "max_output_tokens" in p]) == 1
         assert len([p for p in prompts if "main-b" in p]) == 2
+        assert capsys.readouterr().out.count(_LOOKUP_HINT) == 1
         doc = yaml.safe_load(config.read_text(encoding="utf-8"))
         entry_a = doc["llm"]["models"][0]
         assert (
@@ -1410,6 +1413,36 @@ class TestBackFillModelLimits:
                 True,
                 id="read-site-source-path",
             ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: ok\n"
+                "      base_url: http://o/v1\n"
+                "      model: mo\n"
+                "      max_context_length: 8192\n"
+                "      max_input_tokens: 7168\n"
+                "      max_output_tokens: 1024\n"
+                "    - not-a-mapping\n",
+                {},
+                ("index=1", "reason="),
+                False,
+                id="non-mapping-member",
+            ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: ros\n"
+                "      base_url: http://r/v1\n"
+                "      model: mr\n"
+                "      max_context_length: 8192\n"
+                "      max_input_tokens: 7168\n"
+                "      max_output_tokens: 1024\n"
+                "      roles: chat\n",
+                {},
+                ("reason=", "entry=ros"),
+                False,
+                id="structural-reason",
+            ),
         ],
     )
     async def test_back_fill_message_names_the_offending_entry_and_role(
@@ -1519,6 +1552,7 @@ class TestBackFillModelLimits:
         assert report.ok is False
         assert report.written is False
         assert prompts == []
+        assert "https://" not in report.message
         assert config.read_bytes() == original_bytes
         assert not (tmp_path / "config.yaml.bak").exists()
 
@@ -1612,15 +1646,17 @@ class TestBackFillModelLimits:
     async def test_back_fill_keeps_an_older_backup_when_the_temp_write_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """临时写失败（os.fsync 注入 OSError）：旧 .bak 哨兵字节原样保留、原文件不动、无临时残留。"""
+        """临时写失败（os.fsync 注入 OSError）：旧 .bak 哨兵字节原样保留、原文件不动、无临时残留、fsync 恰好一次。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = _config_missing_limits(tmp_path)
         original_bytes = config.read_bytes()
         backup = tmp_path / "config.yaml.bak"
         backup.write_bytes(b"sentinel-backup-bytes")
+        fsync_calls: list[int] = []
 
-        def raise_fsync(fd: object) -> None:
+        def raise_fsync(fd: int) -> None:
+            fsync_calls.append(fd)
             raise OSError("forced fsync failure")
 
         monkeypatch.setattr(os, "fsync", raise_fsync)
@@ -1629,6 +1665,7 @@ class TestBackFillModelLimits:
         )
         assert report.ok is False
         assert report.written is False
+        assert len(fsync_calls) == 1
         assert config.read_bytes() == original_bytes
         assert backup.read_bytes() == b"sentinel-backup-bytes"
         assert list(tmp_path.glob("config.yaml.tmp-*")) == []

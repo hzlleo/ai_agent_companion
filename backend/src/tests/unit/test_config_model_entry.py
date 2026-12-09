@@ -371,6 +371,7 @@ async def test_fallback_chain_entries_must_be_able_to_generate(level: str) -> No
     assert len(errors) == 1
     assert errors[0]["type"] == "value_error"
     assert errors[0]["loc"] == ()
+    assert "lv" in errors[0]["msg"]
 
     generative = dict(base)
     generative["max_output_tokens"] = 1024

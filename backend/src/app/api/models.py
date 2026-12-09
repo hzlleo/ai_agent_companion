@@ -132,7 +132,8 @@ async def delete_entry(
     """删除模型条目（角色绑定守卫：仍承接任一角色的条目禁止删除）。
 
     两步操作约定：先解绑（声明角色经 ``PUT /entries/{name}`` 置
-    ``roles: []``；显式 ``role_bindings`` 指向须先在 config.yaml 手工
+    ``roles: []``——输出为 0 的条目须在同一请求把 ``max_output_tokens``
+    提到 0 以上；显式 ``role_bindings`` 指向须先在 config.yaml 手工
     移除该绑定——本管理面不提供显式绑定编辑端点），再 DELETE。
 
     Args:
