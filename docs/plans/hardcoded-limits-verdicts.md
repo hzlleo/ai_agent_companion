@@ -17,6 +17,8 @@
 2. 沙盒三棵树（`docker/tool-sandbox-agent`、`browser-sidecar`、`wechat-gui`）的内部数值——台账硬约束 17 要求源码完全隔离，只能走沙盒自有 env（compose 透传）。甲：只转「进模型上下文的量」与资源上限（http_fetch 正文帽、B 站响应与结果帽、截图宽 / 高 / 字节帽、标签页帽、agent 请求体帽、HTTP 头帽，共 9 个），计时类保持代码常量（建议）；乙：27 个全部转沙盒 env；丙：沙盒树整体豁免。
 3. `core/background_tasks.py` 的 `TaskQueue` 与 `core/cache.py` 在生产零消费（只有测试引用；`pools/manager.py:74` 仅在 docstring 提到 `core.cache`）——台账硬约束 2.2。甲：删除并同步测试（建议：`cache.py:4` 自述「未来多实例化时再评审引入分布式缓存」，现在没有消费面）；乙：保留并把缺省转配置（新增 CoreSettings 六个键）；丙：保留现状、台账记为豁免（与「全仓」字面冲突，需用户明示）。
 
+**拍板结果（2026-12-09，用户）**：① 方案甲——按结构常量保持；做「上限派生」时一并做方案丙（只转「直接决定进模型上下文的长度的界」）。② 先做方案甲（9 个键）；之后 Live 测试时如发现它们与其它未转成可配置的写死内部数值有关联的问题，再做方案乙（27 个全转）。③ 先只注释掉并标明原因；等产品设计上确认确实不会做多实例后再完整删除。Q2.3（embed 专用条目的 `max_output_tokens`）：用户未及答复，主 Agent 按审计建议（允许 0 并写进文档）先行推进，落台账切片 15 记录的读法。
+
 ## 1. 逐条裁决
 
 格式沿用盘点行：`path:line | NAME | value | what it bounds | how it can be changed today`，末尾追加 `| A/B/C | formula or key | rationale | 动作`。盘点一的 `app` 组（B397–B413）与盘点二 Tree 1（O001–O023）是同一批行的重复收录，两处都给裁决并互相引用。
