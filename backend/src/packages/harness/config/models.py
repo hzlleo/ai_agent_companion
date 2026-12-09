@@ -1715,6 +1715,26 @@ class MultimodalFallbackConfig(BaseModel):
         default=None, description="远程多模态端点（回退链第二级，兜底）"
     )
 
+    @model_validator(mode="after")
+    def _entries_must_be_able_to_generate(self) -> MultimodalFallbackConfig:
+        """回退链条目必须能够生成（``max_output_tokens`` 不得为 0）。
+
+        回退链的存在意义是为 look_at 生成图像描述——``max_output_tokens``
+        为 0 是「只承接 embed 角色」条目的豁免形态，不能成为回退目标，
+        否则声明 ``roles: [embed]`` 的零输出条目会经回退链进入生成面。
+
+        Returns:
+            自身（校验通过）。
+
+        Raises:
+            ValueError: ``local`` / ``remote`` 任一存在且其
+                ``max_output_tokens`` 为 0。
+        """
+        for entry in (self.local, self.remote):
+            if entry is not None and entry.max_output_tokens == 0:
+                raise ValueError("回退链条目必须能够生成：max_output_tokens 不得为 0")
+        return self
+
 
 class LlmConfig(BaseModel):
     """config.yaml ``llm`` 段——模型注册表 + 角色绑定 + 回退链 + 条件路由策略。
@@ -1811,13 +1831,15 @@ class LlmConfig(BaseModel):
         invalid = [role for role in self.role_bindings if role not in valid_roles]
         if invalid:
             raise ValueError(f"未知角色名: {invalid}（合法值: {sorted(valid_roles)}）")
-        zero_output_names = {
-            entry.name for entry in self.models if entry.max_output_tokens == 0
+        # 同名条目以最后一个为准（与解析器 rebuild 的后注册者覆盖裁决一致）
+        # ——零输出判定按 last-wins 映射取值，避免首个重名条目误拒整份文件。
+        zero_output_by_name = {
+            entry.name: entry.max_output_tokens == 0 for entry in self.models
         }
         generating_bindings = sorted(
             (role, entry_name)
             for role, entry_name in self.role_bindings.items()
-            if entry_name in zero_output_names and role != ModelRole.EMBED.value
+            if zero_output_by_name.get(entry_name, False) and role != ModelRole.EMBED.value
         )
         if generating_bindings:
             raise ValueError(f"输出为 0 的条目不能绑定生成角色: {generating_bindings}")

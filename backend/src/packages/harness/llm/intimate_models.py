@@ -76,7 +76,8 @@ class IntimateChannelConfig(BaseSettings):
         max_context_length: 亲密端点模型上下文总长（token；≥ 1；空 =
             未配置——通道按半配置处理）。
         max_input_tokens: 亲密端点模型最大输入 token 数（≥ 1；空 = 未配置）。
-        max_output_tokens: 亲密端点模型最大输出 token 数（≥ 0；空 = 未配置）。
+        max_output_tokens: 亲密端点模型最大输出 token 数（≥ 1——本通道条目
+            不声明角色，0 恒不可用；空 = 未配置）。
     """
 
     enabled: bool = Field(default=False, description="是否开启亲密通道路由（默认关闭；需配置齐全）")

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -433,6 +434,42 @@ async def test_blank_limit_env_values_are_unconfigured(
     monkeypatch.setenv("LLM_INTIMATE_MAX_INPUT_TOKENS", "")
     monkeypatch.setenv("LLM_INTIMATE_MAX_OUTPUT_TOKENS", "")
     config = IntimateChannelConfig()
+    assert config.max_context_length is None
+    assert config.max_input_tokens is None
+    assert config.max_output_tokens is None
+    assert config.missing_env_keys == (
+        "LLM_INTIMATE_MAX_CONTEXT_LENGTH",
+        "LLM_INTIMATE_MAX_INPUT_TOKENS",
+        "LLM_INTIMATE_MAX_OUTPUT_TOKENS",
+    )
+
+
+async def test_blank_limit_values_in_the_env_file_are_unconfigured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dotenv 形态（向导写出的留空 .env）：三个能力字段与温度留空 → 未配置语义。
+
+    测试根以进程环境变量硬覆盖全部 ``LLM_INTIMATE_*`` 键（pydantic-settings
+    语义下 env 优先于 dotenv），故先解除四个留空键的进程覆盖，再以
+    ``_env_file`` 指向临时 env 文件取值。
+    """
+    for key in (
+        "LLM_INTIMATE_TEMPERATURE",
+        "LLM_INTIMATE_MAX_CONTEXT_LENGTH",
+        "LLM_INTIMATE_MAX_INPUT_TOKENS",
+        "LLM_INTIMATE_MAX_OUTPUT_TOKENS",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / "wizard-written.env"
+    env_file.write_text(
+        "LLM_INTIMATE_TEMPERATURE=\n"
+        "LLM_INTIMATE_MAX_CONTEXT_LENGTH=\n"
+        "LLM_INTIMATE_MAX_INPUT_TOKENS=\n"
+        "LLM_INTIMATE_MAX_OUTPUT_TOKENS=\n",
+        encoding="utf-8",
+    )
+    config = IntimateChannelConfig(_env_file=env_file)
+    assert config.temperature is None
     assert config.max_context_length is None
     assert config.max_input_tokens is None
     assert config.max_output_tokens is None

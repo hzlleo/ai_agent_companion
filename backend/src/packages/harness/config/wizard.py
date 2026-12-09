@@ -412,7 +412,10 @@ def main() -> None:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="预览将写入的内容，不实际写入文件",
+        help=(
+            "预览将写入的内容，并对既有 config.yaml 做能力字段缺项报告与"
+            "加载器可接受性检查（拒绝即退出 1）；不实际写入文件"
+        ),
     )
     parser.add_argument(
         "--non-interactive",

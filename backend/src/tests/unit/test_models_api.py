@@ -801,3 +801,88 @@ async def test_update_entry_rejects_a_sum_over_the_context(
     assert body["code"] == "VALIDATION_ERROR"
     assert body["data"]["name"] == "sum-guard"
     assert yaml_path.read_bytes() == original_bytes
+
+
+#: 既有生成角色绑定面（chat → embed 声明条目，O > 0 加载合法）+ 悬挂绑定（dream →
+#: 尚不存在的条目名）——容器级绑定规则的 admin API 触达面共用种子。
+_BINDING_CONFLICT_YAML = """
+llm:
+  models:
+    - name: main-chat
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: MAIN_CHAT_API_KEY
+      model: glm-5.3
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
+      roles: [chat, duty]
+    - name: flex-embed
+      provider: openai_compatible
+      base_url: http://127.0.0.1:8002/v1
+      api_key_env: ""
+      model: bge-m3
+      max_context_length: 16384
+      max_input_tokens: 8192
+      max_output_tokens: 4096
+      roles: [embed]
+  role_bindings:
+    chat: flex-embed
+    dream: future-entry
+  multimodal_fallback:
+    local: null
+    remote: null
+"""
+
+
+async def test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """更新 O 至 0 而既有 role_bindings 以生成角色指名该条目：422、文件字节不变。"""
+    directory = tmp_path / "binding-conflict-config"
+    directory.mkdir()
+    yaml_path = directory / "config.yaml"
+    yaml_path.write_text(_BINDING_CONFLICT_YAML, encoding="utf-8")
+    config_loader.load_all_config(config_dir=directory)
+    original_bytes = yaml_path.read_bytes()
+
+    service = RegistryAdminService()
+    with pytest.raises(BusinessException) as exc_info:
+        await service.update_entry(
+            "flex-embed",
+            ModelEntryUpdateDTO.model_validate({"max_output_tokens": 0}),
+        )
+    assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+    assert exc_info.value.http_status == 422
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["name"] == "flex-embed"
+    assert yaml_path.read_bytes() == original_bytes
+
+
+async def test_create_entry_named_by_a_dangling_binding_is_rejected(tmp_path: Path) -> None:
+    """悬挂 role_bindings 指名的条目以 embed-only O = 0 创建：422、文件字节不变。"""
+    directory = tmp_path / "dangling-binding-config"
+    directory.mkdir()
+    yaml_path = directory / "config.yaml"
+    yaml_path.write_text(_BINDING_CONFLICT_YAML, encoding="utf-8")
+    config_loader.load_all_config(config_dir=directory)
+    original_bytes = yaml_path.read_bytes()
+
+    service = RegistryAdminService()
+    with pytest.raises(BusinessException) as exc_info:
+        await service.create_entry(
+            ModelEntryCreateDTO(
+                name="future-entry",
+                base_url="http://127.0.0.1:9500/v1",
+                model="future-model",
+                max_context_length=8192,
+                max_input_tokens=8192,
+                max_output_tokens=0,
+                roles=["embed"],
+            )
+        )
+    assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+    assert exc_info.value.http_status == 422
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["name"] == "future-entry"
+    assert yaml_path.read_bytes() == original_bytes

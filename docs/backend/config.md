@@ -209,6 +209,11 @@ resolve(role)
               与已绑定角色清单)
 ```
 
+显式绑定的能力约束：`max_output_tokens = 0` 的条目不得经 `role_bindings`
+绑定到 `embed` 以外的角色（条件路由策略声明的源 / 目标角色同样受此约束）
+——违反在加载期即 `CONFIG_INVALID`；同名条目按最后一个裁决（与解析器的
+后注册者覆盖一致）。
+
 热重建语义：`ModelResolver.rebuild` 原子替换内部索引（条目表 + 角色→条目索引 + 条件路由策略 + 内置通道条目）；在途已解析条目引用不受影响（不可变 Pydantic 模型）。loader 每次加载 config.yaml 后经 `rebuild_model_resolver` 重建全局索引与路由状态。`route_policies` 与内置亲密策略随解析器热重建生效，网关不持装配期快照；config.yaml 的加载点只有进程启动与注册表写（落盘后重读）两处，无文件 watcher 与 reload 端点。**手改 `route_policies` 后须重启生效**：策略增删改没有管理 API，而注册表写以内存中的 `llm` 段整体回写（含 `route_policies` 与 `role_bindings`）再重读，尚未加载的手改内容会在重读前被覆盖、只留于 `config.yaml.bak-<epoch-ms>`——手改后、重启前不要做注册表写。内置通道启停走 `.env` 文件形态时下次加载即生效，走进程环境变量形态时仍需重启。关闭 / 半配置时热重建即清空（半配置 warning 每进程一次）。
 
 ### 条件路由策略（route_policies）
@@ -223,6 +228,9 @@ resolve(role)
   由策略 `fallback_to_source` 决定回落或 `MODEL_NOT_FOUND`）；
 - `route_policies` 默认空列表——零行为变更；非法时区 / 区间倒置 / 目标角色
   等于源角色在加载期即 `CONFIG_INVALID`；
+- `max_output_tokens = 0` 的条目（embed 专用豁免形态）被策略源 / 目标角色
+  的 `role_bindings` 绑定指名时，加载期同样 `CONFIG_INVALID`（与注册表
+  五角色的显式绑定同一条容器规则）；
 - 注册表管理 API 的 `llm` 段读改写保留 `route_policies`（与 `models` /
   `role_bindings` / `multimodal_fallback` 同序序列化）。
 
@@ -233,11 +241,15 @@ look_at 角色绑定的条目 multimodal=true？
     ├─ 是 → [该条目]（零回退直连）
     └─ 否 → 链 = [multimodal_fallback.local, multimodal_fallback.remote]
              中已配置的级（本地优先——低延迟 / 零外发成本；远程兜底）
-             ├─ 链非空 → 按序返回（调用方逐级尝试）
-             └─ 链为空 → BusinessException(CONFIG_INVALID，含修复指引：
-                        配置 local/remote 级或将 look_at 绑定到
-                        multimodal 条目)
+              ├─ 链非空 → 按序返回（调用方逐级尝试）
+              └─ 链为空 → BusinessException(CONFIG_INVALID，含修复指引：
+                         配置 local/remote 级或将 look_at 绑定到
+                         multimodal 条目)
 ```
+
+回退链的 `local` / `remote` 条目必须能够生成（`max_output_tokens` 不得为
+0——零输出是只承接 embed 角色条目的豁免形态，不能成为 `look_at` 的回退
+目标）；违反在加载期即 `CONFIG_INVALID`。
 
 ## 配置节管理基座（section_admin.py — ConfigSectionAdmin）
 

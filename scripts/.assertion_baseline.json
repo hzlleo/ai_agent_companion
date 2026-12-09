@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 11231,
-    "raises": 838,
+    "asserts": 11274,
+    "raises": 842,
     "files": 252
   },
   "files": {
@@ -318,9 +318,9 @@
       "digest": "76668f63ddf0b22f37cba62744cf1512ab11062ce193083a1c88853d1a58b9c4"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
-      "asserts": 55,
-      "raises": 13,
-      "digest": "7a1e1a109b41b1e2be7d1aba766ffd77222cd8133fe3575c681c83df07f953d8"
+      "asserts": 61,
+      "raises": 15,
+      "digest": "653a01cc32f134878e6ddf1612812fb69f812d7750316b430eb03ea113edc69a"
     },
     "backend/src/tests/unit/test_config_model_resolver.py": {
       "asserts": 31,
@@ -343,9 +343,9 @@
       "digest": "778fd0b5a94893b846c13bf2b5d57569a02a3adae4c8da784172ce87d1f7bcfa"
     },
     "backend/src/tests/unit/test_config_wizard.py": {
-      "asserts": 227,
+      "asserts": 249,
       "raises": 7,
-      "digest": "20a9ecb5a066f62a9841c4ae083e408f60bf10817a591030c55ca80e7a1757db"
+      "digest": "78f2596f7e5ad0c7498f4adb68580f316a9805c4bafb9db75cca5bbc9ff4790b"
     },
     "backend/src/tests/unit/test_conftest_env_hardening.py": {
       "asserts": 16,
@@ -608,9 +608,9 @@
       "digest": "6df6ae2212cf6b785f63948a8e8109cbba0fdd33e4752f25e29c8ec8126c62c6"
     },
     "backend/src/tests/unit/test_llm_intimate_channel.py": {
-      "asserts": 99,
+      "asserts": 104,
       "raises": 7,
-      "digest": "8299fd68b38d7cbaba102f4a78cc4ef96a63b3b61e1a894f84070bd7addd0e0f"
+      "digest": "23235cbd207c3251e25f1afc6b00b471e8366eb68cfc68797732164ebaedd41f"
     },
     "backend/src/tests/unit/test_llm_logprobs.py": {
       "asserts": 74,
@@ -768,9 +768,9 @@
       "digest": "5e8f2a21835fa50656e3bf54af6889610c4f4cd0533359c8943a3744b62a713b"
     },
     "backend/src/tests/unit/test_models_api.py": {
-      "asserts": 156,
-      "raises": 1,
-      "digest": "76bdb20a96fdd024031c9b79f9d5c496473a44d01132d0857df7ffb37a058aa3"
+      "asserts": 166,
+      "raises": 3,
+      "digest": "4487c3b093a3aa018edf015f8999c404a0b828d6fc604e337b744e497873938f"
     },
     "backend/src/tests/unit/test_outbound_guard.py": {
       "asserts": 25,

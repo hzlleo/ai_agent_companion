@@ -344,3 +344,57 @@ async def test_role_binding_rejects_a_zero_output_entry_for_a_generating_role() 
         LlmConfig(models=[zero_entry], role_bindings={"chat": "emb0"})
     parsed = LlmConfig(models=[zero_entry], role_bindings={"embed": "emb0"})
     assert parsed.role_bindings == {"embed": "emb0"}
+
+
+async def test_fallback_chain_entries_must_be_able_to_generate() -> None:
+    """回退链条目必须能够生成：O = 0 的 local 条目以容器级模型错误拒绝；同形态 O > 0 放行。"""
+    base = {
+        "name": "lv",
+        "base_url": "http://lv/v1",
+        "model": "lmv",
+        "max_context_length": 16384,
+        "max_input_tokens": 8192,
+        "roles": ["embed"],
+    }
+    zero_output = dict(base)
+    zero_output["max_output_tokens"] = 0
+    with pytest.raises(ValidationError) as exc_info:
+        MultimodalFallbackConfig.model_validate({"local": zero_output, "remote": None})
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["type"] == "value_error"
+    assert errors[0]["loc"] == ()
+
+    generative = dict(base)
+    generative["max_output_tokens"] = 1024
+    fallback = MultimodalFallbackConfig.model_validate({"local": generative, "remote": None})
+    assert fallback.local is not None
+    assert fallback.local.max_output_tokens == 1024
+
+
+async def test_binding_check_follows_the_last_of_duplicate_names() -> None:
+    """同名条目的绑定裁决随最后一个（与解析器后注册者覆盖一致）：零输出在前不误拒。"""
+    zero_then_generative = [
+        LlmModelEntry(
+            name="dup",
+            base_url="http://h/v1",
+            model="m-zero",
+            max_context_length=8192,
+            max_input_tokens=8192,
+            max_output_tokens=0,
+            roles=[ModelRole.EMBED],
+        ),
+        LlmModelEntry(
+            name="dup",
+            base_url="http://h/v1",
+            model="m-gen",
+            max_context_length=16384,
+            max_input_tokens=8192,
+            max_output_tokens=1024,
+        ),
+    ]
+    parsed = LlmConfig(models=zero_then_generative, role_bindings={"chat": "dup"})
+    assert parsed.role_bindings == {"chat": "dup"}
+
+    with pytest.raises(ValidationError):
+        LlmConfig(models=list(reversed(zero_then_generative)), role_bindings={"chat": "dup"})

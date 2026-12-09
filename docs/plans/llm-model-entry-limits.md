@@ -10,7 +10,7 @@
 6. The intimate channel's entry is built in code from an env-driven configuration that carries no limits today — the audit's list of surfaces did not include it. Three new keys, `LLM_INTIMATE_MAX_CONTEXT_LENGTH`, `LLM_INTIMATE_MAX_INPUT_TOKENS`, `LLM_INTIMATE_MAX_OUTPUT_TOKENS`, feed it; missing keys — and empty values, the form the template and the wizard write — take the channel's existing half-configured path (disabled, one warning per process); an inconsistent triple is a `CONFIG_INVALID`.
 7. The wizard's back-fill is new: before this slice the wizard copied the example file verbatim and never looked at a model entry. The new step runs after the three files are written, reads the existing `config.yaml` through the loader's own reader, asks for the missing numbers key by key with the audit's hints, validates each completed entry and then the whole section through the loader's own parse, and writes the file back atomically with a `.bak`. `--dry-run` reports the gaps and checks that the loader would accept the file. It queries no endpoint in this slice.
 8. No request-time behaviour changes: nothing reads the three numbers yet. The derived-limits slice that follows this one is their first consumer; this slice only adds the fields, the rules and the surfaces.
-9. Tests: sixty backend cases and eight frontend cases are added across eight files; the existing helpers of every test file that builds an entry gain the three keys. The matrix has forty-six rows — forty-one on the backend, five on the frontend — written before the implementation where it could be, extended after the first review round, and corrected by observation wherever a wording could not express its clause (§3.3).
+9. Tests: seventy-one backend cases and eight frontend cases are added across eight files; the existing helpers of every test file that builds an entry gain the three keys. The matrix has fifty-two rows — forty-seven on the backend, five on the frontend — written before the implementation where it could be, extended after each review round, and corrected by observation wherever a wording could not express its clause (§3.3).
 10. Out of this slice: every derived limit of the audit's S1 (request `max_tokens`, budgets, trimming, R4); the admin page's table (the numbers are editable in the dialog and not shown as columns); endpoint queries in the wizard; the three audit calibrations still open for the user (validation bounds, sandbox trees, dead code).
 11. Six readings are put before the user (§1.9), the two defaults first.
 12. Commits as landed: ledger first (`c7c0912`, `34bf6e3`), then this book, the implementation with the regenerated examples and DTO fixture, the review records; the LEDGER slice record last.
@@ -123,11 +123,12 @@ def back_fill_model_limits(
   4. the gaps are found (`find_entries_missing_limits`);
   5. `dry_run` → with gaps `ok=True` and the gaps listed, with none the whole section is judged through `parse_llm_config_section` and a rejection is `ok=False`; dry-run asks nothing and writes nothing;
   6. `non_interactive` with gaps → `ok=False, written=False` and the list;
-  7. before the first prompt of a gap entry, an unfixability pre-check — an entry without a non-blank string `name`, or a `models` entry whose roles `parse_model_entry` rejects — aborts at once with the reason and nothing asked;
+  7. before the first prompt of a gap entry, the unfixability pre-check — the single place that decides no number can fix an entry, for both sections: a copy of the entry with the placeholder triple (C = 2 / I = 1 / O = 1) in its missing keys is judged by the entry's own validator; no non-blank string `name`, a `BusinessException` (roles), a `ValidationError` whose failing locations reach outside the three limit keys, or any other exception (a `concurrency` that is not an integer) aborts at once with the reason and nothing asked;
   8. per gap entry, key by key: one missing key is prompted 「{section} · {name} · {key}」 (the audit's hints are printed once before the first prompt: 「查证方法：vLLM 的 --max-model-len；模型卡的 context length；GET /v1/models 的 max_model_len」) and re-asked, that key only, while the answer is not an integer, up to three times, then the run aborts naming the key;
-  9. the completed entry is validated — `parse_model_entry` for a model entry, `LlmModelEntry.model_validate` for a fallback entry; a `BusinessException`, or a `ValidationError` whose failing locations reach outside the three limit keys, is unfixable and aborts at once; any other `ValidationError` asks the entry again as a whole, up to three rounds, then aborts;
-  10. after every gap is filled — and, through step 5, when there were none — the whole section is judged through `parse_llm_config_section`; a rejection is `ok=False, written=False`;
-  11. on success the content is rendered (`yaml.safe_dump(data, allow_unicode=True, sort_keys=False)` — comments in the file are lost; the backup keeps them), the original bytes are copied to `config.yaml.bak` beside the file (overwriting an older backup), and the new content replaces the file through a temp file, `fsync` and `os.replace` — the pattern of `section_admin.py`; no temp file remains either way.
+  9. the completed entry is validated — `parse_model_entry` for a model entry, `LlmModelEntry.model_validate` for a fallback entry; the pre-check has already removed every fault a number cannot reach, so a `ValidationError` here is about the limit keys and the rules, and asks the entry again as a whole, up to three rounds, then aborts;
+  10. after every gap is filled — and, through step 5, when there were none — the whole section is judged through `parse_llm_config_section`, after the fill on the text that will be written; a rejection is `ok=False, written=False`;
+  11. on success the content is rendered (`yaml.safe_dump(data, allow_unicode=True, sort_keys=False)` — comments in the file are lost; the backup keeps them), written to a temp file beside the target with `fsync`, the original bytes are copied to `config.yaml.bak` (a failed temp write leaves an older backup intact), and the temp file replaces the target with `os.replace`; an `OSError` at any of the three steps is `ok=False, written=False` with the original untouched, and no temp file remains either way.
+- Every rejection the back-fill reports carries the loader's `details` — the offending entries with index and reason, the fallback chain's reason, the structural keys — through one private rendering helper; a bare error code is never the whole message.
 - `answers`, when given, is the injected mode the rest of the wizard uses: the value for a prompt is `answers["{name}.{key}"]`; an absent key makes that entry unfilled and the run aborts with the list.
 - `run_wizard` calls it twice. In `--dry-run`, before the preview: `dry_run=True`; a report that is not ok is printed with `_print_error` and exits with status 1, gaps are printed as information. In a real run, after `write_config_files` and before the success line: a report that is not ok is printed and exits with status 1. The module docstring's list of steps and `run_wizard`'s docstring say so.
 - An abort never writes `config.yaml` and never makes a backup. `.env` and `extensions_config.json` have already been rewritten by the preceding step when the back-fill runs in a real run — the documents say so.
@@ -159,9 +160,11 @@ def back_fill_model_limits(
 
 ### §1.10 The container closes the first rule's one bypass — `LlmConfig._validate_role_bindings` (`models.py`)
 
-The first rule lets an entry have O = 0 only when it declares `embed` and nothing else, on the ground that such an entry can never generate. An explicit `role_bindings` entry broke that ground: `{chat: emb}` bound an embed-only, O = 0 entry to a generating role and loaded. `LlmConfig._validate_role_bindings` now rejects any binding of a role other than `embed` to an entry that exists with `max_output_tokens == 0` — 「输出为 0 的条目不能绑定生成角色」. A binding of `embed` to such an entry stays legal, and a binding to a name that is not an entry stays ignored as before.
+The first rule lets an entry have O = 0 only when it declares `embed` and nothing else, on the ground that such an entry can never generate. An explicit `role_bindings` entry broke that ground: `{chat: emb}` bound an embed-only, O = 0 entry to a generating role and loaded. `LlmConfig._validate_role_bindings` now rejects any binding of a role other than `embed` to an entry that exists with `max_output_tokens == 0` — 「输出为 0 的条目不能绑定生成角色」. A binding of `embed` to such an entry stays legal, and a binding to a name that is not an entry stays ignored as before. The zero-output set is keyed by name with the last of duplicate names winning, as the resolver resolves them.
 
-**Why here and not in the resolver:** the container is where a binding is declared; the resolver only follows it. Nothing reads O in this slice, so the hole was latent — it is closed before the derived-limits slice gives it a reader.
+Two neighbours of that rule. The fallback chain's entries exist to generate a description, so `MultimodalFallbackConfig` rejects a present `local` or `remote` entry with `max_output_tokens == 0` — 「回退链条目必须能够生成：max_output_tokens 不得为 0」. And the admin API rebuilds the container on every create and update: there the binding rule is a 422 `VALIDATION_ERROR` — 「角色绑定与条目能力字段冲突」, with the entry's name and the reason — raised before anything is persisted, when a stored binding names the updated entry or a dangling binding names the created one.
+
+**Why here and not in the resolver:** the container is where a binding is declared; the resolver only follows it. Nothing reads O in this slice, so the hole was latent — it is closed before the derived-limits slice gives it a reader. **Why the admin API maps it:** a rule added to a model is added to every surface that constructs the model; an unmapped `ValidationError` there is an unhandled 500.
 
 ---
 
@@ -220,7 +223,7 @@ cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pyte
 cd frontend && pixi run test -- src/pages/models src/test/contract
 ```
 
-Expected: `403 passed` — the 343 that exist today and the sixty added (thirty-nine with the first delivery, twenty-one with the first review round); and `36 passed` in the frontend — the 28 that exist today and the eight added.
+Expected: `414 passed` — the 343 that exist today and the seventy-one added (thirty-nine with the first delivery, twenty-one with the first review round, eleven with the second); and `36 passed` in the frontend — the 28 that exist today and the eight added.
 
 ### §3.2 Cases
 
@@ -238,6 +241,8 @@ Every case is `async def` (the backend ones), asserts machine values — never l
 | E6 `test_zero_output_is_for_embed_only_entries` (parametrized: roles `[embed]` ok; `[]`, `[embed, chat]`, `[chat]` raise) | O = 0 with each role list | as stated per instance |
 | E7 `test_fallback_chain_entries_validate_their_limits` (parametrized over the three keys) | `MultimodalFallbackConfig.model_validate` with a `local` entry lacking that one key, then with all three | raises with the location `local.<key>`, then passes |
 | E8 `test_role_binding_rejects_a_zero_output_entry_for_a_generating_role` | an embed-only entry with O = 0; `role_bindings` `{"chat": …}`, then `{"embed": …}` | the first raises `ValidationError`; the second parses |
+| E9 `test_fallback_chain_entries_must_be_able_to_generate` | a fallback `local` entry with `roles: ["embed"]` and O = 0, then with O = 1024 | the first raises one container-level `ValidationError` (location `()`); the second parses |
+| E10 `test_binding_check_follows_the_last_of_duplicate_names` | two entries named `dup` — the first embed-only with O = 0, the second with O = 1024 — and the reverse order; `role_bindings: {"chat": "dup"}` | the first order parses; the reverse raises `ValidationError` |
 
 **`backend/src/tests/unit/test_config_loader.py`** (the file builds `config.yaml` files under `tmp_path` and loads them with `load_config_yaml`):
 
@@ -261,6 +266,8 @@ Every case is `async def` (the backend ones), asserts machine values — never l
 | A3 `test_created_entry_persists_its_limits` | create with the three; read the state; re-read the section from disk | the three in the state and on disk |
 | A4 `test_update_entry_changes_one_limit_and_keeps_the_others` | update only `max_output_tokens` | the other two unchanged in the state and on disk |
 | A5 `test_update_entry_rejects_a_sum_over_the_context` | stored I = 5, O = 5, C = 10; update I to 7 | `VALIDATION_ERROR`; the file unchanged |
+| A6 `test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_rejected` | a stored entry bound to `chat` through `role_bindings`; update its `max_output_tokens` to 0 | 422 `VALIDATION_ERROR` with the name in `details`; the file byte-identical — red on the tree before the second review round's fix |
+| A7 `test_create_entry_named_by_a_dangling_binding_is_rejected` | a config whose `role_bindings` names an entry that does not exist; create it embed-only with O = 0 | 422 `VALIDATION_ERROR`; the file byte-identical |
 
 **`backend/src/tests/unit/test_llm_intimate_channel.py`**:
 
@@ -271,6 +278,7 @@ Every case is `async def` (the backend ones), asserts machine values — never l
 | I3 `test_inconsistent_intimate_limits_are_config_invalid` | the three set with I + O > C | `BusinessException` with `CONFIG_INVALID`; a `reason` in `details` |
 | I4 `test_blank_limit_env_values_are_unconfigured` | the three keys set to `""` through `monkeypatch.setenv` — the test root overrides them with numbers | the three fields are `None`; the three names are in `missing_env_keys` |
 | I5 `test_blank_temperature_env_value_is_not_injected` | `LLM_INTIMATE_TEMPERATURE=""` | `temperature is None` |
+| I6 `test_blank_limit_values_in_the_env_file_are_unconfigured` | a temporary env file with the three keys and the temperature blank, read through `IntimateChannelConfig(_env_file=…)` with the four keys removed from the process env | the four fields `None`; the three names in `missing_env_keys` |
 
 The existing cases at 297–343 that assert an exact `missing_env_keys` tuple set the three new keys so that only the key under test is missing; the six-key mapping case becomes nine.
 
@@ -296,7 +304,11 @@ The existing cases at 297–343 that assert an exact `missing_env_keys` tuple se
 | W16 `test_run_wizard_dry_run_lists_gaps_and_writes_nothing` | `run_wizard(dry_run=True, non_interactive=True)` on a file with gaps, self-contained through `_redirect_wizard_files` | returns normally; the missing field is named in the output; no `.env`; the bytes unchanged; no `.bak` |
 | W17 `test_run_wizard_dry_run_exits_on_a_file_the_loader_rejects` | the same on malformed YAML | `SystemExit` with code 1; nothing written |
 | W18 `test_back_fill_rejects_a_file_still_invalid_after_the_fill` (added by the main agent at review) | one gap entry and one complete entry with I + O > C; injected answers | `ok` False, `written` False; the bytes unchanged; no `.bak` |
-| W19 `test_back_fill_aborts_when_a_completed_entry_fails_outside_the_limits` (added by the main agent at review) | a fallback entry with an unknown role and no limits; injected answers | `ok` False; exactly one round of three prompts; the bytes unchanged |
+| W19 `test_back_fill_aborts_when_a_completed_entry_fails_outside_the_limits` (added by the main agent at review; its contract changed with the second review round) | a fallback entry with an unknown role and no limits; injected answers | `ok` False; zero prompts — the pre-check refuses it before the first question; the bytes unchanged |
+| W20 `test_back_fill_message_names_the_offending_entry_and_role` | the unknown-role file of W10 and the file of W18 | `report.message` contains the fixtures' entry names and the role name |
+| W21 `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (parametrized: `concurrency-string` / `concurrency-list`) | a gap entry whose `concurrency` is `four` / `[4]` | `ok` False; zero prompts; the bytes unchanged; no `.bak` |
+| W22 `test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault` (parametrized: `models-blank-base-url` / `fallback-blank-base-url`) | a gap entry with a blank `base_url`, in each section | `ok` False; zero prompts; the bytes unchanged |
+| W23 `test_back_fill_reports_a_write_failure_and_leaves_no_temp_file` | `os.replace` as seen by the module raises `OSError` | `ok` False, `written` False; the original bytes intact; no `config.yaml.tmp-*` in the directory |
 
 **`backend/src/tests/unit/test_config_examples_generation.py`**:
 
@@ -318,7 +330,7 @@ The existing cases at 297–343 that assert an exact `missing_env_keys` tuple se
 | `ModelEntryDialog` — create mode renders three number inputs | three inputs with the labels |
 | `ModelEntryDialog` — a valid create submits the three numbers | the create request carries them |
 
-### §3.3 Mutation matrix (rows 1–37 written before the implementation, rows 38–46 added after the first review round; observed by the main agent with a local executor, then reverted — forty-one rows on the backend, five on the frontend)
+### §3.3 Mutation matrix (rows 1–37 written before the implementation, rows 38–46 added after the first review round, rows 47–52 after the second; observed by the main agent with a local executor, then reverted — forty-seven rows on the backend, five on the frontend). The must-fail sets below are as first written; where a later round's cases pin the same clause the observed set is larger — §3.4.3 lists it for every row.
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
@@ -368,6 +380,12 @@ The existing cases at 297–343 that assert an exact `missing_env_keys` tuple se
 | 44 | a non-integer re-asks that key only | the per-key attempt loop cut to one attempt | W13, W6 |
 | 45 | an unfixable entry is never asked | the pre-check neutralised | W12 (nameless, unknown-role) |
 | 46 | a failure outside the limits aborts at once | the classification always answering "fixable" | W19 |
+| 47 | a rejection names the entry and the rule | the rendering helper returning the bare message | W20 |
+| 48 | the binding rule is a 422 on the admin API | the container construction's `ValidationError` no longer mapped | A6, A7 |
+| 49 | a fallback entry must be able to generate | the fallback validator's raise removed | E9 |
+| 50 | the last of duplicate names wins | the zero-output set built from the reversed list | E10 |
+| 51 | a write failure is a report | the `OSError` branch no longer taken | W23 |
+| 52 | no temp file remains | `os.replace` moved out of the `try` | W23 |
 
 ### §3.4 Observed (main agent; local executors, every row restored byte-identical)
 
@@ -474,13 +492,71 @@ Frontend — unchanged by the round; re-observed: 33 → 1 / 35, 34 → 1 / 35, 
 
 What this round's observation added: the new cases widened the collateral of the rows they pin — a rule removed or inverted now also reddens the cases that judge a whole file through the loader (W10, W14, W18) or build an embed-only entry (E8, W13, W15), and the six pre-existing wizard runs, which since this round judge the freshly copied example file through the loader. The loader's new message moved the marker the batch check looks for (「未通过模型校验」), and eight cases whose only visible failure is an assertion had to be listed by name for row 10.
 
+#### §3.4.3 After the second review round (414 cases on the unmutated tree — the authoritative table)
+
+Backend — every row of §3.3 re-observed on the tree that carries the second round's fixes; "red" is the set that failed.
+
+| Row | Failed / passed | Red, as specified |
+|---|---|---|
+| 1 | 5 / 409 | E2 (C), E7 (local / C), L4, L1, L7 |
+| 2 | 4 / 410 | E2 (I), E7 (local / I), L1, L7 |
+| 3 | 4 / 410 | E2 (O), E7 (local / O), L6, L7 |
+| 4 | 1 / 413 | E3 `[max_context_length-0]` |
+| 5 | 1 / 413 | E3 `[max_input_tokens-0]` |
+| 6 | 1 / 413 | E3 `[max_output_tokens--1]` |
+| 7 | 3 / 411 | E6 `[roles1-False]`, `[roles2-False]`, `[roles3-False]` |
+| 8 | 27 / 363 | E6 `[roles0-True]`, X1, and the twenty-five explained — the round-1 set plus E9 (its container-level error becomes an entry-level one) and E10 |
+| 9 | 10 / 404 | E4, L2, A2, A5, W7, I3, W10 `[sum-over]`, W14, W18, W20 |
+| 10 | 208 / 160, two setup errors | E4 and the 210 explained |
+| 11 | 1 / 413 | E5 |
+| 12 | 1 / 413 | E5 |
+| 13 | 6 / 408 | L1, L2, L6, L7, L8, W20 |
+| 14 | 1 / 413 | L1 |
+| 15 | 2 / 412 | L4, L6 |
+| 16 | 10 / 404 | A3, A4, and A5 with six explained |
+| 17 | 12 / 402 | A3, and A4, A5 with nine explained |
+| 18 | 1 / 413 | A2 |
+| 19 | 3 / 411 | A4, A6, and A5 explained |
+| 20 | 6 / 408 | A5, and A4, A6 with three explained |
+| 21 | 3 / 411 | I1, I4, I6 |
+| 22 | 2 / 412 | I2, I3 |
+| 23 | 1 / 413 | I3 |
+| 24 | 1 / 413 | W1 |
+| 25 | 3 / 411 | W2, and W8, W15 as collateral |
+| 26 | 2 / 412 | W4, W9 |
+| 27 | 2 / 412 | W5, W16 |
+| 28 | 4 / 410 | W6, W7, and W13, W14 as collateral |
+| 29 | 2 / 412 | W7, and W14 as collateral |
+| 30 | 2 / 412 | W8, W9 |
+| 31 | 3 / 411 | X1, T1, `test_generated_trio_idempotent` |
+| 32 | 1 / 413 | T1 |
+| 38 | 4 / 410 | I4, I5, I6, L5 |
+| 39 | 2 / 412 | W18, W20 |
+| 40 | 3 / 411 | W10 `[sum-over]`, `[unknown-role]`, W20 |
+| 41 | 3 / 411 | W10 `[top-list]`, W11, W17 |
+| 42 | 2 / 412 | W16, W17 |
+| 43 | 4 / 410 | E8, A6, A7, E10 |
+| 44 | 2 / 412 | W13, W6 |
+| 45 | 7 / 407 | W12 `[nameless]`, `[unknown-role]`, W19, W21 `[concurrency-string]`, `[concurrency-list]`, W22 `[models-blank-base-url]`, `[fallback-blank-base-url]` |
+| 46 | 3 / 411 | W19, W22 `[models-blank-base-url]`, `[fallback-blank-base-url]` |
+| 47 | 1 / 413 | W20 |
+| 48 | 2 / 412 | A6, A7 |
+| 49 | 1 / 413 | E9 |
+| 50 | 1 / 413 | E10 |
+| 51 | 1 / 413 | W23 |
+| 52 | 1 / 413 | W23 |
+
+Frontend — unchanged; re-observed: 33 → 1 / 35, 34 → 1 / 35, 35 → 1 / 35, 36 → 4 / 32, 37 → 2 / 34, each as specified.
+
+What this round's observation added: the pre-check became the single decider of "no number can fix this entry", so the cases of a fault outside the limits (W19, W22) now redden with the pre-check neutralised (row 45) as well as with the classification neutralised (row 46); W20 pins the rendered rejection in three places (rows 9, 13, 39, 40); and the binding rule's removal (row 43) now also reddens the admin API cases and the duplicate-names case.
+
 ---
 
 ## §4 Acceptance (machine-checkable; main agent)
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1 | exit 0, 403 passed; frontend 36 passed |
+| Unit (targeted) | §3.1 | exit 0, 414 passed; frontend 36 passed |
 | Repo gates | from the repository root: `TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run gates` (after the assertion baseline refresh; the task exists at the root only — `backend/` has the individual gates) | exit 0 |
 | Static | `cd backend && pixi run lint`; `pixi run typecheck`; `cd frontend && pixi run lint` | clean |
 | Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0 |
@@ -559,3 +635,19 @@ Acceptance narrative for the LEDGER: "Every model entry now carries its capabili
 **Recorded, not fixed (P3).** (1) In the injected mode two entries with the same name — a model entry and a fallback entry — share their answer keys; test and automation input only. (2) The rules set no upper bound and pydantic's lax mode coerces `True` to 1 and `4096.0` to 4096; the audit defined the rules, and an upper bound would be a new rule — left for the derived-limits slice and the user. (3) In the console's edit mode a deliberately cleared limit is checked by the server only, with a generic toast.
 
 **Lessons of the round.** The test root's hard override hid a defect in the very form the template ships: a new environment key must be run through the startup path with the value the template and the wizard actually write. The wizard's own output must be fed back into the loader before the wizard is called done. An invariant stated in a book has to be tested at its full scope, not at the case that suggested it — and a fix round needs its own matrix rows, or its new branches ship unobserved.
+
+**Round 2 — tree `ed675ee`, 2026-12-09 12:09 — `VERDICT: FAIL`, `Counts: P0=0 P1=0 P2=4 P3=11`.** Report verbatim: `.omo/handoff/t39/oracle-round-2.md`. The reviewer confirmed round 1's P0 and its four P2s closed on the real surface — a fresh `pixi run setup` output gives `None` for the blank keys, every rejected shape ends the back-fill in a report, `--dry-run` reaches it — and reproduced the claimed checks. The four P2s were left by the fix round itself:
+
+- **P2 — the wizard printed only `exc.message`**, which for seven loader rejections is the bare word `CONFIG_INVALID`: the reason lives in `details`, which the four report sites dropped.
+- **P2 — a gap entry whose `concurrency` is not an integer ended the wizard in a raw traceback**: the pre-check caught two exception types, `int(concurrency_raw)` raises two others.
+- **P2 — the container rule reached the admin API as an unhandled 500**: `create_entry` and `update_entry` build `LlmConfig` outside their `try`; the binding check added in round 1 made that construction raise. A regression of this slice's own fix.
+- **P2 — the binding rule was in no module document.**
+- **P3 (eleven)**: the pre-check let non-limit faults through to the prompts and gave fallback entries no pre-check; a gap entry no answer can complete was asked three rounds; with gaps present nothing else is judged before the first question; the atomic write left a temp file behind on a failed replace, surfaced an `OSError` raw, and judged the in-memory data rather than the text to be written; the binding check judged by the first of duplicate names; a fallback entry with `roles: [embed]` and O = 0 loaded; stale docstrings and help; injected keys use the raw name; `?? 0` in the frontend create request (a round-1 item neither fixed nor recorded); the three round-1 items.
+
+**What was done with each.** The four P2s and the first eight P3s were fixed (tree of the round's delivery, re-verified by the main agent): one rendering helper puts the loader's `details` into every rejection the back-fill reports; the pre-check is the single decider of "no number can fix this entry" for both sections and takes any exception; the admin API maps the container's `ValidationError` to a 422 before anything is persisted; the binding rule is in `config.md` and `llm.md`; the write is temp → backup → `os.replace` with the replace inside the `try` and `OSError` as a report, and the section is judged on the rendered text; the binding check takes the last of duplicate names; `MultimodalFallbackConfig` refuses an entry with O = 0; the stale docstrings and the `--dry-run` help are corrected; a case pins the dotenv form of a blank value. Eleven cases were added (I6, A6, A7, E9, E10, W20–W23) and W19 changed with the contract; six matrix rows were added (§3.3, §3.4.3). The two admin API cases were red on the tree before the fix — the raw `ValidationError` the reviewer saw as a 500.
+
+**Recorded, not fixed (P3).** (1) A gap entry whose present values leave no valid completion is asked three rounds and then aborted with the rule in the reason; present values are not re-asked. (2) `--dry-run` with gaps lists the gaps and does not pre-judge the rest of the file. (3) Injected answer keys use the raw `name` value, and two same-named entries share their keys — test and automation input only. (4) The rules set no upper bound and pydantic's lax mode coerces `True` to 1 and `4096.0` to 4096 — left for the derived-limits slice and the user. (5) In the console's edit mode a deliberately cleared limit is checked by the server only, with a generic toast. (6) `formToCreateRequest` sends `0` for an empty field — unreachable through the dialog.
+
+**Found outside the slice, on `main` since before it — to be registered as its own debt row.** A fresh `pixi run setup` output cannot import `packages.harness.config.models`: the template ships `SERVER_ADMIN_TOKEN_ENV=` empty, the module evaluates `ServerConfig()` at import, and `admin_token_env` is `min_length=1` — a raw `ValidationError` at import. The test root hard-overrides the key, so the suite cannot see it. The main agent reproduced it. The fix needs a design decision (the template's comment says 「空 = 开发/测试鉴权关闭」) and belongs to its own slice.
+
+**Lessons of the round.** A rule added to a model is added to every surface that constructs the model — the admin API builds the container too, and an unmapped `ValidationError` there is a 500; the fix round wrote the rule and tested the loader, not the API. An error whose reason lives in `details` must be reported with its `details`, or the operator sees a bare code. And a catch that names two exception types is not "no exception escapes" — the pre-check had to take any.

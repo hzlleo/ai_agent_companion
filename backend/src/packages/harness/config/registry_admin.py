@@ -204,9 +204,12 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
     def _validate_section(self, section: LlmConfig) -> None:
         """节级校验钩子——LLM 域决策：空体。
 
-        条目级校验（唯一性 409 / 存在性 404 / 删除守卫 409）在各突变
-        方法的锁窗口内先行完成（错误面携带操作上下文）；跨操作的节级
-        不变式（重名条目 / 悬挂显式绑定）在本域为**告警容错**语义
+        条目级校验（唯一性 409 / 存在性 404 / 删除守卫 409 / 能力字段
+        规则 422）在各突变方法的锁窗口内先行完成（错误面携带操作上下文）；
+        「输出为 0 的条目不得绑定生成角色」的容器规则经 ``LlmConfig``
+        构造期校验把关（create / update 路径 ``ValidationError`` 就地映射
+        422，发生在持久化之前）——这两类违反都会拒绝持久化。其余跨操作
+        的节级形态（重名条目 / 悬挂显式绑定）在本域为**告警容错**语义
         （解析器 ``rebuild`` 告警并保持先注册者，见 model_resolver），
         不构成拒绝持久化的闸门——故本钩子无额外校验。
         """
@@ -319,6 +322,50 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                     roles.add(role)
         return roles
 
+    def _build_container_or_reject(
+        self,
+        *,
+        models: list[LlmModelEntry],
+        role_bindings: dict[str, str],
+        multimodal_fallback: MultimodalFallbackConfig,
+        route_policies: list[Any],
+        entry_name: str,
+    ) -> LlmConfig:
+        """构造新 ``LlmConfig`` 并把容器级校验失败映射为 422（持久化之前拒绝）。
+
+        容器的绑定校验（输出为 0 的条目不得绑定生成角色——既有绑定指名
+        更新后的条目 / 悬挂绑定指名新建条目）在构造期即裁决：裸
+        ``ValidationError`` 上抛会成为未处理 500，此处与条目级规则同一
+        错误面（``VALIDATION_ERROR``，details 携带条目名与原因）。
+
+        Args:
+            models: 新条目列表。
+            role_bindings: 既有显式角色绑定。
+            multimodal_fallback: 既有回退链（内部深拷贝）。
+            route_policies: 既有条件路由策略。
+            entry_name: 操作目标的条目名（错误面定位）。
+
+        Returns:
+            构造通过的新 :class:`LlmConfig`。
+
+        Raises:
+            BusinessException: 容器级校验失败（``VALIDATION_ERROR`` → 422，
+                details 携带 name 与 reason）。
+        """
+        try:
+            return LlmConfig(
+                models=models,
+                role_bindings=role_bindings,
+                multimodal_fallback=multimodal_fallback.model_copy(deep=True),
+                route_policies=route_policies,
+            )
+        except ValidationError as exc:
+            raise BusinessException(
+                code=ErrorCode.VALIDATION_ERROR,
+                message="角色绑定与条目能力字段冲突",
+                details={"name": entry_name, "reason": str(exc)[:300]},
+            ) from exc
+
     async def create_entry(
         self, req: ModelEntryCreateDTO, *, yaml_path: Path | None = None
     ) -> RegistryStateDTO:
@@ -334,7 +381,9 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
         Raises:
             BusinessException: 条目名已存在（``CONFLICT`` → 409）；条目
                 能力字段非法（``VALIDATION_ERROR`` → 422，details 携带
-                name 与 reason）；持久化 I/O 失败（``INTERNAL_ERROR``
+                name 与 reason）；角色绑定与条目能力字段冲突（悬挂绑定
+                指名新建条目且其输出为 0——``VALIDATION_ERROR`` → 422）；
+                持久化 I/O 失败（``INTERNAL_ERROR``
                 → 500）；热重建失败（``CONFIG_INVALID`` → 422，内存已
                 回滚写前快照）。
         """
@@ -367,11 +416,12 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                     message="模型条目能力字段非法",
                     details={"name": req.name, "reason": str(exc)[:300]},
                 ) from exc
-            new_config = LlmConfig(
+            new_config = self._build_container_or_reject(
                 models=[*current.models, entry],
                 role_bindings=dict(current.role_bindings),
-                multimodal_fallback=current.multimodal_fallback.model_copy(deep=True),
+                multimodal_fallback=current.multimodal_fallback,
                 route_policies=list(current.route_policies),
+                entry_name=req.name,
             )
             logger.info("注册表新增条目: name={}, path={}", req.name, path)
             await self._persist_and_rebuild(
@@ -397,7 +447,9 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
         Raises:
             BusinessException: 条目不存在（``NOT_FOUND`` → 404）；条目
                 能力字段非法（``VALIDATION_ERROR`` → 422，details 携带
-                name 与 reason）；持久化 I/O 失败（``INTERNAL_ERROR``）；
+                name 与 reason）；角色绑定与条目能力字段冲突（既有绑定
+                以生成角色指名更新后的条目且其输出为 0——``VALIDATION_ERROR``
+                → 422）；持久化 I/O 失败（``INTERNAL_ERROR``）；
                 热重建失败（``CONFIG_INVALID``，内存已回滚写前快照）。
         """
         async with self._write_lock:
@@ -441,11 +493,12 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                     message="模型条目能力字段非法",
                     details={"name": name, "reason": str(exc)[:300]},
                 ) from exc
-            new_config = LlmConfig(
+            new_config = self._build_container_or_reject(
                 models=[updated if item.name == name else item for item in current.models],
                 role_bindings=dict(current.role_bindings),
-                multimodal_fallback=current.multimodal_fallback.model_copy(deep=True),
+                multimodal_fallback=current.multimodal_fallback,
                 route_policies=list(current.route_policies),
+                entry_name=name,
             )
             logger.info("注册表更新条目: name={}, path={}", name, path)
             await self._persist_and_rebuild(
