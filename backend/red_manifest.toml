@@ -543,3 +543,34 @@ tests = [
     "tests/unit/test_inbound_workers.py::TestNextInboundOrStop::test_a_worker_holding_a_message_hands_it_to_the_stop_when_cancelled",
     "tests/unit/test_inbound_workers.py::TestStopInboundWorkers::test_a_stop_requested_right_after_the_take_is_not_delivered",
 ]
+
+[[probes]]
+name = "wizard-limits-back-fill-removal"
+symbol = "packages.harness.config.wizard_limits:back_fill_model_limits"
+tests = [
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_writes_the_limits_and_keeps_a_backup",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_without_gaps_leaves_the_file_untouched",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_non_interactive_with_gaps_fails_loud",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_dry_run_reports_and_writes_nothing",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_rejects_a_file_the_loader_rejects",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_reports_malformed_yaml_cleanly",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_aborts_at_once_on_an_unfixable_entry",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_reasks_a_non_integer_then_aborts",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_reasks_only_the_bad_key",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_reasks_an_inconsistent_entry_then_aborts",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_still_reasks_a_fixable_inconsistent_entry",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_leaves_no_temporary_file",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_message_names_the_offending_entry_and_role",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_refuses_a_fallback_entry_with_an_unknown_role",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_reports_a_write_failure_and_leaves_no_temp_file",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_keeps_an_older_backup_when_the_temp_write_fails",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_rejects_a_file_still_invalid_after_the_fill",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_refuses_the_whole_file_before_any_question",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_cleans_its_temp_file_when_the_final_replace_fails",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_back_fills_the_preserved_config",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_exits_when_the_back_fill_fails",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_dry_run_lists_gaps_and_writes_nothing",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_dry_run_exits_on_a_file_the_loader_rejects",
+]

@@ -30,6 +30,9 @@ _ENTRY = LlmModelEntry(
     name="vision-local",
     base_url="http://127.0.0.1:9000/v1",
     model="qwen-vl",
+    max_context_length=8192,
+    max_input_tokens=7168,
+    max_output_tokens=1024,
     multimodal=True,
 )
 _PNG_BASE64 = base64.b64encode(b"png-bytes").decode("ascii")

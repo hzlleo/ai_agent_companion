@@ -59,6 +59,9 @@ llm:
       base_url: https://api.example.com/v1
       api_key_env: MAIN_CHAT_API_KEY
       model: glm-5.3
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
       roles: [chat, duty]
       concurrency: 4
     - name: local-embed
@@ -66,6 +69,9 @@ llm:
       base_url: http://127.0.0.1:8002/v1
       api_key_env: ""
       model: bge-m3
+      max_context_length: 8192
+      max_input_tokens: 8192
+      max_output_tokens: 0
       roles: [embed]
   role_bindings:
     dream: main-chat
@@ -139,11 +145,14 @@ def _read_yaml(path: Path) -> dict:
 
 
 def _create_payload(name: str = "vision-helper", **overrides: object) -> dict[str, object]:
-    """构造最小创建请求体（name + base_url + model）。"""
+    """构造最小创建请求体（name + base_url + model + 三个能力字段必填）。"""
     payload: dict[str, object] = {
         "name": name,
         "base_url": "http://127.0.0.1:9000/v1",
         "model": "qwen2.5-vl-7b",
+        "max_context_length": 8192,
+        "max_input_tokens": 7168,
+        "max_output_tokens": 1024,
     }
     payload.update(overrides)
     return payload
@@ -392,12 +401,18 @@ llm:
       base_url: https://api.example.com/v1
       api_key_env: MAIN_CHAT_API_KEY
       model: glm-5.3
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
       roles: [chat]
     - name: chat-night
       provider: openai_compatible
       base_url: https://api.example.com/v1
       api_key_env: CHAT_NIGHT_API_KEY
       model: glm-5.3-night
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
       roles: []
   role_bindings:
     chat_night: chat-night
@@ -561,6 +576,9 @@ async def test_create_on_fresh_path_without_prior_file(tmp_path: Path) -> None:
             name="fresh-entry",
             base_url="http://127.0.0.1:9300/v1",
             model="fresh-model",
+            max_context_length=8192,
+            max_input_tokens=7168,
+            max_output_tokens=1024,
         ),
         yaml_path=fresh_path,
     )
@@ -609,6 +627,9 @@ async def test_direct_handlers_result_contract(config_dir: Path) -> None:
             name="direct-entry",
             base_url="http://127.0.0.1:9400/v1",
             model="direct-model",
+            max_context_length=8192,
+            max_input_tokens=7168,
+            max_output_tokens=1024,
             roles=["look_at"],
         )
     )
@@ -639,3 +660,229 @@ async def test_registry_admin_service_write_lock_serializes(config_dir: Path) ->
     assert registry_admin_service is not None
     state = await registry_admin_service.state()
     assert [entry.name for entry in state.entries] == ["main-chat", "local-embed"]
+
+
+# ---------------------------------------------------------------------------
+# 能力字段（create 必填 / 更新部分语义 / 规则违反 422）
+# ---------------------------------------------------------------------------
+
+
+async def test_create_entry_without_limits_is_rejected(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """缺三个能力字段的创建请求体：请求校验 400，注册表不变。"""
+    payload = {
+        "name": "no-limits",
+        "base_url": "http://127.0.0.1:9000/v1",
+        "model": "some-model",
+    }
+    response = await client.post("/api/v1/models/entries", json=payload)
+    assert response.status_code == 400
+    body = response.json()
+    assert body["success"] is False
+    assert body["code"] == "VALIDATION_ERROR"
+    state = await registry_admin_service.state()
+    assert [entry.name for entry in state.entries] == ["main-chat", "local-embed"]
+
+
+async def test_create_entry_with_inconsistent_limits_is_rejected(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """I + O > C 的创建请求：422 VALIDATION_ERROR 且 details 携带条目名，未落盘。"""
+    response = await client.post(
+        "/api/v1/models/entries",
+        json=_create_payload(
+            name="sum-entry",
+            max_context_length=9,
+            max_input_tokens=5,
+            max_output_tokens=5,
+        ),
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert body["success"] is False
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["data"]["name"] == "sum-entry"
+    state = await registry_admin_service.state()
+    assert all(entry.name != "sum-entry" for entry in state.entries)
+    on_disk = _read_yaml(config_dir / "config.yaml")
+    assert [m["name"] for m in on_disk["llm"]["models"]] == ["main-chat", "local-embed"]
+
+
+async def test_created_entry_persists_its_limits(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """创建携带三个能力字段：状态面与磁盘 llm 段均落值。"""
+    response = await client.post(
+        "/api/v1/models/entries",
+        json=_create_payload(
+            name="limits-entry",
+            max_context_length=131072,
+            max_input_tokens=122880,
+            max_output_tokens=8192,
+        ),
+    )
+    assert response.status_code == 200
+    created = next(
+        entry for entry in response.json()["data"]["entries"] if entry["name"] == "limits-entry"
+    )
+    assert created["max_context_length"] == 131072
+    assert created["max_input_tokens"] == 122880
+    assert created["max_output_tokens"] == 8192
+    on_disk = _read_yaml(config_dir / "config.yaml")
+    disk_entry = next(
+        model
+        for model in on_disk["llm"]["models"]
+        if model["name"] == "limits-entry"
+    )
+    assert disk_entry["max_context_length"] == 131072
+    assert disk_entry["max_input_tokens"] == 122880
+    assert disk_entry["max_output_tokens"] == 8192
+
+
+async def test_update_entry_changes_one_limit_and_keeps_the_others(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """部分更新只改一个能力字段：其余两个保持（状态面与磁盘一致）。"""
+    await client.post(
+        "/api/v1/models/entries",
+        json=_create_payload(
+            name="partial-limits",
+            max_context_length=131072,
+            max_input_tokens=122880,
+            max_output_tokens=8192,
+        ),
+    )
+    response = await client.put(
+        "/api/v1/models/entries/partial-limits",
+        json={"max_output_tokens": 2048},
+    )
+    assert response.status_code == 200
+    updated = next(
+        entry
+        for entry in response.json()["data"]["entries"]
+        if entry["name"] == "partial-limits"
+    )
+    assert updated["max_output_tokens"] == 2048
+    assert updated["max_context_length"] == 131072
+    assert updated["max_input_tokens"] == 122880
+    on_disk = _read_yaml(config_dir / "config.yaml")
+    disk_entry = next(
+        model
+        for model in on_disk["llm"]["models"]
+        if model["name"] == "partial-limits"
+    )
+    assert disk_entry["max_output_tokens"] == 2048
+    assert disk_entry["max_context_length"] == 131072
+    assert disk_entry["max_input_tokens"] == 122880
+
+
+async def test_update_entry_rejects_a_sum_over_the_context(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """更新 I 使 I + O > C：422 VALIDATION_ERROR，文件字节不变。"""
+    await client.post(
+        "/api/v1/models/entries",
+        json=_create_payload(
+            name="sum-guard",
+            max_context_length=10,
+            max_input_tokens=5,
+            max_output_tokens=5,
+        ),
+    )
+    yaml_path = config_dir / "config.yaml"
+    original_bytes = yaml_path.read_bytes()
+    response = await client.put(
+        "/api/v1/models/entries/sum-guard",
+        json={"max_input_tokens": 7},
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["data"]["name"] == "sum-guard"
+    assert yaml_path.read_bytes() == original_bytes
+
+
+#: 既有生成角色绑定面（chat → embed 声明条目，O > 0 加载合法）+ 悬挂绑定（dream →
+#: 尚不存在的条目名）——容器级绑定规则的 admin API 触达面共用种子。
+_BINDING_CONFLICT_YAML = """
+llm:
+  models:
+    - name: main-chat
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: MAIN_CHAT_API_KEY
+      model: glm-5.3
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
+      roles: [chat, duty]
+    - name: flex-embed
+      provider: openai_compatible
+      base_url: http://127.0.0.1:8002/v1
+      api_key_env: ""
+      model: bge-m3
+      max_context_length: 16384
+      max_input_tokens: 8192
+      max_output_tokens: 4096
+      roles: [embed]
+  role_bindings:
+    chat: flex-embed
+    dream: future-entry
+  multimodal_fallback:
+    local: null
+    remote: null
+"""
+
+
+async def test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """更新 O 至 0 而既有 role_bindings 以生成角色指名该条目：422、文件字节不变。"""
+    directory = tmp_path / "binding-conflict-config"
+    directory.mkdir()
+    yaml_path = directory / "config.yaml"
+    yaml_path.write_text(_BINDING_CONFLICT_YAML, encoding="utf-8")
+    config_loader.load_all_config(config_dir=directory)
+    original_bytes = yaml_path.read_bytes()
+
+    service = RegistryAdminService()
+    with pytest.raises(BusinessException) as exc_info:
+        await service.update_entry(
+            "flex-embed",
+            ModelEntryUpdateDTO.model_validate({"max_output_tokens": 0}),
+        )
+    assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+    assert exc_info.value.http_status == 422
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["name"] == "flex-embed"
+    assert yaml_path.read_bytes() == original_bytes
+
+
+async def test_create_entry_named_by_a_dangling_binding_is_rejected(tmp_path: Path) -> None:
+    """悬挂 role_bindings 指名的条目以 embed-only O = 0 创建：422、文件字节不变。"""
+    directory = tmp_path / "dangling-binding-config"
+    directory.mkdir()
+    yaml_path = directory / "config.yaml"
+    yaml_path.write_text(_BINDING_CONFLICT_YAML, encoding="utf-8")
+    config_loader.load_all_config(config_dir=directory)
+    original_bytes = yaml_path.read_bytes()
+
+    service = RegistryAdminService()
+    with pytest.raises(BusinessException) as exc_info:
+        await service.create_entry(
+            ModelEntryCreateDTO(
+                name="future-entry",
+                base_url="http://127.0.0.1:9500/v1",
+                model="future-model",
+                max_context_length=8192,
+                max_input_tokens=8192,
+                max_output_tokens=0,
+                roles=["embed"],
+            )
+        )
+    assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+    assert exc_info.value.http_status == 422
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["name"] == "future-entry"
+    assert yaml_path.read_bytes() == original_bytes

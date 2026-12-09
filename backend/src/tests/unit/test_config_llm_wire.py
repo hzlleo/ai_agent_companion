@@ -18,6 +18,9 @@ def _entry(**overrides: object) -> LlmModelEntry:
         "name": "e",
         "base_url": "http://h/v1",
         "model": "m",
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
     }
     raw.update(overrides)
     return parse_model_entry(raw)

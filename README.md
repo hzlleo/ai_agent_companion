@@ -70,6 +70,9 @@ WhatsApp 一节；出站仅自由格式文本，受 24 小时客户服务窗约�
 
 配置 example 三件套（`.env.example` / `config.example.yaml` / `extensions_config.example.json`）由
 `pixi run gen-examples` 从 Pydantic 配置类自动生成；真实配置经 `pixi run setup` 交互式向导生成，全部配置项均受管理。
+升级注意：模型条目的三个能力字段（`max_context_length` / `max_input_tokens` / `max_output_tokens`）为必填——
+升级后的首次 `pixi run setup` 仅在覆写提示处**保留既有** `config.yaml` 时检测其中缺这些字段的条目并逐项询问写回
+（原文件留 `config.yaml.bak` 备份，注释经重写丢失由备份保留）；`pixi run setup -- --dry-run` 只列出将被询问的条目、不写任何文件。
 
 性能基线：`docs/backend/performance.md`（`cd backend && pixi run bench-core` / `pixi run api-smoke`；`--gate` / `--update` / `--self-check` 模式同页）；前端构建体积门禁见同页「前端构建产物体积基线」（`cd frontend && pixi run build && pixi run bundle-check`）。
 

@@ -74,7 +74,7 @@ def _write_config(
 
 
 def _sample_llm_payload() -> dict[str, object]:
-    """标准样例 llm 段（1 条目 + 角色绑定 + 回退链）。"""
+    """标准样例 llm 段（1 条目 + 角色绑定 + 回退链，条目恒带能力字段）。"""
     return {
         "llm": {
             "models": [
@@ -83,23 +83,57 @@ def _sample_llm_payload() -> dict[str, object]:
                     "base_url": "http://h/v1",
                     "api_key_env": "MAIN_KEY",
                     "model": "m1",
+                    "max_context_length": 131072,
+                    "max_input_tokens": 122880,
+                    "max_output_tokens": 8192,
                     "roles": ["chat"],
                 },
                 {
                     "name": "vision",
                     "base_url": "http://v/v1",
                     "model": "mv",
+                    "max_context_length": 8192,
+                    "max_input_tokens": 7168,
+                    "max_output_tokens": 1024,
                     "roles": ["look_at"],
                     "multimodal": True,
                 },
             ],
             "role_bindings": {"duty": "main"},
             "multimodal_fallback": {
-                "local": {"name": "lv", "base_url": "http://lv/v1", "model": "lmv"},
-                "remote": {"name": "rv", "base_url": "http://rv/v1", "model": "rmv"},
+                "local": {
+                    "name": "lv",
+                    "base_url": "http://lv/v1",
+                    "model": "lmv",
+                    "max_context_length": 8192,
+                    "max_input_tokens": 7168,
+                    "max_output_tokens": 1024,
+                },
+                "remote": {
+                    "name": "rv",
+                    "base_url": "http://rv/v1",
+                    "model": "rmv",
+                    "max_context_length": 65536,
+                    "max_input_tokens": 61440,
+                    "max_output_tokens": 4096,
+                },
             },
         }
     }
+
+
+def _model_entry_raw(name: str, **overrides: object) -> dict[str, object]:
+    """构造带能力字段的最小模型条目 dict（inline payload 复用；可覆盖键）。"""
+    entry: dict[str, object] = {
+        "name": name,
+        "base_url": "http://h/v1",
+        "model": f"m-{name}",
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
+    }
+    entry.update(overrides)
+    return entry
 
 
 async def test_load_config_yaml_populates_runtime_state(tmp_path: Path) -> None:
@@ -165,7 +199,7 @@ async def test_load_config_yaml_invalid_entry_raises(tmp_path: Path) -> None:
     """模型条目非法（空 name）→ CONFIG_INVALID（pydantic 校验包装）。"""
     _write_config(
         tmp_path,
-        yaml_payload={"llm": {"models": [{"name": "", "base_url": "http://h/v1", "model": "m"}]}},
+        yaml_payload={"llm": {"models": [{"name": "", "base_url": "http://h/v1", "model": "m", "max_context_length": 131072, "max_input_tokens": 122880, "max_output_tokens": 8192}]}},
     )
     with pytest.raises(BusinessException) as exc_info:
         load_config_yaml(config_dir=tmp_path)
@@ -195,12 +229,7 @@ async def test_load_config_yaml_warns_dangling_route_role_binding(tmp_path: Path
             yaml_payload={
                 "llm": {
                     "models": [
-                        {
-                            "name": "main",
-                            "base_url": "http://h/v1",
-                            "model": "m1",
-                            "roles": ["chat"],
-                        }
+                        _model_entry_raw("main", roles=["chat"], model="m1"),
                     ],
                     "role_bindings": {"chat_night": "missing-night"},
                     "route_policies": [
@@ -283,17 +312,8 @@ async def test_load_config_yaml_writes_route_state_and_clears_on_disable(
         yaml_payload={
             "llm": {
                 "models": [
-                    {
-                        "name": "main",
-                        "base_url": "http://h/v1",
-                        "model": "m1",
-                        "roles": ["chat"],
-                    },
-                    {
-                        "name": "night",
-                        "base_url": "http://n/v1",
-                        "model": "n1",
-                    },
+                    _model_entry_raw("main", roles=["chat"], model="m1"),
+                    _model_entry_raw("night", base_url="http://n/v1", model="n1"),
                 ],
                 "role_bindings": {"chat_night": "night"},
                 "route_policies": [
@@ -326,12 +346,7 @@ async def test_load_config_yaml_writes_route_state_and_clears_on_disable(
         yaml_payload={
             "llm": {
                 "models": [
-                    {
-                        "name": "main",
-                        "base_url": "http://h/v1",
-                        "model": "m1",
-                        "roles": ["chat"],
-                    }
+                    _model_entry_raw("main", roles=["chat"], model="m1"),
                 ]
             }
         },
@@ -425,17 +440,8 @@ async def test_reset_config_runtime_state_full_reset(tmp_path: Path) -> None:
         yaml_payload={
             "llm": {
                 "models": [
-                    {
-                        "name": "main",
-                        "base_url": "http://h/v1",
-                        "model": "m1",
-                        "roles": ["chat"],
-                    },
-                    {
-                        "name": "night",
-                        "base_url": "http://n/v1",
-                        "model": "n1",
-                    },
+                    _model_entry_raw("main", roles=["chat"], model="m1"),
+                    _model_entry_raw("night", base_url="http://n/v1", model="n1"),
                 ],
                 "role_bindings": {"chat_night": "night"},
                 "route_policies": [
@@ -489,3 +495,231 @@ async def test_setup_logging_from_settings_wires_core(tmp_path: Path) -> None:
     logger.info("接线验证日志行")
     assert (tmp_path / "logs" / "wired.log").exists()
     assert (tmp_path / "logs" / "wired.json.log").exists()
+
+
+async def test_loader_names_every_entry_missing_limits(tmp_path: Path) -> None:
+    """L1：两个缺不同字段的条目 + 一个完整条目 → CONFIG_INVALID 收全清单。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {"name": "bad-a", "base_url": "http://a/v1", "model": "ma"},
+                    {
+                        "name": "bad-b",
+                        "base_url": "http://b/v1",
+                        "model": "mb",
+                        "max_context_length": 8192,
+                    },
+                    _model_entry_raw("good"),
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    assert [entry["name"] for entry in entries] == ["bad-a", "bad-b"]
+    assert [entry["index"] for entry in entries] == [0, 1]
+    # reason 为逐位置清单（bad-a 缺全部三个字段，三个字段名全点名；
+    # bad-b 缺两个字段）——有界截断不影响前序字段命名。
+    assert "max_context_length" in entries[0]["reason"]
+    assert "max_input_tokens" in entries[1]["reason"]
+    assert len(entries[1]["reason"]) <= 200
+    assert any(entry["name"] == "good" for entry in entries) is False
+
+
+async def test_loader_names_an_inconsistent_entry(tmp_path: Path) -> None:
+    """I + O > C 的条目 → CONFIG_INVALID，清单点名该条目并给出有界的原因字段。
+
+    该构造下另两条一致性规则必然成立（最大输出非 0、无条目级缺省
+    max_tokens），故条目被拒只能来自和式规则——不钉原因文案。
+    """
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "inconsistent",
+                        "base_url": "http://h/v1",
+                        "model": "m",
+                        "max_context_length": 9,
+                        "max_input_tokens": 5,
+                        "max_output_tokens": 5,
+                    }
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    assert entries[0]["name"] == "inconsistent"
+    assert entries[0]["index"] == 0
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert 0 < len(reason) <= 200
+
+
+async def test_loader_round_trips_limits_into_the_runtime_config(tmp_path: Path) -> None:
+    """L3：合法文件加载后条目携带三个能力字段（含数字字符串收敛）。"""
+    payload = _sample_llm_payload()
+    entry = payload["llm"]["models"][0]
+    assert isinstance(entry, dict)
+    entry["max_context_length"] = "131072"
+    entry["max_input_tokens"] = "122880"
+    entry["max_output_tokens"] = "8192"
+    _write_config(tmp_path, yaml_payload=payload)
+    config = load_config_yaml(config_dir=tmp_path)
+    main_entry = config.models[0]
+    assert main_entry.max_context_length == 131072
+    assert main_entry.max_input_tokens == 122880
+    assert main_entry.max_output_tokens == 8192
+    vision_entry = config.models[1]
+    assert (vision_entry.max_context_length, vision_entry.max_input_tokens, vision_entry.max_output_tokens) == (
+        8192,
+        7168,
+        1024,
+    )
+
+
+async def test_loader_reports_a_bad_fallback_entry_by_section(tmp_path: Path) -> None:
+    """L4：回退链 local 缺能力字段 → CONFIG_INVALID，details 命名段与来源。
+
+    ``details["multimodal_fallback"]`` 的 reason 为逐位置清单（含 ``local.``
+    定位与字段名），``details["source"]`` 携带配置文件路径。
+    """
+    payload = _sample_llm_payload()
+    fallback = payload["llm"]["multimodal_fallback"]
+    assert isinstance(fallback, dict)
+    fallback["local"] = {"name": "lv", "base_url": "http://lv/v1", "model": "lmv"}
+    _write_config(tmp_path, yaml_payload=payload)
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    details = exc_info.value.details
+    assert details["source"] == str(tmp_path / "config.yaml")
+    fallback_detail = details["multimodal_fallback"]
+    assert isinstance(fallback_detail, dict)
+    reason = fallback_detail["reason"]
+    assert isinstance(reason, str)
+    assert "local" in reason
+    assert "max_context_length" in reason
+    assert len(reason) <= 300
+
+
+async def test_loader_reports_models_and_fallback_together(tmp_path: Path) -> None:
+    """models 条目与回退链条目同时违规 → 一个 CONFIG_INVALID 同时点名两面。"""
+    payload = _sample_llm_payload()
+    entry = payload["llm"]["models"][0]
+    assert isinstance(entry, dict)
+    del entry["max_output_tokens"]
+    fallback = payload["llm"]["multimodal_fallback"]
+    assert isinstance(fallback, dict)
+    fallback["remote"] = {"name": "rv", "base_url": "http://rv/v1", "model": "rmv"}
+    _write_config(tmp_path, yaml_payload=payload)
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    details = exc_info.value.details
+    entries = details["entries"]
+    assert isinstance(entries, list)
+    assert [entry_dict["name"] for entry_dict in entries] == ["main"]
+    fallback_detail = details["multimodal_fallback"]
+    assert isinstance(fallback_detail, dict)
+    assert isinstance(fallback_detail["reason"], str)
+    assert details["source"] == str(tmp_path / "config.yaml")
+
+
+async def test_loader_reason_names_every_failing_location(tmp_path: Path) -> None:
+    """缺两个字段的条目：reason 逐位置点名全部缺失字段且不含 pydantic URL。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {"name": "bad", "base_url": "http://h/v1", "model": "m"},
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert "max_context_length" in reason
+    assert "max_input_tokens" in reason
+    assert "max_output_tokens" in reason
+    assert "http" not in reason
+
+
+async def test_loader_reason_covers_a_non_limit_failure(tmp_path: Path) -> None:
+    """能力字段齐全但 name 为空的条目：仍进违规清单，reason 点名 name。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "",
+                        "base_url": "http://h/v1",
+                        "model": "m",
+                        "max_context_length": 131072,
+                        "max_input_tokens": 122880,
+                        "max_output_tokens": 8192,
+                    }
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    assert [entry_dict["name"] for entry_dict in entries] == [""]
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert "name" in reason
+
+
+async def test_loader_reports_the_index_of_a_non_mapping_member(tmp_path: Path) -> None:
+    """llm.models 混入非 mapping 成员（字符串）：CONFIG_INVALID 定位到成员下标。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    _model_entry_raw("good"),
+                    "a-string-entry",
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    details = exc_info.value.details
+    assert details["index"] == 1
+    reason = details["reason"]
+    assert isinstance(reason, str)
+    assert reason
+
+
+async def test_loader_loads_when_limit_env_values_are_blank(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """三个能力字段 env 键留空（部署模板缺省形态）→ 启动路径不再崩溃。"""
+    monkeypatch.setenv("LLM_INTIMATE_MAX_CONTEXT_LENGTH", "")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_INPUT_TOKENS", "")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_OUTPUT_TOKENS", "")
+    _write_config(tmp_path, yaml_payload=_sample_llm_payload())
+    config = load_config_yaml(config_dir=tmp_path)
+    assert config.models[0].name == "main"

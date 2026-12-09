@@ -156,6 +156,9 @@ def _chat_entry() -> Any:
             "base_url": _DEFAULT_BASE_URL,
             "api_key_env": "",
             "model": "test-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
             "roles": ["chat"],
         }
     )
@@ -176,6 +179,9 @@ def _target_entry(*, default_params: ChatRequestParams | None = None) -> Any:
             "base_url": _TARGET_BASE_URL,
             "api_key_env": _TARGET_API_KEY_ENV,
             "model": "intimate-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
             "roles": [],
             "default_params": (
                 default_params.model_dump(exclude_none=True) if default_params else None
@@ -367,6 +373,9 @@ def _resolver_for_targets(*names: str) -> ModelResolver:
                 "base_url": _TARGET_BASE_URL,
                 "api_key_env": "",
                 "model": f"target-model-{index}",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": [],
             }
         ))
@@ -1003,6 +1012,9 @@ async def test_gateway_user_policy_overrides_builtin_priority() -> None:
                 "base_url": _DEFAULT_BASE_URL,
                 "api_key_env": "",
                 "model": "night-model",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": [],
             }
         ),
@@ -1070,6 +1082,9 @@ async def test_hot_rebuild_route_policy_effective_without_gateway_snapshot() -> 
             "base_url": _TARGET_BASE_URL,
             "api_key_env": "",
             "model": "hot-model",
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
             "roles": [],
         }
     )

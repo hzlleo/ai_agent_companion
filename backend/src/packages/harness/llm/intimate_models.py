@@ -12,7 +12,9 @@
 config 域 ``Settings`` 聚合，与 ``COMPLIANCE_`` / ``INJECTION_`` 同形态）：
 
     - 通道**默认关闭**：``LLM_INTIMATE_ENABLED=false``，且通道只在本类
-      三个必填项（base_url / api_key / model）全部非空时才算配置齐全；
+      六个必填项（base_url / api_key / model + 三个能力字段
+      max_context_length / max_input_tokens / max_output_tokens）全部
+      非空时才算配置齐全；
     - 半配置策略（锁定）：全局开关为真但必填项缺任一项时，**整通道视为
       未启用**并回退默认通道；半配置 warning 每进程一次
       （``config/model_resolver._log_incomplete_once``），指出缺失的环境
@@ -71,6 +73,11 @@ class IntimateChannelConfig(BaseSettings):
             端点默认；调用方显式 temperature 优先）。
         min_intimacy_level: 触发亲密通道的最低亲密等级（0-3；默认 2——
             与关系摘要的 intimacy_level 同轴）。
+        max_context_length: 亲密端点模型上下文总长（token；≥ 1；空 =
+            未配置——通道按半配置处理）。
+        max_input_tokens: 亲密端点模型最大输入 token 数（≥ 1；空 = 未配置）。
+        max_output_tokens: 亲密端点模型最大输出 token 数（≥ 1——本通道条目
+            不声明角色，0 恒不可用；空 = 未配置）。
     """
 
     enabled: bool = Field(default=False, description="是否开启亲密通道路由（默认关闭；需配置齐全）")
@@ -82,13 +89,24 @@ class IntimateChannelConfig(BaseSettings):
     )
     model: str = Field(default="", max_length=256, description="亲密端点模型名（空=未配置）")
     temperature: float | None = Field(
-        default=None, ge=0.0, le=2.0, description="亲密通道缺省采样温度（None=不注入）"
+        default=None, ge=0.0, le=2.0, description="亲密通道缺省采样温度（留空 = 不注入）"
     )
     min_intimacy_level: int = Field(
         default=DEFAULT_INTIMATE_MIN_INTIMACY_LEVEL,
         ge=0,
         le=3,
         description="触发亲密通道的最低亲密等级（0-3）",
+    )
+    max_context_length: int | None = Field(
+        default=None, ge=1, description="亲密端点模型上下文总长（token；留空 = 未配置）"
+    )
+    max_input_tokens: int | None = Field(
+        default=None, ge=1, description="亲密端点模型最大输入 token 数（留空 = 未配置）"
+    )
+    max_output_tokens: int | None = Field(
+        default=None,
+        ge=1,
+        description="亲密端点模型最大输出 token 数（≥ 1——本通道条目不声明角色，0 恒不可用；留空 = 未配置）",
     )
 
     model_config = SettingsConfigDict(
@@ -124,9 +142,32 @@ class IntimateChannelConfig(BaseSettings):
         """
         return SecretStr(value.get_secret_value().strip())
 
+    @field_validator(
+        "temperature", "max_context_length", "max_input_tokens", "max_output_tokens", mode="before"
+    )
+    @classmethod
+    def _blank_numeric_env_to_none(cls, value: object) -> object:
+        """留空的 env 值归一为 None（``.env`` 中留空即「未配置 / 不注入」）。
+
+        数值型可空字段（temperature 与三个能力字段）经 ``.env`` / 进程
+        环境变量注入时为字符串形态：空白字符串会因 int / float 解析失败
+        在启动路径抛裸 ``ValidationError``——与文档「空 = 未配置 / 不注入」
+        的契约相悖。本校验器只把 strip 后为空的字符串归一为 None（缺省
+        语义），其余值原样放行交由 pydantic 类型校验（非整数仍拒绝）。
+
+        Args:
+            value: 原始输入（env 面为字符串；显式构造可为 None / 数值）。
+
+        Returns:
+            None（strip 后为空的字符串）或原值不变。
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @property
     def is_configured(self) -> bool:
-        """通道必填项是否齐全（base_url / api_key / model 三项全部非空）。
+        """通道必填项是否齐全（base_url / api_key / model 与三个能力字段全部就绪）。
 
         Returns:
             True 表示配置齐全（仍须 ``enabled=True`` 才会被路由选中）。
@@ -139,7 +180,8 @@ class IntimateChannelConfig(BaseSettings):
 
         Returns:
             缺失项对应的 ``LLM_INTIMATE_*`` 变量名元组（按 base_url /
-            api_key / model 固定顺序；空元组 = 配置齐全）。
+            api_key / model / max_context_length / max_input_tokens /
+            max_output_tokens 固定顺序；空元组 = 配置齐全）。
         """
         missing: list[str] = []
         if not self.base_url:
@@ -148,4 +190,10 @@ class IntimateChannelConfig(BaseSettings):
             missing.append(f"{INTIMATE_ENV_PREFIX}API_KEY")
         if not self.model:
             missing.append(f"{INTIMATE_ENV_PREFIX}MODEL")
+        if self.max_context_length is None:
+            missing.append(f"{INTIMATE_ENV_PREFIX}MAX_CONTEXT_LENGTH")
+        if self.max_input_tokens is None:
+            missing.append(f"{INTIMATE_ENV_PREFIX}MAX_INPUT_TOKENS")
+        if self.max_output_tokens is None:
+            missing.append(f"{INTIMATE_ENV_PREFIX}MAX_OUTPUT_TOKENS")
         return tuple(missing)

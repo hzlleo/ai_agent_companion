@@ -207,6 +207,9 @@ embed 五角色，注册表管理 API 面不变）。
 | `LLM_INTIMATE_MODEL` | `model` | 空 | 亲密端点模型名（空 = 未配置） |
 | `LLM_INTIMATE_TEMPERATURE` | `temperature` | 空 | 通道缺省采样温度（0-2；空 = 不注入；调用方显式 temperature 优先） |
 | `LLM_INTIMATE_MIN_INTIMACY_LEVEL` | `min_intimacy_level` | `2` | 触发通道的最低亲密等级（0-3，与关系摘要 `intimacy_level` 同轴） |
+| `LLM_INTIMATE_MAX_CONTEXT_LENGTH` | `max_context_length` | 空 | 亲密端点模型上下文总长（token；≥ 1；空 = 未配置） |
+| `LLM_INTIMATE_MAX_INPUT_TOKENS` | `max_input_tokens` | 空 | 亲密端点模型最大输入 token 数（≥ 1；空 = 未配置） |
+| `LLM_INTIMATE_MAX_OUTPUT_TOKENS` | `max_output_tokens` | 空 | 亲密端点模型最大输出 token 数（≥ 1——本通道条目不声明角色，0 恒不可用；空 = 未配置） |
 
 配置类：`packages.harness.llm.intimate_models.IntimateChannelConfig`
 （`env_prefix="LLM_INTIMATE_"`，不经 config 域 `Settings` 聚合——与
@@ -214,8 +217,10 @@ embed 五角色，注册表管理 API 面不变）。
 
 ### 启用条件与半配置策略
 
-- 通道可用 = `LLM_INTIMATE_ENABLED=true` **且** `base_url` / `api_key` /
-  `model` 三项全部非空；
+- 通道可用 = `LLM_INTIMATE_ENABLED=true` **且**必填六项（`base_url` /
+  `api_key` / `model` + 三个能力字段 `max_context_length` /
+  `max_input_tokens` / `max_output_tokens`）全部非空（留空的 env 值等同
+  未设置——「空 = 未配置 / 不注入」，不因留空抛错）；
 - **半配置（锁定）**：开关为真但必填项缺任一项时，整通道视为未启用，
   网关在装配期记**一条** warning（列出缺失的 `LLM_INTIMATE_*` 变量名），
   不因半配置抛错阻断回复；
@@ -619,8 +624,8 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
 |---|---|---|
 | `GET /api/v1/models/entries` | 注册表状态（条目脱敏 + 解析状态 + 显式绑定） | — |
 | `GET /api/v1/models/roles` | 五角色绑定面（chat/duty/dream/look_at/embed，bound/unbound） | — |
-| `POST /api/v1/models/entries` | 创建条目 | 409 唯一名冲突 / 400 请求校验 / 422·500 写路径故障 |
-| `PUT /api/v1/models/entries/{name}` | 部分更新（name 不可变；仅出现字段生效） | 404 / 400 / 422·500 |
+| `POST /api/v1/models/entries` | 创建条目 | 409 唯一名冲突 / 400 请求校验 / 422 `VALIDATION_ERROR`——能力字段规则违反或角色绑定冲突 / 422·500 写路径故障 |
+| `PUT /api/v1/models/entries/{name}` | 部分更新（name 不可变；仅出现字段生效） | 404 / 400 / 422 `VALIDATION_ERROR`——能力字段规则违反或角色绑定冲突 / 422·500 |
 | `DELETE /api/v1/models/entries/{name}` | 删除（角色绑定守卫） | 404 / 409 仍绑定角色 / 422·500 |
 
 每次突变返回写后注册表状态（脱敏）。创建 / 更新请求体（Model Classes，`extra="forbid"`——携带 `api_key` 密钥字段即 400）：
@@ -632,13 +637,16 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
   "base_url": "http://127.0.0.1:9000/v1",
   "api_key_env": "VISION_HELPER_API_KEY",
   "model": "qwen2.5-vl-7b",
+  "max_context_length": 8192,
+  "max_input_tokens": 7168,
+  "max_output_tokens": 1024,
   "roles": ["look_at"],
   "concurrency": 2,
   "multimodal": true
 }
 ```
 
-字段规则：`name` 非空且全局唯一（strip 后校验）；`base_url` 须 http(s) URL；`model` 非空；`api_key_env` 只接受**环境变量名**（密钥值永不进请求 / 响应 / yaml——密钥唯一入口是 .env / 进程环境变量）；`roles` 值域同 `ModelRole`；`concurrency` ≥ 1（本工程注册表无 per-entry 超时字段——请求超时统一走全局 `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`）。更新体无 `name`（不可变）；`concurrency` **缺席 = 不变，显式 null = 重置全局默认**（经 `model_fields_set` 区分）；`roles: []` = 清空声明。
+字段规则：`name` 非空且全局唯一（strip 后校验）；`base_url` 须 http(s) URL；`model` 非空；`api_key_env` 只接受**环境变量名**（密钥值永不进请求 / 响应 / yaml——密钥唯一入口是 .env / 进程环境变量）；三个能力字段必填且满足条目一致性规则（`max_context_length` ≥ 1、`max_input_tokens` ≥ 1、`max_output_tokens` ≥ 0 且为 0 仅限 roles 非空全 embed 的条目、`max_input_tokens + max_output_tokens ≤ max_context_length`、条目级 `default_params.max_tokens` ≤ `max_output_tokens`——违反即 422 `VALIDATION_ERROR`）；`roles` 值域同 `ModelRole`；`concurrency` ≥ 1（本工程注册表无 per-entry 超时字段——请求超时统一走全局 `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`）。更新体无 `name`（不可变）；三个能力字段**缺席 = 不变**；`concurrency` **缺席 = 不变，显式 null = 重置全局默认**（经 `model_fields_set` 区分）；`roles: []` = 清空声明。此外，`max_output_tokens = 0` 的条目不得经 `role_bindings` 绑定到 `embed` 以外的角色（条件路由策略声明的源 / 目标角色包含在内）：加载期为 `CONFIG_INVALID`；经创建 / 更新端点触达（既有绑定指名更新后的条目 / 悬挂绑定指名新建条目）时为 422 `VALIDATION_ERROR`（`details` 携带条目名，持久化不发生）。
 
 读取面（脱敏 + 解析状态）：
 
@@ -655,6 +663,9 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
         "base_url": "https://api.example.com/v1",
         "api_key_env": "MAIN_CHAT_API_KEY",
         "model": "glm-5.3",
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
         "roles": ["chat", "duty"],
         "resolved_roles": ["chat", "dream", "duty"],
         "concurrency": 4,
@@ -693,7 +704,7 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
 
 仍承接任一角色的条目禁止删除（409 `CONFLICT`，`details.bound_roles` 为显式绑定 + 条目声明合并的绑定集）。解除路径（两步）：
 
-1. 条目**声明**的角色：`PUT /api/v1/models/entries/{name}` 置 `roles: []`；
+1. 条目**声明**的角色：`PUT /api/v1/models/entries/{name}` 置 `roles: []`（O = 0 的条目须在同一请求把 `max_output_tokens` 提到 0 以上——零输出条目不允许声明空角色面）；
 2. **显式 `role_bindings`** 指向的条目：先在 config.yaml 手工移除该绑定（本管理面不提供显式绑定编辑端点——显式绑定编辑属后续评审面）。
 
 再执行 `DELETE`。

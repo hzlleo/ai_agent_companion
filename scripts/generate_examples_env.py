@@ -69,7 +69,7 @@ _ENV_SECTIONS: list[tuple[str, list[type[BaseSettings]]]] = [
     ("LOG — 日志配置（三 sink：console + 文本 + JSON）", [LogConfig]),
     ("POOLS — 共享池配置（线程池 / HTTP 池 / LLM 信号量 / 熔断）", [PoolsConfig]),
     ("LLM — 默认端点 env 面（模型注册表经 config.yaml 配置）", [LlmEndpointConfig]),
-    ("LLM.INTIMATE — 亲密回复独立通道（默认关闭；base_url / api_key / model 三项齐全且开关开启才生效）", [IntimateChannelConfig]),
+    ("LLM.INTIMATE — 亲密回复独立通道（默认关闭；base_url / api_key / model 与三个能力字段 max_context_length / max_input_tokens / max_output_tokens 六项齐全且开关开启才生效）", [IntimateChannelConfig]),
     ("SEEKDB — 检索池配置（单栈：留空字段继承权威库；enabled=False 走 SQLite 回退）", [SeekDBSettings]),
     ("CHANNELS.TELEGRAM — Telegram 通道配置（机器人令牌经 TELEGRAM_BOT_TOKEN 间接）", [TelegramSettings]),
     ("CHANNELS.QQ — QQ 通道配置（NapCat OneBot v11；令牌经 QQ_ACCESS_TOKEN / QQ_WEBHOOK_TOKEN 间接）", [QqChannelSettings]),

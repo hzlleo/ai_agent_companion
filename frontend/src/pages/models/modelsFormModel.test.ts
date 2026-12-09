@@ -6,6 +6,7 @@ import {
   formToUpdateRequest,
   isValidHttpBaseUrl,
   validateEntryForm,
+  type ModelEntryFormState,
 } from './modelsFormModel'
 import { mockModelEntry } from '@/test/server'
 
@@ -27,8 +28,84 @@ describe('validateEntryForm', () => {
       name: 'main',
       base_url: 'http://127.0.0.1:8001/v1',
       model: 'companion-main',
+      max_context_length: '131072',
+      max_input_tokens: '122880',
+      max_output_tokens: '8192',
     }
     expect(Object.keys(validateEntryForm(form, 'create'))).toHaveLength(0)
+  })
+
+  it('requires each capability limit in create mode', () => {
+    for (const key of ['max_context_length', 'max_input_tokens', 'max_output_tokens'] as const) {
+      const form = {
+        ...createEmptyEntryForm(),
+        name: 'main',
+        base_url: 'http://127.0.0.1:8001/v1',
+        model: 'companion-main',
+        max_context_length: '131072',
+        max_input_tokens: '122880',
+        max_output_tokens: '8192',
+        [key]: '',
+      }
+      const errors = validateEntryForm(form, 'create')
+      expect(errors[key]).toBeTruthy()
+    }
+  })
+
+  it('rejects a zero context or input limit', () => {
+    const base = {
+      ...createEmptyEntryForm(),
+      name: 'main',
+      base_url: 'http://127.0.0.1:8001/v1',
+      model: 'companion-main',
+      max_context_length: '131072',
+      max_input_tokens: '122880',
+      max_output_tokens: '8192',
+    }
+    expect(validateEntryForm({ ...base, max_context_length: '0' }, 'create')['max_context_length']).toBeTruthy()
+    expect(validateEntryForm({ ...base, max_input_tokens: '0' }, 'create')['max_input_tokens']).toBeTruthy()
+  })
+
+  it('allows a zero output limit only for embed-only entries', () => {
+    const base: ModelEntryFormState = {
+      ...createEmptyEntryForm(),
+      name: 'main',
+      base_url: 'http://127.0.0.1:8001/v1',
+      model: 'companion-main',
+      max_context_length: '8192',
+      max_input_tokens: '8192',
+      max_output_tokens: '0',
+      roles: ['embed'],
+    }
+    expect(validateEntryForm(base, 'create')['max_output_tokens']).toBeUndefined()
+    const emptyRoles: ModelEntryFormState = { ...base, roles: [] }
+    expect(validateEntryForm(emptyRoles, 'create')['max_output_tokens']).toBeTruthy()
+  })
+
+  it('rejects a sum of input and output over the context', () => {
+    const form = {
+      ...createEmptyEntryForm(),
+      name: 'main',
+      base_url: 'http://127.0.0.1:8001/v1',
+      model: 'companion-main',
+      max_context_length: '10',
+      max_input_tokens: '7',
+      max_output_tokens: '5',
+    }
+    const errors = validateEntryForm(form, 'create')
+    expect(errors['max_context_length']).toContain('不得超过上下文总长')
+  })
+
+  it('treats empty limits as unchanged in edit mode', () => {
+    const form = {
+      ...createEmptyEntryForm(),
+      base_url: 'http://127.0.0.1:8001/v1',
+      model: 'companion-main',
+    }
+    const errors = validateEntryForm(form, 'edit')
+    expect(errors['max_context_length']).toBeUndefined()
+    expect(errors['max_input_tokens']).toBeUndefined()
+    expect(errors['max_output_tokens']).toBeUndefined()
   })
 
   it('缺 name（创建）/ 非法 base_url / 空 model → 逐字段错误', () => {
@@ -114,5 +191,24 @@ describe('formToCreateRequest / formToUpdateRequest', () => {
     expect(formToUpdateRequest({ ...base, concurrency: '8' }).concurrency).toBe(8)
     expect(formToUpdateRequest({ ...base, resetConcurrency: true }).concurrency).toBeNull()
     expect(formToUpdateRequest(base)).not.toHaveProperty('name')
+  })
+
+  it('formToCreateRequest sends the three limits as numbers', () => {
+    const form = {
+      ...createEmptyEntryForm(),
+      name: 'main',
+      base_url: 'http://x/v1',
+      model: 'm',
+      max_context_length: '131072',
+      max_input_tokens: '122880',
+      max_output_tokens: '8192',
+    }
+    const request = formToCreateRequest(form)
+    expect(request.max_context_length).toBe(131072)
+    expect(request.max_input_tokens).toBe(122880)
+    expect(request.max_output_tokens).toBe(8192)
+    expect(typeof request.max_context_length).toBe('number')
+    expect(typeof request.max_input_tokens).toBe('number')
+    expect(typeof request.max_output_tokens).toBe('number')
   })
 })

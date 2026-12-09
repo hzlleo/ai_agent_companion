@@ -126,6 +126,11 @@ os.environ["LLM_INTIMATE_API_KEY"] = "test-only-llm-intimate-api-key"
 os.environ["LLM_INTIMATE_MODEL"] = "test-intimate-model"
 os.environ["LLM_INTIMATE_TEMPERATURE"] = "0.8"
 os.environ["LLM_INTIMATE_MIN_INTIMACY_LEVEL"] = "2"
+# 三个能力字段（LLM_INTIMATE_MAX_*）——与注册表条目同规则（I + O ≤ C），
+# 测试值满足规则；缺失即通道按半配置处理（必填项之一）
+os.environ["LLM_INTIMATE_MAX_CONTEXT_LENGTH"] = "131072"
+os.environ["LLM_INTIMATE_MAX_INPUT_TOKENS"] = "122880"
+os.environ["LLM_INTIMATE_MAX_OUTPUT_TOKENS"] = "8192"
 
 # --- SeekDB 检索存储（SEEKDB_ 前缀 → SeekDBSettings；默认关闭 → 测试恒走
 #     SQLite 回退存储，零真实连接；S3 硬覆盖模式——开发者 shell 导出的

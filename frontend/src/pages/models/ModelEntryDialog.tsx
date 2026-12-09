@@ -43,8 +43,9 @@ function fieldError(errors: ModelEntryFormErrors, key: string): string | null {
 
 /**
  * 模型条目创建 / 编辑对话框：typed 表单（name 编辑期只读 / base_url
- * http(s) 校验 / 五角色勾选 / concurrency 三态——留空=不变或全局默认、
- * 勾选重置=显式 null）。密钥只接受环境变量名（api_key_env）。
+ * http(s) 校验 / 三个能力字段——创建必填、编辑留空 = 不变 / 五角色勾选 /
+ * concurrency 三态——留空=不变或全局默认、勾选重置=显式 null）。
+ * 密钥只接受环境变量名（api_key_env）。
  */
 export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntryDialogProps) {
   const toast = useToast()
@@ -182,6 +183,63 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
               {fieldError(errors, 'model') !== null && (
                 <p className="text-xs text-[var(--color-destructive)]" role="alert">
                   {fieldError(errors, 'model')}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="entry-max-context-length" className="text-sm font-medium">
+                上下文总长（token）
+              </label>
+              <Input
+                id="entry-max-context-length"
+                type="number"
+                min={1}
+                value={form.max_context_length}
+                onChange={(e) => setForm((prev) => ({ ...prev, max_context_length: e.target.value }))}
+                placeholder={mode === 'create' ? '提示 + 补全的上限' : '留空 = 保持不变'}
+                aria-invalid={fieldError(errors, 'max_context_length') !== null}
+              />
+              {fieldError(errors, 'max_context_length') !== null && (
+                <p className="text-xs text-[var(--color-destructive)]" role="alert">
+                  {fieldError(errors, 'max_context_length')}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="entry-max-input-tokens" className="text-sm font-medium">
+                最大输入（token）
+              </label>
+              <Input
+                id="entry-max-input-tokens"
+                type="number"
+                min={1}
+                value={form.max_input_tokens}
+                onChange={(e) => setForm((prev) => ({ ...prev, max_input_tokens: e.target.value }))}
+                placeholder={mode === 'create' ? '提示侧上限' : '留空 = 保持不变'}
+                aria-invalid={fieldError(errors, 'max_input_tokens') !== null}
+              />
+              {fieldError(errors, 'max_input_tokens') !== null && (
+                <p className="text-xs text-[var(--color-destructive)]" role="alert">
+                  {fieldError(errors, 'max_input_tokens')}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="entry-max-output-tokens" className="text-sm font-medium">
+                最大输出（token）
+              </label>
+              <Input
+                id="entry-max-output-tokens"
+                type="number"
+                min={0}
+                value={form.max_output_tokens}
+                onChange={(e) => setForm((prev) => ({ ...prev, max_output_tokens: e.target.value }))}
+                placeholder={mode === 'create' ? '生成侧上限（0 仅限 embed 专用）' : '留空 = 保持不变'}
+                aria-invalid={fieldError(errors, 'max_output_tokens') !== null}
+              />
+              {fieldError(errors, 'max_output_tokens') !== null && (
+                <p className="text-xs text-[var(--color-destructive)]" role="alert">
+                  {fieldError(errors, 'max_output_tokens')}
                 </p>
               )}
             </div>

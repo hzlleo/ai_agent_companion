@@ -22,6 +22,9 @@ extensions_config.example.json 模板生成最终配置文件。
       ``mask_sensitive`` / ``write_config_files`` / ``_STEP_DEFINITIONS``
     - ``wizard_dtos``      — ``SetupSchema`` / ``SetupField`` / ``SetupStep`` /
       ``SetupConfigFileEntry``
+    - ``wizard_limits``    — ``back_fill_model_limits``（写盘后对 config.yaml
+      模型条目做能力字段缺项回填——逐项询问 / 注册表规则校验 / 整段经
+      加载器校验 / .bak 备份；``--dry-run`` 下只报告缺项与加载器可接受性）
     - ``wizard_paths``     — 模板 / 输出文件路径常量（本 facade 与
       ``wizard_generators`` 共享的叶子模块——两模块间无循环依赖，
       均经模块对象限定访问路径属性，测试 monkeypatch 一次即全局生效）
@@ -65,6 +68,7 @@ from packages.harness.config.wizard_generators import (
     mask_sensitive,
     write_config_files,
 )
+from packages.harness.config.wizard_limits import back_fill_model_limits
 from packages.harness.config.wizard_parsers import (
     parse_env_template,
     parse_json_template,
@@ -261,16 +265,26 @@ def run_wizard(
     2. 如已有 .env，以现有值作为默认值
     3. 按步骤交互式收集用户输入（布尔应答严格解析，见模块 docstring）
     4. 展示配置摘要
-    5. 确认后写入三个文件（config.yaml / extensions_config.json 覆写
+    5. ``--dry-run``：先对盘上 config.yaml 做能力字段缺项的只读报告与
+       加载器可接受性检查（失败退出 1），再打印写入预览并返回——不写
+       任何文件
+    6. 确认后写入三个文件（config.yaml / extensions_config.json 覆写
        既有相异内容前需经覆写确认通道，见模块 docstring）
+    7. 对盘上 config.yaml 做模型条目能力字段回填
+       （``back_fill_model_limits``——缺项逐项询问并按注册表规则校验，
+       补齐后整段再经加载器校验；失败以 ``_print_error`` 报告并退出 1；
+       成功留 ``config.yaml.bak``）
+    8. 打印成功收尾
 
     Args:
-        dry_run: 为 True 时仅预览不写入。
+        dry_run: 为 True 时仅预览不写入（并对盘上 config.yaml 做只读
+            缺项报告与加载器可接受性检查——不问询、不写任何文件）。
         non_interactive: 为 True 时使用默认值不提示（CI/自动化场景）。
         answers: 注入式应答（测试驱动入口）。非 None 时即全量注入面——
             命中 key 用注入值（空串视为保留默认值；布尔字段非法值按
             未提供处理并告警），未命中 key 保留当前值，全程零交互。
             ``confirm_overwrite`` 注入键控制管理面文件覆写（默认拒绝）。
+            能力字段回填的应答键为 ``"{条目名}.{字段名}"``。
         confirm: 保存确认应答（默认 "y"；测试注入 "n" 可走取消分支）。
     """
     _print_header()
@@ -333,6 +347,20 @@ def run_wizard(
 
     # 确认并保存
     if dry_run:
+        # dry-run 也不跳过能力字段回填的只读面：报告缺项清单并检查盘上
+        # 既有 config.yaml 能否被加载器接受（不问询、不写任何文件——
+        # 加载器拒绝的文件以错误面退出 1，与真实运行同一失败语义）。
+        report = back_fill_model_limits(
+            wizard_paths.CONFIG_FILE,
+            dry_run=True,
+            non_interactive=non_interactive,
+            answers=injected,
+        )
+        if not report.ok:
+            _print_error(report.message)
+            sys.exit(1)
+        if report.gaps:
+            _print_info(report.message)
         _print_info("(--dry-run 模式，不写入文件)")
         preview = write_config_files(values, dry_run=True)
         for fname, content in preview.items():
@@ -348,6 +376,19 @@ def run_wizard(
     # 写入文件（管理面文件覆写经确认通道）
     overwrite_confirm = _make_overwrite_confirm(injected, non_interactive)
     write_config_files(values, confirm_overwrite=overwrite_confirm)
+
+    # 能力字段回填（盘上 config.yaml——覆写被拒时即既有保留内容；
+    # 失败以 error 报告并退出 1——盘面配置 loader 不认，向导不得以
+    # 「配置已保存」收尾）
+    report = back_fill_model_limits(
+        wizard_paths.CONFIG_FILE,
+        non_interactive=non_interactive,
+        answers=injected,
+    )
+    if not report.ok:
+        _print_error(report.message)
+        sys.exit(1)
+
     _print_success("配置已保存。请运行服务前检查 config.yaml 的模型注册表。")
 
 
@@ -371,7 +412,10 @@ def main() -> None:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="预览将写入的内容，不实际写入文件",
+        help=(
+            "预览将写入的内容，并对既有 config.yaml 做能力字段缺项报告与"
+            "加载器可接受性检查（拒绝即退出 1）；不实际写入文件"
+        ),
     )
     parser.add_argument(
         "--non-interactive",

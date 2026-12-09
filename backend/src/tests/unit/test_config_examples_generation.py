@@ -130,3 +130,45 @@ async def test_config_example_yaml_carries_search_registry(tmp_path: Path) -> No
     finally:
         reset_search_runtime_state()
     assert [entry.kind for entry in loaded.providers] == list(SEARCH_PROVIDER_KINDS)
+
+
+async def test_default_model_entries_carry_valid_limits() -> None:
+    """default_models() 逐条目过注册表规则：字段齐备且 embed 专用 / 视觉上下文锚点。"""
+    from packages.harness.config.model_entry import ModelRole, parse_model_entry
+    from packages.harness.config.models import LlmConfig
+
+    entries = [
+        parse_model_entry(raw) for raw in LlmConfig.default_models()
+    ]
+    by_name = {entry.name: entry for entry in entries}
+    assert len(by_name) == len(entries)
+    for entry in entries:
+        assert entry.max_context_length >= 1
+        assert entry.max_input_tokens >= 1
+        assert entry.max_output_tokens >= 0
+        assert entry.max_input_tokens + entry.max_output_tokens <= entry.max_context_length
+    local_embed = by_name["local-embed"]
+    assert local_embed.max_output_tokens == 0
+    assert local_embed.roles == [ModelRole.EMBED]
+    assert by_name["local-vision"].max_context_length == 8192
+
+
+async def test_example_template_loads_through_the_loader(tmp_path: Path) -> None:
+    """提交模板经 loader 加载：每个条目与回退链两级均携带三个能力字段。"""
+    import shutil
+
+    from packages.harness.config.loader import load_config_yaml
+
+    shutil.copy(_BACKEND_DIR / "config.example.yaml", tmp_path / "config.yaml")
+    config = load_config_yaml(config_dir=tmp_path)
+    assert config.models
+    for entry in config.models:
+        assert entry.max_context_length >= 1
+        assert entry.max_input_tokens >= 1
+        assert entry.max_output_tokens >= 0
+    assert config.multimodal_fallback.local is not None
+    assert config.multimodal_fallback.remote is not None
+    for level in (config.multimodal_fallback.local, config.multimodal_fallback.remote):
+        assert level.max_context_length >= 1
+        assert level.max_input_tokens >= 1
+        assert level.max_output_tokens >= 0

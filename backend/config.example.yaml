@@ -24,6 +24,9 @@
 #   base_url (str): API 基础 URL（含 /v1）
 #   api_key_env (str): API Key 环境变量名（空=免鉴权）
 #   model (str): 模型名（provider model 参数）
+#   max_context_length (int): 上下文总长（token——提示 + 补全的上限）
+#   max_input_tokens (int): 最大输入 token 数（提示侧上限）
+#   max_output_tokens (int): 最大输出 token 数（生成侧上限；只承接 embed 角色的条目可为 0）
 #   roles (list[ModelRole]): 条目承接的角色集
 #   concurrency (int | None): 条目并发上限（None=全局默认）
 #   multimodal (bool): 是否支持多模态输入
@@ -37,6 +40,9 @@ llm:
       base_url: "https://api.example.com/v1"
       api_key_env: "MAIN_CHAT_API_KEY"
       model: "glm-5.3"
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
       roles: ["chat", "duty"]
       concurrency: 4
     - name: "dream-writer"
@@ -44,6 +50,9 @@ llm:
       base_url: "https://api.example.com/v1"
       api_key_env: "DREAM_WRITER_API_KEY"
       model: "glm-5.3-mini"
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
       roles: ["dream"]
       concurrency: 2
     - name: "local-vision"
@@ -51,6 +60,9 @@ llm:
       base_url: "http://127.0.0.1:8001/v1"
       api_key_env: ""  # 本地免鉴权端点
       model: "qwen2.5-vl-7b"
+      max_context_length: 8192
+      max_input_tokens: 7168
+      max_output_tokens: 1024
       roles: ["look_at"]
       concurrency: 2
       multimodal: true
@@ -59,6 +71,9 @@ llm:
       base_url: "http://127.0.0.1:8002/v1"
       api_key_env: ""  # 本地免鉴权端点
       model: "bge-m3"
+      max_context_length: 8192
+      max_input_tokens: 8192
+      max_output_tokens: 0
       roles: ["embed"]
       concurrency: 4
     # 条件路由示例条目（默认不启用——与 role_bindings /
@@ -68,6 +83,9 @@ llm:
     #   base_url: "https://api.example.com/v1"
     #   api_key_env: "CHAT_NIGHT_API_KEY"
     #   model: "glm-5.3-night"
+    #   max_context_length: 131072
+    #   max_input_tokens: 122880
+    #   max_output_tokens: 8192
     #   roles: []
     #   concurrency: 2
 
@@ -129,12 +147,18 @@ llm:
       base_url: "http://127.0.0.1:8001/v1"
       api_key_env: ""  # 本地免鉴权端点
       model: "qwen2.5-vl-7b"
+      max_context_length: 8192
+      max_input_tokens: 7168
+      max_output_tokens: 1024
       multimodal: true
     remote:
       name: "remote-vision-fallback"
       base_url: "https://api.example.com/v1"
       api_key_env: "REMOTE_VISION_API_KEY"
       model: "glm-4.6v"
+      max_context_length: 65536
+      max_input_tokens: 61440
+      max_output_tokens: 4096
       multimodal: true
 
 # ===========================================================================

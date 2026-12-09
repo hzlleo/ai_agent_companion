@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from packages.harness.config.model_entry import (
     SUPPORTED_MODEL_ROLES,
@@ -11,7 +12,19 @@ from packages.harness.config.model_entry import (
     parse_model_entry,
     resolve_api_key,
 )
+from packages.harness.config.models import LlmConfig, MultimodalFallbackConfig
 from packages.harness.core.errors import BusinessException, ErrorCode
+
+
+def _limits(**overrides: object) -> dict[str, object]:
+    """构造满足条目一致性规则的三个能力字段（数字字面量单源——用例复用）。"""
+    limits: dict[str, object] = {
+        "max_context_length": 131072,
+        "max_input_tokens": 122880,
+        "max_output_tokens": 8192,
+    }
+    limits.update(overrides)
+    return limits
 
 
 async def test_model_role_enum_values() -> None:
@@ -35,6 +48,7 @@ async def test_parse_model_entry_full_fields() -> None:
             "base_url": "https://api.example.com/v1",
             "api_key_env": "MAIN_CHAT_API_KEY",
             "model": "glm-5.3",
+            **_limits(),
             "roles": ["chat", "duty"],
             "concurrency": 4,
             "multimodal": True,
@@ -52,7 +66,9 @@ async def test_parse_model_entry_full_fields() -> None:
 
 async def test_parse_model_entry_defaults() -> None:
     """最小条目：provider 默认 openai_compatible，roles 空列表。"""
-    entry = parse_model_entry({"name": "n", "base_url": "http://h/v1", "model": "m"})
+    entry = parse_model_entry(
+        {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    )
     assert entry.provider == "openai_compatible"
     assert entry.roles == []
     assert entry.concurrency is None
@@ -62,7 +78,9 @@ async def test_parse_model_entry_defaults() -> None:
 
 async def test_parse_model_entry_strips_whitespace() -> None:
     """关键字段去首尾空白（name/base_url/model 非空契约）。"""
-    entry = parse_model_entry({"name": "  n  ", "base_url": "  http://h/v1 ", "model": " m "})
+    entry = parse_model_entry(
+        {"name": "  n  ", "base_url": "  http://h/v1 ", "model": " m ", **_limits()}
+    )
     assert entry.name == "n"
     assert entry.base_url == "http://h/v1"
     assert entry.model == "m"
@@ -70,20 +88,28 @@ async def test_parse_model_entry_strips_whitespace() -> None:
 
 async def test_parse_model_entry_empty_required_field_rejected() -> None:
     """空 name / model 被 min_length 校验拒绝。"""
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError):
-        parse_model_entry({"name": "  ", "base_url": "http://h/v1", "model": "m"})
+        parse_model_entry(
+            {"name": "  ", "base_url": "http://h/v1", "model": "m", **_limits()}
+        )
     with pytest.raises(ValidationError):
-        parse_model_entry({"name": "n", "base_url": "http://h/v1", "model": ""})
+        parse_model_entry(
+            {"name": "n", "base_url": "http://h/v1", "model": "", **_limits()}
+        )
 
 
 async def test_parse_model_entry_invalid_concurrency_rejected() -> None:
     """concurrency 越界（<=0）被 ge=1 校验拒绝。"""
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError):
-        parse_model_entry({"name": "n", "base_url": "http://h/v1", "model": "m", "concurrency": 0})
+        parse_model_entry(
+            {
+                "name": "n",
+                "base_url": "http://h/v1",
+                "model": "m",
+                **_limits(),
+                "concurrency": 0,
+            }
+        )
 
 
 async def test_parse_model_entry_unknown_role_rejected() -> None:
@@ -131,8 +157,254 @@ async def test_resolve_api_key_fallback(monkeypatch: pytest.MonkeyPatch) -> None
 async def test_llm_model_entry_is_immutable_model() -> None:
     """条目为 Pydantic 模型（frozen 语义由 pydantic 默认非 frozen——
     此处锁定其为 BaseModel 实例，热重建安全依赖其不可变使用约定）。"""
-    entry = LlmModelEntry(name="n", base_url="http://h/v1", model="m")
+    entry = LlmModelEntry(
+        name="n",
+        base_url="http://h/v1",
+        model="m",
+        max_context_length=131072,
+        max_input_tokens=122880,
+        max_output_tokens=8192,
+    )
     assert isinstance(entry, LlmModelEntry)
     dumped = entry.model_dump()
     assert dumped["name"] == "n"
     assert dumped["roles"] == []
+
+
+async def test_parse_model_entry_carries_capability_limits() -> None:
+    """数字字符串形态的三个能力字段透传并收敛为 int。"""
+    entry = parse_model_entry(
+        {
+            "name": "n",
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": "131072",
+            "max_input_tokens": "122880",
+            "max_output_tokens": "8192",
+        }
+    )
+    assert entry.max_context_length == 131072
+    assert entry.max_input_tokens == 122880
+    assert entry.max_output_tokens == 8192
+    assert isinstance(entry.max_context_length, int)
+    assert isinstance(entry.max_input_tokens, int)
+    assert isinstance(entry.max_output_tokens, int)
+
+
+@pytest.mark.parametrize(
+    "limit_key",
+    ["max_context_length", "max_input_tokens", "max_output_tokens"],
+)
+async def test_capability_limits_are_required(limit_key: str) -> None:
+    """任一能力字段缺失即 ValidationError 且 location 命名该字段。"""
+    raw = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    del raw[limit_key]
+    with pytest.raises(ValidationError) as exc_info:
+        parse_model_entry(raw)
+    assert any(error["loc"] == (limit_key,) for error in exc_info.value.errors())
+
+
+@pytest.mark.parametrize(
+    ("limit_key", "bad_value"),
+    [
+        ("max_context_length", 0),
+        ("max_input_tokens", 0),
+        ("max_output_tokens", -1),
+    ],
+)
+async def test_capability_bounds_are_enforced(limit_key: str, bad_value: int) -> None:
+    """越界能力字段（C=0 / I=0 / O=-1）被声明边界拒绝且 location 命名字段。"""
+    raw = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    raw[limit_key] = bad_value
+    with pytest.raises(ValidationError) as exc_info:
+        parse_model_entry(raw)
+    assert any(error["loc"] == (limit_key,) for error in exc_info.value.errors())
+
+
+async def test_input_plus_output_must_not_exceed_context() -> None:
+    """最大输入 + 最大输出不得超过上下文总长：超过拒绝、相等放行（闭区间）。
+
+    该构造下另两条一致性规则必然成立（最大输出非 0、无条目级缺省
+    max_tokens），故拒绝只能来自和式规则——以错误的类型与位置断言，不钉文案。
+    """
+    over = {"name": "n", "base_url": "http://h/v1", "model": "m"}
+    over.update(_limits(max_context_length=9, max_input_tokens=5, max_output_tokens=5))
+    with pytest.raises(ValidationError) as exc_info:
+        parse_model_entry(over)
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["type"] == "value_error"
+    assert errors[0]["loc"] == ()
+
+    equal = {"name": "n", "base_url": "http://h/v1", "model": "m"}
+    equal.update(_limits(max_context_length=10, max_input_tokens=5, max_output_tokens=5))
+    entry = parse_model_entry(equal)
+    assert entry.max_input_tokens + entry.max_output_tokens == entry.max_context_length
+
+
+async def test_default_max_tokens_must_not_exceed_output() -> None:
+    """条目级缺省 max_tokens 超过最大输出拒绝；等于最大输出 / 未设置放行。"""
+    base = {"name": "n", "base_url": "http://h/v1", "model": "m"}
+    over = dict(base)
+    over.update(_limits(max_output_tokens=10))
+    over["default_params"] = {"max_tokens": 11}
+    with pytest.raises(ValidationError):
+        parse_model_entry(over)
+
+    equal = dict(base)
+    equal.update(_limits(max_output_tokens=10))
+    equal["default_params"] = {"max_tokens": 10}
+    entry = parse_model_entry(equal)
+    assert entry.default_params is not None
+    assert entry.default_params.max_tokens == 10
+
+    absent = dict(base)
+    absent.update(_limits(max_output_tokens=10))
+    assert parse_model_entry(absent).default_params is None
+
+
+@pytest.mark.parametrize(
+    ("roles", "should_pass"),
+    [
+        (["embed"], True),
+        ([], False),
+        (["embed", "chat"], False),
+        (["chat"], False),
+    ],
+)
+async def test_zero_output_is_for_embed_only_entries(roles: list[str], should_pass: bool) -> None:
+    """最大输出为 0 仅限 roles 非空且全为 embed 的条目；其余角色形态以模型级校验错误拒绝。
+
+    该构造下另两条一致性规则必然成立（I + O == C、无条目级缺省 max_tokens），
+    故失败只能来自这一条规则——以错误的类型与位置断言，不钉文案。
+    """
+    raw = {
+        "name": "n",
+        "base_url": "http://h/v1",
+        "model": "m",
+        "max_context_length": 8192,
+        "max_input_tokens": 8192,
+        "max_output_tokens": 0,
+        "roles": roles,
+    }
+    if should_pass:
+        entry = parse_model_entry(raw)
+        assert entry.max_output_tokens == 0
+        assert entry.roles == [ModelRole.EMBED]
+    else:
+        with pytest.raises(ValidationError) as exc_info:
+            parse_model_entry(raw)
+        errors = exc_info.value.errors()
+        assert len(errors) == 1
+        assert errors[0]["type"] == "value_error"
+        assert errors[0]["loc"] == ()
+
+
+@pytest.mark.parametrize(
+    "limit_key",
+    [
+        pytest.param("max_context_length", id="local-max_context_length"),
+        pytest.param("max_input_tokens", id="local-max_input_tokens"),
+        pytest.param("max_output_tokens", id="local-max_output_tokens"),
+    ],
+)
+async def test_fallback_chain_entries_validate_their_limits(limit_key: str) -> None:
+    """回退链条目经 model_validate 同规则裁决：缺任一能力字段拒绝（location 命名该字段），补齐放行。"""
+    complete = {
+        "name": "lv",
+        "base_url": "http://lv/v1",
+        "model": "lmv",
+        "max_context_length": 8192,
+        "max_input_tokens": 7168,
+        "max_output_tokens": 1024,
+    }
+    lacking = {key: value for key, value in complete.items() if key != limit_key}
+    with pytest.raises(ValidationError) as exc_info:
+        MultimodalFallbackConfig.model_validate({"local": lacking, "remote": None})
+    assert any(error["loc"] == ("local", limit_key) for error in exc_info.value.errors())
+    fallback = MultimodalFallbackConfig.model_validate({"local": complete, "remote": None})
+    assert fallback.local is not None
+    assert fallback.local.max_context_length == 8192
+
+
+async def test_role_binding_rejects_a_zero_output_entry_for_a_generating_role() -> None:
+    """容器级绑定校验：输出为 0 的条目被显式绑定到生成角色即拒绝，embed 绑定放行。"""
+    zero_entry = parse_model_entry(
+        {
+            "name": "emb0",
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": 8192,
+            "max_input_tokens": 8192,
+            "max_output_tokens": 0,
+            "roles": ["embed"],
+        }
+    )
+    with pytest.raises(ValidationError):
+        LlmConfig(models=[zero_entry], role_bindings={"chat": "emb0"})
+    parsed = LlmConfig(models=[zero_entry], role_bindings={"embed": "emb0"})
+    assert parsed.role_bindings == {"embed": "emb0"}
+
+
+@pytest.mark.parametrize(
+    "level",
+    [
+        pytest.param("local", id="local"),
+        pytest.param("remote", id="remote"),
+    ],
+)
+async def test_fallback_chain_entries_must_be_able_to_generate(level: str) -> None:
+    """回退链两级条目都必须能够生成：O = 0 的任一级条目以容器级模型错误拒绝；同形态 O > 0 放行。"""
+    base = {
+        "name": "lv",
+        "base_url": "http://lv/v1",
+        "model": "lmv",
+        "max_context_length": 16384,
+        "max_input_tokens": 8192,
+        "roles": ["embed"],
+    }
+    zero_output = dict(base)
+    zero_output["max_output_tokens"] = 0
+    with pytest.raises(ValidationError) as exc_info:
+        MultimodalFallbackConfig.model_validate({level: zero_output})
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["type"] == "value_error"
+    assert errors[0]["loc"] == ()
+    assert "lv" in errors[0]["msg"]
+
+    generative = dict(base)
+    generative["max_output_tokens"] = 1024
+    fallback = MultimodalFallbackConfig.model_validate({level: generative})
+    parsed = {"local": fallback.local, "remote": fallback.remote}
+    entry = parsed[level]
+    assert entry is not None
+    assert entry.max_output_tokens == 1024
+
+
+async def test_binding_check_follows_the_last_of_duplicate_names() -> None:
+    """同名条目的绑定裁决随最后一个（与解析器后注册者覆盖一致）：零输出在前不误拒。"""
+    zero_then_generative = [
+        LlmModelEntry(
+            name="dup",
+            base_url="http://h/v1",
+            model="m-zero",
+            max_context_length=8192,
+            max_input_tokens=8192,
+            max_output_tokens=0,
+            roles=[ModelRole.EMBED],
+        ),
+        LlmModelEntry(
+            name="dup",
+            base_url="http://h/v1",
+            model="m-gen",
+            max_context_length=16384,
+            max_input_tokens=8192,
+            max_output_tokens=1024,
+        ),
+    ]
+    parsed = LlmConfig(models=zero_then_generative, role_bindings={"chat": "dup"})
+    assert parsed.role_bindings == {"chat": "dup"}
+
+    with pytest.raises(ValidationError):
+        LlmConfig(models=list(reversed(zero_then_generative)), role_bindings={"chat": "dup"})

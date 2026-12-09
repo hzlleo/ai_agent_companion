@@ -3,11 +3,12 @@
 契约分层：
 
     - :class:`ModelEntryCreateDTO` —— 创建请求（校验面：name 非空唯一 /
-      base_url http(s) / model 非空 / api_key_env 可选 / roles 可选 /
-      concurrency 可选）；
+      base_url http(s) / model 非空 / api_key_env 可选 / 三个能力字段必填
+      （max_context_length / max_input_tokens / max_output_tokens，规则
+      一致性由条目模型裁决）/ roles 可选 / concurrency 可选）；
     - :class:`ModelEntryUpdateDTO` —— 部分更新请求（name 不可变——字段
       不存在，请求体携带即 400；``concurrency`` 显式 null = 重置为全局
-      默认，缺席 = 不变）；
+      默认，缺席 = 不变；三个能力字段缺席 = 不变）；
     - :class:`ModelEntryMaskedDTO`  —— 条目读取面（脱敏：只携带
       ``api_key_env`` 环境变量名，永不携带密钥值）；
     - :class:`RegistryStateDTO`     —— 注册表状态（每次写操作的返回形态）；
@@ -75,6 +76,11 @@ class ModelEntryCreateDTO(BaseModel):
         api_key_env: API Key 环境变量名（空 = 本地免鉴权端点；**只接受
             变量名，永不接受密钥明文**）。
         model: 模型名（非空；传给 provider 的 model 参数）。
+        max_context_length: 上下文总长（token；≥ 1——必填，与注册表条目
+            同规则裁决：I + O ≤ C 等）。
+        max_input_tokens: 最大输入 token 数（≥ 1——必填）。
+        max_output_tokens: 最大输出 token 数（≥ 0——必填；0 仅限只承接
+            embed 角色的条目）。
         roles: 条目承接的角色集（默认空——仅供显式角色绑定引用）。
         concurrency: 条目并发上限（None = 全局默认
             ``POOLS_LLM_SEMAPHORE_LIMIT``）。注：本工程注册表无 per-entry
@@ -91,6 +97,9 @@ class ModelEntryCreateDTO(BaseModel):
         default="", max_length=128, description="API Key 环境变量名（空=免鉴权）"
     )
     model: str = Field(min_length=1, max_length=256, description="模型名（provider model 参数）")
+    max_context_length: int = Field(ge=1, description="上下文总长（token，必填）")
+    max_input_tokens: int = Field(ge=1, description="最大输入 token 数（必填）")
+    max_output_tokens: int = Field(ge=0, description="最大输出 token 数（必填；0 仅限 embed 专用条目）")
     roles: list[ModelRole] = Field(default_factory=list, description="条目承接的角色集")
     concurrency: int | None = Field(default=None, ge=1, description="条目并发上限（None=全局默认）")
     multimodal: bool = Field(default=False, description="是否支持多模态输入")
@@ -155,13 +164,18 @@ class ModelEntryUpdateDTO(BaseModel):
           ``""``——免鉴权端点显式声明）；
         - ``roles``：null / 缺席 = 不变；清空传 ``[]``；
         - ``concurrency``：**缺席 = 不变；显式 null = 重置为全局默认**
-          （经 ``model_fields_set`` 区分——唯一可空重置旋钮）。
+          （经 ``model_fields_set`` 区分——唯一可空重置旋钮）；
+        - ``max_context_length`` / ``max_input_tokens`` / ``max_output_tokens``：
+          缺席 / null = 不变（提供时为整数，边界同创建面）。
 
     Attributes:
         provider: 新 provider 类型（None = 不变）。
         base_url: 新 API 基础 URL（None = 不变；提供时须 http(s)）。
         api_key_env: 新 API Key 环境变量名（None = 不变；"" = 免鉴权）。
         model: 新模型名（None = 不变）。
+        max_context_length: 新上下文总长（None = 不变）。
+        max_input_tokens: 新最大输入 token 数（None = 不变）。
+        max_output_tokens: 新最大输出 token 数（None = 不变）。
         roles: 新角色集（None = 不变；[] = 清空声明）。
         concurrency: 新并发上限（缺席 = 不变；显式 null = 重置全局默认）。
         multimodal: 新多模态标志（None = 不变）。
@@ -176,6 +190,15 @@ class ModelEntryUpdateDTO(BaseModel):
     )
     model: str | None = Field(
         default=None, min_length=1, max_length=256, description="新模型名（None=不变）"
+    )
+    max_context_length: int | None = Field(
+        default=None, ge=1, description="新上下文总长（None=不变）"
+    )
+    max_input_tokens: int | None = Field(
+        default=None, ge=1, description="新最大输入 token 数（None=不变）"
+    )
+    max_output_tokens: int | None = Field(
+        default=None, ge=0, description="新最大输出 token 数（None=不变）"
     )
     roles: list[ModelRole] | None = Field(
         default=None, description="新角色集（None=不变；空列表=清空）"
@@ -251,6 +274,9 @@ class ModelEntryMaskedDTO(BaseModel):
         base_url: API 基础 URL。
         api_key_env: API Key 环境变量名（空 = 免鉴权端点）。
         model: 模型名。
+        max_context_length: 上下文总长（token）。
+        max_input_tokens: 最大输入 token 数。
+        max_output_tokens: 最大输出 token 数（0 = 只承接 embed 角色的条目）。
         roles: 条目声明的角色集。
         resolved_roles: 解析器当前实际解析到本条目的角色集（显式绑定 +
             声明先注册者胜出的合并结果——解析状态面）。
@@ -265,6 +291,9 @@ class ModelEntryMaskedDTO(BaseModel):
     base_url: str = Field(description="API 基础 URL")
     api_key_env: str = Field(description="API Key 环境变量名（空=免鉴权；永不携带密钥值）")
     model: str = Field(description="模型名")
+    max_context_length: int = Field(description="上下文总长（token）")
+    max_input_tokens: int = Field(description="最大输入 token 数")
+    max_output_tokens: int = Field(description="最大输出 token 数")
     roles: list[str] = Field(default_factory=list, description="条目声明的角色集")
     resolved_roles: list[str] = Field(
         default_factory=list, description="解析器当前解析到本条目的角色集"

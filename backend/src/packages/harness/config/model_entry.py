@@ -13,6 +13,10 @@
     - ``api_key_env``  —— API Key 所在环境变量名（密钥永不落 yaml，统一走
       .env / 进程环境变量；本地端点可留空表示免鉴权）
     - ``model``        —— 模型名（传给 provider 的 model 参数）
+    - ``max_context_length`` —— 上下文总长（token——提示 + 补全的上限）
+    - ``max_input_tokens`` —— 最大输入 token 数（提示侧上限）
+    - ``max_output_tokens`` —— 最大输出 token 数（生成侧上限；只承接
+      embed 角色的条目可为 0）
     - ``roles``        —— 该条目承接的角色集（chat / duty / dream /
       look_at / embed；显式 role_bindings 优先于条目声明）
     - ``concurrency``  —— 该条目并发上限（per-entry 信号量限值；None = 用
@@ -29,9 +33,9 @@ from __future__ import annotations
 
 import os
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatRequestParams
@@ -72,12 +76,23 @@ class LlmModelEntry(BaseModel):
     密钥安全：条目只携带 ``api_key_env``（环境变量名），不携带密钥明文；
     运行时经 :func:`resolve_api_key` 解析（见 llm_wire 构建链）。
 
+    条目恒携带三个能力字段（``max_context_length`` / ``max_input_tokens``
+    / ``max_output_tokens``，无默认值——缺失即校验失败），三条一致性
+    规则（最大输出为 0 仅限只承接 embed 角色的条目；最大输入 + 最大输出
+    不超过上下文总长；条目级缺省 ``max_tokens`` 不超过最大输出）由
+    :meth:`_validate_capability_limits` 在模型上强制，凡以任何途径
+    构建条目（config.yaml / 回退链 / 管理 API / 亲密通道）同规则裁决。
+
     Attributes:
         name: 条目唯一标识（非空；角色绑定与日志引用）。
         provider: provider 类型（默认 ``openai_compatible``）。
         base_url: API 基础 URL（非空；OpenAI 兼容端点根路径含 ``/v1``）。
         api_key_env: API Key 环境变量名（空 = 本地免鉴权端点）。
         model: 模型名（非空；传给 provider 的 model 参数）。
+        max_context_length: 上下文总长（token——提示 + 补全的上限；≥ 1）。
+        max_input_tokens: 最大输入 token 数（提示侧上限；≥ 1）。
+        max_output_tokens: 最大输出 token 数（生成侧上限；≥ 0；只承接
+            embed 角色的条目可为 0）。
         roles: 该条目承接的角色集（可为空——仅供显式角色绑定引用）。
         concurrency: 条目并发上限（None = 全局默认）。
         multimodal: 是否支持多模态输入。
@@ -92,6 +107,11 @@ class LlmModelEntry(BaseModel):
     base_url: str = Field(min_length=1, description="API 基础 URL（含 /v1）")
     api_key_env: str = Field(default="", description="API Key 环境变量名（空=免鉴权）")
     model: str = Field(min_length=1, description="模型名（provider model 参数）")
+    max_context_length: int = Field(ge=1, description="上下文总长（token——提示 + 补全的上限）")
+    max_input_tokens: int = Field(ge=1, description="最大输入 token 数（提示侧上限）")
+    max_output_tokens: int = Field(
+        ge=0, description="最大输出 token 数（生成侧上限；只承接 embed 角色的条目可为 0）"
+    )
     roles: list[ModelRole] = Field(default_factory=list, description="条目承接的角色集")
     concurrency: int | None = Field(default=None, ge=1, description="条目并发上限（None=全局默认）")
     multimodal: bool = Field(default=False, description="是否支持多模态输入")
@@ -118,6 +138,36 @@ class LlmModelEntry(BaseModel):
         if not stripped:
             raise ValueError("条目关键字段（name/base_url/model）不能为空")
         return stripped
+
+    @model_validator(mode="after")
+    def _validate_capability_limits(self) -> LlmModelEntry:
+        """按固定顺序校验三个能力字段的一致性规则。
+
+        依次为：``max_output_tokens`` 为 0 仅限 ``roles`` 非空且全部为
+        embed 的条目（无声明角色的条目仍可能被角色绑定指派生成角色，
+        不可豁免）；最大输入 + 最大输出不得超过上下文总长；条目级缺省
+        ``max_tokens``（设置时）不得超过 ``max_output_tokens``。
+
+        Returns:
+            自身（校验通过）。
+
+        Raises:
+            ValueError: 任一规则不满足（pydantic 包装为 ``ValidationError``，
+                调用方按各自错误面包装）。
+        """
+        if self.max_output_tokens == 0 and (
+            not self.roles or any(role is not ModelRole.EMBED for role in self.roles)
+        ):
+            raise ValueError("max_output_tokens 为 0 仅限只承接 embed 角色的条目")
+        if self.max_input_tokens + self.max_output_tokens > self.max_context_length:
+            raise ValueError("max_input_tokens + max_output_tokens 不得超过 max_context_length")
+        if (
+            self.default_params is not None
+            and self.default_params.max_tokens is not None
+            and self.default_params.max_tokens > self.max_output_tokens
+        ):
+            raise ValueError("default_params.max_tokens 不得超过 max_output_tokens")
+        return self
 
 
 def resolve_api_key(api_key_env: str | None, fallback_env: str | None = None) -> str:
@@ -156,7 +206,11 @@ def parse_model_entry(
         - ``roles`` 接受 list[str]，逐项按 :class:`ModelRole` 校验（未知
           角色名 → ``CONFIG_INVALID``，含合法值提示）；
         - 键名固定为本工程契约（name / provider / base_url / api_key_env /
-          model / roles / concurrency / multimodal），无历史别名。
+          model / max_context_length / max_input_tokens / max_output_tokens /
+          roles / concurrency / multimodal），无历史别名；三个能力字段
+          （max_context_length / max_input_tokens / max_output_tokens）必填，
+          缺失即在模型校验处 ``ValidationError``（location 为字段名），
+          数字字符串按声明类型收敛为 int。
 
     Args:
         raw: 模型条目 dict（来源：config.yaml 解析 / 配置推送通道）。
@@ -210,6 +264,11 @@ def parse_model_entry(
         base_url=str(raw.get("base_url", "")),
         api_key_env=str(raw.get("api_key_env", "")),
         model=str(raw.get("model", "")),
+        # 三个能力字段原值透传（缺失 / None 由声明约束拒绝，数字字符串由
+        # pydantic 收敛——cast 仅为类型标注，运行时零干预）。
+        max_context_length=cast(int, raw.get("max_context_length")),
+        max_input_tokens=cast(int, raw.get("max_input_tokens")),
+        max_output_tokens=cast(int, raw.get("max_output_tokens")),
         roles=[ModelRole(role) for role in roles],
         concurrency=concurrency,
         multimodal=bool(raw.get("multimodal", False)),

@@ -1715,6 +1715,28 @@ class MultimodalFallbackConfig(BaseModel):
         default=None, description="远程多模态端点（回退链第二级，兜底）"
     )
 
+    @model_validator(mode="after")
+    def _entries_must_be_able_to_generate(self) -> MultimodalFallbackConfig:
+        """回退链条目必须能够生成（``max_output_tokens`` 不得为 0）。
+
+        回退链的存在意义是为 look_at 生成图像描述——``max_output_tokens``
+        为 0 是「只承接 embed 角色」条目的豁免形态，不能成为回退目标，
+        否则声明 ``roles: [embed]`` 的零输出条目会经回退链进入生成面。
+
+        Returns:
+            自身（校验通过）。
+
+        Raises:
+            ValueError: ``local`` / ``remote`` 任一存在且其
+                ``max_output_tokens`` 为 0（消息点名违规条目名）。
+        """
+        for entry in (self.local, self.remote):
+            if entry is not None and entry.max_output_tokens == 0:
+                raise ValueError(
+                    f"回退链条目必须能够生成（{entry.name}）：max_output_tokens 不得为 0"
+                )
+        return self
+
 
 class LlmConfig(BaseModel):
     """config.yaml ``llm`` 段——模型注册表 + 角色绑定 + 回退链 + 条件路由策略。
@@ -1728,6 +1750,9 @@ class LlmConfig(BaseModel):
               base_url: "https://api.example.com/v1"
               api_key_env: "MAIN_CHAT_API_KEY"
               model: "glm-5.3"
+              max_context_length: 131072
+              max_input_tokens: 122880
+              max_output_tokens: 8192
               roles: ["chat", "duty"]
               concurrency: 4
           role_bindings:
@@ -1747,12 +1772,18 @@ class LlmConfig(BaseModel):
               name: "local-vision"
               base_url: "http://127.0.0.1:8001/v1"
               model: "qwen2.5-vl-7b"
+              max_context_length: 8192
+              max_input_tokens: 7168
+              max_output_tokens: 1024
               multimodal: true
             remote:
               name: "remote-vision"
               base_url: "https://api.example.com/v1"
               api_key_env: "REMOTE_VISION_API_KEY"
               model: "glm-4.6v"
+              max_context_length: 65536
+              max_input_tokens: 61440
+              max_output_tokens: 4096
               multimodal: true
 
     Attributes:
@@ -1784,11 +1815,16 @@ class LlmConfig(BaseModel):
     def _validate_role_bindings(self) -> LlmConfig:
         """校验角色绑定键为注册表角色或策略声明的源 / 目标角色。
 
+        另一约束：显式绑定不得把「最大输出为 0」的条目指派给生成角色
+        （embed 除外）——条目模型对输出为 0 的豁免以「只承接 embed」为
+        前提，容器在此补上绑定路径的绕行口（绑定指向不存在条目名仍按
+        未绑定处理，不在本面裁决）。
+
         Returns:
             自身（校验通过）。
 
         Raises:
-            ValueError: 含未知角色名。
+            ValueError: 含未知角色名，或输出为 0 的条目被绑定到生成角色。
         """
         valid_roles = {member.value for member in ModelRole}
         for policy in self.route_policies:
@@ -1797,6 +1833,18 @@ class LlmConfig(BaseModel):
         invalid = [role for role in self.role_bindings if role not in valid_roles]
         if invalid:
             raise ValueError(f"未知角色名: {invalid}（合法值: {sorted(valid_roles)}）")
+        # 同名条目以最后一个为准（与解析器 rebuild 的后注册者覆盖裁决一致）
+        # ——零输出判定按 last-wins 映射取值，避免首个重名条目误拒整份文件。
+        zero_output_by_name = {
+            entry.name: entry.max_output_tokens == 0 for entry in self.models
+        }
+        generating_bindings = sorted(
+            (role, entry_name)
+            for role, entry_name in self.role_bindings.items()
+            if zero_output_by_name.get(entry_name, False) and role != ModelRole.EMBED.value
+        )
+        if generating_bindings:
+            raise ValueError(f"输出为 0 的条目不能绑定生成角色: {generating_bindings}")
         return self
 
     @classmethod
@@ -1810,6 +1858,9 @@ class LlmConfig(BaseModel):
 
         Returns:
             示例模型条目 dict 列表（主对话 / 梦境 / 本地视觉 / 本地嵌入）。
+            三个能力字段为示例数值（满足条目模型的一致性规则：最大输出
+            为 0 仅限 embed 专用、最大输入 + 最大输出不超过上下文总长）
+            ——示例数据非推荐配比，部署侧按实际端点核定。
         """
         return [
             {
@@ -1818,6 +1869,9 @@ class LlmConfig(BaseModel):
                 "base_url": "https://api.example.com/v1",
                 "api_key_env": "MAIN_CHAT_API_KEY",
                 "model": "glm-5.3",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": ["chat", "duty"],
                 "concurrency": 4,
             },
@@ -1827,6 +1881,9 @@ class LlmConfig(BaseModel):
                 "base_url": "https://api.example.com/v1",
                 "api_key_env": "DREAM_WRITER_API_KEY",
                 "model": "glm-5.3-mini",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": ["dream"],
                 "concurrency": 2,
             },
@@ -1836,6 +1893,9 @@ class LlmConfig(BaseModel):
                 "base_url": "http://127.0.0.1:8001/v1",
                 "api_key_env": "",
                 "model": "qwen2.5-vl-7b",
+                "max_context_length": 8192,
+                "max_input_tokens": 7168,
+                "max_output_tokens": 1024,
                 "roles": ["look_at"],
                 "concurrency": 2,
                 "multimodal": True,
@@ -1846,6 +1906,9 @@ class LlmConfig(BaseModel):
                 "base_url": "http://127.0.0.1:8002/v1",
                 "api_key_env": "",
                 "model": "bge-m3",
+                "max_context_length": 8192,
+                "max_input_tokens": 8192,
+                "max_output_tokens": 0,
                 "roles": ["embed"],
                 "concurrency": 4,
             },
@@ -1855,6 +1918,9 @@ class LlmConfig(BaseModel):
                 "base_url": "https://api.example.com/v1",
                 "api_key_env": "CHAT_NIGHT_API_KEY",
                 "model": "glm-5.3-night",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
                 "roles": [],
                 "concurrency": 2,
             },

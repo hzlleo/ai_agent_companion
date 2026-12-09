@@ -795,18 +795,21 @@ export function mockUsageSummary(overrides: Partial<UsageSummary> = {}): UsageSu
 
 /** 测试用模型条目（脱敏 wire 形态）。 */
 export function mockModelEntry(overrides: Partial<ModelEntryMasked> = {}): ModelEntryMasked {
-  return {
+  const entry: ModelEntryMasked = {
     name: 'main',
     provider: 'openai_compatible',
     base_url: 'http://127.0.0.1:8001/v1',
     api_key_env: 'MAIN_API_KEY',
     model: 'companion-main',
+    max_context_length: 131072,
+    max_input_tokens: 122880,
+    max_output_tokens: 8192,
     roles: ['chat'],
     resolved_roles: ['chat'],
     concurrency: null,
     multimodal: false,
-    ...overrides,
   }
+  return Object.assign(entry, overrides)
 }
 
 /** 测试用注册表状态（wire 形态）。 */

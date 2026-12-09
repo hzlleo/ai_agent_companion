@@ -71,6 +71,9 @@ def _resolver() -> ModelResolver:
                 name="vision-api",
                 base_url="http://vision.test/v1",
                 model="qwen3-vl",
+                max_context_length=8192,
+                max_input_tokens=7168,
+                max_output_tokens=1024,
                 roles=[ModelRole.LOOK_AT],
                 multimodal=True,
             )
