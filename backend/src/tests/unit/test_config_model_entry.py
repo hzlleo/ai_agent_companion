@@ -12,7 +12,7 @@ from packages.harness.config.model_entry import (
     parse_model_entry,
     resolve_api_key,
 )
-from packages.harness.config.models import MultimodalFallbackConfig
+from packages.harness.config.models import LlmConfig, MultimodalFallbackConfig
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 
@@ -325,3 +325,22 @@ async def test_fallback_chain_entries_validate_their_limits(limit_key: str) -> N
     fallback = MultimodalFallbackConfig.model_validate({"local": complete, "remote": None})
     assert fallback.local is not None
     assert fallback.local.max_context_length == 8192
+
+
+async def test_role_binding_rejects_a_zero_output_entry_for_a_generating_role() -> None:
+    """容器级绑定校验：输出为 0 的条目被显式绑定到生成角色即拒绝，embed 绑定放行。"""
+    zero_entry = parse_model_entry(
+        {
+            "name": "emb0",
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": 8192,
+            "max_input_tokens": 8192,
+            "max_output_tokens": 0,
+            "roles": ["embed"],
+        }
+    )
+    with pytest.raises(ValidationError):
+        LlmConfig(models=[zero_entry], role_bindings={"chat": "emb0"})
+    parsed = LlmConfig(models=[zero_entry], role_bindings={"embed": "emb0"})
+    assert parsed.role_bindings == {"embed": "emb0"}

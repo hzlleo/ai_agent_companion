@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 11154,
-    "raises": 833,
+    "asserts": 11231,
+    "raises": 838,
     "files": 252
   },
   "files": {
@@ -313,14 +313,14 @@
       "digest": "613fbb0755cc9043a843c6d7769cbca3f9eaf47541a4f432c6f3f1d35e81533f"
     },
     "backend/src/tests/unit/test_config_loader.py": {
-      "asserts": 75,
-      "raises": 11,
-      "digest": "c737197ae5c485fe2d0c8c1a5347d6b5c8c566efe6aa1a4376bcf509c8c8aa3b"
+      "asserts": 100,
+      "raises": 14,
+      "digest": "76668f63ddf0b22f37cba62744cf1512ab11062ce193083a1c88853d1a58b9c4"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
-      "asserts": 50,
-      "raises": 12,
-      "digest": "864e16f5b1dc04b51fdeaa5f1765eafd833e35687a3b4ea28da0703d28984d67"
+      "asserts": 55,
+      "raises": 13,
+      "digest": "7a1e1a109b41b1e2be7d1aba766ffd77222cd8133fe3575c681c83df07f953d8"
     },
     "backend/src/tests/unit/test_config_model_resolver.py": {
       "asserts": 31,
@@ -343,9 +343,9 @@
       "digest": "778fd0b5a94893b846c13bf2b5d57569a02a3adae4c8da784172ce87d1f7bcfa"
     },
     "backend/src/tests/unit/test_config_wizard.py": {
-      "asserts": 185,
-      "raises": 6,
-      "digest": "652c2118e4798228981fc6d8b782fba2502d93c0a754c8697fa287329499669a"
+      "asserts": 227,
+      "raises": 7,
+      "digest": "20a9ecb5a066f62a9841c4ae083e408f60bf10817a591030c55ca80e7a1757db"
     },
     "backend/src/tests/unit/test_conftest_env_hardening.py": {
       "asserts": 16,
@@ -608,9 +608,9 @@
       "digest": "6df6ae2212cf6b785f63948a8e8109cbba0fdd33e4752f25e29c8ec8126c62c6"
     },
     "backend/src/tests/unit/test_llm_intimate_channel.py": {
-      "asserts": 94,
+      "asserts": 99,
       "raises": 7,
-      "digest": "b3f84758734b9265fe03264741ac9ece5786700bb84ad0518170a2c03a2a57ac"
+      "digest": "8299fd68b38d7cbaba102f4a78cc4ef96a63b3b61e1a894f84070bd7addd0e0f"
     },
     "backend/src/tests/unit/test_llm_logprobs.py": {
       "asserts": 74,

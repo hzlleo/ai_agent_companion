@@ -391,6 +391,15 @@ async def test_config_reads_intimate_env_keys(monkeypatch: pytest.MonkeyPatch) -
     assert config.max_output_tokens == 4096
 
 
+async def test_blank_temperature_env_value_is_not_injected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """温度 env 键留空（文档「空 = 不注入」形态）→ None，而非解析崩溃。"""
+    monkeypatch.setenv("LLM_INTIMATE_TEMPERATURE", "")
+    config = IntimateChannelConfig()
+    assert config.temperature is None
+
+
 # ---------------------------------------------------------------------------
 # 能力字段（LLM_INTIMATE_MAX_* 三键——缺项清单 / 条目透传 / 不一致拒绝）
 # ---------------------------------------------------------------------------
@@ -409,6 +418,24 @@ async def test_missing_limits_are_missing_env_keys() -> None:
         max_output_tokens=None,
     )
     assert config.is_configured is False
+    assert config.missing_env_keys == (
+        "LLM_INTIMATE_MAX_CONTEXT_LENGTH",
+        "LLM_INTIMATE_MAX_INPUT_TOKENS",
+        "LLM_INTIMATE_MAX_OUTPUT_TOKENS",
+    )
+
+
+async def test_blank_limit_env_values_are_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """三个能力字段 env 键留空（模板缺省形态）→ 未配置语义而非启动崩溃。"""
+    monkeypatch.setenv("LLM_INTIMATE_MAX_CONTEXT_LENGTH", "")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_INPUT_TOKENS", "")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_OUTPUT_TOKENS", "")
+    config = IntimateChannelConfig()
+    assert config.max_context_length is None
+    assert config.max_input_tokens is None
+    assert config.max_output_tokens is None
     assert config.missing_env_keys == (
         "LLM_INTIMATE_MAX_CONTEXT_LENGTH",
         "LLM_INTIMATE_MAX_INPUT_TOKENS",

@@ -523,8 +523,8 @@ async def test_loader_names_every_entry_missing_limits(tmp_path: Path) -> None:
     assert isinstance(entries, list)
     assert [entry["name"] for entry in entries] == ["bad-a", "bad-b"]
     assert [entry["index"] for entry in entries] == [0, 1]
-    # reason 为 pydantic 文本前 200 字符——bad-a 缺全部三个字段，首个
-    # location 即 max_context_length；bad-b 缺两个字段，首个为 max_input_tokens。
+    # reason 为逐位置清单（bad-a 缺全部三个字段，三个字段名全点名；
+    # bad-b 缺两个字段）——有界截断不影响前序字段命名。
     assert "max_context_length" in entries[0]["reason"]
     assert "max_input_tokens" in entries[1]["reason"]
     assert len(entries[1]["reason"]) <= 200
@@ -589,7 +589,11 @@ async def test_loader_round_trips_limits_into_the_runtime_config(tmp_path: Path)
 
 
 async def test_loader_reports_a_bad_fallback_entry_by_section(tmp_path: Path) -> None:
-    """L4：回退链 local 缺能力字段 → CONFIG_INVALID 且 details 命名段。"""
+    """L4：回退链 local 缺能力字段 → CONFIG_INVALID，details 命名段与来源。
+
+    ``details["multimodal_fallback"]`` 的 reason 为逐位置清单（含 ``local.``
+    定位与字段名），``details["source"]`` 携带配置文件路径。
+    """
     payload = _sample_llm_payload()
     fallback = payload["llm"]["multimodal_fallback"]
     assert isinstance(fallback, dict)
@@ -598,6 +602,101 @@ async def test_loader_reports_a_bad_fallback_entry_by_section(tmp_path: Path) ->
     with pytest.raises(BusinessException) as exc_info:
         load_config_yaml(config_dir=tmp_path)
     assert exc_info.value.code == ErrorCode.CONFIG_INVALID
-    assert exc_info.value.details["section"] == "multimodal_fallback"
-    assert "max_context_length" in str(exc_info.value.details["reason"])
-    assert "local" in str(exc_info.value.details["reason"])
+    details = exc_info.value.details
+    assert details["source"] == str(tmp_path / "config.yaml")
+    fallback_detail = details["multimodal_fallback"]
+    assert isinstance(fallback_detail, dict)
+    reason = fallback_detail["reason"]
+    assert isinstance(reason, str)
+    assert "local" in reason
+    assert "max_context_length" in reason
+    assert len(reason) <= 300
+
+
+async def test_loader_reports_models_and_fallback_together(tmp_path: Path) -> None:
+    """models 条目与回退链条目同时违规 → 一个 CONFIG_INVALID 同时点名两面。"""
+    payload = _sample_llm_payload()
+    entry = payload["llm"]["models"][0]
+    assert isinstance(entry, dict)
+    del entry["max_output_tokens"]
+    fallback = payload["llm"]["multimodal_fallback"]
+    assert isinstance(fallback, dict)
+    fallback["remote"] = {"name": "rv", "base_url": "http://rv/v1", "model": "rmv"}
+    _write_config(tmp_path, yaml_payload=payload)
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    details = exc_info.value.details
+    entries = details["entries"]
+    assert isinstance(entries, list)
+    assert [entry_dict["name"] for entry_dict in entries] == ["main"]
+    fallback_detail = details["multimodal_fallback"]
+    assert isinstance(fallback_detail, dict)
+    assert isinstance(fallback_detail["reason"], str)
+    assert details["source"] == str(tmp_path / "config.yaml")
+
+
+async def test_loader_reason_names_every_failing_location(tmp_path: Path) -> None:
+    """缺两个字段的条目：reason 逐位置点名全部缺失字段且不含 pydantic URL。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {"name": "bad", "base_url": "http://h/v1", "model": "m"},
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert "max_context_length" in reason
+    assert "max_input_tokens" in reason
+    assert "max_output_tokens" in reason
+    assert "http" not in reason
+
+
+async def test_loader_reason_covers_a_non_limit_failure(tmp_path: Path) -> None:
+    """能力字段齐全但 name 为空的条目：仍进违规清单，reason 点名 name。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "",
+                        "base_url": "http://h/v1",
+                        "model": "m",
+                        "max_context_length": 131072,
+                        "max_input_tokens": 122880,
+                        "max_output_tokens": 8192,
+                    }
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    assert [entry_dict["name"] for entry_dict in entries] == [""]
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert "name" in reason
+
+
+async def test_loader_loads_when_limit_env_values_are_blank(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """三个能力字段 env 键留空（部署模板缺省形态）→ 启动路径不再崩溃。"""
+    monkeypatch.setenv("LLM_INTIMATE_MAX_CONTEXT_LENGTH", "")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_INPUT_TOKENS", "")
+    monkeypatch.setenv("LLM_INTIMATE_MAX_OUTPUT_TOKENS", "")
+    _write_config(tmp_path, yaml_payload=_sample_llm_payload())
+    config = load_config_yaml(config_dir=tmp_path)
+    assert config.models[0].name == "main"

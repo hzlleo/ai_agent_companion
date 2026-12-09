@@ -1793,11 +1793,16 @@ class LlmConfig(BaseModel):
     def _validate_role_bindings(self) -> LlmConfig:
         """校验角色绑定键为注册表角色或策略声明的源 / 目标角色。
 
+        另一约束：显式绑定不得把「最大输出为 0」的条目指派给生成角色
+        （embed 除外）——条目模型对输出为 0 的豁免以「只承接 embed」为
+        前提，容器在此补上绑定路径的绕行口（绑定指向不存在条目名仍按
+        未绑定处理，不在本面裁决）。
+
         Returns:
             自身（校验通过）。
 
         Raises:
-            ValueError: 含未知角色名。
+            ValueError: 含未知角色名，或输出为 0 的条目被绑定到生成角色。
         """
         valid_roles = {member.value for member in ModelRole}
         for policy in self.route_policies:
@@ -1806,6 +1811,16 @@ class LlmConfig(BaseModel):
         invalid = [role for role in self.role_bindings if role not in valid_roles]
         if invalid:
             raise ValueError(f"未知角色名: {invalid}（合法值: {sorted(valid_roles)}）")
+        zero_output_names = {
+            entry.name for entry in self.models if entry.max_output_tokens == 0
+        }
+        generating_bindings = sorted(
+            (role, entry_name)
+            for role, entry_name in self.role_bindings.items()
+            if entry_name in zero_output_names and role != ModelRole.EMBED.value
+        )
+        if generating_bindings:
+            raise ValueError(f"输出为 0 的条目不能绑定生成角色: {generating_bindings}")
         return self
 
     @classmethod

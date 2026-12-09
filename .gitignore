@@ -8,6 +8,9 @@
 **/.env
 **/config.yaml
 **/extensions_config.json
+# 向导回填 / 注册表写路径的写前备份（含时间戳轮换备份）——真实配置同面严禁入库
+**/config.yaml.bak
+**/config.yaml.bak-*
 
 # === Python ===
 **/__pycache__/

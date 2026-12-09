@@ -88,7 +88,7 @@ class IntimateChannelConfig(BaseSettings):
     )
     model: str = Field(default="", max_length=256, description="亲密端点模型名（空=未配置）")
     temperature: float | None = Field(
-        default=None, ge=0.0, le=2.0, description="亲密通道缺省采样温度（None=不注入）"
+        default=None, ge=0.0, le=2.0, description="亲密通道缺省采样温度（留空 = 不注入）"
     )
     min_intimacy_level: int = Field(
         default=DEFAULT_INTIMATE_MIN_INTIMACY_LEVEL,
@@ -97,13 +97,15 @@ class IntimateChannelConfig(BaseSettings):
         description="触发亲密通道的最低亲密等级（0-3）",
     )
     max_context_length: int | None = Field(
-        default=None, ge=1, description="亲密端点模型上下文总长（token；空=未配置）"
+        default=None, ge=1, description="亲密端点模型上下文总长（token；留空 = 未配置）"
     )
     max_input_tokens: int | None = Field(
-        default=None, ge=1, description="亲密端点模型最大输入 token 数（空=未配置）"
+        default=None, ge=1, description="亲密端点模型最大输入 token 数（留空 = 未配置）"
     )
     max_output_tokens: int | None = Field(
-        default=None, ge=0, description="亲密端点模型最大输出 token 数（空=未配置）"
+        default=None,
+        ge=1,
+        description="亲密端点模型最大输出 token 数（≥ 1——本通道条目不声明角色，0 恒不可用；留空 = 未配置）",
     )
 
     model_config = SettingsConfigDict(
@@ -138,6 +140,29 @@ class IntimateChannelConfig(BaseSettings):
             去除首尾空白后的密钥（空串保持「未配置」语义）。
         """
         return SecretStr(value.get_secret_value().strip())
+
+    @field_validator(
+        "temperature", "max_context_length", "max_input_tokens", "max_output_tokens", mode="before"
+    )
+    @classmethod
+    def _blank_numeric_env_to_none(cls, value: object) -> object:
+        """留空的 env 值归一为 None（``.env`` 中留空即「未配置 / 不注入」）。
+
+        数值型可空字段（temperature 与三个能力字段）经 ``.env`` / 进程
+        环境变量注入时为字符串形态：空白字符串会因 int / float 解析失败
+        在启动路径抛裸 ``ValidationError``——与文档「空 = 未配置 / 不注入」
+        的契约相悖。本校验器只把 strip 后为空的字符串归一为 None（缺省
+        语义），其余值原样放行交由 pydantic 类型校验（非整数仍拒绝）。
+
+        Args:
+            value: 原始输入（env 面为字符串；显式构造可为 None / 数值）。
+
+        Returns:
+            None（strip 后为空的字符串）或原值不变。
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def is_configured(self) -> bool:

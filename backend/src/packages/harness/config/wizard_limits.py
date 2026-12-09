@@ -3,21 +3,37 @@
 定位：``pixi run setup`` 写完三件套后，对盘上既有 ``config.yaml`` 做一次
 能力字段（``max_context_length`` / ``max_input_tokens`` / ``max_output_tokens``）
 缺项检查与交互回填——条目缺任一字段即逐项询问、按注册表同一条目规则
-（:func:`parse_model_entry` / ``LlmModelEntry.model_validate``）校验后写回，
-写前留 ``config.yaml.bak`` 备份（该文件为 ``yaml.safe_dump`` 重写——原
-注释丢失，备份保留）。执行边界：本模块只被 CLI 向导（``wizard.run_wizard``）
-调用，问询与提示均为 CLI 交互输出（``print`` / ``input`` 例外与
-``wizard.py`` 同口径）；不查询任何端点（查证提示打印，数值由人工输入）。
+（:func:`parse_model_entry` / ``LlmModelEntry.model_validate``）校验后写回。
+执行边界：本模块只被 CLI 向导（``wizard.run_wizard``）调用，问询与提示均为
+CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；不查询
+任何端点（查证提示打印，数值由人工输入）。
+
+不变量（锁定）：本步骤**不得**以成功收尾一个加载器会拒绝的 ``config.yaml``
+——读取经 :func:`load_config_structures`、整段校验经
+:func:`parse_llm_config_section`（loader 的公共纯函数入口），解析失败 /
+结构非法 / 补齐后整段仍不通过加载器校验一律 ``ok=False`` 返回，未写盘、
+未建备份。
+
+流程（``back_fill_model_limits``）：读文件（loader 纯函数）→ 缺项检测 →
+dry-run 只报告（顺带检查既有文件能否被加载器接受；不问询、不写任何文件）
+→ 非交互失败返回清单 → 逐条目硬性缺陷预检（无名条目 / 角色非法——不进入
+问询）→ 逐字段问询（单字段非整数就地重询，上限内未得到整数即中止）→
+整条目按注册表规则校验（失败指向能力字段之外即中止；仅能力字段问题的
+失败整条目重询，上限轮后中止）→ 全部通过后整段经加载器校验 → 渲染
+``yaml.safe_dump`` → 留 ``config.yaml.bak`` 备份 → 临时文件 + fsync +
+``os.replace`` 原子写回（成功 / 失败均不留临时文件；该文件为 safe_dump
+重写——原注释丢失，备份保留）。
 
 注入模式（``answers``）与 ``wizard.py`` 既有形态一致：提示应答取自
 ``answers["{条目名}.{字段名}"]``，全程零真实交互；``non_interactive`` 模式
-发现缺项即失败返回清单（无终端可问询，不静默写入半配置文件）；``dry_run``
-只报告缺项、不写任何文件。中止语义（锁定）：任何中止路径（非整数重试
-上限 / 条目校验重试上限 / 注入应答缺席 / EOF）**不写文件、不建备份**。
+发现缺项即失败返回清单（无终端可问询，不静默写入半配置文件）。中止语义
+（锁定）：任何中止路径（硬性缺陷 / 单字段非整数上限 / 条目校验上限 /
+注入应答缺席 / EOF / 整段校验不过）**不写 config.yaml、不建备份**。
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
@@ -25,8 +41,15 @@ from typing import Final
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from packages.harness.config.loader import (
+    LLM_SECTION_KEY,
+    load_config_structures,
+    parse_llm_config_section,
+)
 from packages.harness.config.model_entry import LlmModelEntry, parse_model_entry
 from packages.harness.config.wizard_ui import _print_info
+from packages.harness.core.errors import BusinessException
+from packages.harness.core.time_utils import now_ms
 
 __all__ = [
     "LIMIT_KEYS",
@@ -228,27 +251,130 @@ def _abort_report(gaps: tuple[EntryLimitsGap, ...], reason: str) -> BackFillRepo
     return BackFillReport(ok=False, gaps=gaps, written=False, message=reason)
 
 
+#: 硬性缺陷预检用的占位三元组（C=2 / I=1 / O=1——自洽，仅用于把缺项填满
+#: 让「能力字段之外」的缺陷在预检处暴露；由此引发的规则违反按可修复处理）。
+_PLACEHOLDER_LIMITS: Final[dict[str, int]] = {
+    "max_context_length": 2,
+    "max_input_tokens": 1,
+    "max_output_tokens": 1,
+}
+
+
+def _pre_check_unfixable_reason(
+    gap: EntryLimitsGap, raw_entry: dict[str, object]
+) -> str | None:
+    """回填前硬性缺陷预检（首问之前执行——不可修复的条目不进入问询）。
+
+    两类缺陷无法靠回填修复：条目没有非空字符串 ``name``（应答键与提示
+    定位面失效）；``models`` 条目的角色面被 :func:`parse_model_entry`
+    拒绝（缺项以占位三元组填满后预检——占位值自身引发的规则违反是
+    ``ValidationError``，不在预检范围）。
+
+    Args:
+        gap: 缺项记录。
+        raw_entry: 原始条目 dict。
+
+    Returns:
+        不可修复的原因文本（None = 可进入问询）。
+    """
+    name = raw_entry.get("name")
+    if not (isinstance(name, str) and name.strip()):
+        return (
+            "条目缺少非空 name（应答键与提示定位面失效），已中止（未写盘）：\n"
+            f"  - {gap.describe()}"
+        )
+    if gap.section != "models":
+        return None
+    probe = dict(raw_entry)
+    for key in gap.missing:
+        probe[key] = _PLACEHOLDER_LIMITS[key]
+    try:
+        parse_model_entry(probe)
+    except BusinessException as exc:
+        return (
+            "条目存在回填无法修复的缺陷（缺项以占位值预检即被拒绝），已中止（未写盘）：\n"
+            f"  - {gap.describe()}\n  原因：{exc.message}"
+        )
+    except ValidationError:
+        # 占位三元组在既有字段组合下可能引发规则违反——那是可修复面
+        # （真实数值补齐后再裁决），预检不据此中止。
+        return None
+    return None
+
+
+def _validation_failure_is_unfixable(exc: ValidationError) -> bool:
+    """补齐后的条目校验失败是否指向能力字段之外（回填无法修复）。
+
+    失败位置全部落在三个能力字段内（或缺项三元组引发的模型级规则——
+    空位置）属于可修复面：整条目重询；其余（name / roles / base_url /
+    条目级参数等）问询无法触及——立即中止。
+
+    Args:
+        exc: 补齐后条目的 pydantic 校验异常。
+
+    Returns:
+        True 表示存在能力字段之外的失败位置（不可修复）。
+    """
+    return any(
+        bool(error["loc"]) and any(part not in LIMIT_KEYS for part in error["loc"])
+        for error in exc.errors()
+    )
+
+
+def _atomic_write_with_backup(config_path: Path, content: str) -> Path:
+    """渲染内容落盘：先备份原文件，再经临时文件 + fsync + ``os.replace`` 原子写。
+
+    与注册表管理面的原子持久化同形态（``section_admin`` 先例）：临时文件
+    写在目标同目录，写入失败即清理临时文件并上抛——目标文件恒为完整旧版
+    或完整新版，临时文件在成功 / 失败路径都不残留。
+
+    Args:
+        config_path: 目标 config.yaml 路径（备份 ``config.yaml.bak`` 写在同目录）。
+        content: 已渲染的完整文件文本（``yaml.safe_dump`` 产物）。
+
+    Returns:
+        备份文件路径。
+    """
+    backup_path = config_path.parent / (config_path.name + ".bak")
+    backup_path.write_bytes(config_path.read_bytes())
+    tmp_path = config_path.with_name(f"{config_path.name}.tmp-{now_ms()}")
+    try:
+        with tmp_path.open("w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    os.replace(tmp_path, config_path)
+    return backup_path
+
+
 def back_fill_model_limits(
     config_path: Path,
     *,
     non_interactive: bool,
-    dry_run: bool,
+    dry_run: bool = False,
     input_fn: Callable[[str], str] | None = None,
     answers: dict[str, str] | None = None,
 ) -> BackFillReport:
     """检查 config.yaml 条目能力字段缺项并交互回填（写前备份，中止不动盘）。
 
-    流程：读文件 → 缺项检测 → 无缺项直接返回（文件不动）→ dry-run 只
-    报告 → 非交互失败返回清单 → 逐条目逐字段问询（注入模式取 ``answers``；
-    非整数连续重试上限次即中止）→ 整条目按注册表规则校验（连续重试上限
-    轮不过即中止）→ 全部通过后写 ``config.yaml.bak`` 备份并以
-    ``yaml.safe_dump`` 写回。
+    流程：读文件（loader 纯函数——解析失败即失败返回）→ 缺项检测 →
+    dry-run 只报告（顺带检查既有文件能否被加载器接受；不问询、不写任何
+    文件）→ 无缺项整段经加载器校验（loader 拒绝的文件不以成功收尾）→
+    非交互失败返回清单 → 逐条目硬性缺陷预检（无名条目 / 角色非法，不进
+    问询）→ 逐字段问询（注入模式取 ``answers``；单字段非整数就地重询，
+    上限内未得到整数即中止）→ 整条目按注册表规则校验（失败指向能力字段
+    之外即中止；其余整条目重询，连续上限轮不过即中止）→ 整段经加载器
+    校验 → 渲染 → 备份 → 临时文件 + fsync + ``os.replace`` 原子写回。
 
     Args:
         config_path: 目标 config.yaml 路径（备份写在同目录
             ``config.yaml.bak``，覆盖旧备份）。
         non_interactive: 非交互模式（发现缺项即失败返回清单，不问询）。
-        dry_run: 只报告缺项，不问询不写盘。
+        dry_run: 只报告缺项并检查既有文件能否被加载器接受；不问询、
+            不写任何文件。
         input_fn: 文本输入函数注入点（默认 ``input``；注入模式下仅承载
             提示文本送达——应答以 ``answers`` 为准，不触碰 stdin）。
         answers: 注入式应答（键 ``"{条目名}.{字段名}"``；缺席键 = 该条目
@@ -262,16 +388,37 @@ def back_fill_model_limits(
         return BackFillReport(
             ok=True, gaps=(), written=False, message="config.yaml 不存在，跳过能力字段回填"
         )
-    raw_text = config_path.read_text(encoding="utf-8")
-    data = yaml.safe_load(raw_text)
-    llm_section = data.get("llm") if isinstance(data, dict) else None
-    if not isinstance(llm_section, dict):
+
+    try:
+        data = load_config_structures(config_path)
+    except BusinessException as exc:
         return BackFillReport(
-            ok=True, gaps=(), written=False, message="config.yaml 无 llm 段，跳过能力字段回填"
+            ok=False, written=False, message=f"既有 config.yaml 无法解析：{exc.message}"
+        )
+
+    raw_llm_section = data.get(LLM_SECTION_KEY)
+    if raw_llm_section is None:
+        llm_section: dict[str, object] = {}
+    elif isinstance(raw_llm_section, dict):
+        llm_section = raw_llm_section
+    else:
+        return BackFillReport(
+            ok=False,
+            written=False,
+            message="既有 config.yaml 无法解析：llm 段结构非 mapping",
         )
 
     gap_pairs = _collect_gap_pairs(llm_section)
+    gaps = tuple(gap for gap, _raw in gap_pairs)
+
     if not gap_pairs:
+        # 无缺项（dry-run 与真实运行同路径）：整段经加载器校验——既有文件
+        # 是加载器拒绝的形态时不得以成功收尾。
+        try:
+            parse_llm_config_section(data, source=str(config_path))
+        except BusinessException as exc:
+            prefix = "" if dry_run else "既有 config.yaml 未通过加载器校验："
+            return BackFillReport(ok=False, written=False, message=f"{prefix}{exc.message}")
         return BackFillReport(
             ok=True,
             gaps=(),
@@ -281,11 +428,11 @@ def back_fill_model_limits(
                 "（max_context_length / max_input_tokens / max_output_tokens）"
             ),
         )
-    gaps = tuple(gap for gap, _raw in gap_pairs)
+
     gap_list = "\n".join(gap.describe() for gap in gaps)
     if dry_run:
         return BackFillReport(
-            ok=False,
+            ok=True,
             gaps=gaps,
             written=False,
             message=f"检测到能力字段缺项（dry-run 只报告，不写入）：\n{gap_list}",
@@ -306,27 +453,43 @@ def back_fill_model_limits(
     read_line = input_fn if input_fn is not None else input
 
     for gap, raw_entry in gap_pairs:
+        unfixable_reason = _pre_check_unfixable_reason(gap, raw_entry)
+        if unfixable_reason is not None:
+            return _abort_report(gaps, unfixable_reason)
+
         completed = False
         abort_reason = ""
-        for _attempt in range(_LIMIT_PROMPT_MAX_ATTEMPTS):
+        for _round in range(_LIMIT_PROMPT_MAX_ATTEMPTS):
             round_values: dict[str, int] = {}
             unfilled = False
+            aborted_key = ""
             for key in gap.missing:
-                raw_answer = _read_answer(
-                    read_line,
-                    input_fn,
-                    answers,
-                    f"{gap.section} · {gap.display_name} · {key}",
-                    f"{gap.name}.{key}" if gap.name else None,
-                )
-                if raw_answer is None:
+                value: int | None = None
+                absent = False
+                for _attempt in range(_LIMIT_PROMPT_MAX_ATTEMPTS):
+                    raw_answer = _read_answer(
+                        read_line,
+                        input_fn,
+                        answers,
+                        f"{gap.section} · {gap.display_name} · {key}",
+                        f"{gap.name}.{key}",
+                    )
+                    if raw_answer is None:
+                        absent = True
+                        break
+                    parsed = _parse_int_or_none(raw_answer)
+                    if parsed is None:
+                        _print_info(f"值必须是整数，请重新输入（{key}）。")
+                        continue
+                    value = parsed
+                    break
+                if absent:
                     unfilled = True
                     break
-                parsed = _parse_int_or_none(raw_answer)
-                if parsed is None:
-                    _print_info(f"值必须是整数，请重新输入（{key}）。")
-                    continue
-                round_values[key] = parsed
+                if value is None:
+                    aborted_key = key
+                    break
+                round_values[key] = value
             if unfilled:
                 abort_reason = (
                     "应答缺席（注入模式）或输入流结束（交互模式），"
@@ -335,14 +498,34 @@ def back_fill_model_limits(
                 )
                 break
             if len(round_values) < len(gap.missing):
-                continue
+                abort_reason = (
+                    f"非整数输入达到 {_LIMIT_PROMPT_MAX_ATTEMPTS} 次重试上限，"
+                    "已中止（未写盘）：\n"
+                    f"  - {gap.describe()}\n  字段：{aborted_key}"
+                )
+                break
             for key, value in round_values.items():
                 raw_entry[key] = value
             try:
                 _validate_entry(gap.section, raw_entry)
+            except BusinessException as exc:
+                for key in round_values:
+                    raw_entry.pop(key, None)
+                abort_reason = (
+                    "条目存在回填无法修复的缺陷，已中止（未写盘）：\n"
+                    f"  - {gap.describe()}\n  原因：{exc.message}"
+                )
+                break
             except ValidationError as exc:
                 for key in round_values:
                     raw_entry.pop(key, None)
+                if _validation_failure_is_unfixable(exc):
+                    abort_reason = (
+                        "条目存在回填无法修复的缺陷（校验失败指向能力字段之外），"
+                        "已中止（未写盘）：\n"
+                        f"  - {gap.describe()}\n  原因：{str(exc)[:300]}"
+                    )
+                    break
                 abort_reason = (
                     "条目补齐后未通过注册表校验，已中止（未写盘）：\n"
                     f"  - {gap.describe()}\n  原因：{str(exc)[:300]}"
@@ -352,19 +535,19 @@ def back_fill_model_limits(
             completed = True
             break
         if not completed:
-            if not abort_reason:
-                abort_reason = (
-                    f"非整数输入达到 {_LIMIT_PROMPT_MAX_ATTEMPTS} 次重试上限，"
-                    "已中止（未写盘）：\n"
-                    f"  - {gap.describe()}"
-                )
             return _abort_report(gaps, abort_reason)
 
-    backup_path = config_path.parent / (config_path.name + ".bak")
-    backup_path.write_bytes(config_path.read_bytes())
-    config_path.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )
+    # 全部缺项补齐：整段经加载器校验——补齐后的文件仍是加载器拒绝的形态
+    # 时不得写盘（向导不以「配置已保存」收尾一个 loader 不认的文件）。
+    try:
+        parse_llm_config_section(data, source=str(config_path))
+    except BusinessException as exc:
+        return _abort_report(
+            gaps, f"补齐后 config.yaml 仍未通过加载器校验：{exc.message}"
+        )
+
+    content = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
+    backup_path = _atomic_write_with_backup(config_path, content)
     return BackFillReport(
         ok=True,
         gaps=gaps,

@@ -25,6 +25,11 @@ extensions_config.json 的 ``tools`` 加载到进程内运行时状态：
 CWD）；文件存在但解析失败为 ``CONFIG_INVALID`` fail loud（半生效配置
 不可审计）。
 
+纯函数入口：``load_config_structures``（读文件 + 顶层结构检查）与
+``parse_llm_config_section``（``llm`` 段解析）为零全局状态的公共解析面
+——非运行时消费方（配置向导的能力字段回填）复用同一套读取与解析规则，
+不触碰运行时状态。
+
 热重载地基：``register_reload_callback`` 注册重载后回调（轻量状态重置），
 ``load_all_config`` 每次完成即通知全部回调——重资源（引擎 / 池）重建由
 app 层 lifespan 装配时按需接线，本模块只提供通知机制。
@@ -33,7 +38,7 @@ app 层 lifespan 装配时按需接线，本模块只提供通知机制。
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import yaml
@@ -68,6 +73,8 @@ __all__ = [
     "runtime_llm_config",
     "extensions_config",
     "load_config_yaml",
+    "load_config_structures",
+    "parse_llm_config_section",
     "load_extensions_config",
     "load_all_config",
     "register_reload_callback",
@@ -158,6 +165,67 @@ def _wrap_config_invalid(source: str, exc: Exception) -> BusinessException:
     )
 
 
+def load_config_structures(config_path: Path) -> dict[str, object]:
+    """读取 config.yaml 并返回顶层 mapping（纯函数——零全局状态、零日志）。
+
+    Args:
+        config_path: 目标 config.yaml 路径（文件必须存在）。
+
+    Returns:
+        顶层 mapping（空文件 → 空 dict）。
+
+    Raises:
+        BusinessException: 读取 / YAML 解析失败或顶层结构非 mapping
+            （``CONFIG_INVALID``——携带来源与原因）。
+    """
+    try:
+        raw_text = config_path.read_text(encoding="utf-8")
+        data = yaml.safe_load(raw_text)
+    except Exception as exc:
+        raise _wrap_config_invalid(str(config_path), exc) from exc
+
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise _wrap_config_invalid(
+            str(config_path), ValueError(f"顶层结构非 mapping（实际 {type(data).__name__}）")
+        )
+    return data
+
+
+def parse_llm_config_section(data: Mapping[str, object], *, source: str) -> LlmConfig:
+    """解析顶层 mapping 的 ``llm`` 段为 :class:`LlmConfig`（纯函数）。
+
+    与 :func:`load_config_yaml` 共享同一解析与异常包装行为，但不读写
+    任何运行时状态——供非运行时消费方（配置向导的能力字段回填）校验
+    「盘上文件能否被加载器接受」。
+
+    Args:
+        data: config.yaml 顶层 mapping（``llm`` 键缺失 / 为 None 视为空段）。
+        source: 配置来源描述（文件路径——进入错误 ``details`` 与包装文案）。
+
+    Returns:
+        解析后的 :class:`LlmConfig`。
+
+    Raises:
+        BusinessException: ``llm`` 段结构非法或模型条目校验失败
+            （``CONFIG_INVALID``）原样上抛；其余解析异常包装为
+            ``CONFIG_INVALID``。
+    """
+    llm_section = data.get(LLM_SECTION_KEY)
+    if llm_section is None:
+        llm_section = {}
+    if not isinstance(llm_section, dict):
+        raise _wrap_config_invalid(source, ValueError("llm 段结构非 mapping"))
+
+    try:
+        return _parse_llm_section(llm_section, source=source)
+    except BusinessException:
+        raise
+    except Exception as exc:
+        raise _wrap_config_invalid(source, exc) from exc
+
+
 def load_config_yaml(
     path: Path | None = None,
     *,
@@ -168,7 +236,10 @@ def load_config_yaml(
 
     解析成功后：更新 ``runtime_llm_config``、重建模型解析器索引与路由
     状态（策略 + 内置亲密通道）、记录多模态回退链。文件缺失为合法状态
-    （保持默认值）。
+    （保持默认值）。读取与结构检查、``llm`` 段解析分别委托给
+    :func:`load_config_structures` / :func:`parse_llm_config_section`
+    （两者均零全局状态）；本函数只保留文件缺失分支、未知顶层键告警与
+    运行时写回。
 
     Args:
         path: 显式文件路径（优先）。
@@ -195,24 +266,7 @@ def load_config_yaml(
         _loaded_config_yaml_path = yaml_path
         return runtime_llm_config
 
-    try:
-        raw_text = yaml_path.read_text(encoding="utf-8")
-        data = yaml.safe_load(raw_text)
-    except Exception as exc:
-        raise _wrap_config_invalid(str(yaml_path), exc) from exc
-
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        raise _wrap_config_invalid(
-            str(yaml_path), ValueError(f"顶层结构非 mapping（实际 {type(data).__name__}）")
-        )
-
-    llm_section = data.get(LLM_SECTION_KEY)
-    if llm_section is None:
-        llm_section = {}
-    if not isinstance(llm_section, dict):
-        raise _wrap_config_invalid(str(yaml_path), ValueError("llm 段结构非 mapping"))
+    data = load_config_structures(yaml_path)
 
     unknown_top_keys = [key for key in data if key not in KNOWN_TOP_LEVEL_SECTIONS]
     if unknown_top_keys:
@@ -222,12 +276,7 @@ def load_config_yaml(
             unknown_top_keys,
         )
 
-    try:
-        config = _parse_llm_section(llm_section)
-    except BusinessException:
-        raise
-    except Exception as exc:
-        raise _wrap_config_invalid(str(yaml_path), exc) from exc
+    config = parse_llm_config_section(data, source=str(yaml_path))
 
     runtime_llm_config = config
     _loaded_config_yaml_path = yaml_path
@@ -296,18 +345,48 @@ def _rebuild_runtime_resolver(
                 resolver.register_route_target(role, entry)
 
 
-def _parse_llm_section(llm_section: dict[str, object]) -> LlmConfig:
+def _format_validation_reason(exc: ValidationError, limit: int) -> str:
+    """把 pydantic ``ValidationError`` 收敛为「定位: 原因」分号清单（有界截断）。
+
+    逐条取 ``exc.errors()`` 的 ``loc``（点号拼接——模型级规则 loc 为空元组，
+    记为「条目」）与 ``msg``——不携带 pydantic 的说明 URL，缺失字段与规则
+    违反的每个位置都逐一命名。
+
+    Args:
+        exc: pydantic 校验异常。
+        limit: 结果字符串上限（字符数）。
+
+    Returns:
+        有界的原因清单文本。
+    """
+    return "; ".join(
+        f"{'.'.join(str(part) for part in error['loc']) or '条目'}: {error['msg']}"
+        for error in exc.errors()
+    )[:limit]
+
+
+def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = None) -> LlmConfig:
     """解析 ``llm`` 段 dict 为 :class:`LlmConfig`（条目经归一化入口）。
+
+    模型条目与回退链的 ``ValidationError`` 分别收集、合并为**一个**
+    ``CONFIG_INVALID`` 上抛（``details`` 携带来源与全部违规位置——运维
+    手工修文件与向导回填一轮拿全清单）；两者之外的错误（结构非法 /
+    角色绑定 / 路由策略）保持各自的既有上抛时机与形态。
 
     Args:
         llm_section: ``llm`` 段原始 dict。
+        source: 配置来源描述（None = 不进入 ``details``；非 None 时写入
+            合并异常的 ``details["source"]``）。
 
     Returns:
         解析后的 :class:`LlmConfig`。
 
     Raises:
-        BusinessException: 模型条目非法（``CONFIG_INVALID``——含每个未通过
-            校验条目的 name / index / reason 清单）。
+        BusinessException: 模型条目 / 回退链校验失败合并为一个
+            ``CONFIG_INVALID``（``details``：``source``（给了 source 时）/
+            ``entries``（有违规条目时）/ ``multimodal_fallback``（回退链
+            失败时））；结构非法（models / role_bindings / multimodal_fallback
+            / route_policies 容器形态）即刻上抛 ``CONFIG_INVALID``。
         ValidationError: 角色绑定等容器字段校验失败。
     """
     raw_models = llm_section.get("models", [])
@@ -332,19 +411,9 @@ def _parse_llm_section(llm_section: dict[str, object]) -> LlmConfig:
                 {
                     "name": name if isinstance(name, str) else None,
                     "index": index,
-                    "reason": str(exc)[:200],
+                    "reason": _format_validation_reason(exc, 200),
                 }
             )
-    if invalid_entries:
-        raise BusinessException(
-            code=ErrorCode.CONFIG_INVALID,
-            message=(
-                f"llm.models 中 {len(invalid_entries)} 个条目未通过校验"
-                "（能力字段 max_context_length / max_input_tokens /"
-                " max_output_tokens 必填且须一致）"
-            ),
-            details={"entries": invalid_entries},
-        )
 
     raw_bindings = llm_section.get("role_bindings", {})
     if raw_bindings is None:
@@ -364,20 +433,44 @@ def _parse_llm_section(llm_section: dict[str, object]) -> LlmConfig:
             code=ErrorCode.CONFIG_INVALID,
             details={"reason": "llm.multimodal_fallback 必须是 mapping"},
         )
+    fallback_failure: str | None = None
     try:
         fallback = MultimodalFallbackConfig.model_validate(raw_fallback)
     except ValidationError as exc:
         # 回退链条目与 models 同规则（直接经 model_validate，不经
-        # parse_model_entry）；reason（pydantic 文本）含 local / remote 定位。
+        # parse_model_entry）；与 models 的违规清单合并为同一异常上抛。
+        fallback = MultimodalFallbackConfig()
+        fallback_failure = _format_validation_reason(exc, 300)
+
+    if invalid_entries or fallback_failure is not None:
+        details: dict[str, object] = {}
+        if source is not None:
+            details["source"] = source
+        if invalid_entries:
+            details["entries"] = invalid_entries
+        if fallback_failure is not None:
+            details["multimodal_fallback"] = {"reason": fallback_failure}
+        if invalid_entries and fallback_failure is not None:
+            message = (
+                f"llm.models 中 {len(invalid_entries)} 个条目与"
+                " multimodal_fallback 条目未通过模型校验"
+                "（常见原因：能力字段缺失或不一致）"
+            )
+        elif invalid_entries:
+            message = (
+                f"llm.models 中 {len(invalid_entries)} 个条目未通过模型校验"
+                "（常见原因：能力字段缺失或不一致）"
+            )
+        else:
+            message = (
+                "llm.multimodal_fallback 条目未通过模型校验"
+                "（常见原因：能力字段缺失或不一致）"
+            )
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            message=(
-                "llm.multimodal_fallback 条目未通过校验"
-                "（能力字段 max_context_length / max_input_tokens /"
-                " max_output_tokens 必填且须一致）"
-            ),
-            details={"section": "multimodal_fallback", "reason": str(exc)[:300]},
-        ) from exc
+            message=message,
+            details=details,
+        ) from None
 
     raw_policies = llm_section.get("route_policies", [])
     if raw_policies is None:

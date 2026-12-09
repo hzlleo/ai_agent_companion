@@ -195,7 +195,7 @@ llm:
 `max_input_tokens + max_output_tokens ≤ max_context_length`；
 `default_params.max_tokens` 设置时 `≤ max_output_tokens`。缺任一能力字段的
 config.yaml 加载即 `CONFIG_INVALID`，错误一次性列出全部违规条目（name / index /
-reason——见 loader 一节）；示例三件套的 illustrative 数值满足全部规则。
+reason——`details` 形态见下方「加载器 API」一节）；示例三件套的 illustrative 数值满足全部规则。
 
 ### 角色解析链（顺序）
 
@@ -397,11 +397,31 @@ alias 映射）；`http` 为 `HttpToolTargetModel`（协议白名单 / 超时上
 | API | 语义 |
 |---|---|
 | `load_config_yaml(path=None, config_dir=None)` | 解析 llm 段 → 更新 `runtime_llm_config` + 重建解析器索引 + 记录回退链 |
+| `load_config_structures(config_path)` | 纯函数：读取 config.yaml + 顶层结构检查（零全局状态——向导回填等非运行时消费方复用） |
+| `parse_llm_config_section(data, source=...)` | 纯函数：解析顶层 mapping 的 `llm` 段为 `LlmConfig`（零全局状态——与 `load_config_yaml` 同解析规则同异常形态） |
 | `load_extensions_config(path=None, config_dir=None)` | 解析 tools → 更新 `extensions_config` |
 | `load_all_config(config_dir=None)` | 一次性加载两文件 + 通知全部重载回调（app lifespan 最先调用，先于 `pool_manager.start()`） |
 | `register_reload_callback(cb)` | 注册重载后回调（轻量状态重置；单回调失败 best-effort 不阻断） |
 | `reset_config_runtime_state()` | 复位全部运行时状态（测试隔离） |
 | `setup_logging_from_settings(settings)` | Settings.log → `core.setup_logging` 接线 |
+
+模型条目 / 回退链校验失败时 `CONFIG_INVALID` 的 `details` 形态（一次性列全，
+不分轮）：
+
+```
+details = {
+    "source": "<config.yaml 路径>",                 # 既有
+    "entries": [                                    # llm.models 有违规条目时
+        {"name": "<条目名或 null>", "index": <位置>, "reason": "<逐位置清单>"}
+    ],
+    "multimodal_fallback": {"reason": "<逐位置清单>"},  # 回退链条目违规时
+}
+```
+
+`reason` 为 pydantic 失败位置的「定位: 原因」分号清单（缺失字段与规则违反
+逐一点名，模型级规则记为 `条目`，不携带 pydantic 文档 URL；回退链的定位
+形如 `local.max_context_length`）。`entries` 与 `multimodal_fallback` 两键
+仅在对应面存在违规时出现，两面同时违规时并入同一个 `CONFIG_INVALID`。
 
 ## 配置向导（wizard 七件套）
 
@@ -415,21 +435,32 @@ pixi run setup -- --non-interactive  # 使用模板默认值（CI/自动化）
 
 ### 能力字段回填（wizard_limits.py）
 
-三件套写盘后，向导对盘上 `config.yaml` 做一次模型条目能力字段
-（`max_context_length` / `max_input_tokens` / `max_output_tokens`）缺项检查：
-`llm.models` 列表与 `multimodal_fallback.local` / `.remote` 两级逐一扫描，
-缺任一字段（或值为 null）即进入回填——首项询问前打印查证提示
-（vLLM `--max-model-len` / 模型卡 context length / `GET /v1/models` 的
-`max_model_len`；向导不查询端点），随后对每个缺失字段按
-「段 · 条目名 · 字段」逐项询问整数。补齐的条目按注册表同一条目规则
-（`parse_model_entry` / `LlmModelEntry.model_validate`）校验，连续三轮
-不过或非整数连续三次即中止（中止**不写文件、不建备份**）。全部通过后：
-原文件整份复制为同目录 `config.yaml.bak`（覆盖旧备份——保留原注释），
-再以 `yaml.safe_dump` 写回（**文件内注释会丢失**，备份保留）。回填失败时
-向导以错误面报告并退出 1（盘面配置 loader 不认，不以「配置已保存」收尾）。
-`--non-interactive` 模式发现缺项直接失败并列出条目清单（无终端可问询）；
-`--dry-run` 只报告缺项、不写任何文件；注入式应答（测试）按
-`"{条目名}.{字段名}"` 键取值，缺席键视为该条目未填满并中止。
+三件套写盘后，向导对**盘上** `config.yaml`（覆写提示处保留的既有文件，或
+刚从模板复制的新件）做一次模型条目能力字段（`max_context_length` /
+`max_input_tokens` / `max_output_tokens`）缺项检查：读取与整段校验经 loader
+的公共纯函数入口（`load_config_structures` / `parse_llm_config_section`），
+`llm.models` 列表与 `multimodal_fallback.local` / `.remote` 两级逐一扫描。
+`--dry-run` 只报告缺项并检查既有文件能否被加载器接受；不问询、不写任何
+文件。真实运行进入回填时：首项询问前打印查证提示（vLLM `--max-model-len`
+/ 模型卡 context length / `GET /v1/models` 的 `max_model_len`；向导不查询
+端点）；每个缺口条目先做硬性缺陷预检（无名条目 / 角色非法——不进入问询
+即中止），随后对每个缺失字段按「段 · 条目名 · 字段」逐项询问整数（非整数
+就地对同一字段重询，上限内未得到整数即中止并点名该字段）。补齐的条目按
+注册表同一条目规则（`parse_model_entry` / `LlmModelEntry.model_validate`）
+校验：失败指向能力字段之外（name / roles / base_url 等）即中止；仅能力
+字段问题的失败整条目重询，连续三轮不过即中止。全部补齐后整段再经加载器
+校验——补齐后的文件仍是加载器拒绝的形态时不写盘、以失败退出 1。
+
+中止语义：任何中止路径（硬性缺陷 / 非整数上限 / 条目校验上限 / 注入应答
+缺席 / EOF / 整段校验不过）**不写 `config.yaml`、不建备份**——但 `.env` 与
+`extensions_config.json` 已在回填前的写入步骤重写完毕（覆写确认契约见上）。
+全部通过后：原文件整份复制为同目录 `config.yaml.bak`（覆盖旧备份——保留
+原注释），再经临时文件 + fsync + `os.replace` 原子写回 `yaml.safe_dump`
+产物（**文件内注释会丢失**，备份保留；写成功 / 失败均不留临时文件）。
+回填失败时向导以错误面报告并退出 1（盘面配置 loader 不认，不以
+「配置已保存」收尾）。`--non-interactive` 模式发现缺项直接失败并列出条目
+清单（无终端可问询）；注入式应答（测试）按 `"{条目名}.{字段名}"` 键取值，
+缺席键视为该条目未填满并中止。
 
 亲密通道（`LLM_INTIMATE_*`，默认关闭）的三个能力上限不走 config.yaml——
 来自同前缀的三个 env 键 `LLM_INTIMATE_MAX_CONTEXT_LENGTH` /
