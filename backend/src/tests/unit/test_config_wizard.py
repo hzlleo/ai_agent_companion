@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from packages.harness.config import wizard_paths
 from packages.harness.config.wizard import (
@@ -1061,6 +1062,36 @@ class TestBackFillModelLimits:
         assert not (tmp_path / "config.yaml.bak").exists()
 
 
+def _redirect_wizard_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_yaml: str
+) -> tuple[Path, Path]:
+    """把向导的三份模板与三个输出文件都指向临时目录（用例不依赖仓库布局）。
+
+    Args:
+        tmp_path: 用例临时目录。
+        monkeypatch: 路径属性替换句柄。
+        existing_yaml: 事先落盘的既有 config.yaml 内容（覆写被拒时保留）。
+
+    Returns:
+        输出的 ``.env`` 路径与输出的 ``config.yaml`` 路径。
+    """
+    (tmp_path / "tpl.env").write_text(
+        "SERVER_HOST=127.0.0.1\nSERVER_PORT=8000\n", encoding="utf-8"
+    )
+    (tmp_path / "tpl.yaml").write_text("server:\n  host: 127.0.0.1\n", encoding="utf-8")
+    (tmp_path / "tpl.json").write_text("{}\n", encoding="utf-8")
+    out_env = tmp_path / "w.env"
+    out_yaml = tmp_path / "w.yaml"
+    out_yaml.write_text(existing_yaml, encoding="utf-8")
+    monkeypatch.setattr(wizard_paths, "ENV_EXAMPLE", tmp_path / "tpl.env")
+    monkeypatch.setattr(wizard_paths, "CONFIG_EXAMPLE", tmp_path / "tpl.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_EXAMPLE", tmp_path / "tpl.json")
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", out_yaml)
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+    return out_env, out_yaml
+
+
 class TestWizardBackFillIntegration:
     """run_wizard 主流程与回填步骤的接线。"""
 
@@ -1068,8 +1099,6 @@ class TestWizardBackFillIntegration:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """既有 config.yaml（缺字段，覆写默认拒绝被保留）：向导跑完即补齐且留 .bak。"""
-        out_env = tmp_path / "w.env"
-        out_yaml = tmp_path / "w.yaml"
         original = (
             "llm:\n"
             "  models:\n"
@@ -1082,10 +1111,7 @@ class TestWizardBackFillIntegration:
             "      model: mb\n"
             "      roles: [embed]\n"
         )
-        out_yaml.write_text(original, encoding="utf-8")
-        monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
-        monkeypatch.setattr(wizard_paths, "CONFIG_FILE", out_yaml)
-        monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+        _out_env, out_yaml = _redirect_wizard_files(tmp_path, monkeypatch, original)
 
         run_wizard(
             non_interactive=False,
@@ -1097,37 +1123,44 @@ class TestWizardBackFillIntegration:
             },
             confirm="y",
         )
-        import yaml as yaml_lib
-
-        doc = yaml_lib.safe_load(out_yaml.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(out_yaml.read_text(encoding="utf-8"))
         entry_a = doc["llm"]["models"][0]
-        assert (entry_a["max_context_length"], entry_a["max_input_tokens"], entry_a["max_output_tokens"]) == (131072, 122880, 8192)
+        assert (
+            entry_a["max_context_length"],
+            entry_a["max_input_tokens"],
+            entry_a["max_output_tokens"],
+        ) == (131072, 122880, 8192)
         entry_b = doc["llm"]["models"][1]
-        assert (entry_b["max_context_length"], entry_b["max_input_tokens"], entry_b["max_output_tokens"]) == (8192, 8192, 0)
+        assert (
+            entry_b["max_context_length"],
+            entry_b["max_input_tokens"],
+            entry_b["max_output_tokens"],
+        ) == (8192, 8192, 0)
         assert (tmp_path / "w.yaml.bak").is_file()
 
     async def test_run_wizard_exits_when_the_back_fill_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """非交互 + 既有缺项 config.yaml（保留不覆写）：回填失败即退出 1。"""
-        out_env = tmp_path / "w.env"
-        out_yaml = tmp_path / "w.yaml"
-        out_yaml.write_text(
+        """非交互 + 既有缺项 config.yaml（保留不覆写）：回填失败即退出 1。
+
+        退出发生在写盘之后（``.env`` 已写出）——据此区分补填分支的退出 1
+        与向导更早的退出 1（模板缺失等）。
+        """
+        out_env, out_yaml = _redirect_wizard_files(
+            tmp_path,
+            monkeypatch,
             "llm:\n"
             "  models:\n"
             "    - name: main-a\n"
             "      base_url: http://a/v1\n"
             "      model: ma\n"
             "      roles: [chat]\n",
-            encoding="utf-8",
         )
-        monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
-        monkeypatch.setattr(wizard_paths, "CONFIG_FILE", out_yaml)
-        monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
 
         with pytest.raises(SystemExit) as exc_info:
             run_wizard(non_interactive=True)
         assert exc_info.value.code == 1
+        assert out_env.is_file()
         # 退出 1 且盘面原样（缺项条目未被改写——非交互不回填）。
         assert "main-a" in out_yaml.read_text(encoding="utf-8")
         assert "max_context_length" not in out_yaml.read_text(encoding="utf-8")
