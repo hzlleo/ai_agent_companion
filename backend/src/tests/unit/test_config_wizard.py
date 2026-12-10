@@ -2758,7 +2758,11 @@ class TestBackFillModelLimits:
     async def test_back_fill_reasks_an_empty_answer_when_nothing_is_reported(
         self, tmp_path: Path
     ) -> None:
-        """端点未报告时空串应答按非整数处理：该字段问满三轮后中止、文件不动。"""
+        """端点未报告时空串应答按非整数处理：该字段问满三轮后中止、文件不动。
+
+        条目只缺上下文长度，且取 1 / 1 / 0 的 embed 专用组合——任何被代入的
+        正整数上下文长度都能通过条目校验，中止只能来自「空串不是整数」本身。
+        """
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -2768,9 +2772,9 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 3072\n"
-            "      max_output_tokens: 1024\n"
-            "      roles: [chat]\n",
+            "      max_input_tokens: 1\n"
+            "      max_output_tokens: 0\n"
+            "      roles: [embed]\n",
             encoding="utf-8",
         )
         original_bytes = config.read_bytes()
@@ -2793,7 +2797,11 @@ class TestBackFillModelLimits:
     async def test_back_fill_offers_the_prefill_only_for_the_context_length(
         self, tmp_path: Path
     ) -> None:
-        """预填只服务上下文长度：缺输出上限的条目空串应答不取预填、问满三轮中止。"""
+        """预填只服务上下文长度：缺输出上限的条目空串应答不取预填、问满三轮中止。
+
+        输入上限取得足够小（7168）——被误当作预填的 32768 也能通过条目校验，
+        中止只能来自「该字段没有预填」本身。
+        """
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -2804,7 +2812,7 @@ class TestBackFillModelLimits:
             "      base_url: http://solo/v1\n"
             "      model: sm\n"
             "      max_context_length: 131072\n"
-            "      max_input_tokens: 122880\n"
+            "      max_input_tokens: 7168\n"
             "      roles: [chat]\n",
             encoding="utf-8",
         )

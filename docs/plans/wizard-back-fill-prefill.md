@@ -262,8 +262,8 @@ Expected: the four files all passed; the count is the previous count of `test_co
 
 | Case | Arrangement | Expected |
 |---|---|---|
-| B14 `test_back_fill_reasks_an_empty_answer_when_nothing_is_reported` | the probe reports nothing; the injected answers are `""` for `max_context_length` | `ok=False, written=False`; three context prompts; the file untouched |
-| B15 `test_back_fill_offers_the_prefill_only_for_the_context_length` | the entry carries `max_context_length` and `max_input_tokens` and misses `max_output_tokens`; the probe reports 32768; the answer for that key is `""` | `ok=False, written=False`; three prompts for that key — the pre-fill is not taken |
+| B14 `test_back_fill_reasks_an_empty_answer_when_nothing_is_reported` | the entry misses `max_context_length` only and takes the 1 / 1 / 0 embed-only combination, so that any positive context length slipped in for the empty answer would pass the entry's rules; the probe reports nothing; the injected answer is `""` | `ok=False, written=False`; three context prompts; the file untouched |
+| B15 `test_back_fill_offers_the_prefill_only_for_the_context_length` | the entry carries `max_context_length` 131072 and `max_input_tokens` 7168 — small enough that 32768 would pass as the output — and misses `max_output_tokens`; the probe reports 32768; the answer for that key is `""` | `ok=False, written=False`; three prompts for that key — the pre-fill is not taken |
 | B16 `test_back_fill_accepts_a_whitespace_only_answer_as_enter` | interactive (`answers` not given; a reader returns `"   "` for the context length and integers for the rest); the probe reports 32768 | written: 32768 |
 | B17 `test_back_fill_aborts_when_an_injected_answer_is_absent` | the entry misses `max_context_length` only; the probe reports 32768; `answers={}` | `ok=False, written=False`; one context prompt |
 | B18 `test_back_fill_non_interactive_reports_a_fault_outside_the_gap_entries` | a non-mapping member before a gap entry; `non_interactive=True`; a counting probe | `ok=False`; the message carries `index=0`; the probe not called |
