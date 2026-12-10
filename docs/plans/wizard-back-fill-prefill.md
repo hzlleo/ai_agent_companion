@@ -24,7 +24,7 @@
 
 ### §0.2 Measured facts (main agent; tree `d70f3d6`)
 
-- `_parse_llm_section` (`config/loader.py`) collects the `ValidationError` of every model entry and raises one `CONFIG_INVALID` with `entries[{name, index, reason}]`; a non-mapping member is rejected at once with `index` in `details`; a wrong-shaped `models` / `role_bindings` / `multimodal_fallback` / `route_policies` is rejected at once with `reason`; a `ValidationError` of `LlmConfig` (unknown role in `role_bindings`) propagates as a `ValidationError`. `parse_llm_config_section(data, source=…)` wraps everything except `BusinessException` into `CONFIG_INVALID`.
+- `_parse_llm_section` (`config/loader.py`) collects the `ValidationError` of every model entry and raises one `CONFIG_INVALID` with `entries[{name, index, reason}]`; a non-mapping member is rejected at once with `index` in `details`; a wrong-shaped `models` / `role_bindings` / `multimodal_fallback` / `route_policies` is rejected at once with `reason`; a `ValidationError` of `LlmConfig` (unknown role in `role_bindings`) leaves `_parse_llm_section` as a `ValidationError`. `parse_llm_config_section(data, source=…)` wraps everything except `BusinessException` into `CONFIG_INVALID` — so through the public function a caller sees `BusinessException` only.
 - `LlmConfig._validate_role_bindings` says, in its docstring: 「绑定指向不存在条目名仍按未绑定处理，不在本面裁决」; `route_policies` do not refer to entries; `LlmConfig.models` has no minimum length; `MultimodalFallbackConfig` accepts a missing level. So a copy of the section without its gap entries is rejected only for a fault that is really outside them — taking an entry out creates no fault of its own.
 - No code in the repository reads a model list: `llm/client.py` knows `POST {base_url}/chat/completions` and `POST {base_url}/embeddings` only; `grep` for `/models`, `max_model_len`, `list_models` over `backend/src` finds only the wizard's hint string and the registry admin API's own routes. This slice writes the first.
 - The one sanctioned client builder is `pools/http_pool.py::build_shared_http_client(pools: PoolsConfig)` — `httpx.AsyncClient(limits=…, timeout=httpx.Timeout(pools.http_timeout_seconds, connect=pools.http_connect_timeout_seconds))`; the defaults are 30 s total and 5 s connect. `PoolManager.start()` also starts the thread pool, the LLM entry pool and the SeekDB pool, and needs a `Settings`.
@@ -32,7 +32,7 @@
 - `base_url` 「OpenAI 兼容端点根路径含 `/v1`」 (`model_entry.py`, field docstring); the transport client appends its path to `base_url.rstrip('/')`.
 - The wizard is synchronous; the only `asyncio.run` in the runtime is the console CLI's entry (`chat/cli.py`). Every test in the repository is `async def` — a synchronous function that calls `asyncio.run` from inside a running loop raises `RuntimeError`.
 - The `config` package already imports the `llm` package (`loader.py`, `models.py`, `model_entry.py`, `model_resolver.py`); it imports neither `pools` nor `httpx`. The `llm` package imports `pools` (`gateway.py`) and `httpx` (`client.py`).
-- Existing back-fill cases: `backend/src/tests/unit/test_config_wizard.py` (95 cases in the file), the block from 「能力字段回填」 on — twenty-one `test_back_fill_*` cases and four `test_run_wizard_*` wiring cases (`test_run_wizard_back_fills_the_preserved_config`, `test_run_wizard_exits_when_the_back_fill_fails`, `test_run_wizard_dry_run_lists_gaps_and_writes_nothing`, `test_run_wizard_dry_run_exits_on_a_file_the_loader_rejects`). `test_back_fill_refuses_the_whole_file_before_any_question` is the per-entry pre-check's own case — two gap entries, the second with an unknown role — and stays true under this slice's order: the section judged without its gap entries is accepted, then the per-entry pre-check aborts with no output.
+- Existing back-fill cases: `backend/src/tests/unit/test_config_wizard.py` (95 test functions in the file, 112 collected instances), the block from 「能力字段回填」 on — twenty-one `test_back_fill_*` cases and four `test_run_wizard_*` wiring cases (`test_run_wizard_back_fills_the_preserved_config`, `test_run_wizard_exits_when_the_back_fill_fails`, `test_run_wizard_dry_run_lists_gaps_and_writes_nothing`, `test_run_wizard_dry_run_exits_on_a_file_the_loader_rejects`). `test_back_fill_refuses_the_whole_file_before_any_question` is the per-entry pre-check's own case — two gap entries, the second with an unknown role — and stays true under this slice's order: the section judged without its gap entries is accepted, then the per-entry pre-check aborts with no output.
 - vLLM (sources in §0.4): `GET /v1/models` returns `{"object": "list", "data": [ModelCard…]}`; `ModelCard.id` is the served name and `ModelCard.max_model_len` is 「Model context length (prompt and output)」 — present and populated for base models since v0.5.0 (June 2024); LoRA adapter cards carry `null`; the route is behind `--api-key` like every `/v1` route. OpenAI's own `Model` schema and Ollama's OpenAI-compatible route carry no context length; llama.cpp adds a non-OpenAI `meta.n_ctx` to its single card.
 
 ### §0.3 Out of this slice
@@ -103,8 +103,14 @@ The body of `build_llm_wire_config`'s key resolution, unchanged: an empty `api_k
 ### §1.3 The pre-check of everything outside the gap entries — `wizard_limits.py`
 
 ```python
-def _fault_outside_gaps(data: dict[str, object], gap_pairs: list[tuple[EntryLimitsGap, dict[str, object]]]) -> str | None: …
+def _fault_outside_gaps(
+    data: dict[str, object],
+    gap_pairs: list[tuple[EntryLimitsGap, dict[str, object]]],
+    config_path: Path,
+) -> str | None: …
 ```
+
+(`config_path` is the third parameter: the loader's rejection carries it as its `source`, as the no-gap branch already does.)
 
 - It builds a shallow copy of `data` and of its `llm` mapping; the copy's `models` is every member that is not one of the gap entries (by identity — a non-mapping member stays); the copy's `multimodal_fallback` is a copy without a level that is a gap entry; everything else is shared. It calls `parse_llm_config_section(copy, source=str(config_path))` and returns `_describe_rejection(exc)` for a `BusinessException`, `format_validation_reason(exc, 300)` for a `ValidationError`, `f"{type(exc).__name__}: {exc}"` for anything else; `None` when the copy is accepted.
 - **Why removing the gap entries is sound:** §0.2 — the container treats a binding to a name that is not there as unbound, policies do not refer to entries, an empty `models` is valid, a missing fallback level is valid. So a rejection names a fault the back-fill cannot fix by typing numbers.
@@ -194,11 +200,11 @@ Expected: the four files all passed; the count is the previous count of `test_co
 | P8 `test_an_error_status_is_not_a_prefill` (parametrized: 401, 404, 429, 500) | the handler answers with the status | `None`, `HTTP_ERROR`, `detail` `HTTP <status>` |
 | P9 `test_an_unreachable_endpoint_is_not_a_prefill` | the handler raises `httpx.ConnectError` / `httpx.ReadTimeout` (parametrized) | `None`, `UNREACHABLE`, the exception's class name |
 | P10 `test_a_malformed_body_is_not_a_prefill` (parametrized: not JSON; `data` is a mapping; a card is a string) | the handler answers 200 with the body | `None`, `MALFORMED` |
-| P11 `test_the_request_carries_the_short_timeout` | the handler reads `request.extensions["timeout"]` | each value is 5.0 |
+| P11 `test_the_request_carries_the_short_timeout` | the client is built with a 30-second timeout, so that the request's own five seconds are told apart from the client's default (httpx's default is five seconds too — with a default client this case could not fail); the handler reads `request.extensions["timeout"]` | a non-empty mapping whose every value is 5.0 |
 | P12 `test_an_entry_without_an_endpoint_makes_no_request` | an empty `base_url`, then an empty `model`; the handler counts calls | `NO_ENDPOINT`; zero calls |
 | P13 `test_one_client_serves_every_target_and_is_closed` | three targets; a `client_factory` that returns one MockTransport client | three requests on that client; `is_closed` afterwards |
 | P14 `test_the_bridge_runs_inside_a_running_loop` | the case is `async def` (the suite's mode) and calls `fetch_context_lengths` | the three results come back |
-| P15 `test_a_raising_probe_does_not_stop_the_others` | the handler raises `RuntimeError` for the first target's model and answers the second | `[PROBE_FAILED, REPORTED]` in order |
+| P15 `test_a_raising_probe_does_not_stop_the_others` | the handler raises `RuntimeError` for the first target (told by its `base_url`'s path — the request carries no model name) and answers the second | `[PROBE_FAILED, REPORTED]` in order |
 | P16 `test_no_key_material_in_the_outcome` | a key `sk-test-secret-123`; outcomes for every branch | the key is in no `detail`, and `repr(CatalogTarget)` does not contain it |
 | P17 `test_a_keyless_entry_gets_no_fallback_key` | `resolve_entry_api_key("", fallback_api_key="fb")`, `resolve_entry_api_key("K")` with the variable unset, and with it set (parametrized, `monkeypatch`) | `""`, `"fb"`, the variable's value |
 
@@ -249,9 +255,36 @@ Expected: the four files all passed; the count is the previous count of `test_co
 | 21 | the pre-fill is offered again on a re-ask | the pre-fill dropped after the first round | B12 |
 | 22 | the wiring passes the probe | `run_wizard` calling the back-fill without `probe` | B13 |
 
-### §3.4 Observed (main agent)
+The "must fail" column is as it was written before the implementation. What else each mutation turns red is in §3.4.
 
-Recorded after the implementation, in the delivery review.
+### §3.4 Observed (main agent; the sandbox executor on the committed tree `87823ca` — 255 cases on the unmutated tree across five files: the four of §3.1 and `test_llm_gateway.py`, which exercises `build_llm_wire_config`; the tree exported, the mutation applied in the export, the working tree never touched)
+
+| Row | Failed / passed | Red, as specified — and what else went red with it |
+|---|---|---|
+| 1 | 1 / 254 | P2 |
+| 2 | 3 / 252 | P5 ×2; P15 with it (its handler tells the targets apart by path, and the doubled `/v1` moved both) |
+| 3 | 1 / 254 | P4 |
+| 4 | 1 / 254 | P3 |
+| 5 | 7 / 248 | P6 ×6; P16 with it (P16 walks every branch, this one included) |
+| 6 | 5 / 250 | P8 ×4; P16 |
+| 7 | 3 / 252 | P9 ×2; P16 |
+| 8 | 1 / 254 | P11 |
+| 9 | 2 / 253 | P13; P14 (the bridge, unclosed too) |
+| 10 | 4 / 251 | P14; P13, P15, P16 — every case that calls the bridge |
+| 11 | 2 / 253 | P15; P16 |
+| 12 | 1 / 254 | P17 `[keyless-no-fallback]` |
+| 13 | 5 / 250 | B1, B12; B4, B6, B13 — every case whose injected answer for the context length is the empty string |
+| 14 | 1 / 254 | B2 |
+| 15 | 4 / 251 | B4; B1, B10, B13 — the cases that look at what the probe was given |
+| 16 | 8 / 247 | B5 ×2; B1, B4, B6, B7, B10, B13 — an extra early call reaches every case that counts calls or inspects targets |
+| 17 | 1 / 254 | B7 |
+| 18 | 8 / 247 | B8 ×6, B9, B11 |
+| 19 | 25 / 230 | B10, B1, B2, B3, B4, B6, B7, B12, B13; and with them B5 `[dry-run]`, B8 `[policy-member-shape]`, and fourteen existing cases — every case with a gap entry is refused when the section is judged unmodified, because the gap entry's own missing numbers are in it. That is the clause: a back-fill that judges the whole file can never ask a question |
+| 20 | 1 / 254 | B9 |
+| 21 | 1 / 254 | B12 |
+| 22 | 1 / 254 | B13 |
+
+**What the observation corrected.** Row 8 could not go red on the first run: the case built the client with httpx's default timeout, which is five seconds — the same number the request carries — so removing the request's timeout changed nothing the case could see. P11 now builds the client with a thirty-second timeout, and the row is red for its stated reason. The lesson is the one T39 recorded for the backup's `os.replace`: a value that equals the default around it cannot show that it is set. Rows 2, 5–7, 9–11, 13, 15, 16 and 19 gained the collateral listed above — each checked against its mutation before it was registered: a case that walks every branch, a case whose injected answer is the empty string, a case that counts the probe's calls or inspects its targets, or a case with a gap entry under row 19.
 
 ## §4 Acceptance (machine-checkable; main agent)
 
@@ -290,4 +323,20 @@ Recorded after the implementation, in the delivery review.
 
 ## §7 Review record
 
-Recorded when they happen.
+**Delivery review — tree `87823ca`, 2026-12-10 19:20 (main agent; before the first review round).**
+
+*The implementation* was written by one implementer against this book and verified by the main agent: `llm/model_catalog.py` (new), `config/llm_wire.py`, `config/wizard_limits.py`, `config/wizard.py`, `backend/red_manifest.toml`, `tests/unit/test_llm_model_catalog.py` (new — 17 functions, 31 instances), `tests/unit/test_config_wizard.py` (13 new functions, 19 instances), `docs/backend/config.md`, `docs/backend/llm.md`, `README.md`. The whitelist held.
+
+*Four places where the book and the code disagreed, the book corrected:* `_fault_outside_gaps` takes the config path as a third parameter (the loader's rejection carries it as its source); through the public `parse_llm_config_section` every rejection is a `BusinessException`, so the `ValidationError` branch of §1.3 can only be defensive (§0.2 had described the private function); the file holds 95 test functions but 112 collected instances; P15's handler tells its targets apart by the request path, since the request carries no model name.
+
+*Two existing cases whose arrangements changed, both checked against the code:* `test_back_fill_rejects_a_file_still_invalid_after_the_fill` used a complete entry with a broken sum beside the gap entry — a fault the new pre-check now finds before any question — so it no longer reached the judgement it is named for. Its gap entry now declares `roles: [embed]`, is filled with `max_output_tokens: 0`, and `role_bindings: {chat: gap}` then trips the container's zero-output rule in the judgement after the fill: the one class of fault the pre-check cannot see, because a binding to the removed entry counts as unbound. `test_back_fill_message_names_the_offending_entry_and_role[after-fill-index]` put a valid complete entry before the offending one so that the index it asserts is the same in the judged copy. Eleven existing cases that reach a prompt inject a probe that reports nothing (the list is in the delivery report); no assertion was removed or weakened.
+
+*What the main agent changed after the delivery:* the abort message of the new pre-check carries its reason on a line of its own after 「原因：」, as every other abort message in the module does; P11 builds its client with a thirty-second timeout (§3.4); the matrix rows and their collateral were registered in the sandbox executor.
+
+*The implementer's own disclosure:* its first tool call ran read-only `git status`, `git log` and `git branch` to confirm the starting state — against the letter of "no git command of any kind". Nothing was staged, committed or mutated, and no git ran after that. It is recorded here because the constraint is meant to be exact.
+
+*Verification on `87823ca`:* §3.1's command 224 passed, and 162 passed again with every proxy pointed at a closed local port (httpx honours the environment's proxies, so a real call would have failed at once); `ruff` and `mypy` clean (235 files); the red probe for the new symbol RED through 28 assertion failures, `errors=0`; the full unit suite 4201 passed (the last run's 4151 plus the 50 new instances); the coverage gate 4203 passed with every module group ≥ 80 %; the root `gates` chain exit 0 with the prose-pin ratchet unchanged at 71; the generators idempotent; the document gates and `conftest-env` pass; the assertion baseline refreshed; all 22 matrix rows observed consistent (§3.4).
+
+*Two slips of the main agent's own, both caught by a check and cost only time:* the executor's code table was re-typed with the file extension in its keys, so the first two matrix runs reported every row unmapped while the mutations were in fact red (a probe replayed the mapping on one log and showed it); and a one-line `sed` on the build script broke the script's quoting, so the corrected table was not assembled until the syntax error was read. The rule both repeat: read the file back after a batch of edits.
+
+**Next:** the first review round.
