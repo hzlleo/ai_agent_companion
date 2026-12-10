@@ -574,3 +574,24 @@ tests = [
     "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_dry_run_lists_gaps_and_writes_nothing",
     "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_dry_run_exits_on_a_file_the_loader_rejects",
 ]
+
+[[probes]]
+name = "env-names-blank-walk-removal"
+symbol = "packages.harness.config.env_names:find_blank_env_names"
+tests = [
+    "tests/unit/test_config_env_names.py::test_blank_required_env_name_refuses_settings",
+    "tests/unit/test_config_env_names.py::test_every_blank_required_env_name_is_named_at_once",
+    "tests/unit/test_config_env_names.py::test_whitespace_only_env_name_is_refused",
+    "tests/unit/test_config_env_names.py::test_optional_env_name_may_stay_blank",
+    "tests/unit/test_config_env_names.py::test_sub_config_alone_tolerates_a_blank_name_until_aggregated",
+    "tests/unit/test_tools_sandbox_settings.py::TestValidation::test_token_env_must_be_non_empty",
+    "tests/unit/test_tools_browser_sidecar_settings.py::TestValidation::test_token_env_must_be_non_empty",
+]
+
+[[probes]]
+name = "validation-reason-format-removal"
+symbol = "packages.harness.config.validation_reason:format_validation_reason"
+tests = [
+    "tests/unit/test_config_validation_reason.py::test_format_validation_reason_names_every_location_and_cuts",
+    "tests/unit/test_config_loader.py::test_loader_reason_names_every_failing_location",
+]

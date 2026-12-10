@@ -9,12 +9,16 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
 from packages.harness.config import wizard_paths
+from packages.harness.config.env_names import required_env_name_defaults
 from packages.harness.config.wizard import (
     _BOOL_PROMPT_MAX_ATTEMPTS,
     _prompt_field,
@@ -214,6 +218,14 @@ async def test_mask_sensitive_masks_only_sensitive() -> None:
         }
     )
     assert masked == {"DATABASE_PASSWORD": "***", "LLM_API_KEY": "", "SERVER_PORT": "8000"}
+
+
+async def test_mask_sensitive_keeps_env_name_fields_in_clear() -> None:
+    """环境变量名字段不是密钥：摘要里明文显示，不打码（真密钥仍打码）。"""
+    masked = mask_sensitive(
+        {"TELEGRAM_BOT_TOKEN_ENV": "TELEGRAM_BOT_TOKEN", "DATABASE_PASSWORD": "secret-value"}
+    )
+    assert masked == {"TELEGRAM_BOT_TOKEN_ENV": "TELEGRAM_BOT_TOKEN", "DATABASE_PASSWORD": "***"}
 
 
 async def test_build_setup_schema_groups_steps() -> None:
@@ -757,6 +769,150 @@ async def test_run_wizard_non_interactive_never_overwrites_diverged_config(
     run_wizard(non_interactive=True)
     assert "keep-me" in out_yaml.read_text(encoding="utf-8")
     assert "已跳过覆写" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# 环境变量名字段（必填 *_ENV）——明文询问 / 重询 / 写入前拒绝 / 产物可启动
+# ---------------------------------------------------------------------------
+
+#: 被测源码根（backend/src——子进程经 sys.path 注入后导入被测模块）。
+_WIZARD_SRC_DIR = Path(__file__).resolve().parents[2]
+
+#: 子进程等待上限（秒）——进程级有界等待，无轮询。
+_WIZARD_SUBPROCESS_TIMEOUT_SECONDS = 60
+
+
+async def test_env_name_fields_are_not_sensitive() -> None:
+    """必填与可选的名字键均非敏感（明文 text 询问）；真正的密钥键仍是敏感字段。"""
+    declared = required_env_name_defaults()
+    assert len(declared) == 7
+    for key, default in declared.items():
+        field = EnvField(key=key, default=default)
+        assert field.is_sensitive is False
+        assert field.field_type == "text"
+    secret = EnvField(key="DATABASE_PASSWORD", default="x")
+    assert secret.is_sensitive is True
+    assert secret.field_type == "password"
+    optional_name = EnvField(key="SEEKDB_PASSWORD_ENV", default="")
+    assert optional_name.is_sensitive is False
+    assert optional_name.field_type == "text"
+    assert optional_name.is_env_name is False
+
+
+async def test_wizard_refuses_to_write_when_a_required_env_name_is_blank(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """非交互 + 既有 .env 的名字键留空：退出 1、消息点名键与声明默认值、零写盘。"""
+    existing = tmp_path / "w.env"
+    existing.write_text("TELEGRAM_BOT_TOKEN_ENV=\n", encoding="utf-8")
+    original = existing.read_text(encoding="utf-8")
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", existing)
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_wizard(non_interactive=True)
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "TELEGRAM_BOT_TOKEN_ENV" in captured.out
+    assert "TELEGRAM_BOT_TOKEN" in captured.out
+    assert existing.read_text(encoding="utf-8") == original
+    assert not (tmp_path / "w.yaml").exists()
+    assert not (tmp_path / "w.json").exists()
+
+
+async def test_wizard_reasks_a_blank_env_name_then_aborts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """交互注入空应答：名字键恰好问满重询上限后写入前检查退出 1，零写盘。"""
+    template = tmp_path / "tpl.env"
+    template.write_text(
+        "SERVER_HOST=127.0.0.1\nTELEGRAM_BOT_TOKEN_ENV=\n", encoding="utf-8"
+    )
+    (tmp_path / "tpl.yaml").write_text("server:\n  host: 127.0.0.1\n", encoding="utf-8")
+    (tmp_path / "tpl.json").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(wizard_paths, "ENV_EXAMPLE", template)
+    monkeypatch.setattr(wizard_paths, "CONFIG_EXAMPLE", tmp_path / "tpl.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_EXAMPLE", tmp_path / "tpl.json")
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", tmp_path / "w.env")
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+
+    prompts: list[str] = []
+
+    def _blank_input(prompt: str) -> str:
+        prompts.append(prompt)
+        return ""
+
+    monkeypatch.setattr("builtins.input", _blank_input)
+    with pytest.raises(SystemExit) as exc_info:
+        run_wizard(non_interactive=False, confirm="y")
+    assert exc_info.value.code == 1
+    name_prompts = [p for p in prompts if "TELEGRAM_BOT_TOKEN_ENV" in p]
+    assert len(name_prompts) == _BOOL_PROMPT_MAX_ATTEMPTS
+    assert not (tmp_path / "w.env").exists()
+    assert not (tmp_path / "w.yaml").exists()
+    assert not (tmp_path / "w.json").exists()
+
+
+async def test_wizard_accepts_a_typed_env_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """注入非空名字应答：该值写进 .env（普通必填文本语义）。"""
+    out_env = tmp_path / "w.env"
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+
+    run_wizard(
+        non_interactive=False,
+        answers={"TELEGRAM_BOT_TOKEN_ENV": "MY_TELEGRAM_TOKEN"},
+        confirm="y",
+    )
+    assert "TELEGRAM_BOT_TOKEN_ENV=MY_TELEGRAM_TOKEN" in out_env.read_text(encoding="utf-8")
+
+
+async def test_the_wizard_output_constructs_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """向导对真实三模板的非交互产物：子进程以最小环境导入单例成功。"""
+    for name, source in (
+        (".env.example", wizard_paths.ENV_EXAMPLE),
+        ("config.example.yaml", wizard_paths.CONFIG_EXAMPLE),
+        ("extensions_config.example.json", wizard_paths.EXTENSIONS_EXAMPLE),
+    ):
+        shutil.copy(source, tmp_path / name)
+    monkeypatch.setattr(wizard_paths, "ENV_EXAMPLE", tmp_path / ".env.example")
+    monkeypatch.setattr(wizard_paths, "CONFIG_EXAMPLE", tmp_path / "config.example.yaml")
+    monkeypatch.setattr(
+        wizard_paths, "EXTENSIONS_EXAMPLE", tmp_path / "extensions_config.example.json"
+    )
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "config.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "extensions_config.json")
+
+    run_wizard(non_interactive=True)
+
+    code = (
+        "import sys; sys.path.insert(0, r'" + str(_WIZARD_SRC_DIR) + "'); "
+        "from packages.harness.config.models import settings; "
+        "print(settings.server.admin_token_env)"
+    )
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": os.environ.get("HOME", ""),
+    }
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=_WIZARD_SUBPROCESS_TIMEOUT_SECONDS,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "ADMIN_AUTH_TOKEN"
 
 
 # ---------------------------------------------------------------------------

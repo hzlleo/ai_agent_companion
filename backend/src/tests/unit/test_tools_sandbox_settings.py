@@ -98,9 +98,12 @@ class TestValidation:
             ToolsSandboxSettings(request_timeout_seconds=-1.0)
 
     async def test_token_env_must_be_non_empty(self) -> None:
-        """校验：token_env 空串拒绝（密钥间接面锚点）。"""
-        with pytest.raises(ValidationError):
-            ToolsSandboxSettings(token_env="")
+        """校验：token_env 留空的子配置可单独构造，聚合进 Settings 即拒绝并点名该键（名字拒绝启动锚点）。"""
+        sub_config = ToolsSandboxSettings(token_env="")
+        assert sub_config.token_env == ""
+        with pytest.raises(ValidationError) as exc_info:
+            Settings(tools_sandbox=sub_config)
+        assert "TOOLS_SANDBOX_TOKEN_ENV" in str(exc_info.value)
 
     async def test_base_url_must_be_non_empty(self) -> None:
         """校验：base_url 空串拒绝。"""

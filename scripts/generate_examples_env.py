@@ -30,6 +30,7 @@ from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.flow_models import FlowGateSettings
 from packages.harness.chat.injection_models import InjectionGuardSettings
 from packages.harness.chat.persona_rotation_models import GroupPersonaSettings
+from packages.harness.config.env_names import is_env_name_field
 from packages.harness.config.models import (
     AsrSettings,
     DatabaseConfig,
@@ -135,7 +136,9 @@ def generate_env_section(
                 continue
             env_var = _get_env_var_name(field_name, cls)
             description = _get_field_description(field_info)
-            default = _stringify_default(field_info.default, env_var)
+            default = _stringify_default(
+                field_info.default, env_var, is_env_name=is_env_name_field(cls, field_name)
+            )
 
             if description:
                 lines.append(f"# {description}")
@@ -216,7 +219,9 @@ def _render_doc_fields(classes: list[type[BaseSettings]]) -> str:
             if not _is_scalar_env_field(field_info):
                 continue
             env_var = _get_env_var_name(field_name, cls)
-            default = _stringify_default(field_info.default, env_var)
+            default = _stringify_default(
+                field_info.default, env_var, is_env_name=is_env_name_field(cls, field_name)
+            )
             shown = default if default != "" else "空"
             items.append(f"`{env_var}`({shown})")
     return " · ".join(items) if items else "（无标量字段）"

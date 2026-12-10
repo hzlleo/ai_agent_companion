@@ -35,6 +35,19 @@ extensions_config.example.json 模板生成最终配置文件。
     （连续 3 次无效按 ``n`` 处理并提示），注入模式按「未提供」处理
     （回退当前值）并告警。
 
+环境变量名字段契约（必填 ``*_ENV``——键集来自 ``env_names`` 的声明面）:
+    名字字段承载密钥所在环境变量的名字而非密钥本值，不当敏感字段隐藏：
+    明文提示并显示当前值，经普通输入读取；应答与当前值同时为空白时
+    提示补填并重新询问（上限与布尔提示同——``_BOOL_PROMPT_MAX_ATTEMPTS``），
+    上限内仍空白则按留空继续（由写入前检查统一裁决）。
+
+写入前必填名字检查契约:
+    ``run_wizard`` 在写任何文件之前对收集值整体检查一次（真实运行在
+    ``write_config_files`` 之前、``--dry-run`` 在预览之前）：模板承载的
+    必填名字键仍有留空（含纯空白）即逐键点名（附声明默认值）并以
+    ``_print_error`` 报告后 ``sys.exit(1)``——不写任何文件。键缺席不算
+    留空（模板未承载的键在构造期回落声明默认值，聚合校验兜底）。
+
 覆写确认契约（config.yaml / extensions_config.json 已存在且与模板
 内容相异时）:
     交互模式经终端提示确认；注入式应答模式读 ``confirm_overwrite``
@@ -58,6 +71,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from packages.harness.config import wizard_paths
+from packages.harness.config.env_names import required_env_name_defaults
 from packages.harness.config.wizard_fields import (
     EnvField,
     _is_numeric_value,
@@ -108,6 +122,9 @@ def _prompt_field(
     """交互式提示用户输入单个字段值。
 
     - 敏感字段使用 getpass（隐藏输入）
+    - 环境变量名字段按普通必填文本处理：明文显示当前值；应答与当前值
+      同时为空白时提示补填并重新询问（上限 ``_BOOL_PROMPT_MAX_ATTEMPTS``
+      次），上限内仍空白按留空继续（写入前检查统一裁决）
     - 布尔字段严格解析 y/yes/true/n/no/false（大小写不敏感）：空输入
       保留当前值；非法输入重新提示（连续 ``_BOOL_PROMPT_MAX_ATTEMPTS``
       次无效后按 ``n`` 处理并提示）
@@ -154,6 +171,16 @@ def _prompt_field(
         return "false"
     else:
         new_val = read_line(prompt_text).strip()
+        if field.is_env_name:
+            declared_default = required_env_name_defaults().get(field.key, "")
+            for _attempt in range(_BOOL_PROMPT_MAX_ATTEMPTS - 1):
+                if new_val or current_value.strip():
+                    break
+                _print_info(
+                    f"{field.key} 是环境变量名字段，不能留空——"
+                    f"填密钥所在环境变量的名字，如 {declared_default}。"
+                )
+                new_val = read_line(prompt_text).strip()
 
     if not new_val:
         return current_value
@@ -252,6 +279,35 @@ def _make_overwrite_confirm(
     return _confirm_overwrite_interactive
 
 
+def _refuse_blank_env_names(values: dict[str, str]) -> None:
+    """写入前对收集值做一次必填名字字段检查（留空即退出 1，不写任何文件）。
+
+    模板承载的必填名字键仍有留空（含纯空白）即逐键点名（附声明默认值）
+    并退出——键缺席不算留空（模板未承载的键在构造期回落声明默认值，
+    聚合校验兜底）。
+
+    Args:
+        values: 已收集的字段值映射（键 → 值）。
+
+    Raises:
+        SystemExit: 任一模板承载的必填名字键值为空白（退出码 1）。
+    """
+    blanks = [
+        (key, default)
+        for key, default in required_env_name_defaults().items()
+        if key in values and not values[key].strip()
+    ]
+    if not blanks:
+        return
+    named = "、".join(f"{key}（可填 {default}）" for key, default in blanks)
+    _print_error(
+        "环境变量名字段留空，拒绝写入："
+        + named
+        + "。这里填的是密钥所在环境变量的名字；留空不是关闭。"
+    )
+    sys.exit(1)
+
+
 def run_wizard(
     dry_run: bool = False,
     non_interactive: bool = False,
@@ -265,11 +321,12 @@ def run_wizard(
     2. 如已有 .env，以现有值作为默认值
     3. 按步骤交互式收集用户输入（布尔应答严格解析，见模块 docstring）
     4. 展示配置摘要
-    5. ``--dry-run``：先对盘上 config.yaml 做能力字段缺项的只读报告与
-       加载器可接受性检查（失败退出 1），再打印写入预览并返回——不写
-       任何文件
-    6. 确认后写入三个文件（config.yaml / extensions_config.json 覆写
-       既有相异内容前需经覆写确认通道，见模块 docstring）
+    5. ``--dry-run``：先做必填名字字段检查（留空逐键点名退出 1），再对
+       盘上 config.yaml 做能力字段缺项的只读报告与加载器可接受性检查
+       （失败退出 1），然后打印写入预览并返回——不写任何文件
+    6. 确认后先做必填名字字段检查（留空退出 1、不写任何文件——见模块
+       docstring），再写入三个文件（config.yaml / extensions_config.json
+       覆写既有相异内容前需经覆写确认通道，见模块 docstring）
     7. 对盘上 config.yaml 做模型条目能力字段回填
        （``back_fill_model_limits``——缺项逐项询问并按注册表规则校验，
        补齐后整段再经加载器校验；失败以 ``_print_error`` 报告并退出 1；
@@ -347,6 +404,8 @@ def run_wizard(
 
     # 确认并保存
     if dry_run:
+        # 写入预览前先做必填名字字段检查（留空即退出 1——不写任何文件）。
+        _refuse_blank_env_names(values)
         # dry-run 也不跳过能力字段回填的只读面：报告缺项清单并检查盘上
         # 既有 config.yaml 能否被加载器接受（不问询、不写任何文件——
         # 加载器拒绝的文件以错误面退出 1，与真实运行同一失败语义）。
@@ -373,7 +432,9 @@ def run_wizard(
         _print_info("已取消，未写入任何文件。")
         return
 
-    # 写入文件（管理面文件覆写经确认通道）
+    # 写入文件（管理面文件覆写经确认通道）；写入前先做必填名字字段检查
+    # （留空即退出 1——不写任何文件）。
+    _refuse_blank_env_names(values)
     overwrite_confirm = _make_overwrite_confirm(injected, non_interactive)
     write_config_files(values, confirm_overwrite=overwrite_confirm)
 
