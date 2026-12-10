@@ -24,8 +24,10 @@ extensions_config.example.json 模板生成最终配置文件。
     - ``wizard_dtos``      — ``SetupSchema`` / ``SetupField`` / ``SetupStep`` /
       ``SetupConfigFileEntry``
     - ``wizard_limits``    — ``back_fill_model_limits``（写盘后对 config.yaml
-      模型条目做能力字段缺项回填——逐项询问 / 注册表规则校验 / 整段经
-      加载器校验 / .bak 备份；``--dry-run`` 下只报告缺项与加载器可接受性）
+      模型条目做能力字段缺项回填——缺口之外缺陷先裁、逐项询问 / 端点
+      查询 ``max_model_len`` 预填上下文长度（回车采用、整数覆盖）/
+      注册表规则校验 / 整段经加载器校验 / .bak 备份；``--dry-run`` 下只
+      报告缺项与缺口之外的缺陷裁决，不查端点）
     - ``wizard_paths``     — 模板 / 输出文件路径常量（本 facade 与
       ``wizard_generators`` 共享的叶子模块——两模块间无循环依赖，
       均经模块对象限定访问路径属性，测试 monkeypatch 一次即全局生效）
@@ -87,7 +89,7 @@ from packages.harness.config.wizard_generators import (
     mask_sensitive,
     write_config_files,
 )
-from packages.harness.config.wizard_limits import back_fill_model_limits
+from packages.harness.config.wizard_limits import ContextLengthProbe, back_fill_model_limits
 from packages.harness.config.wizard_parsers import (
     decode_env_value,
     parse_env_template,
@@ -350,6 +352,7 @@ def run_wizard(
     *,
     answers: dict[str, str] | None = None,
     confirm: str = "y",
+    probe: ContextLengthProbe | None = None,
 ) -> None:
     """运行配置向导主流程。
 
@@ -358,27 +361,34 @@ def run_wizard(
     3. 按步骤交互式收集用户输入（布尔应答严格解析，见模块 docstring）
     4. 展示配置摘要
     5. ``--dry-run``：先做必填名字字段检查（留空逐键点名退出 1），再对
-       盘上 config.yaml 做能力字段缺项的只读报告与加载器可接受性检查
-       （失败退出 1），然后打印写入预览并返回——不写任何文件
+       盘上 config.yaml 做能力字段缺项的只读报告与「缺口之外缺陷」裁决
+       （拒绝即退出 1；不查端点、不问询），然后打印写入预览并返回——
+       不写任何文件
     6. 确认后先做必填名字字段检查（留空退出 1、不写任何文件——见模块
        docstring），再写入三个文件（config.yaml / extensions_config.json
        覆写既有相异内容前需经覆写确认通道，见模块 docstring）
     7. 对盘上 config.yaml 做模型条目能力字段回填
-       （``back_fill_model_limits``——缺项逐项询问并按注册表规则校验，
-       补齐后整段再经加载器校验；失败以 ``_print_error`` 报告并退出 1；
-       成功留 ``config.yaml.bak``）
+       （``back_fill_model_limits``——缺口条目之外的缺陷先于一切问询
+       裁决；随后逐条目向端点查询 ``max_model_len`` 并以报告值预填
+       ``max_context_length``（回车采用、整数覆盖），缺项逐项询问并按
+       注册表规则校验，补齐后整段再经加载器校验；失败以 ``_print_error``
+       报告并退出 1；成功留 ``config.yaml.bak``）
     8. 打印成功收尾
 
     Args:
         dry_run: 为 True 时仅预览不写入（并对盘上 config.yaml 做只读
-            缺项报告与加载器可接受性检查——不问询、不写任何文件）。
+            缺项报告与缺口之外的缺陷裁决——不查端点、不问询、不写任何
+            文件）。
         non_interactive: 为 True 时使用默认值不提示（CI/自动化场景）。
         answers: 注入式应答（测试驱动入口）。非 None 时即全量注入面——
             命中 key 用注入值（空串视为保留默认值；布尔字段非法值按
             未提供处理并告警），未命中 key 保留当前值，全程零交互。
             ``confirm_overwrite`` 注入键控制管理面文件覆写（默认拒绝）。
-            能力字段回填的应答键为 ``"{条目名}.{字段名}"``。
+            能力字段回填的应答键为 ``"{条目名}.{字段名}"``（
+            ``max_context_length`` 空串在端点报告时取预填值）。
         confirm: 保存确认应答（默认 "y"；测试注入 "n" 可走取消分支）。
+        probe: 能力字段回填的端点查证通道注入点（仅作用于真实运行的
+            回填步骤；缺省为真实查询——测试注入替代实现保持零出站）。
     """
     _print_header()
 
@@ -492,11 +502,12 @@ def run_wizard(
 
     # 能力字段回填（盘上 config.yaml——覆写被拒时即既有保留内容；
     # 失败以 error 报告并退出 1——盘面配置 loader 不认，向导不得以
-    # 「配置已保存」收尾）
+    # 「配置已保存」收尾）。真实运行注入端点查证通道；dry-run 不查端点。
     report = back_fill_model_limits(
         wizard_paths.CONFIG_FILE,
         non_interactive=non_interactive,
         answers=injected,
+        probe=probe,
     )
     if not report.ok:
         _print_error(report.message)

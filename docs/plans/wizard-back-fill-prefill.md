@@ -117,7 +117,7 @@ def _fault_outside_gaps(data: dict[str, object], gap_pairs: list[tuple[EntryLimi
 3. An `llm` section that is not a mapping → `ok=False` — unchanged.
 4. The gaps are found — unchanged.
 5. No gap: the whole section is judged through `parse_llm_config_section`; a rejection is `ok=False` — unchanged.
-6. With gaps, **new**: `_fault_outside_gaps` runs first. A reason → `ok=False, written=False` with 「既有 config.yaml 存在能力字段之外的缺陷（回填无法修复），已中止（未提问、未写盘）：」 and the reason — in `--dry-run` and in the non-interactive mode as well as in a real run.
+6. With gaps, **new**: `_fault_outside_gaps` runs first. A reason → `ok=False, written=False` with 「既有 config.yaml 存在能力字段之外的缺陷（回填无法修复），已中止（未提问、未写盘）：」 and, on the next line after 「原因：」, the reason — in `--dry-run` and in the non-interactive mode as well as in a real run.
 7. `dry_run` → `ok=True` and the gaps listed — unchanged. Nothing is queried in a dry run: it reports what would be asked, and it makes no outbound call.
 8. `non_interactive` → `ok=False` with the list — unchanged; nothing is queried.
 9. Every gap entry is pre-checked as today (`_pre_check_unfixable_reason`); one unfixable entry aborts — unchanged.

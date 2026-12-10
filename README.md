@@ -73,6 +73,7 @@ WhatsApp 一节；出站仅自由格式文本，受 24 小时客户服务窗约�
 升级注意：模型条目的三个能力字段（`max_context_length` / `max_input_tokens` / `max_output_tokens`）为必填——
 升级后的首次 `pixi run setup` 仅在覆写提示处**保留既有** `config.yaml` 时检测其中缺这些字段的条目并逐项询问写回
 （原文件留 `config.yaml.bak` 备份，注释经重写丢失由备份保留）；`pixi run setup -- --dry-run` 只列出将被询问的条目、不写任何文件。
+回填会向各缺口条目的端点查询 `GET /v1/models` 的 `max_model_len`，端点报告时作为上下文长度预填、回车即采用（键入整数可覆盖），端点未报告时照常人工输入。
 
 性能基线：`docs/backend/performance.md`（`cd backend && pixi run bench-core` / `pixi run api-smoke`；`--gate` / `--update` / `--self-check` 模式同页）；前端构建体积门禁见同页「前端构建产物体积基线」（`cd frontend && pixi run build && pixi run bundle-check`）。
 
