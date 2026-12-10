@@ -173,9 +173,16 @@ async def test_name_with_invisible_characters_is_refused(invisible_name: str) ->
     assert "SERVER_ADMIN_TOKEN_ENV" in str(exc_info.value)
 
 
-@pytest.mark.parametrize("value", ["#todo", "# fill me"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("#todo", id="hash-todo"),
+        pytest.param("# fill me", id="space-comment"),
+        pytest.param(" # x", id="quoted-space-comment"),
+    ],
+)
 async def test_comment_shaped_env_name_is_refused(value: str) -> None:
-    """以 # 开头的名字是在写注释而不是写名字：聚合构造期拒绝并点名该键。"""
+    """以 # 开头的名字（含带引号、前导空格的注释）是在写注释而不是写名字：聚合构造期拒绝并点名该键。"""
     with pytest.raises(ValidationError) as exc_info:
         Settings(server=ServerConfig(admin_token_env=value))
     assert "SERVER_ADMIN_TOKEN_ENV" in str(exc_info.value)

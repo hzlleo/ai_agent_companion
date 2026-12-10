@@ -12,10 +12,11 @@
     - ``parse_bool_answer``: 严格解析布尔应答（y/yes/true/n/no/false）
     - ``stringify_env_value``: 将值转换为 .env 字符串格式
 
-敏感判定与名字字段判定分流：环境变量名字段（必填 ``*_ENV``——键在
-``required_env_name_defaults()`` 内，声明来自 ``env_names`` 的
-``EnvVarName`` 注解）承载的是密钥所在环境变量的名字而非密钥本值，
-不当敏感字段隐藏，按普通必填文本询问。
+敏感判定与名字字段判定分流：环境变量名字段（必填 ``*_ENV`` 与可选的
+``SEEKDB_PASSWORD_ENV``——键在 ``declared_env_name_keys()`` 内，声明来自
+``env_names`` 的 ``EnvVarName`` / ``OptionalEnvVarName`` 注解）承载的是密钥
+所在环境变量的名字而非密钥本值，不当敏感字段隐藏，按普通文本明文询问；
+重询与写盘前拒绝只针对其中的必填名字（``required_env_name_defaults()``）。
 
 依赖 ``wizard_ui._FIELD_LABELS`` 提供字段中文标签映射。
 """
@@ -24,10 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from packages.harness.config.env_names import (
-    declared_env_name_keys,
-    required_env_name_defaults,
-)
+from packages.harness.config.env_names import declared_env_name_keys
 from packages.harness.config.wizard_ui import _FIELD_LABELS
 
 # ---------------------------------------------------------------------------
@@ -64,8 +62,8 @@ class EnvField:
 
     @property
     def is_env_name(self) -> bool:
-        """是否为环境变量名字段（必填名字——询问与校验面据此分流）。"""
-        return self.key in required_env_name_defaults()
+        """是否为环境变量名字段（必填或可选——询问面据此按名字语义分流）。"""
+        return self.key in declared_env_name_keys()
 
     @property
     def field_type(self) -> str:

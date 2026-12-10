@@ -191,9 +191,10 @@ def is_blank_env_name(value: object) -> bool:
     四种形态同罪：非 ``str``；``strip()`` 后为空（纯空白与空串）；含不可见
     字符（``str.isprintable()`` 为 ``False``——零宽空格 U+200B / BOM U+FEFF /
     词连接符 U+2060 等格式字符不可见，带它们的名字在消费点查不到变量、
-    解析为空 token，与留空同属一类故障）；以 ``#`` 开头（``.env`` 里 ``#``
-    引出注释——``KEY=  # note`` 与 ``KEY=#todo`` 都是在写注释而不是在写
-    名字，服务会把后者读成名字 ``#todo``）。
+    解析为空 token，与留空同属一类故障）；去首尾空白后以 ``#`` 开头
+    （``.env`` 里 ``#`` 引出注释——``KEY=  # note``、``KEY=#todo`` 与带引号
+    的 ``KEY=" # note"`` 都是在写注释而不是在写名字，服务会把后两种读成
+    名字）。
 
     Args:
         value: 待判定的字段值（任意类型——非字符串一律视为留空）。
@@ -205,7 +206,7 @@ def is_blank_env_name(value: object) -> bool:
         return True
     if not value.strip():
         return True
-    if value.startswith("#"):
+    if value.strip().startswith("#"):
         return True
     return not value.isprintable()
 

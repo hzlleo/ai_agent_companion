@@ -796,7 +796,8 @@ async def test_env_name_fields_are_not_sensitive() -> None:
     optional_name = EnvField(key="SEEKDB_PASSWORD_ENV", default="")
     assert optional_name.is_sensitive is False
     assert optional_name.field_type == "text"
-    assert optional_name.is_env_name is False
+    assert optional_name.is_env_name is True
+    assert "SEEKDB_PASSWORD_ENV" not in declared
 
 
 async def test_wizard_refuses_to_write_when_a_required_env_name_is_blank(
@@ -909,9 +910,9 @@ async def test_wizard_refuses_a_typed_comment_shaped_env_name(
 
 
 async def test_wizard_keeps_the_current_name_when_a_comment_is_typed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """现值有效时交互输入注释：按「留空 = 保留现值」写回现值，注释永远不落成名字。"""
+    """现值有效时交互输入注释：按「留空 = 保留现值」写回现值，注释永远不落成名字，并提示输入未被采用。"""
     out_env = _redirect_wizard_outputs(tmp_path, monkeypatch)
 
     def _typed_input(prompt: str) -> str:
@@ -925,6 +926,7 @@ async def test_wizard_keeps_the_current_name_when_a_comment_is_typed(
     written = out_env.read_text(encoding="utf-8")
     assert "TELEGRAM_BOT_TOKEN_ENV=TELEGRAM_BOT_TOKEN" in written
     assert "#todo" not in written
+    assert repr("#todo") in capsys.readouterr().out
 
 
 async def test_wizard_refuses_a_comment_shaped_template_default(
@@ -962,6 +964,38 @@ async def test_wizard_refuses_a_multiline_env_name(
     assert "（可填 TELEGRAM_BOT_TOKEN）" in capsys.readouterr().out
     assert out_env.read_text(encoding="utf-8") == original
     assert not (tmp_path / "w.yaml").exists()
+
+
+async def test_wizard_writes_an_optional_env_name_as_the_service_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """既有可选名字键带行内注释（对服务是空值）：写回空值，不把注释写成名字。"""
+    out_env = _redirect_wizard_outputs(tmp_path, monkeypatch)
+    out_env.write_text("SEEKDB_PASSWORD_ENV=  # note\n", encoding="utf-8")
+
+    run_wizard(non_interactive=True)
+    written = out_env.read_text(encoding="utf-8")
+    assert "SEEKDB_PASSWORD_ENV=# note" not in written
+    assert "SEEKDB_PASSWORD_ENV=\n" in written
+
+
+async def test_wizard_says_so_when_a_typed_name_is_discarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """输入含不可见字符的名字而现值有效：保留现值，并提示该输入未被采用（不静默丢弃）。"""
+    out_env = _redirect_wizard_outputs(tmp_path, monkeypatch)
+    typed = "ADMIN\u200bTOKEN"
+
+    def _typed_input(prompt: str) -> str:
+        if "TELEGRAM_BOT_TOKEN_ENV" in prompt:
+            return typed
+        return ""
+
+    monkeypatch.setattr("builtins.input", _typed_input)
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "")
+    run_wizard(non_interactive=False, confirm="y")
+    assert repr(typed) in capsys.readouterr().out
+    assert "TELEGRAM_BOT_TOKEN_ENV=TELEGRAM_BOT_TOKEN" in out_env.read_text(encoding="utf-8")
 
 
 async def test_wizard_writes_a_decoded_env_name(

@@ -133,7 +133,8 @@ def _prompt_field(
       同时为空白时提示补填并重新询问（上限 ``_BOOL_PROMPT_MAX_ATTEMPTS``
       次），上限内仍空白按留空继续（写入前检查统一裁决）。应答按服务
       读取 ``.env`` 的同一解码器解码（引号 / 行内注释），留空判定用
-      解码后的值
+      解码后的值；按规则算留空的应答（纯空白 / 含不可见字符 / 以 ``#``
+      开头）与留空同义——现值有效即保留现值，并提示一句输入未被采用
     - 布尔字段严格解析 y/yes/true/n/no/false（大小写不敏感）：空输入
       保留当前值；非法输入重新提示（连续 ``_BOOL_PROMPT_MAX_ATTEMPTS``
       次无效后按 ``n`` 处理并提示）
@@ -182,9 +183,15 @@ def _prompt_field(
         new_val = read_line(prompt_text).strip()
         if field.is_env_name:
             new_val = decode_env_value(new_val)
-            declared_default = required_env_name_defaults().get(field.key, "")
+            required_names = required_env_name_defaults()
+            is_required = field.key in required_names
+            declared_default = required_names.get(field.key, "")
             for _attempt in range(_BOOL_PROMPT_MAX_ATTEMPTS - 1):
-                if not is_blank_env_name(new_val) or not is_blank_env_name(current_value):
+                if (
+                    not is_required
+                    or not is_blank_env_name(new_val)
+                    or not is_blank_env_name(current_value)
+                ):
                     break
                 _print_info(
                     f"{field.key} 是环境变量名字段，不能留空——"
@@ -194,6 +201,11 @@ def _prompt_field(
             if is_blank_env_name(new_val):
                 # 按规则算空白的应答（纯空白 / 含不可见字符 / 以 # 开头）与留空
                 # 同义：走下方「留空 = 保留现值」，不把注释或不可见字符带回。
+                if new_val and not is_blank_env_name(current_value):
+                    _print_info(
+                        f"{field.key} 的输入 {new_val!r} 按规则算留空"
+                        "（注释或含不可见字符），保留现值。"
+                    )
                 new_val = ""
 
     if not new_val:
@@ -390,11 +402,11 @@ def run_wizard(
         _print_info("检测到已有 .env 文件，将以现有值作为默认值。")
         existing_fields = parse_env_template(wizard_paths.ENV_FILE)
         existing_values = {f.key: f.default for f in existing_fields}
-        # 必填名字键的现值以服务读取 .env 的同一解码器解码后的值为准
+        # 环境变量名字段的现值以服务读取 .env 的同一解码器解码后的值为准
         # （引号 / 行内注释解码后再判断留空——向导与服务对值形态不能有
-        # 分歧）；其余字段保持原文。
+        # 分歧）；其余字段保持原文。可选名字字段同样处理：带行内注释的
+        # 可选名字对服务是空值，不能被原文写回成一个名字。
         decoded_name_values = read_env_file_values(wizard_paths.ENV_FILE)
-    required_name_keys = required_env_name_defaults()
 
     # 按步骤收集用户输入
     use_defaults = dry_run or non_interactive
@@ -407,7 +419,7 @@ def run_wizard(
         for f in fields:
             if not any(f.key.startswith(p) for p in prefixes):
                 continue
-            if f.key in required_name_keys:
+            if f.is_env_name:
                 current = decoded_name_values.get(f.key, decode_env_value(f.default))
             else:
                 current = existing_values.get(f.key, f.default)
