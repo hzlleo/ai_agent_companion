@@ -323,23 +323,36 @@ chat_by_role(role, messages, params, intimacy_level=N)
 
 429 的 `Retry-After` 解析值同时进入 `details.retry_after_seconds` 与异常 `headers["Retry-After"]`（app 层可透传）。
 
-## 模型目录探测（model_catalog.py）
+## 模型目录探测（model_catalog.py 与 model_catalog_models.py）
 
 只读一面、与传输客户端分工（无重试 / 无熔断 / 非流式）：`probe_context_length`
 对条目端点发**一次** `GET {base_url}/models`（`base_url` 已含 `/v1`，去尾
-斜杠后追加路径；条目解析出密钥时携带 `Authorization: Bearer`，免鉴权条目
-不携带该头），取 `id` 与条目 `model` **精确相等**的模型卡上的唯一一个字段
-`max_model_len`（整数 ≥ 1；bool / 字符串 / ≤ 0 / 缺失均不算）。任何失败都
-是一种**结果（`CatalogOutcome`）**而非异常：`no_endpoint`（缺 base_url 或
-model，不发请求）/ `http_error`（detail 只带状态码）/ `unreachable`（连接
-与读写失败，detail 只带异常类名）/ `malformed` / `model_not_listed` /
-`not_reported` / `reported` / `probe_failed`（意外异常降级）——密钥明文不进
-任何 detail、日志或异常消息（`CatalogTarget.api_key` repr 关闭）。单请求
-超时五秒（`httpx.Timeout(5.0)`，无重试——预填是交互向导里的便利面）；同步
-桥 `fetch_context_lengths` 经既定的共享 client 构建器构建**一个**
-`httpx.AsyncClient`、逐目标探测（调用线程已有事件循环在运行时改在独立
-线程上跑完）、`finally` 关闭。消费方为配置向导的能力字段回填（config 域
-wizard_limits——预填 `max_context_length` 之用）。
+斜杠后追加路径；条目**解析出密钥**时携带 `Authorization: Bearer`——解析即
+声明的变量已设置或兜底生效，仅声明变量而未解析到密钥时同样不携带；免鉴权
+条目不携带该头），取 `id` 与条目 `model` **精确相等**的模型卡上的唯一一个
+字段 `max_model_len`（整数 ≥ 1；bool / 字符串 / 浮点 / ≤ 0 / 缺失均不算）。
+响应体经类型化 wire 模型解析——`model_catalog_models.py` 的
+`WireModelList` / `WireModelCard`（Model Class 优先于裸字典，与传输客户端
+同例；`extra="ignore"` 容忍 vLLM 卡上的 `object` / `created` / `owned_by`
+等本项目不读的字段；`max_model_len` 的非整数形态经 `mode="before"` 校验器
+归一为 None——赶在 pydantic 宽松强转把 `"32768"` / `true` 变成整数之前）。
+**地址或端点造成的**失败都是一种**结果（`CatalogOutcome`）**而非异常：
+`no_endpoint`（缺 base_url 或 model，不发请求）/ `unreachable`（连接与
+读写失败**及 `base_url` 形态非法**——`httpx.InvalidURL` 不是
+`httpx.HTTPError` 子类，条目模型对 base_url 只做非空校验；detail 只带
+异常类名）/ `http_error`（detail 只带状态码）/ `malformed`（响应体非 JSON、
+缺 `data`、卡片形态非法或 `id` 非字符串）/ `model_not_listed` /
+`not_reported` / `reported` / `probe_failed`（意外异常降级）。**既非地址
+也非端点造成的异常原样离开 `probe_context_length`**（注入的 client 已
+关闭、值无法编码进请求头等）——同步桥把它逐条目降级为 `probe_failed`，
+调用方向导不被打断。密钥明文不进任何 detail、日志或异常消息
+（`CatalogTarget.api_key` repr 关闭）。单请求超时五秒（`httpx.Timeout(5.0)`
+分别限 connect / read / write / pool **各步**——不是整个请求的总上限；
+无重试——预填是交互向导里的便利面）；同步桥 `fetch_context_lengths` 经
+既定的共享 client 构建器构建**一个** `httpx.AsyncClient`、逐目标探测
+（调用线程已有事件循环在运行时改在独立线程上跑完）、`finally` 关闭。
+消费方为配置向导的能力字段回填（config 域 wizard_limits——预填
+`max_context_length` 之用）。
 
 ## wire 请求 / 响应 JSON 形态
 

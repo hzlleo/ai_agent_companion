@@ -1849,7 +1849,7 @@ class TestBackFillModelLimits:
                 },
                 ("over", "#1"),
                 False,
-                id="after-fill-index",
+                id="outside-fault-index",
             ),
             pytest.param(
                 "llm:\n"
@@ -2159,7 +2159,7 @@ class TestBackFillModelLimits:
     async def test_back_fill_offers_the_reported_context_length_and_enter_accepts_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """端点报告 32768 且上下文应答为空串：预填值写入、探测目标携带条目端点与密钥。"""
+        """端点报告 32768 且上下文应答为空串：预填值写入、探测目标携带条目端点与解析密钥。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -2169,11 +2169,11 @@ class TestBackFillModelLimits:
             "    - name: solo\n"
             "      base_url: http://solo/v1\n"
             "      model: sm\n"
-            "      api_key_env: T47_WIZARD_KEY\n"
+            "      api_key_env: BACK_FILL_ENTRY_KEY\n"
             "      roles: [chat]\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("T47_WIZARD_KEY", "sk-t47-wizard")
+        monkeypatch.setenv("BACK_FILL_ENTRY_KEY", "sk-back-fill-entry")
         _PROBE_TARGETS.clear()
         _read, prompts = _recording_input()
         report = back_fill_model_limits(
@@ -2202,7 +2202,7 @@ class TestBackFillModelLimits:
         assert len(given) == 1
         assert given[0].base_url == "http://solo/v1"
         assert given[0].model == "sm"
-        assert bool(given[0].api_key) is True
+        assert given[0].api_key == "sk-back-fill-entry"
         context_prompts = [p for p in prompts if "max_context_length" in p]
         assert "32768" in context_prompts[0]
 
@@ -2239,7 +2239,7 @@ class TestBackFillModelLimits:
     async def test_back_fill_asks_plainly_when_the_endpoint_does_not_report(
         self, tmp_path: Path
     ) -> None:
-        """端点未报告：上下文问询为裸字段提示（无预填标记）、键入 4096 写入。"""
+        """端点未报告：上下文字段恰好问一次、键入 4096 写入（无预填值提供）。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -2269,7 +2269,6 @@ class TestBackFillModelLimits:
         assert doc["llm"]["models"][0]["max_context_length"] == 4096
         context_prompts = [p for p in prompts if "max_context_length" in p]
         assert len(context_prompts) == 1
-        assert "端点报告" not in context_prompts[0]
 
     async def test_back_fill_probes_once_per_gap_entry_before_the_first_prompt(
         self, tmp_path: Path
@@ -2371,7 +2370,7 @@ class TestBackFillModelLimits:
         """逐条目查证结果行：报告数值与状态码可见、密钥明文不出现在任何输出。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
-        monkeypatch.setenv("T47_WIZARD_KEY", "sk-test-secret-123")
+        monkeypatch.setenv("BACK_FILL_ENTRY_KEY", "sk-test-secret-123")
         config = tmp_path / "config.yaml"
         config.write_text(
             "llm:\n"
@@ -2379,12 +2378,12 @@ class TestBackFillModelLimits:
             "    - name: pri\n"
             "      base_url: http://pri/v1\n"
             "      model: sp\n"
-            "      api_key_env: T47_WIZARD_KEY\n"
+            "      api_key_env: BACK_FILL_ENTRY_KEY\n"
             "      roles: [chat]\n"
             "    - name: sec\n"
             "      base_url: http://sec/v1\n"
             "      model: sc\n"
-            "      api_key_env: T47_WIZARD_KEY\n"
+            "      api_key_env: BACK_FILL_ENTRY_KEY\n"
             "      roles: [chat]\n",
             encoding="utf-8",
         )
@@ -2540,6 +2539,17 @@ class TestBackFillModelLimits:
                 ("fb",),
                 id="fallback-zero-output",
             ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: gap\n"
+                "      base_url: http://g/v1\n"
+                "      model: mg\n"
+                "  role_bindings:\n"
+                "    vip: gap\n",
+                ("vip",),
+                id="binding-unknown-role-to-gap",
+            ),
         ],
     )
     async def test_back_fill_aborts_before_any_question_on_a_fault_outside_the_gap_entries(
@@ -2549,7 +2559,7 @@ class TestBackFillModelLimits:
         content: str,
         markers: tuple[str, ...],
     ) -> None:
-        """缺口之外缺陷（六形态）：首问前中止——零问询零探测、文件与备份不动、消息携带加载器定位。"""
+        """缺口之外缺陷（七形态）：首问前中止——零问询零探测、文件与备份不动、消息携带加载器定位。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         _PROBE_TARGETS.clear()
@@ -2743,6 +2753,533 @@ class TestBackFillModelLimits:
         ) == (4096, 3072, 1024)
         context_prompts = [p for p in prompts if "max_context_length" in p]
         assert len(context_prompts) == 2
+        assert "4096" in context_prompts[1]
+
+    async def test_back_fill_reasks_an_empty_answer_when_nothing_is_reported(
+        self, tmp_path: Path
+    ) -> None:
+        """端点未报告时空串应答按非整数处理：该字段问满三轮后中止、文件不动。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: night\n"
+            "      base_url: http://n/v1\n"
+            "      model: mn\n"
+            "      max_input_tokens: 3072\n"
+            "      max_output_tokens: 1024\n"
+            "      roles: [chat]\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={"night.max_context_length": ""},
+            probe=_no_report,
+        )
+        assert report.ok is False
+        assert report.written is False
+        context_prompts = [p for p in prompts if "max_context_length" in p]
+        assert len(context_prompts) == 3
+        assert config.read_bytes() == original_bytes
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    async def test_back_fill_offers_the_prefill_only_for_the_context_length(
+        self, tmp_path: Path
+    ) -> None:
+        """预填只服务上下文长度：缺输出上限的条目空串应答不取预填、问满三轮中止。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: solo\n"
+            "      base_url: http://solo/v1\n"
+            "      model: sm\n"
+            "      max_context_length: 131072\n"
+            "      max_input_tokens: 122880\n"
+            "      roles: [chat]\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={"solo.max_output_tokens": ""},
+            probe=_reports(32768),
+        )
+        assert report.ok is False
+        assert report.written is False
+        output_prompts = [p for p in prompts if "max_output_tokens" in p]
+        assert len(output_prompts) == 3
+        assert config.read_bytes() == original_bytes
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    async def test_back_fill_accepts_a_whitespace_only_answer_as_enter(
+        self, tmp_path: Path
+    ) -> None:
+        """交互模式纯空白应答等同回车：上下文长度采用预填 32768 写入。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: solo\n"
+            "      base_url: http://solo/v1\n"
+            "      model: sm\n"
+            "      roles: [chat]\n",
+            encoding="utf-8",
+        )
+
+        def _read(prompt: str) -> str:
+            if "max_context_length" in prompt:
+                return "   "
+            if "max_input_tokens" in prompt:
+                return "24576"
+            return "8192"
+
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            probe=_reports(32768),
+        )
+        assert report.ok is True
+        assert report.written is True
+        doc = yaml.safe_load(config.read_text(encoding="utf-8"))
+        entry = doc["llm"]["models"][0]
+        assert (
+            entry["max_context_length"],
+            entry["max_input_tokens"],
+            entry["max_output_tokens"],
+        ) == (32768, 24576, 8192)
+
+    async def test_back_fill_aborts_when_an_injected_answer_is_absent(
+        self, tmp_path: Path
+    ) -> None:
+        """注入应答缺席（空 answers）：端点报告预填亦不适用——一次问询后中止、文件不动。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: night\n"
+            "      base_url: http://n/v1\n"
+            "      model: mn\n"
+            "      max_input_tokens: 3072\n"
+            "      max_output_tokens: 1024\n"
+            "      roles: [chat]\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={},
+            probe=_reports(32768),
+        )
+        assert report.ok is False
+        assert report.written is False
+        context_prompts = [p for p in prompts if "max_context_length" in p]
+        assert len(context_prompts) == 1
+        assert config.read_bytes() == original_bytes
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    async def test_back_fill_non_interactive_reports_a_fault_outside_the_gap_entries(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """非交互模式同一缺口之外裁决：非 mapping 成员在缺口条目之前——下标 0、探测零调用。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        _PROBE_TARGETS.clear()
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - not-a-mapping\n"
+            "    - name: gap\n"
+            "      base_url: http://g/v1\n"
+            "      model: mg\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+        report = back_fill_model_limits(
+            config, non_interactive=True, dry_run=False, probe=_no_report
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert "index=0" in report.message
+        assert _PROBE_TARGETS == []
+        assert capsys.readouterr().out == ""
+        assert config.read_bytes() == original_bytes
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - base_url: http://a/v1\n"
+                "      model: ma\n"
+                "      roles: [chat]\n",
+                id="nameless",
+            ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: alien\n"
+                "      base_url: http://a/v1\n"
+                "      model: ma\n"
+                "      roles: [vip]\n",
+                id="unknown-role",
+            ),
+        ],
+    )
+    async def test_back_fill_makes_no_query_for_an_unfixable_entry(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        content: str,
+    ) -> None:
+        """不可修复的缺口条目在端点查询之前中止：探测与读取零调用、零输出、文件不动。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(content, encoding="utf-8")
+        original_bytes = config.read_bytes()
+        probe_calls: list[list[CatalogTarget]] = []
+
+        def _counting_probe(targets: list[CatalogTarget]) -> list[CatalogProbe]:
+            probe_calls.append(list(targets))
+            return [
+                CatalogProbe(None, CatalogOutcome.NOT_REPORTED, "") for _target in targets
+            ]
+
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={},
+            probe=_counting_probe,
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert probe_calls == []
+        assert prompts == []
+        assert capsys.readouterr().out == ""
+        assert config.read_bytes() == original_bytes
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    async def test_back_fill_treats_a_probe_result_of_another_length_as_not_reported(
+        self, tmp_path: Path
+    ) -> None:
+        """探测结果数量与条目数不符：按全部未报告降级——空串应答为非整数、三轮中止。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: night\n"
+            "      base_url: http://n/v1\n"
+            "      model: mn\n"
+            "      max_input_tokens: 3072\n"
+            "      max_output_tokens: 1024\n"
+            "      roles: [chat]\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+
+        def _extra_result_probe(targets: list[CatalogTarget]) -> list[CatalogProbe]:
+            return [
+                CatalogProbe(32768, CatalogOutcome.REPORTED, ""),
+                CatalogProbe(32768, CatalogOutcome.REPORTED, ""),
+            ]
+
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={"night.max_context_length": ""},
+            probe=_extra_result_probe,
+        )
+        assert report.ok is False
+        assert report.written is False
+        context_prompts = [p for p in prompts if "max_context_length" in p]
+        assert len(context_prompts) == 3
+        assert config.read_bytes() == original_bytes
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    async def test_back_fill_fills_a_fallback_level_gap_entry(
+        self, tmp_path: Path
+    ) -> None:
+        """回退链级缺口条目照常回填：三级值写入、探测目标携带回退条目的端点与模型名。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: main\n"
+            "      base_url: http://m/v1\n"
+            "      model: mm\n"
+            "      max_context_length: 131072\n"
+            "      max_input_tokens: 122880\n"
+            "      max_output_tokens: 8192\n"
+            "      roles: [chat]\n"
+            "  multimodal_fallback:\n"
+            "    local:\n"
+            "      name: fb\n"
+            "      base_url: http://fb/v1\n"
+            "      model: mfb\n"
+            "      roles: [look_at]\n",
+            encoding="utf-8",
+        )
+        _PROBE_TARGETS.clear()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            answers={
+                "fb.max_context_length": "",
+                "fb.max_input_tokens": "7168",
+                "fb.max_output_tokens": "1024",
+            },
+            probe=_reports(32768),
+        )
+        assert report.ok is True
+        assert report.written is True
+        doc = yaml.safe_load(config.read_text(encoding="utf-8"))
+        level = doc["llm"]["multimodal_fallback"]["local"]
+        assert (
+            level["max_context_length"],
+            level["max_input_tokens"],
+            level["max_output_tokens"],
+        ) == (32768, 7168, 1024)
+        assert len(_PROBE_TARGETS) == 1
+        given = _PROBE_TARGETS[0]
+        assert len(given) == 1
+        assert given[0].base_url == "http://fb/v1"
+        assert given[0].model == "mfb"
+
+    @pytest.mark.parametrize(
+        ("api_key_env_line", "expected_key"),
+        [
+            pytest.param(
+                "      api_key_env: BACK_FILL_UNSET_KEY\n",
+                "sk-runtime-fallback",
+                id="declared-variable-unset",
+            ),
+            pytest.param("", "", id="keyless"),
+        ],
+    )
+    async def test_back_fill_resolves_the_probe_key_like_the_runtime(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        api_key_env_line: str,
+        expected_key: str,
+    ) -> None:
+        """探测目标密钥与运行时同源：声明的未设变量读运行时兜底、免鉴权条目为空串。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        monkeypatch.setenv("LLM_API_KEY", "sk-runtime-fallback")
+        monkeypatch.delenv("BACK_FILL_UNSET_KEY", raising=False)
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: solo\n"
+            "      base_url: http://solo/v1\n"
+            "      model: sm\n"
+            f"{api_key_env_line}"
+            "      roles: [chat]\n",
+            encoding="utf-8",
+        )
+        _PROBE_TARGETS.clear()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            answers={
+                "solo.max_context_length": "131072",
+                "solo.max_input_tokens": "122880",
+                "solo.max_output_tokens": "8192",
+            },
+            probe=_no_report,
+        )
+        assert report.ok is True
+        assert report.written is True
+        assert len(_PROBE_TARGETS) == 1
+        given = _PROBE_TARGETS[0]
+        assert len(given) == 1
+        assert given[0].api_key == expected_key
+
+    @pytest.mark.parametrize(
+        ("content", "markers"),
+        [
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: gap\n"
+                "      base_url: http://g/v1\n"
+                "      model: mg\n"
+                "    - not-a-mapping\n",
+                ("index=1",),
+                id="non-mapping-after-gap",
+            ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: gap\n"
+                "      base_url: http://g/v1\n"
+                "      model: mg\n"
+                "    - name: gap2\n"
+                "      base_url: http://h/v1\n"
+                "      model: mh\n"
+                "    - name: over\n"
+                "      base_url: http://o/v1\n"
+                "      model: mo\n"
+                "      max_context_length: 9\n"
+                "      max_input_tokens: 5\n"
+                "      max_output_tokens: 5\n",
+                ("#2 over",),
+                id="complete-after-gaps",
+            ),
+        ],
+    )
+    async def test_back_fill_reports_file_positions_in_the_outside_fault(
+        self,
+        tmp_path: Path,
+        content: str,
+        markers: tuple[str, ...],
+    ) -> None:
+        """缺口之外拒绝的下标为文件位置：缺口条目之后的成员按文件序号报告。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        _PROBE_TARGETS.clear()
+        config = tmp_path / "config.yaml"
+        config.write_text(content, encoding="utf-8")
+        original_bytes = config.read_bytes()
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={},
+            probe=_no_report,
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert prompts == []
+        assert _PROBE_TARGETS == []
+        for marker in markers:
+            assert marker in report.message
+        assert config.read_bytes() == original_bytes
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    async def test_back_fill_judges_duplicate_names_like_the_loader(
+        self, tmp_path: Path
+    ) -> None:
+        """重名条目加指向缺口条目的绑定不构成缺口之外缺陷：裁决放行、补齐后写盘成功。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: dup\n"
+            "      base_url: http://d/v1\n"
+            "      model: md\n"
+            "      max_context_length: 8192\n"
+            "      max_input_tokens: 7168\n"
+            "      max_output_tokens: 0\n"
+            "      roles: [embed]\n"
+            "    - name: dup\n"
+            "      base_url: http://g/v1\n"
+            "      model: mg\n"
+            "      roles: [chat]\n"
+            "  role_bindings:\n"
+            "    chat: dup\n",
+            encoding="utf-8",
+        )
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            answers={
+                "dup.max_context_length": "8192",
+                "dup.max_input_tokens": "7168",
+                "dup.max_output_tokens": "1024",
+            },
+            probe=_no_report,
+        )
+        assert report.ok is True
+        assert report.written is True
+        doc = yaml.safe_load(config.read_text(encoding="utf-8"))
+        filled = doc["llm"]["models"][1]
+        assert (
+            filled["max_context_length"],
+            filled["max_input_tokens"],
+            filled["max_output_tokens"],
+        ) == (8192, 7168, 1024)
+
+    async def test_back_fill_probes_the_endpoint_the_runtime_uses(
+        self, tmp_path: Path
+    ) -> None:
+        """探测目标读取条目规则产出的形态：base_url 与 model 的首尾空白被条目规则去除。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: padded\n"
+            "      base_url: ' http://padded/v1 '\n"
+            "      model: ' mp '\n"
+            "      roles: [chat]\n",
+            encoding="utf-8",
+        )
+        _PROBE_TARGETS.clear()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            answers={
+                "padded.max_context_length": "131072",
+                "padded.max_input_tokens": "122880",
+                "padded.max_output_tokens": "8192",
+            },
+            probe=_no_report,
+        )
+        assert report.ok is True
+        assert report.written is True
+        assert len(_PROBE_TARGETS) == 1
+        given = _PROBE_TARGETS[0]
+        assert len(given) == 1
+        assert given[0].base_url == "http://padded/v1"
+        assert given[0].model == "mp"
 
 
 def _redirect_wizard_files(

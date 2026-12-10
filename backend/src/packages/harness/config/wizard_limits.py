@@ -16,17 +16,21 @@ CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；
 ``ok=False`` 返回，未写盘、未建备份。
 
 流程（``back_fill_model_limits``）：读文件（loader 纯函数）→ 缺项检测 →
-无缺项时整段校验 → 有缺项时先判「缺口条目之外」（把缺口条目从段中摘除
-后交加载器裁决——缺口之外的缺陷问询无法修复，首问之前即中止，dry-run
-与非交互模式同一裁决）→ dry-run 只报告（不查端点、不问询、不写任何文件）
+无缺项时整段校验 → 有缺项时先判「缺口条目之外」（把缺口条目从段中
+摘除、目标指向它们的角色绑定改指空名后交加载器裁决——零输出规则按
+绑定读取条目名，改指空名让这类绑定按未绑定处理而角色名仍受检；拒绝
+原因的条目下标映射回文件位置——缺口之外的缺陷问询无法修复，首问
+之前即中止，dry-run 与非交互模式同一裁决）→ dry-run 只报告（不查
+端点、不问询、不写任何文件）
 → 非交互失败返回清单（不查端点）→ 全部缺口条目统一不可修复预检（首问
 之前一次过——任一条目不可修复即中止，不发生任何问询、不打印查证提示；
 缺项以占位三元组填满后按注册表同一条目规则预检，models 与回退链两级
 同规则——无名条目 / 角色面被拒 / 校验失败指向能力字段之外 / 其余异常
 均不进入问询；占位值自身引发的规则违反按可修复放行，其余异常视为不可
 解析并携带类型与原文）→ 向全部缺口条目端点查询 ``max_model_len``（一次、
-逐条目、五秒——预检之后、首问之前；探测异常或结果数量不符按全部未报告
-降级）→ 打印查证提示与逐条目查证结果 → 逐字段问询（``max_context_length``
+逐条目、五秒——预检之后、首问之前；目标端点 / 模型名读取自条目规则
+（去除首尾空白等）产出的条目对象，与运行时读取同形；探测异常或结果
+数量不符按全部未报告降级）→ 打印查证提示与逐条目查证结果 → 逐字段问询（``max_context_length``
 在端点报告时以报告值预填——回车采用、整数覆盖；其余字段与端点未报告时
 照旧整数问询；单字段非整数就地重询，上限内未得到整数即中止）→ 整条目
 按注册表规则校验（预检已拦下能力字段之外的失败，此处仅能力字段问题的
@@ -290,8 +294,10 @@ def _abort_report(gaps: tuple[EntryLimitsGap, ...], reason: str) -> BackFillRepo
     return BackFillReport(ok=False, gaps=gaps, written=False, message=reason)
 
 
-#: 硬性缺陷预检用的占位三元组（C=2 / I=1 / O=1——自洽，仅用于把缺项填满
-#: 让「能力字段之外」的缺陷在预检处暴露；由此引发的规则违反按可修复处理）。
+#: 自洽占位三元组（C=2 / I=1 / O=1）：硬性缺陷预检与端点探测目标条目
+#: 共用——预检以它把缺项填满，让「能力字段之外」的缺陷在预检处暴露；
+#: 探测目标条目以它替换三个能力字段，让条目可按注册表规则校验。由此
+#: 引发的规则违反按可修复处理（真实数值补齐后再裁决）。
 _PLACEHOLDER_LIMITS: Final[dict[str, int]] = {
     "max_context_length": 2,
     "max_input_tokens": 1,
@@ -347,19 +353,60 @@ def _describe_rejection(exc: BusinessException) -> str:
     return f"{exc.message}（{'; '.join(parts)}）"
 
 
+def _remap_rejection_indices(exc: BusinessException, file_positions: list[int]) -> None:
+    """把裁决拷贝得到的拒绝下标就地改写为文件位置（loader 原地改写同例）。
+
+    加载器按「它拿到的列表」为成员编号——裁决的是摘除缺口条目后的拷贝，
+    编号是拷贝内位置；``file_positions[i]`` 是拷贝第 ``i`` 个成员在文件
+    ``models`` 列表中的位置。映射规则：``details["index"]`` 与
+    ``details["entries"][i]["index"]`` 在值为 ``int`` 且落在映射范围内时
+    改写为对应文件位置；其余形态（缺失 / 非整数 / 越界）原样保留——
+    下标缺位时运维看到的定位不因映射而变。
+
+    Args:
+        exc: 加载器对拷贝的拒绝异常（``details`` 就地改写）。
+        file_positions: 拷贝成员 → 文件位置映射（``models`` 非 list 时为空）。
+    """
+    if exc.details is None:
+        return
+    raw_index = exc.details.get("index")
+    if isinstance(raw_index, int) and 0 <= raw_index < len(file_positions):
+        exc.details["index"] = file_positions[raw_index]
+    entries = exc.details.get("entries")
+    if isinstance(entries, list):
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            entry_index = item.get("index")
+            if isinstance(entry_index, int) and 0 <= entry_index < len(file_positions):
+                item["index"] = file_positions[entry_index]
+
+
 def _fault_outside_gaps(
     data: dict[str, object],
     gap_pairs: list[tuple[EntryLimitsGap, dict[str, object]]],
     config_path: Path,
 ) -> str | None:
-    """缺口条目之外的缺陷裁决（把缺口条目摘除后交加载器自身裁决）。
+    """缺口条目之外的缺陷裁决（缺口条目摘除、指向它们的绑定改指空名后交加载器裁决）。
 
-    构建浅拷贝：顶层与 ``llm`` 段各一层；拷贝的 ``models`` 保留全部
-    非缺口成员（按同一 dict 对象的身份剔除——非 mapping 成员留给加载器）；
-    拷贝的 ``multimodal_fallback`` 为去掉缺口级的拷贝；其余键全部共享
-    引用。摘除缺口条目本身不制造缺陷（绑定指向缺失名按未绑定处理、
-    路由策略不引用条目、空 models 与缺级回退链均合法）——拷贝被加载器
-    拒绝即意味着存在问询无法修复的缺口之外缺陷。
+    构建浅拷贝：顶层与 ``llm`` 段各一层。拷贝的 ``models`` 保留全部非缺口
+    成员（按同一 dict 对象的身份剔除——非 mapping 成员留给加载器），并
+    记录每个保留成员在文件 ``models`` 列表中的位置（供拒绝下标映射回
+    文件）；拷贝的 ``multimodal_fallback`` 为去掉缺口级的拷贝；拷贝的
+    ``role_bindings`` 把「目标指向缺口条目」的绑定改指空名——条目名取
+    条目模型去除首尾空白后的形态（不含空名），绑定目标按其字符串本身
+    比较，与加载器的比较同形；``role_bindings`` 非 mapping 时保持共享
+    引用，由加载器拒绝拷贝；其余键全部共享。
+
+    摘除缺口条目的裁决是可靠的，条件有二。其一，目标指向缺口条目的角色
+    绑定不随条目消失，而是改指空名：条目模型拒绝空名，空名必然不指向
+    任何保留条目，绑定按未绑定处理——容器的零输出规则按绑定读取条目名、
+    并对重名条目取最后一个，指向已摘除条目的绑定既无法裁决、也不应在
+    此裁决（补齐后的整段校验自会裁决它们）；绑定的角色名留在拷贝里，
+    未知角色照旧在首问之前被拒绝。其二，拒绝原因里的条目下标经文件
+    位置映射改写——加载器按它拿到的列表编号，拷贝内下标不是文件位置。
+    其余面：路由策略不引用条目、空 models 与缺级回退链均合法。拷贝被
+    加载器拒绝即意味着存在问询无法修复的缺口之外缺陷。
 
     Args:
         data: config.yaml 顶层 mapping（``llm`` 段必须已是 mapping）。
@@ -370,15 +417,35 @@ def _fault_outside_gaps(
         缺口之外缺陷的渲染原因（None = 拷贝被接受——无缺口之外缺陷）。
     """
     gap_entry_ids = {id(raw_entry) for _gap, raw_entry in gap_pairs}
+    gap_names = {
+        stripped
+        for stripped in (
+            str(raw_entry.get("name", "")).strip() for _gap, raw_entry in gap_pairs
+        )
+        if stripped
+    }
     raw_llm_section = data.get(LLM_SECTION_KEY)
     llm_copy: dict[str, object] = (
         dict(raw_llm_section) if isinstance(raw_llm_section, dict) else {}
     )
+    file_positions: list[int] = []
     raw_models = llm_copy.get("models")
     if isinstance(raw_models, list):
-        llm_copy["models"] = [
-            member for member in raw_models if id(member) not in gap_entry_ids
-        ]
+        kept_members: list[object] = []
+        for file_index, member in enumerate(raw_models):
+            if id(member) not in gap_entry_ids:
+                kept_members.append(member)
+                file_positions.append(file_index)
+        llm_copy["models"] = kept_members
+    raw_bindings = llm_copy.get("role_bindings")
+    if isinstance(raw_bindings, dict):
+        # 目标指向缺口条目的绑定改指空名：角色名留在拷贝里继续受检；
+        # 条目模型拒绝空名，空名必然不指向任何保留条目——零输出规则
+        # （按绑定读取条目名、重名取最后一个）据此按未绑定处理。
+        llm_copy["role_bindings"] = {
+            role: ("" if str(target) in gap_names else target)
+            for role, target in raw_bindings.items()
+        }
     raw_fallback = llm_copy.get("multimodal_fallback")
     if isinstance(raw_fallback, dict):
         fallback_copy: dict[str, object] = dict(raw_fallback)
@@ -392,20 +459,53 @@ def _fault_outside_gaps(
     try:
         parse_llm_config_section(data_copy, source=str(config_path))
     except BusinessException as exc:
+        _remap_rejection_indices(exc, file_positions)
         return _describe_rejection(exc)
-    except ValidationError as exc:
-        return format_validation_reason(exc, 300)
-    except Exception as exc:
-        return f"{type(exc).__name__}: {exc}"
     return None
 
 
 def _runtime_fallback_api_key() -> str | None:
-    """运行时默认端点的兜底密钥（与网关同一构造——构造失败时不兜底）。"""
+    """运行时默认端点的兜底密钥（与网关兜底同一来源——构造失败时不兜底）。
+
+    来源即 :class:`LlmEndpointConfig` 的默认构造：进程环境与 ``.env``
+    （pydantic-settings 前缀 ``LLM_``）。网关自身的兜底在 ``config.models``
+    导入时以同一构造建成——真实进程里两者读取同一值。构造抛异常时返回
+    ``None``：本步骤不读兜底，条目密钥解析按「变量未设置且无兜底」处理。
+    """
     try:
         return LlmEndpointConfig().api_key.get_secret_value() or None
     except Exception:
         return None
+
+
+def _endpoint_entry(section: str, raw_entry: dict[str, object]) -> LlmModelEntry:
+    """缺口条目 → 端点探测目标读取面（条目规则产出的形态——运行时同款）。
+
+    构建占位拷贝：三个能力字段先行去除、再以自洽占位三元组
+    :data:`_PLACEHOLDER_LIMITS` 补回（缺口条目缺其中若干项，占位组合
+    让条目可按规则校验）；``default_params`` 一并去除——它的上限规则
+    （``max_tokens`` 不超过最大输出）裁决的是运维尚未键入的输出数值，
+    与端点读取无关；随后按与
+    预检相同的分派（``parse_model_entry`` / ``LlmModelEntry.model_validate``）
+    校验——``base_url`` / ``model`` / ``api_key_env`` 由此得到条目规则
+    （去除首尾空白、非空校验等）产出的形态，探测目标从该条目对象读取，
+    与运行时读取完全一致（不从原始 mapping 直接取值）。
+
+    Args:
+        section: 条目所在段（``models`` 经归一化入口；回退链两级直接
+            ``model_validate``）。
+        raw_entry: 缺口条目原始 dict（预检已通过——结构面合法）。
+
+    Returns:
+        条目规则校验通过的 :class:`LlmModelEntry`。
+    """
+    probe_source = {
+        key: value
+        for key, value in raw_entry.items()
+        if key not in LIMIT_KEYS and key != "default_params"
+    }
+    probe_source.update(_PLACEHOLDER_LIMITS)
+    return _validate_entry(section, probe_source)
 
 
 def _probe_failure_reason(probe: CatalogProbe) -> str:
@@ -570,16 +670,18 @@ def back_fill_model_limits(
 
     流程：读文件（loader 纯函数——解析失败即失败返回）→ 缺项检测 →
     无缺项时整段经加载器校验（loader 拒绝的文件不以成功收尾）→ 有缺项时
-    先判「缺口条目之外」（缺口条目摘除后交加载器裁决——拒绝即中止，
-    未提问、未写盘；dry-run 与非交互模式同一裁决）→ dry-run 只报告
+    先判「缺口条目之外」（缺口条目摘除、目标指向它们的角色绑定改指
+    空名后交加载器裁决——拒绝即中止，未提问、未写盘，原因里的条目
+    下标为文件位置；dry-run 与非交互模式同一裁决）→ dry-run 只报告
     （不查端点、不问询、不写任何文件）→ 非交互失败返回清单（不查端点）
     → 全部缺口条目统一不可修复预检（首问之前一次过——任一条目不可修复
     即中止，不打印查证提示、不发生任何问询；占位三元组填满缺项后按
     注册表规则预检，models 与回退链两级同规则——无名 / 角色非法 / 校验
     失败指向能力字段之外 / 条目无法解析不进问询）→ 端点查证（逐条目
-    一次 ``GET /v1/models`` 读 ``max_model_len``；探测异常或结果数量不符
-    按「全部未报告」降级，向导不被打断）→ 打印查证提示与逐条目查证
-    结果 → 逐字段问询（``max_context_length`` 在端点报告时以报告值预填
+    一次 ``GET /v1/models`` 读 ``max_model_len``；目标端点 / 模型名读取
+    自条目规则产出的条目对象——去除首尾空白等，与运行时读取同形；
+    探测异常或结果数量不符按「全部未报告」降级，向导不被打断）→ 打印
+    查证提示与逐条目查证结果 → 逐字段问询（``max_context_length`` 在端点报告时以报告值预填
     ——回车（空应答）采用、整数覆盖；其余照旧；注入模式取 ``answers``；
     单字段非整数就地重询，上限内未得到整数即中止）→ 整条目按注册表规则
     校验（预检已拦下能力字段之外的失败，仅能力字段问题的失败整条目
@@ -659,7 +761,9 @@ def back_fill_model_limits(
     gap_list = "\n".join(gap.describe() for gap in gaps)
 
     # 缺口条目之外的缺陷裁决（三种模式同一裁决，先于一切输出与问询）：
-    # 摘除缺口条目后交加载器自身裁决——拷贝被拒即问询无法修复的缺陷。
+    # 缺口条目摘除后交加载器自身裁决——指向缺口条目的绑定改指空名
+    # （零输出规则按绑定读条目名；角色名仍受检）、拒绝下标映射回文件
+    # 位置；拷贝被拒即问询无法修复的缺陷。
     outside_reason = _fault_outside_gaps(data, gap_pairs, config_path)
     if outside_reason is not None:
         return _abort_report(
@@ -696,21 +800,25 @@ def back_fill_model_limits(
             return _abort_report(gaps, unfixable_reason)
 
     # 端点查证（预检之后、首问之前，全部条目一次完成）：逐条目目标按
-    # 发现序构造；探测通道异常或结果数量不符一律按「全部未报告」降级
-    # ——向导不被端点问题打断。兜底密钥与网关同一构造（免鉴权条目
-    # 不读兜底）。
+    # 发现序构造——base_url / model / api_key_env 读取自条目规则校验后
+    # 的条目对象（条目模型去除首尾空白，与运行时读取同形），密钥经
+    # resolve_entry_api_key 以运行时兜底解析（免鉴权条目不读兜底）；
+    # 探测通道异常或结果数量不符一律按「全部未报告」降级——向导不被
+    # 端点问题打断。
     fallback_api_key = _runtime_fallback_api_key()
-    targets = [
-        CatalogTarget(
-            base_url=str(raw_entry.get("base_url", "")),
-            model=str(raw_entry.get("model", "")),
-            api_key=resolve_entry_api_key(
-                str(raw_entry.get("api_key_env", "")),
-                fallback_api_key=fallback_api_key,
-            ),
+    targets: list[CatalogTarget] = []
+    for gap, raw_entry in gap_pairs:
+        entry = _endpoint_entry(gap.section, raw_entry)
+        targets.append(
+            CatalogTarget(
+                base_url=entry.base_url,
+                model=entry.model,
+                api_key=resolve_entry_api_key(
+                    entry.api_key_env,
+                    fallback_api_key=fallback_api_key,
+                ),
+            )
         )
-        for _gap, raw_entry in gap_pairs
-    ]
     probe_fn = probe if probe is not None else fetch_context_lengths
     try:
         probes = list(probe_fn(targets))

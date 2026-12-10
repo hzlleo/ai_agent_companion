@@ -30,6 +30,17 @@ def _vllm_body(cards: list[dict[str, Any]]) -> dict[str, Any]:
     return {"object": "list", "data": cards}
 
 
+def _vllm_card(**fields: Any) -> dict[str, Any]:
+    """构建 vLLM 形态的模型卡（附带本项目不读的 object / created / owned_by）。"""
+    card: dict[str, Any] = {
+        "object": "model",
+        "created": 1_767_225_600,
+        "owned_by": "test-owner",
+    }
+    card.update(fields)
+    return card
+
+
 def _mock_client(handler: _Handler) -> httpx.AsyncClient:
     """MockTransport 注入的共享 client（调用方负责关闭）。"""
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -68,8 +79,8 @@ async def test_matches_the_model_id_exactly() -> None:
             200,
             json=_vllm_body(
                 [
-                    {"id": "a", "max_model_len": 4096},
-                    {"id": "a-b", "max_model_len": 8192},
+                    _vllm_card(id="a", max_model_len=4096),
+                    _vllm_card(id="a-b", max_model_len=8192),
                 ]
             ),
         ),
@@ -86,7 +97,7 @@ async def test_sends_the_bearer_token_when_a_key_is_resolved() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(request)
-        return httpx.Response(200, json=_vllm_body([{"id": "m", "max_model_len": 8}]))
+        return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=8)]))
 
     probe = await _probe_with(
         handler,
@@ -102,7 +113,7 @@ async def test_sends_no_authorization_header_without_a_key() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(request)
-        return httpx.Response(200, json=_vllm_body([{"id": "m", "max_model_len": 8}]))
+        return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=8)]))
 
     probe = await _probe_with(
         handler, CatalogTarget(base_url="http://127.0.0.1:8000/v1", model="m")
@@ -124,7 +135,7 @@ async def test_requests_the_models_route_under_the_base_url(base_url: str) -> No
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(request)
-        return httpx.Response(200, json=_vllm_body([{"id": "m", "max_model_len": 8}]))
+        return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=8)]))
 
     probe = await _probe_with(handler, CatalogTarget(base_url=base_url, model="m"))
     assert probe.outcome is CatalogOutcome.REPORTED
@@ -135,18 +146,19 @@ async def test_requests_the_models_route_under_the_base_url(base_url: str) -> No
 @pytest.mark.parametrize(
     "card",
     [
-        pytest.param({"id": "m"}, id="absent"),
-        pytest.param({"id": "m", "max_model_len": None}, id="null"),
-        pytest.param({"id": "m", "max_model_len": "32768"}, id="string"),
-        pytest.param({"id": "m", "max_model_len": 0}, id="zero"),
-        pytest.param({"id": "m", "max_model_len": -1}, id="negative"),
-        pytest.param({"id": "m", "max_model_len": True}, id="bool"),
+        pytest.param(_vllm_card(id="m"), id="absent"),
+        pytest.param(_vllm_card(id="m", max_model_len=None), id="null"),
+        pytest.param(_vllm_card(id="m", max_model_len="32768"), id="string"),
+        pytest.param(_vllm_card(id="m", max_model_len=32768.0), id="float"),
+        pytest.param(_vllm_card(id="m", max_model_len=0), id="zero"),
+        pytest.param(_vllm_card(id="m", max_model_len=-1), id="negative"),
+        pytest.param(_vllm_card(id="m", max_model_len=True), id="bool"),
     ],
 )
 async def test_treats_a_missing_or_unusable_field_as_not_reported(
     card: dict[str, Any],
 ) -> None:
-    """max_model_len 缺失 / null / 字符串 / 0 / 负数 / 布尔：一律 NOT_REPORTED。"""
+    """max_model_len 缺失 / null / 字符串 / 浮点 / 0 / 负数 / 布尔：一律 NOT_REPORTED。"""
     probe = await _probe_with(
         lambda _request: httpx.Response(200, json=_vllm_body([card])),
         CatalogTarget(base_url="http://127.0.0.1:8000/v1", model="m"),
@@ -154,12 +166,19 @@ async def test_treats_a_missing_or_unusable_field_as_not_reported(
     assert probe == CatalogProbe(None, CatalogOutcome.NOT_REPORTED, "")
 
 
-async def test_treats_a_model_absent_from_the_list_as_not_listed() -> None:
-    """列表中没有目标模型名的卡片：MODEL_NOT_LISTED、无数值。"""
+@pytest.mark.parametrize(
+    "card",
+    [
+        pytest.param(_vllm_card(id="other", max_model_len=8192), id="other-id"),
+        pytest.param(_vllm_card(max_model_len=4096), id="card-without-id"),
+    ],
+)
+async def test_treats_a_model_absent_from_the_list_as_not_listed(
+    card: dict[str, Any],
+) -> None:
+    """列表中没有目标模型名的卡片（含缺 id 的卡）：MODEL_NOT_LISTED、无数值。"""
     probe = await _probe_with(
-        lambda _request: httpx.Response(
-            200, json=_vllm_body([{"id": "other", "max_model_len": 8192}])
-        ),
+        lambda _request: httpx.Response(200, json=_vllm_body([card])),
         CatalogTarget(base_url="http://127.0.0.1:8000/v1", model="m"),
     )
     assert probe == CatalogProbe(None, CatalogOutcome.MODEL_NOT_LISTED, "")
@@ -214,10 +233,15 @@ async def test_an_unreachable_endpoint_is_not_a_prefill(
         pytest.param(None, "not-json", id="not-json"),
         pytest.param({"object": "list", "data": {"id": "m"}}, "data-mapping", id="data-mapping"),
         pytest.param({"object": "list", "data": ["card"]}, "card-string", id="card-string"),
+        pytest.param(
+            _vllm_body([_vllm_card(id=7, max_model_len=4096)]),
+            "card-id-not-a-string",
+            id="card-id-not-a-string",
+        ),
     ],
 )
 async def test_a_malformed_body_is_not_a_prefill(body: Any, instance: str) -> None:
-    """响应体非 JSON / data 非 list / 卡片非 mapping：一律 MALFORMED。"""
+    """响应体非 JSON / data 非 list / 卡片非 mapping / 卡片 id 非字符串：一律 MALFORMED。"""
     if instance == "not-json":
 
         def handler(_request: httpx.Request) -> httpx.Response:
@@ -241,7 +265,7 @@ async def test_the_request_carries_the_short_timeout() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         timeouts.append(request.extensions["timeout"])
-        return httpx.Response(200, json=_vllm_body([{"id": "m", "max_model_len": 8}]))
+        return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=8)]))
 
     client = httpx.AsyncClient(
         transport=httpx.MockTransport(handler), timeout=httpx.Timeout(30.0)
@@ -289,7 +313,7 @@ async def test_one_client_serves_every_target_and_is_closed() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(200, json=_vllm_body([{"id": "m", "max_model_len": 4096}]))
+        return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=4096)]))
 
     shared = _mock_client(handler)
     probes = fetch_context_lengths(
@@ -309,7 +333,7 @@ async def test_the_bridge_runs_inside_a_running_loop() -> None:
     """运行中事件循环内调用同步桥（async def 用例）：三个结果照常返回。"""
     client = _mock_client(
         lambda _request: httpx.Response(
-            200, json=_vllm_body([{"id": "m", "max_model_len": 4096}])
+            200, json=_vllm_body([_vllm_card(id="m", max_model_len=4096)])
         )
     )
     probes = fetch_context_lengths(
@@ -330,7 +354,7 @@ async def test_a_raising_probe_does_not_stop_the_others() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/a/models":
             raise RuntimeError("forced probe failure")
-        return httpx.Response(200, json=_vllm_body([{"id": "m", "max_model_len": 4096}]))
+        return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=4096)]))
 
     client = _mock_client(handler)
     probes = fetch_context_lengths(
@@ -355,7 +379,7 @@ async def test_no_key_material_in_the_outcome() -> None:
     probes.append(
         await _probe_with(
             lambda _request: httpx.Response(
-                200, json=_vllm_body([{"id": "m", "max_model_len": 4096}])
+                200, json=_vllm_body([_vllm_card(id="m", max_model_len=4096)])
             ),
             CatalogTarget(base_url="http://127.0.0.1:8000/v1", model="m", api_key=api_key),
         )
@@ -363,14 +387,14 @@ async def test_no_key_material_in_the_outcome() -> None:
     probes.append(
         await _probe_with(
             lambda _request: httpx.Response(
-                200, json=_vllm_body([{"id": "other", "max_model_len": 4096}])
+                200, json=_vllm_body([_vllm_card(id="other", max_model_len=4096)])
             ),
             CatalogTarget(base_url="http://127.0.0.1:8000/v1", model="m", api_key=api_key),
         )
     )
     probes.append(
         await _probe_with(
-            lambda _request: httpx.Response(200, json=_vllm_body([{"id": "m"}])),
+            lambda _request: httpx.Response(200, json=_vllm_body([_vllm_card(id="m")])),
             CatalogTarget(base_url="http://127.0.0.1:8000/v1", model="m", api_key=api_key),
         )
     )
@@ -432,19 +456,36 @@ async def test_no_key_material_in_the_outcome() -> None:
     assert api_key not in repr(CatalogTarget(base_url="u", model="m", api_key=api_key))
 
 
+async def test_a_malformed_base_url_is_unreachable() -> None:
+    """base_url 形态非法（InvalidURL 不是 HTTPError）：UNREACHABLE、零请求。"""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=8)]))
+
+    probe = await _probe_with(
+        handler, CatalogTarget(base_url="http://[::1:8000/v1", model="m")
+    )
+    assert probe == CatalogProbe(None, CatalogOutcome.UNREACHABLE, "InvalidURL")
+    assert calls == []
+
+
 @pytest.mark.parametrize(
     ("api_key_env", "env_value", "expected"),
     [
         pytest.param("", None, "", id="keyless-no-fallback"),
-        pytest.param("T47_PROBE_KEY", None, "fb", id="unset-var-falls-back"),
-        pytest.param("T47_PROBE_KEY", "resolved-value", "resolved-value", id="set-var-wins"),
+        pytest.param("CATALOG_PROBE_KEY", None, "fb", id="unset-var-falls-back"),
+        pytest.param(
+            "CATALOG_PROBE_KEY", "resolved-value", "resolved-value", id="set-var-wins"
+        ),
     ],
 )
 async def test_a_keyless_entry_gets_no_fallback_key(
     monkeypatch: pytest.MonkeyPatch, api_key_env: str, env_value: str | None, expected: str
 ) -> None:
     """免鉴权条目不读兜底；已声明条目未设变量时读兜底、已设变量时以变量为准。"""
-    monkeypatch.delenv("T47_PROBE_KEY", raising=False)
+    monkeypatch.delenv("CATALOG_PROBE_KEY", raising=False)
     if env_value is not None:
-        monkeypatch.setenv("T47_PROBE_KEY", env_value)
+        monkeypatch.setenv("CATALOG_PROBE_KEY", env_value)
     assert resolve_entry_api_key(api_key_env, fallback_api_key="fb") == expected

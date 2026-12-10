@@ -3,9 +3,14 @@
 定位：配置向导能力字段回填的**预填来源**——对缺口条目声明的端点发一次
 模型列表请求（``base_url`` 已含 ``/v1``，本模块只追加 ``/models`` 路径），
 取 ``id`` 与条目 ``model`` 精确相等的模型卡上的 ``max_model_len`` 整数。
-这是尽力而为的一面：端点不可达 / 错误状态 / 响应无法解析 / 模型不在
-列表 / 字段缺失或形态不可用，都只表现为**一种结果（outcome）**，绝不
-抛出、绝不中断向导；预填只是便利，问询照常进行。
+这是尽力而为的一面：**地址或端点造成的**任何失败（URL 形态非法 / 不可达 /
+错误状态 / 响应体畸形 / 模型不在列表 / 字段缺失或形态不可用）都只表现
+为**一种结果（outcome）**——不因这些原因抛出，也不中断向导；预填只是
+便利，问询照常进行。既非地址也非端点造成的异常（注入的 client 已关闭、
+值无法编码进请求头等）不在结果化范围内——原样离开本函数，由同步桥逐
+条目降级为 ``PROBE_FAILED``（向导不因此被打断，但探测函数本身不承诺
+「绝不抛出」）。响应体经 :mod:`packages.harness.llm.model_catalog_models`
+的 wire 模型类型化解析（Model Classes 优先于裸 dict——传输客户端同例）。
 
 边界（与传输客户端分工）：:class:`packages.harness.llm.client.LlmHttpClient`
 是 chat / embeddings 的传输面（重试 / 熔断 / 流式）；读一次模型列表是
@@ -31,6 +36,7 @@ from typing import Any, Final
 import httpx
 
 from packages.harness.config.models import PoolsConfig
+from packages.harness.llm.model_catalog_models import WireModelList
 from packages.harness.pools.http_pool import build_shared_http_client
 
 __all__ = [
@@ -44,7 +50,9 @@ __all__ = [
 #: 模型列表路由（条目 ``base_url`` 已含 ``/v1``——本模块只追加这一段路径）。
 _CATALOG_PATH: Final[str] = "/models"
 
-#: 单条目探测超时（秒——交互向导中运维在等待；尽力而为，不重试）。
+#: 单条目探测超时（秒）：``httpx.Timeout(5.0)`` 对 connect / read / write /
+#: pool **各步分别限时**——不是整个请求的总上限（响应体缓慢到达时读超时
+#: 会被逐步重置）。交互向导中运维在等待；尽力而为，不重试。
 _CATALOG_REQUEST_TIMEOUT_SECONDS: Final[float] = 5.0
 
 
@@ -101,7 +109,14 @@ async def probe_context_length(
         http_client: 注入的共享 ``httpx.AsyncClient``。
 
     Returns:
-        探测结果（任何失败都是一种结果——本函数不向调用方抛异常）。
+        探测结果——地址或端点造成的任何失败（URL 形态非法 / 不可达 /
+        错误状态 / 响应体畸形 / 模型不在列表 / 字段缺失或形态不可用）
+        都是一种结果，不是异常。
+
+    Raises:
+        Exception: 既非地址也非端点造成的异常原样上抛（注入的 client
+            已关闭、值无法编码进请求头等）——同步桥逐条目降级为
+            ``PROBE_FAILED``，调用方向导不被打断。
     """
     if not target.base_url or not target.model:
         return CatalogProbe(None, CatalogOutcome.NO_ENDPOINT)
@@ -115,25 +130,24 @@ async def probe_context_length(
             headers=headers,
             timeout=httpx.Timeout(_CATALOG_REQUEST_TIMEOUT_SECONDS),
         )
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        # InvalidURL 不是 HTTPError 子类：条目模型对 base_url 只做非空
+        # 校验，形态非法的地址在这里以结果化落地（不可达面）。
         return CatalogProbe(None, CatalogOutcome.UNREACHABLE, type(exc).__name__)
     if response.status_code != 200:
         return CatalogProbe(None, CatalogOutcome.HTTP_ERROR, f"HTTP {response.status_code}")
     try:
-        body = response.json()
+        wire_list = WireModelList.model_validate_json(response.content)
     except ValueError:
+        # ValidationError（ValueError 子类）与 JSON 解码错误同面：响应体
+        # 非 JSON、缺 data、data 非 list、卡片非 mapping、卡片 id 非字符串
+        # ——一律按畸形结果化（OpenAI schema 要求 id 为字符串）。
         return CatalogProbe(None, CatalogOutcome.MALFORMED)
-    if not isinstance(body, dict) or not isinstance(body.get("data"), list):
-        return CatalogProbe(None, CatalogOutcome.MALFORMED)
-    cards = body["data"]
-    if any(not isinstance(card, dict) for card in cards):
-        return CatalogProbe(None, CatalogOutcome.MALFORMED)
-    for card in cards:
-        if card.get("id") == target.model:
-            value = card.get("max_model_len")
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    for card in wire_list.data:
+        if card.id == target.model:
+            if card.max_model_len is None or card.max_model_len < 1:
                 return CatalogProbe(None, CatalogOutcome.NOT_REPORTED)
-            return CatalogProbe(value, CatalogOutcome.REPORTED)
+            return CatalogProbe(card.max_model_len, CatalogOutcome.REPORTED)
     return CatalogProbe(None, CatalogOutcome.MODEL_NOT_LISTED)
 
 
