@@ -584,6 +584,7 @@ tests = [
     "tests/unit/test_config_env_names.py::test_whitespace_only_env_name_is_refused",
     "tests/unit/test_config_env_names.py::test_optional_env_name_may_stay_blank",
     "tests/unit/test_config_env_names.py::test_sub_config_alone_tolerates_a_blank_name_until_aggregated",
+    "tests/unit/test_config_env_names.py::test_invisible_only_env_name_is_refused",
     "tests/unit/test_tools_sandbox_settings.py::TestValidation::test_token_env_must_be_non_empty",
     "tests/unit/test_tools_browser_sidecar_settings.py::TestValidation::test_token_env_must_be_non_empty",
 ]

@@ -99,7 +99,7 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 
 ### 环境变量名字段（间接引用）
 
-七个分节字段持有的是**密钥所在环境变量的名字**而非密钥本值：`SERVER_ADMIN_TOKEN_ENV` / `TELEGRAM_BOT_TOKEN_ENV` / `QQ_ACCESS_TOKEN_ENV` / `QQ_WEBHOOK_TOKEN_ENV` / `WECOM_SECRET_ENV` / `TOOLS_SANDBOX_TOKEN_ENV` / `TOOLS_BROWSER_SIDECAR_TOKEN_ENV`。规则以类型声明一次（`env_names.py` 的 `EnvVarName` 注解——校验、生成器、向导三个消费面读同一声明）：名字留空（含纯空白）不是「鉴权关闭」而是配置不完整。
+七个分节字段持有的是**密钥所在环境变量的名字**而非密钥本值：`SERVER_ADMIN_TOKEN_ENV` / `TELEGRAM_BOT_TOKEN_ENV` / `QQ_ACCESS_TOKEN_ENV` / `QQ_WEBHOOK_TOKEN_ENV` / `WECOM_SECRET_ENV` / `TOOLS_SANDBOX_TOKEN_ENV` / `TOOLS_BROWSER_SIDECAR_TOKEN_ENV`。规则以类型声明一次（`env_names.py` 的 `EnvVarName` 注解——校验、生成器、向导三个消费面读同一声明）：名字留空（含纯空白，也含仅由不可见字符构成的名字——零宽空格 U+200B / BOM U+FEFF / 词连接符 U+2060 等格式字符在消费点解析为空 token，与留空同罪）不是「鉴权关闭」而是配置不完整。
 
 强制点在聚合器 `Settings`：生产上唯一的构造路径是模块级单例 `settings`（`build_isolated_settings` 是测试与工具的隔离构造工厂，没有生产调用方，规则同样覆盖）。子配置单独构造时容忍留空（生产路径不单独构造子配置），聚合进 `Settings` 即拒绝——`Settings()` 抛 pydantic `ValidationError`，校验消息逐键点名并附声明默认值（如 `SERVER_ADMIN_TOKEN_ENV（可填 ADMIN_AUTH_TOKEN）`）。导入 `config.models` 不构造聚合器与单例——各子配置的缺省实例仍在导入期构造并读取环境，所以其它配置错误仍会在导入期以 pydantic 的原始回溯暴露；名字字段留空这一类不再让导入本身失败，配置不完整的目录里向导与工具仍可导入本模块。模块级 `settings` 在首次访问时经模块级 `__getattr__` 构建并缓存；首次访问把上述校验失败收敛为一条 `BusinessException(CONFIG_INVALID)` 拒绝启动（消息含违规键名，不携带 pydantic 的输入值转储）。
 
@@ -454,7 +454,7 @@ pixi run setup -- --non-interactive  # 使用模板默认值（CI/自动化）
 
 主流程：读取 `.env.example` 解析字段 → 已有 `.env` 现值作默认 → 按步骤收集输入（敏感字段 getpass 隐藏 / 布尔 Y·n / 数字校验）→ 摘要（敏感打码）→ 确认后写入 `.env`（值替换）+ `config.yaml` / `extensions_config.json`（模板复制）→ **能力字段回填**（见下）。字段中文标签从 Settings 各分节 `Field(description=...)` 内省（`wizard_ui._FIELD_LABELS`）——与配置模型零漂移。测试经 `answers` 注入式应答驱动（全量注入面，零真实交互）。
 
-环境变量名字段（七个必填 `*_ENV` 与可选的 `SEEKDB_PASSWORD_ENV`，见「环境变量名字段（间接引用）」一节）不按敏感字段隐藏——名字不是密钥：明文提示并显示当前值、经普通输入读取；应答与当前值同时留空时提示补填并重询（上限三次）；写任何文件之前对收集值整体检查一次（真实运行在写入前、`--dry-run` 在预览前，同一检查点）——必填名字键仍有留空即逐键点名（附声明默认值）并退出 1，不写任何文件（键缺席不算留空——模板未承载的键在构造期回落声明默认值，聚合校验兜底）。
+环境变量名字段（七个必填 `*_ENV` 与可选的 `SEEKDB_PASSWORD_ENV`，见「环境变量名字段（间接引用）」一节）不按敏感字段隐藏——名字不是密钥：明文提示并显示当前值、经普通输入读取；应答与当前值同时留空时提示补填并重询（上限三次）。名字是否留空以**服务读取到的值为准**判断——既有 `.env` 的现值与写入文本都经 python-dotenv（pydantic-settings 底层同一解析器）解码引号与行内注释后再判定：`TELEGRAM_BOT_TOKEN_ENV=""`（含 `=''` / `="   "`）与 `KEY=  # note` 这类行在原文里非空、解码后为空，按留空拒绝，不写任何文件；交互输入的应答同样先解码再落盘（带引号输入写入裸名字）。写任何文件之前对收集值整体检查一次（真实运行在写入前、`--dry-run` 在预览前，同一检查点）——必填名字键仍有留空即逐键点名（附声明默认值）并退出 1，不写任何文件（键缺席不算留空——模板未承载的键在构造期回落声明默认值，聚合校验兜底）。
 
 ### 能力字段回填（wizard_limits.py）
 

@@ -39,12 +39,15 @@ extensions_config.example.json 模板生成最终配置文件。
     名字字段承载密钥所在环境变量的名字而非密钥本值，不当敏感字段隐藏：
     明文提示并显示当前值，经普通输入读取；应答与当前值同时为空白时
     提示补填并重新询问（上限与布尔提示同——``_BOOL_PROMPT_MAX_ATTEMPTS``），
-    上限内仍空白则按留空继续（由写入前检查统一裁决）。
+    上限内仍空白则按留空继续（由写入前检查统一裁决）。留空以服务读取
+    ``.env`` 的解码值为准（python-dotenv 解码引号与行内注释；仅不可见
+    字符的名字同罪）。
 
 写入前必填名字检查契约:
     ``run_wizard`` 在写任何文件之前对收集值整体检查一次（真实运行在
     ``write_config_files`` 之前、``--dry-run`` 在预览之前）：模板承载的
-    必填名字键仍有留空（含纯空白）即逐键点名（附声明默认值）并以
+    必填名字键仍有留空（含纯空白与仅不可见字符，按写入文本的解码值判定
+    ——与服务的读取形态一致）即逐键点名（附声明默认值）并以
     ``_print_error`` 报告后 ``sys.exit(1)``——不写任何文件。键缺席不算
     留空（模板未承载的键在构造期回落声明默认值，聚合校验兜底）。
 
@@ -71,7 +74,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from packages.harness.config import wizard_paths
-from packages.harness.config.env_names import required_env_name_defaults
+from packages.harness.config.env_names import is_blank_env_name, required_env_name_defaults
 from packages.harness.config.wizard_fields import (
     EnvField,
     _is_numeric_value,
@@ -84,9 +87,11 @@ from packages.harness.config.wizard_generators import (
 )
 from packages.harness.config.wizard_limits import back_fill_model_limits
 from packages.harness.config.wizard_parsers import (
+    decode_env_value,
     parse_env_template,
     parse_json_template,
     parse_yaml_template,
+    read_env_file_values,
 )
 from packages.harness.config.wizard_ui import (
     _Color,
@@ -124,7 +129,9 @@ def _prompt_field(
     - 敏感字段使用 getpass（隐藏输入）
     - 环境变量名字段按普通必填文本处理：明文显示当前值；应答与当前值
       同时为空白时提示补填并重新询问（上限 ``_BOOL_PROMPT_MAX_ATTEMPTS``
-      次），上限内仍空白按留空继续（写入前检查统一裁决）
+      次），上限内仍空白按留空继续（写入前检查统一裁决）。应答按服务
+      读取 ``.env`` 的同一解码器解码（引号 / 行内注释），留空判定用
+      解码后的值
     - 布尔字段严格解析 y/yes/true/n/no/false（大小写不敏感）：空输入
       保留当前值；非法输入重新提示（连续 ``_BOOL_PROMPT_MAX_ATTEMPTS``
       次无效后按 ``n`` 处理并提示）
@@ -172,15 +179,16 @@ def _prompt_field(
     else:
         new_val = read_line(prompt_text).strip()
         if field.is_env_name:
+            new_val = decode_env_value(new_val)
             declared_default = required_env_name_defaults().get(field.key, "")
             for _attempt in range(_BOOL_PROMPT_MAX_ATTEMPTS - 1):
-                if new_val or current_value.strip():
+                if not is_blank_env_name(new_val) or not is_blank_env_name(current_value):
                     break
                 _print_info(
                     f"{field.key} 是环境变量名字段，不能留空——"
                     f"填密钥所在环境变量的名字，如 {declared_default}。"
                 )
-                new_val = read_line(prompt_text).strip()
+                new_val = decode_env_value(read_line(prompt_text).strip())
 
     if not new_val:
         return current_value
@@ -282,12 +290,14 @@ def _make_overwrite_confirm(
 def _refuse_blank_env_names(values: dict[str, str]) -> None:
     """写入前对收集值做一次必填名字字段检查（留空即退出 1，不写任何文件）。
 
-    模板承载的必填名字键仍有留空（含纯空白）即逐键点名（附声明默认值）
-    并退出——键缺席不算留空（模板未承载的键在构造期回落声明默认值，
-    聚合校验兜底）。
+    模板承载的必填名字键仍有留空（含纯空白与仅不可见字符）即逐键点名
+    （附声明默认值）并退出——键缺席不算留空（模板未承载的键在构造期
+    回落声明默认值，聚合校验兜底）。判定对象是写入文本经服务同一解码器
+    解码后的值（python-dotenv 解码引号与行内注释）——向导与服务对
+    「值是什么」不能有分歧。
 
     Args:
-        values: 已收集的字段值映射（键 → 值）。
+        values: 已收集的字段值映射（键 → 值，写入时 ``=`` 右侧原文）。
 
     Raises:
         SystemExit: 任一模板承载的必填名字键值为空白（退出码 1）。
@@ -295,7 +305,7 @@ def _refuse_blank_env_names(values: dict[str, str]) -> None:
     blanks = [
         (key, default)
         for key, default in required_env_name_defaults().items()
-        if key in values and not values[key].strip()
+        if key in values and is_blank_env_name(decode_env_value(values[key]))
     ]
     if not blanks:
         return
@@ -365,10 +375,16 @@ def run_wizard(
 
     # 加载已有 .env 值作为默认值
     existing_values: dict[str, str] = {}
+    decoded_name_values: dict[str, str] = {}
     if wizard_paths.ENV_FILE.exists():
         _print_info("检测到已有 .env 文件，将以现有值作为默认值。")
         existing_fields = parse_env_template(wizard_paths.ENV_FILE)
         existing_values = {f.key: f.default for f in existing_fields}
+        # 必填名字键的现值以服务读取 .env 的同一解码器解码后的值为准
+        # （引号 / 行内注释解码后再判断留空——向导与服务对值形态不能有
+        # 分歧）；其余字段保持原文。
+        decoded_name_values = read_env_file_values(wizard_paths.ENV_FILE)
+    required_name_keys = required_env_name_defaults()
 
     # 按步骤收集用户输入
     use_defaults = dry_run or non_interactive
@@ -381,7 +397,10 @@ def run_wizard(
         for f in fields:
             if not any(f.key.startswith(p) for p in prefixes):
                 continue
-            current = existing_values.get(f.key, f.default)
+            if f.key in required_name_keys:
+                current = decoded_name_values.get(f.key, decode_env_value(f.default))
+            else:
+                current = existing_values.get(f.key, f.default)
             if injected is not None:
                 injected_raw = injected.get(f.key, "")
                 if f.field_type == "boolean" and injected_raw:

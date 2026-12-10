@@ -4,9 +4,9 @@
 ``QQ_ACCESS_TOKEN_ENV`` / ``QQ_WEBHOOK_TOKEN_ENV`` / ``WECOM_SECRET_ENV`` /
 ``TOOLS_SANDBOX_TOKEN_ENV`` / ``TOOLS_BROWSER_SIDECAR_TOKEN_ENV``）持有的是
 **密钥所在环境变量的名字**而非密钥本值——密钥永不落配置树，配置只间接引用。
-名字留空（含纯空白）不是「关闭」而是配置不完整：聚合器 ``Settings`` 在构造期
-统一拒绝（见 ``Settings._require_env_names``）；模板生成器照常下发声明默认值；
-配置向导按普通必填字段询问。
+名字留空（含纯空白与仅含不可见字符）不是「关闭」而是配置不完整：聚合器
+``Settings`` 在构造期统一拒绝（见 ``Settings._require_env_names``）；模板
+生成器照常下发声明默认值；配置向导按普通必填字段询问。
 
 本模块只承载标记类型与遍历辅助。pydantic 忽略它不认识的注解元数据——
 ``Annotated[str, _EnvVarName()]`` 的标记实例原样落入 ``FieldInfo.metadata``，
@@ -32,6 +32,7 @@ __all__ = [
     "declared_env_name_keys",
     "env_key_of",
     "find_blank_env_names",
+    "is_blank_env_name",
     "is_env_name_field",
     "iter_env_name_fields",
     "required_env_name_defaults",
@@ -184,11 +185,33 @@ def _walk_model_instances(instance: BaseModel) -> Iterator[BaseModel]:
             yield from _walk_model_instances(value)
 
 
+def is_blank_env_name(value: object) -> bool:
+    """判断名字值是否视为留空（聚合校验与向导共用的唯一判定）。
+
+    三种形态同罪：非 ``str``；``strip()`` 后为空（纯空白与空串）；仅含
+    不可见字符（``str.isprintable()`` 为 ``False``——零宽空格 U+200B /
+    BOM U+FEFF / 词连接符 U+2060 等格式字符不可见，纯不可见名字在消费点
+    解析为空 token，与留空同属一类故障）。
+
+    Args:
+        value: 待判定的字段值（任意类型——非字符串一律视为留空）。
+
+    Returns:
+        视为留空返回 ``True``。
+    """
+    if not isinstance(value, str):
+        return True
+    if not value.strip():
+        return True
+    return not value.isprintable()
+
+
 def find_blank_env_names(instance: BaseModel) -> list[tuple[str, str]]:
     """找出实例树上留空的必填名字字段。
 
-    只看必填名字字段（声明默认值 strip 后非空）；字段值 strip 后为空白（或
-    非 ``str``）即视为留空——纯空白与空串同罪。
+    只看必填名字字段（声明默认值 strip 后非空）；字段值经
+    :func:`is_blank_env_name` 判定为留空即上榜——非字符串、纯空白、空串
+    与仅含不可见字符同罪。
 
     Args:
         instance: 聚合器或任意子配置实例。
@@ -203,6 +226,6 @@ def find_blank_env_names(instance: BaseModel) -> list[tuple[str, str]]:
             if not (isinstance(default, str) and default.strip()):
                 continue
             value = getattr(sub_instance, field_name)
-            if not isinstance(value, str) or not value.strip():
+            if is_blank_env_name(value):
                 blanks.append((env_key_of(sub_instance.__class__, field_name), default))
     return blanks

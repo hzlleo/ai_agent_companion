@@ -95,16 +95,20 @@ def _run_python(
     )
 
 
-@pytest.mark.parametrize("blank_key", sorted(_AGGREGATE_READ_PATHS))
+@pytest.mark.parametrize(
+    ("blank_key", "declared_default"),
+    sorted(required_env_name_defaults().items()),
+)
 async def test_blank_required_env_name_refuses_settings(
-    blank_key: str, monkeypatch: pytest.MonkeyPatch
+    blank_key: str, declared_default: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """任一必填名字键在进程环境留空：读取该键的 Settings 构造即拒绝并点名。"""
+    """任一必填名字键在进程环境留空：读取该键的 Settings 构造即拒绝并点名键与默认值。"""
     monkeypatch.setenv(blank_key, "")
     aggregate_kwargs = _AGGREGATE_READ_PATHS[blank_key]()
     with pytest.raises(ValidationError) as exc_info:
         Settings(**aggregate_kwargs)
     assert blank_key in str(exc_info.value)
+    assert f"（可填 {declared_default}）" in str(exc_info.value)
 
 
 async def test_every_blank_required_env_name_is_named_at_once(
@@ -153,6 +157,23 @@ async def test_sub_config_alone_tolerates_a_blank_name_until_aggregated() -> Non
     assert "SERVER_ADMIN_TOKEN_ENV" in str(exc_info.value)
 
 
+@pytest.mark.parametrize("invisible_char", ["\u200b", "\ufeff", "\u2060"])
+async def test_invisible_only_env_name_is_refused(invisible_char: str) -> None:
+    """仅含不可见字符的名字与留空同罪：聚合构造期拒绝并点名该键。"""
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(server=ServerConfig(admin_token_env=invisible_char))
+    assert "SERVER_ADMIN_TOKEN_ENV" in str(exc_info.value)
+
+
+async def test_the_singleton_is_built_once_and_cached() -> None:
+    """单例首次访问构建并缓存：同进程重复访问为同一实例且模块全局落位。"""
+    import packages.harness.config.models as models_module
+
+    first = models_module.settings
+    assert models_module.settings is first
+    assert "settings" in vars(models_module)
+
+
 async def test_importing_the_models_module_does_not_construct_settings(
     tmp_path: Path,
 ) -> None:
@@ -181,6 +202,7 @@ async def test_first_access_of_the_singleton_refuses_with_a_named_error(
     completed = _run_python(code, env_extra, tmp_path)
     assert completed.returncode != 0
     assert "SERVER_ADMIN_TOKEN_ENV" in completed.stderr
+    assert "（可填 ADMIN_AUTH_TOKEN）" in completed.stderr
     assert "拒绝启动" in completed.stderr
     assert "input_value" not in completed.stderr
 

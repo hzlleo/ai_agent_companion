@@ -815,10 +815,77 @@ async def test_wizard_refuses_to_write_when_a_required_env_name_is_blank(
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
     assert "TELEGRAM_BOT_TOKEN_ENV" in captured.out
-    assert "TELEGRAM_BOT_TOKEN" in captured.out
+    assert "（可填 TELEGRAM_BOT_TOKEN）" in captured.out
     assert existing.read_text(encoding="utf-8") == original
     assert not (tmp_path / "w.yaml").exists()
     assert not (tmp_path / "w.json").exists()
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        pytest.param('""', id="double-quoted-empty"),
+        pytest.param("''", id="single-quoted-empty"),
+        pytest.param('"   "', id="double-quoted-spaces"),
+        pytest.param("  # left blank on purpose", id="inline-comment"),
+        pytest.param(" #todo", id="todo-comment"),
+    ],
+)
+async def test_wizard_refuses_quoted_and_commented_blank_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    raw_value: str,
+) -> None:
+    """既有 .env 的名字键为引号空值或行内注释：按服务解码值判留空，退出 1 零写盘。"""
+    existing = tmp_path / "w.env"
+    existing.write_text(f"TELEGRAM_BOT_TOKEN_ENV={raw_value}\n", encoding="utf-8")
+    original = existing.read_text(encoding="utf-8")
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", existing)
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_wizard(non_interactive=True)
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "TELEGRAM_BOT_TOKEN_ENV" in captured.out
+    assert "（可填 TELEGRAM_BOT_TOKEN）" in captured.out
+    assert existing.read_text(encoding="utf-8") == original
+    assert not (tmp_path / "w.yaml").exists()
+    assert not (tmp_path / "w.json").exists()
+
+
+async def test_wizard_refuses_an_injected_quoted_blank_env_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """注入式应答给出带引号的空名字（原始文本非空）：写入前按解码值判留空，退出 1 零写盘。"""
+    out_env = tmp_path / "w.env"
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_wizard(answers={'TELEGRAM_BOT_TOKEN_ENV': '""'}, confirm="y")
+    assert exc_info.value.code == 1
+    assert "（可填 TELEGRAM_BOT_TOKEN）" in capsys.readouterr().out
+    assert not out_env.exists()
+    assert not (tmp_path / "w.yaml").exists()
+    assert not (tmp_path / "w.json").exists()
+
+
+async def test_wizard_writes_a_decoded_env_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """既有 .env 的名字键带引号：非交互按服务解码值写入（引号不落盘）。"""
+    out_env = tmp_path / "w.env"
+    out_env.write_text('TELEGRAM_BOT_TOKEN_ENV="MY_TOKEN"\n', encoding="utf-8")
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+
+    run_wizard(non_interactive=True)
+    assert "TELEGRAM_BOT_TOKEN_ENV=MY_TOKEN" in out_env.read_text(encoding="utf-8")
 
 
 async def test_wizard_reasks_a_blank_env_name_then_aborts(
@@ -858,17 +925,40 @@ async def test_wizard_reasks_a_blank_env_name_then_aborts(
 async def test_wizard_accepts_a_typed_env_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """注入非空名字应答：该值写进 .env（普通必填文本语义）。"""
+    """交互输入非空名字：该值经名字字段分支写进 .env（普通必填文本语义）。"""
     out_env = tmp_path / "w.env"
     monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
     monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
     monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
 
-    run_wizard(
-        non_interactive=False,
-        answers={"TELEGRAM_BOT_TOKEN_ENV": "MY_TELEGRAM_TOKEN"},
-        confirm="y",
-    )
+    def _typed_input(prompt: str) -> str:
+        if "TELEGRAM_BOT_TOKEN_ENV" in prompt:
+            return "MY_TELEGRAM_TOKEN"
+        return ""
+
+    monkeypatch.setattr("builtins.input", _typed_input)
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "")
+    run_wizard(non_interactive=False, confirm="y")
+    assert "TELEGRAM_BOT_TOKEN_ENV=MY_TELEGRAM_TOKEN" in out_env.read_text(encoding="utf-8")
+
+
+async def test_wizard_decodes_a_typed_quoted_env_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """交互输入带引号的名字应答：按服务解码值写入（引号不落盘）。"""
+    out_env = tmp_path / "w.env"
+    monkeypatch.setattr(wizard_paths, "ENV_FILE", out_env)
+    monkeypatch.setattr(wizard_paths, "CONFIG_FILE", tmp_path / "w.yaml")
+    monkeypatch.setattr(wizard_paths, "EXTENSIONS_FILE", tmp_path / "w.json")
+
+    def _typed_input(prompt: str) -> str:
+        if "TELEGRAM_BOT_TOKEN_ENV" in prompt:
+            return '"MY_TELEGRAM_TOKEN"'
+        return ""
+
+    monkeypatch.setattr("builtins.input", _typed_input)
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "")
+    run_wizard(non_interactive=False, confirm="y")
     assert "TELEGRAM_BOT_TOKEN_ENV=MY_TELEGRAM_TOKEN" in out_env.read_text(encoding="utf-8")
 
 

@@ -6,12 +6,12 @@
 2. The user's decision, verbatim: 「“SERVER_ADMIN_TOKEN_ENV 留空时配置模块导入即崩” 之后修为 Fail-Closed/Fail-Fast/拒绝启动。」 and, between a rule in code and a generator that never emits blank values, 「统一加规则」. So a blank name is neither "authentication off" nor a silent default: the service refuses to start, and the rule is written once for the whole class.
 3. The root cause is a conflation. Both the template generator and the wizard decide that a key is a secret when its *name* contains `password` / `secret` / `token` / `api_key`. The seven keys hold names, not secrets, and they match. The generator therefore blanks their defaults; the wizard hides them as passwords.
 4. The rule is declared once, as a type: a field typed `EnvVarName` holds the name of an environment variable. Three consumers read that declaration and none of them guesses from the key's spelling any more — the validation, the generator, the wizard.
-5. Enforcement: no `Settings` instance can exist with a blank required name; whitespace counts as blank. Every production path goes through `Settings` — the module-level singleton and the isolated builder.
-6. The clean face: importing the configuration module no longer constructs the singleton (so the wizard runs in a directory whose `.env` is broken), and the first access that finds the configuration invalid raises one named `CONFIG_INVALID` — the keys and what to fill — instead of pydantic's dump.
+5. Enforcement: no `Settings` built through validation can exist with a blank required name; whitespace counts as blank, and so does a name made only of invisible characters. The module-level singleton is the only place a `Settings` is built in production. (`model_construct`, `model_copy(update=…)` and attribute assignment bypass the validator; no production code uses them.)
+6. The clean face: importing the configuration module no longer constructs the singleton (so the wizard runs in a directory whose `.env` is broken) — the sub-configurations' defaults are still built at import and read the environment, so any other invalid value still fails there (§7) — and the first access that finds the configuration invalid raises one named `CONFIG_INVALID` — the keys and what to fill — instead of pydantic's dump.
 7. The template stops shipping the fault as a consequence of the same declaration: a name field's default is not a secret, so the generator emits it (`SERVER_ADMIN_TOKEN_ENV=ADMIN_AUTH_TOKEN`). The rule still stands — an operator who blanks a name by hand is refused.
 8. The wizard treats a name field as an ordinary required field: shown in plain text, re-asked when left blank, and checked once more before anything is written; a violation exits 1 with the keys named and writes nothing.
 9. Request-time behaviour does not change. The document comment 「空 = 开发/测试鉴权关闭」 — untrue since the field was written — is corrected: what switches authentication off is an empty token *value* behind a name that must be given.
-10. Tests: twenty-two backend cases — three of them run a fresh interpreter in a controlled environment, so that the test root's hard overrides cannot hide the fault again; the template's shipped form and the wizard's own output are both fed through startup. The matrix has thirteen rows: eleven written before the implementation, two added at the review of the delivery.
+10. Tests: thirty-three backend cases — three of them run a fresh interpreter in a controlled environment, so that the test root's hard overrides cannot hide the fault again; the template's shipped form and the wizard's own output are both fed through startup. The matrix has twenty-one rows: eleven written before the implementation, ten added across the two reviews of the delivery.
 11. Out of this slice: any other invalid value still crashes the import (the aggregator's field defaults are built at import — an observation, §7); the three follow-ups the user added on 2026-12-09 (the wizard's pre-fill and the faults outside the gap entries, the console's edit mode); the derived-limits work.
 12. Commits as landed: ledger first (`d6b960f`), then this book, the implementation, the review records; the LEDGER slice record last.
 
@@ -79,10 +79,11 @@ def env_key_of(model_cls: type[BaseModel], field_name: str) -> str      # env_pr
 def iter_env_name_fields(model_cls: type[BaseModel]) -> Iterator[tuple[str, FieldInfo]]
 def required_env_name_defaults() -> dict[str, str]     # env key -> declared default, for every name field reachable from Settings whose declared default is not blank
 def declared_env_name_keys() -> frozenset[str]     # env keys of every declared name field reachable from Settings, required or optional
-def find_blank_env_names(instance: BaseModel) -> list[tuple[str, str]]   # (env key, declared default) of every reachable required name field whose value is blank after strip
+def is_blank_env_name(value: object) -> bool     # not a str, blank after strip, or not printable — the one definition, used by the walk and by the wizard
+def find_blank_env_names(instance: BaseModel) -> list[tuple[str, str]]   # (env key, declared default) of every reachable required name field whose value is blank
 ```
 
-- The seven fields take the type — `admin_token_env: EnvVarName = Field(default="ADMIN_AUTH_TOKEN", description=…)` — and lose `min_length=1`: the rule replaces it and is stricter (whitespace is blank).
+- The seven fields take the type — `admin_token_env: EnvVarName = Field(default="ADMIN_AUTH_TOKEN", description=…)` — and lose `min_length=1`: the rule replaces it and is stricter (whitespace is blank, and so is a name made only of invisible characters — U+200B, U+FEFF or U+2060 pass `strip()` and resolve to an empty token, the same fail-open class; the first review found it).
 - **Required** means: the field's declared default is not blank. `SeekDBSettings.password_env` is declared with the optional form, `OptionalEnvVarName` (default `None`); it is a name field, optional by that definition, and the rule leaves it alone. A new name field is covered by declaring the type — the required or the optional one; nothing else has to be registered. (At the review of the delivery that field was still undeclared: the optional branch of the walk was dead code and N4 could not fail under any mutation. Declared since — §7.)
 - The walk follows pydantic model fields recursively — `Settings` → `ChannelsSettings` → `TelegramSettings` — so the rule is not a list of seven.
 - `env_key_of` uses the class's `env_prefix` and the field name. None of the seven declares a validation alias; a field that does would need the generator's alias logic, and the docstring says so.
@@ -93,10 +94,11 @@ A `mode="after"` model validator on `Settings`: `find_blank_env_names(self)` non
 
 **Why the aggregate and not each field.** The field default of every sub-configuration is constructed while the `Settings` class body runs (§0.2). A constraint on the field itself is a crash at import of `config.models` — the very thing being removed — and it leaves the wizard dead in a broken directory. At the aggregate the rule holds wherever a `Settings` can come from (§0.2: the singleton in production, `build_isolated_settings` for the tests and the tools), and the import stays clean. The refusal's face depends on the road: `Settings()` raises pydantic's `ValidationError` — fail-closed all the same, its message naming every key with its default — and the singleton's first access turns that into the named `CONFIG_INVALID` (§1.3). The price is stated and tested (N5): a sub-configuration constructed on its own with a blank name exists until it is aggregated. No production code constructs one on its own. And two existing cases that pinned the constraint on the field move to the aggregate with it (§3.2).
 
-### §1.3 Import does not construct; the first access refuses by name — `models.py`
+### §1.3 Import does not construct the singleton; the first access refuses by name — `models.py`
 
 - `settings = Settings()` (line 1695) goes. In its place: `if TYPE_CHECKING: settings: Settings` and a module-level `__getattr__(name)` (PEP 562) that, for `"settings"`, builds `Settings()`, stores it in the module's globals and returns it; anything else raises `AttributeError`. `from packages.harness.config.models import settings` keeps working in all fifteen importers and keeps its type for mypy.
 - The build is guarded: a `ValidationError` becomes `BusinessException(code=CONFIG_INVALID, message="配置不完整或非法，拒绝启动：" + <every location and message>`, `details={"errors": [{"loc", "msg", "type"}…]})`, raised `from None`. The exception at the bottom of the trace names the keys; pydantic's input dump is gone. This is the codebase's own shape for a startup refusal (§0.2, the precedent), reached one step earlier than the lifespan.
+- The reason in that message is cut at 2000 characters (the first version cut at 400; the seven keys alone take 376, so an eighth would have lost the tail — the first review found it).
 - `format_validation_reason(exc, limit)` moves from `loader.py:349` to a new module `backend/src/packages/harness/config/validation_reason.py` — `models` cannot import the loader (the loader imports `models`) — and the loader imports it back, so `loader.format_validation_reason` and the docs table row that names it keep resolving; the row's text says where it lives.
 
 ### §1.4 The generator stops mistaking a name for a secret — `scripts/generate_examples_helpers.py`, `scripts/generate_examples_env.py`
@@ -110,6 +112,8 @@ A `mode="after"` model validator on `Settings`: `find_blank_env_names(self)` non
 - One predicate decides what the wizard treats as a secret: `wizard_fields.is_sensitive_env_key(key)` — the key's spelling matches a sensitive part *and* the key is not a declared name field (`declared_env_name_keys()`: a name is no secret whether it is required or optional). `EnvField.is_sensitive` reads it, and so does the summary's `mask_sensitive` (`wizard_generators.py`), so a name is asked in plain text and shown in plain text; the first version of this book fixed the asking and left the summary masking by spelling alone. A new `is_env_name` property says which fields are names. The prompt shows the current value in plain text and reads with `input`, not `getpass`.
 - `_prompt_field`, for a name field whose answer and current value are both blank: prints 「{key} 是环境变量名字段，不能留空——填密钥所在环境变量的名字，如 {declared default}。」 and asks again, up to `_BOOL_PROMPT_MAX_ATTEMPTS` times, then returns the blank.
 - `run_wizard` checks the collected values once before anything is written — in the real run before `write_config_files`, in `--dry-run` before the preview: `required_env_name_defaults()` keys whose value in `values` is blank after strip → `_print_error` naming each key with its conventional default, `sys.exit(1)`, no file touched. Non-interactive mode reaches the same check with the template's or the existing file's values.
+
+- Blank is judged on the value the service reads, not on raw text (added after the first review). `parse_env_template` keeps everything after `=` as text, while python-dotenv — the reader behind pydantic-settings — decodes quotes and inline comments: an existing `KEY=""` or `KEY=  # note` was "not blank" for the wizard and blank for the next process, and `KEY= #todo` was written back, its leading space stripped, as a name that starts the service with authentication off. Now `wizard_parsers.read_env_file_values(path)` and `decode_env_value(raw)` use that same reader: a required name's current value is the decoded value from the existing file (or the decoded template default), a typed answer is decoded, and the pre-write check judges `decode_env_value` of the text exactly as it will be written after `=`. Two layers, each with its case: the load-time decode is the only one that catches an inline comment — the wizard's own line parser strips the leading space and turns the comment into a name — and the check-time decode is the one that catches raw text reaching the check from elsewhere, an injected answer. `python-dotenv` is declared as a direct dependency of the backend; it was a transitive one.
 
 **Why the check reads the values and not a constructed `Settings`:** in the wizard's own process the developer's environment overrides whatever a constructed settings object would read from the written file; the values about to be written are exactly what the next process will see in that file. A subprocess case (W′5) closes the loop by starting a configuration from the written file.
 
@@ -171,7 +175,7 @@ cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pyte
   src/tests/unit/test_wecom_client.py -q --asyncio-mode=auto
 ```
 
-Expected: `307 passed` — the 285 that exist today (two of them changed in place) and the twenty-two added.
+Expected: `318 passed` — the 285 that exist today (two of them changed in place) and the thirty-three added.
 
 ### §3.2 Cases
 
@@ -185,14 +189,16 @@ Style as the repository's: `async def … -> None`, a one-line Chinese docstring
 
 | Case | Arrangement and action | Expected |
 |---|---|---|
-| N1 `test_blank_required_env_name_refuses_settings` (parametrized over the seven keys) | the key set to `""` through `monkeypatch.setenv`; the sub-configuration that reads that key is constructed freshly and passed into `Settings(...)` | `ValidationError`; the key's name in `str(exc)` |
+| N1 `test_blank_required_env_name_refuses_settings` (parametrized over the seven keys with their declared defaults) | the key set to `""` through `monkeypatch.setenv`; the sub-configuration that reads that key is constructed freshly and passed into `Settings(...)` | `ValidationError`; the key's name and `（可填 <default>）` in `str(exc)` |
 | N2 `test_every_blank_required_env_name_is_named_at_once` | two keys blank | `ValidationError`; both names in `str(exc)` |
 | N3 `test_whitespace_only_env_name_is_refused` | the key set to `"  "` | `ValidationError` naming the key |
 | N4 `test_optional_env_name_may_stay_blank` | `SEEKDB_PASSWORD_ENV=""`; the key is in `declared_env_name_keys()` and not in `required_env_name_defaults()`; `Settings(seekdb=SeekDBSettings())` | constructs |
 | N5 `test_sub_config_alone_tolerates_a_blank_name_until_aggregated` | `ServerConfig(admin_token_env="")`, then `Settings(server=…)` with it | the first constructs; the second raises `ValidationError` naming `SERVER_ADMIN_TOKEN_ENV` |
 | N6 `test_importing_the_models_module_does_not_construct_settings` | subprocess; the seven keys blank; `import packages.harness.config.models`; report whether `"settings"` is in the module's globals | exit 0; reported `False` |
-| N7 `test_first_access_of_the_singleton_refuses_with_a_named_error` | subprocess; one key blank; `from packages.harness.config.models import settings` | exit code not 0; stderr names the key and the refusal; no pydantic input dump (the marker `input_value` absent) |
+| N7 `test_first_access_of_the_singleton_refuses_with_a_named_error` | subprocess; one key blank; `from packages.harness.config.models import settings` | exit code not 0; stderr names the key, `（可填 ADMIN_AUTH_TOKEN）` and the refusal; no pydantic input dump (the marker `input_value` absent) |
 | N8 `test_the_shipped_template_constructs_settings` | subprocess; the environment is the template's values alone; the interpreter prints `settings.server.admin_token_env`; in the test, every required key's template value equals its declared default | exit 0; prints `ADMIN_AUTH_TOKEN`; the values equal |
+| N9 `test_invisible_only_env_name_is_refused` (parametrized: U+200B, U+FEFF, U+2060) | `Settings(server=ServerConfig(admin_token_env=<the character>))` | `ValidationError` naming `SERVER_ADMIN_TOKEN_ENV` |
+| N10 `test_the_singleton_is_built_once_and_cached` | in this process: `models_module.settings` read twice | the same object twice; `"settings"` in the module's globals afterwards |
 
 **`backend/src/tests/unit/test_config_validation_reason.py`** (new): `test_format_validation_reason_names_every_location_and_cuts` — two errors, one with an empty location; the text names both and is cut at the limit.
 
@@ -203,52 +209,72 @@ Style as the repository's: `async def … -> None`, a one-line Chinese docstring
 | Case | Expected |
 |---|---|
 | W′1 `test_env_name_fields_are_not_sensitive` | for each of the seven keys `EnvField.is_sensitive` is False and `field_type` is `text`; for a key that is a secret (`DATABASE_PASSWORD`) it is True; for the optional name key `SEEKDB_PASSWORD_ENV` `is_sensitive` is False and `is_env_name` is False |
-| W′2 `test_wizard_refuses_to_write_when_a_required_env_name_is_blank` | non-interactive; an existing `.env` with `TELEGRAM_BOT_TOKEN_ENV` blank → `SystemExit` code 1; the message names the key and its default; no file written |
+| W′2 `test_wizard_refuses_to_write_when_a_required_env_name_is_blank` | non-interactive; an existing `.env` with `TELEGRAM_BOT_TOKEN_ENV` blank → `SystemExit` code 1; the message names the key and its default — asserted as `（可填 TELEGRAM_BOT_TOKEN）`, since the bare default is contained in the key's name (the first review found the first form vacuous); no file written |
 | W′3 `test_wizard_reasks_a_blank_env_name_then_aborts` | injected blank answers for one name field → asked `_BOOL_PROMPT_MAX_ATTEMPTS` times; `SystemExit` code 1; nothing written |
-| W′4 `test_wizard_accepts_a_typed_env_name` | an injected non-blank name → written to `.env` |
+| W′4 `test_wizard_accepts_a_typed_env_name` | the interactive path — `builtins.input` patched to answer `MY_TELEGRAM_TOKEN` for that key's prompt and `""` for every other prompt (the first review found that the injected-answer branch never consults the name-field logic) | the written `.env` carries `TELEGRAM_BOT_TOKEN_ENV=MY_TELEGRAM_TOKEN` |
+| W′4b `test_wizard_decodes_a_typed_quoted_env_name` | the typed answer is `"MY_TELEGRAM_TOKEN"`, quotes included | the written line is `TELEGRAM_BOT_TOKEN_ENV=MY_TELEGRAM_TOKEN` — the quotes do not reach the file |
+| W′7 `test_wizard_refuses_quoted_and_commented_blank_names` (parametrized: `double-quoted-empty`, `single-quoted-empty`, `double-quoted-spaces`, `inline-comment`, `todo-comment`) | an existing `.env` whose `TELEGRAM_BOT_TOKEN_ENV` line is `""`, `''`, `"   "`, `  # left blank on purpose` or ` #todo`; non-interactive | `SystemExit` code 1; the message names the key and `（可填 TELEGRAM_BOT_TOKEN）`; the existing file byte-identical; no other file written |
+| W′8 `test_wizard_writes_a_decoded_env_name` | an existing `TELEGRAM_BOT_TOKEN_ENV="MY_TOKEN"`; non-interactive | succeeds; the written `.env` carries `TELEGRAM_BOT_TOKEN_ENV=MY_TOKEN` |
+| W′9 `test_wizard_refuses_an_injected_quoted_blank_env_name` | an injected answer of `""` — two quote characters, non-blank as text — for a required name | `SystemExit` code 1; the message names the default; nothing written — the check decodes the text it is about to write |
 | W′5 `test_the_wizard_output_constructs_settings` | the wizard non-interactive against copies of the real templates in a temporary directory; then a subprocess with that directory as its working directory and a minimal environment imports the singleton → exit 0 |
 
 Existing cases that change, each stated in the report: those pinning `_stringify_default`'s two-argument form; any wizard case that relied on a name field being hidden; and the two cases that pin the old field-level constraint — `test_tools_sandbox_settings.py::TestValidation::test_token_env_must_be_non_empty` and `test_tools_browser_sidecar_settings.py::TestValidation::test_token_env_must_be_non_empty`, which assert that `ToolsSandboxSettings(token_env="")` and `ToolsBrowserSidecarSettings(token_env="")` raise. They move to the aggregate: `Settings(tools_sandbox=ToolsSandboxSettings(token_env=""))`, and the sidecar's counterpart, raise `ValidationError` naming `TOOLS_SANDBOX_TOKEN_ENV` and `TOOLS_BROWSER_SIDECAR_TOKEN_ENV`, while the sub-configuration alone constructs. The first version of this book did not list them; the review of the interrupted first delivery did (§7). The count of the command's expectation does not move: they change, they are not added. No wizard case pinned `_stringify_default`'s two-argument form or relied on a name field being hidden — the delivery found none, so the two tools cases were the only existing cases that changed.
 
 **`backend/src/tests/unit/test_config_wizard.py` gains one case at the review of the delivery** (added by the main agent with the third site of the conflation, §1.5): W′6 `test_mask_sensitive_keeps_env_name_fields_in_clear` — `mask_sensitive` leaves a name field's value in clear and still masks a secret.
 
-### §3.3 Mutation matrix (rows 1–11 written before the implementation, rows 12–13 added at the review of the delivery; observed by the main agent with a local executor, then reverted)
+### §3.3 Mutation matrix (rows 1–11 written before the implementation, rows 12–13 added at the review of the delivery, rows 14–21 after the first review; observed by the main agent with a local executor, then reverted)
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
-| 1 | a blank required name refuses the settings | the aggregate validator neutralised (never raises) | N1 ×7, N2, N3, N5, N7 |
-| 2 | whitespace is blank | the strip removed from the blank test | N3 |
+| 1 | a blank required name refuses the settings | the aggregate validator neutralised (never raises) | N1 ×7, N2, N3, N5, N7, N9 ×3 |
+| 2 | whitespace is blank | the strip removed from the shared predicate `is_blank_env_name` | N3 |
 | 3 | an optional name may stay blank | the walk treating every name field as required | N4 — and every in-process construction of `Settings` whose `SEEKDB_PASSWORD_ENV` is unset, each section checked for the rule's message |
 | 4 | the template carries the declared names | the template call site no longer passing `is_env_name` | the trio case `test_generated_trio_matches_committed_files` (it regenerates and compares bytes; the other template case reads the committed file) |
 | 5 | so does the docs table | the table call site no longer passing `is_env_name` | the table assertion of `test_template_keeps_env_name_defaults` |
-| 6 | the wizard refuses to write a blank name | the pre-write check removed | W′2, W′3 |
+| 6 | the wizard refuses to write a blank name | the pre-write check removed | W′2, W′3, W′7 ×5, W′9 |
 | 7 | it re-asks first | the re-ask loop removed | W′3 |
-| 8 | a name is not a hidden secret | the shared predicate `is_sensitive_env_key` back to the key's spelling alone | W′1, W′3 (a name asked as a secret is asked another way), W′6 |
+| 8 | a name is not a hidden secret | the shared predicate `is_sensitive_env_key` back to the key's spelling alone | W′1, W′3, W′4, W′4b (a name asked as a secret is asked another way), W′6 |
 | 9 | import does not construct the singleton | `settings = Settings()` restored at module level | N6, N7 (the import then refuses with pydantic's dump) |
 | 10 | the refusal is one named error | the guard removed (the `ValidationError` raised raw) | N7 |
-| 11 | the loader's reason text is the shared one | the loader given a private copy that differs | `test_loader_reason_names_every_failing_location` (existing) |
+| 11 | the loader's reasons name every location and carry no URL | the loader given a private copy that returns pydantic's text | `test_loader_reason_names_every_failing_location` (existing) — this is all the cases pin; a private copy that differs only in separator is not observable, and the clause is worded to what is |
 | 12 | the summary shows a name in clear | `mask_sensitive` judging by the key's spelling alone, bypassing the shared predicate | W′6 |
 | 13 | an optional name is no secret either | the shared predicate back to the required names only | W′1 |
+| 14 | blank is judged on the decoded value | `decode_env_value` returning its input unchanged | W′9 (raw text reaching the check), W′4b (a typed quoted answer) |
+| 15 | the check decodes the text it is about to write | the `decode_env_value` call removed from the check | W′9 |
+| 16 | the aggregate's refusal names each key's default | the default dropped from the validator's message | N1 ×7, N7 |
+| 17 | so does the wizard's | the default dropped from the wizard's refusal | W′2, W′7 ×5, W′9 |
+| 18 | the singleton is built once | the line that stores it in the module globals removed | N10 |
+| 19 | a name of invisible characters only is blank | the `isprintable` half of the predicate removed | N9 ×3 |
+| 20 | a typed answer is decoded | the decode of the typed answer removed | W′4b |
+| 21 | the existing file is decoded where it is read | `read_env_file_values` replaced by the raw line parse | W′8, and W′7's two comment instances — its three quoted instances are still refused by the check's own decode (row 15) |
 
-### §3.4 Observed (main agent; 337 cases on the unmutated tree across the sixteen files the executor runs; every row restored byte-identical; failures and setup errors both compared)
+### §3.4 Observed (main agent; 349 cases on the unmutated tree across the sixteen files the executor runs — the fifteen of §3.1 and the loader's file; every row restored byte-identical; failures and setup errors both compared)
 
 | Row | Failed / passed | Red, as specified |
 |---|---|---|
-| 1 | 13 / 324 | N1 ×7, N2, N3, N5, N7, S1, S2 |
-| 2 | 1 / 336 | N3 |
-| 3 | 3 / 334 | N4, and two in-process constructions whose `SEEKDB_PASSWORD_ENV` is unset — each section carrying the rule's message |
-| 4 | 1 / 336 | T1 |
-| 5 | 1 / 336 | G1 |
-| 6 | 2 / 335 | W′2, W′3 |
-| 7 | 1 / 336 | W′3 |
-| 8 | 3 / 334 | W′1, W′3, W′6 |
-| 9 | 2 / 335 | N6, N7 |
-| 10 | 1 / 336 | N7 |
-| 11 | 4 / 333 | L7, and W′3 of the model-entry slice's wizard file (`test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault`, three instances) — the loader's private copy puts pydantic's URL back into a reason |
-| 12 | 1 / 336 | W′6 |
-| 13 | 1 / 336 | W′1 |
+| 1 | 16 / 333 | N1 ×7, N2, N3, N5, N7, S1, S2, N9 ×3 |
+| 2 | 1 / 348 | N3 |
+| 3 | 3 / 346 | N4, and two in-process constructions whose `SEEKDB_PASSWORD_ENV` is unset — each section carrying the rule's message |
+| 4 | 1 / 348 | T1 |
+| 5 | 1 / 348 | G1 |
+| 6 | 8 / 341 | W′2, W′3, W′7 ×5, W′9 |
+| 7 | 1 / 348 | W′3 |
+| 8 | 5 / 344 | W′1, W′3, W′4, W′4b, W′6 |
+| 9 | 2 / 347 | N6, N7 |
+| 10 | 1 / 348 | N7 |
+| 11 | 4 / 345 | L7, and the model-entry slice's wizard case `test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault` (three instances) — the loader's private copy puts pydantic's URL back into a reason |
+| 12 | 1 / 348 | W′6 |
+| 13 | 1 / 348 | W′1 |
+| 14 | 2 / 347 | W′9, W′4b |
+| 15 | 1 / 348 | W′9 |
+| 16 | 8 / 341 | N1 ×7, N7 |
+| 17 | 7 / 342 | W′2, W′7 ×5, W′9 |
+| 18 | 1 / 348 | N10 |
+| 19 | 3 / 346 | N9 ×3 |
+| 20 | 1 / 348 | W′4b |
+| 21 | 3 / 346 | W′8, W′7 `[inline-comment]`, `[todo-comment]` |
 
-What the observation corrected. Row 3 was unobservable on the first completed delivery: the optional name field was not declared, so no mutation of the "required" test could change anything — the matrix found the dead branch before the review did. Row 4's first expectation named a template case that reads the committed file and cannot see the generator; the trio case is the one that regenerates. Rows 8 and 9 gained collateral that is the clause itself — a name asked as a secret, a refusal that is pydantic's dump again.
+What the observation corrected. Row 3 was unobservable on the first completed delivery: the optional name field was not declared, so no mutation of the "required" test could change anything — the matrix found the dead branch before the review did. Row 4's first expectation named a template case that reads the committed file and cannot see the generator; the trio case is the one that regenerates. Rows 8 and 9 gained collateral that is the clause itself — a name asked as a secret, a refusal that is pydantic's dump again. And after the first review the matrix again corrected its own author: rows 14 and 15 were first written to go red through W′7, but the wizard decodes an existing file where it reads it, so by the check the value is already blank — the check's own decode guards raw text that reaches it from elsewhere, and only a new case (W′9, an injected answer) could see it; row 21 then showed the division of labour between the two layers — without the load-time decode the two comment instances pass, the three quoted ones are still caught by the check — which is the fail-open the reviewer found, pinned where it lives.
 
 ---
 
@@ -256,8 +282,8 @@ What the observation corrected. Row 3 was unobservable on the first completed de
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1 | exit 0, 307 passed |
-| Full unit suite | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run tests-unit` | exit 0 — the count equals the last run's plus twenty-two |
+| Unit (targeted) | §3.1 | exit 0, 318 passed |
+| Full unit suite | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run tests-unit` | exit 0 — the count equals the last run's plus thirty-three |
 | Static | `cd backend && pixi run lint`; `pixi run typecheck` | clean |
 | Repo gates | from the repository root: `TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run gates` (after the assertion baseline refresh) | exit 0 |
 | Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0 |
@@ -278,7 +304,8 @@ Acceptance narrative for the LEDGER: "A blank environment-variable name refuses 
 3. **The template changes** for seven keys: a developer who copied the old template keeps a working file only because their names were already filled — a blank name never started. The wizard's check and the refusal's message tell an operator with an old broken file what to fill.
 4. **The wizard's hidden-input behaviour changes** for seven keys: they are names, and the summary shows them. No secret is shown. (The summary's masking was the third site of the conflation; the first version of this book had left it out of the whitelist, and its claim here was untrue until the review of the delivery fixed it.)
 5. **Two new source files** need red probes, coverage and tracking before the suite runs.
-6. **Subprocess cases are slower than the rest** (about a second each) and depend on the interpreter's environment being built for them; the helper keeps that in one place.
+6. **A direct dependency.** The wizard now imports python-dotenv, the reader behind pydantic-settings; it is declared in `backend/pyproject.toml` and the lock gains the one requirement line. It was already a transitive dependency of two packages in the lock.
+7. **Subprocess cases are slower than the rest** (about a second each) and depend on the interpreter's environment being built for them; the helper keeps that in one place.
 
 ---
 
@@ -290,8 +317,8 @@ Acceptance narrative for the LEDGER: "A blank environment-variable name refuses 
 - **1.5 / 15.x**: Google-style Chinese docstrings on the backend; no metadata in comments (no date, no slice or ledger identifier, no review reference); read the whole docstring or comment block before editing it.
 - Do **not** run `assertion_freeze.py`, `coverage-gates`, `verify-slice`, `gates`, `docs-truth`, `doc-counts`, `conftest-env`, `red-probe-gate` — the main agent does that.
 - Create exactly two files: `backend/src/packages/harness/config/env_names.py` and `backend/src/packages/harness/config/validation_reason.py`; the two new test files are named in §3.2.
-- **Whitelist (edit only these)**: `backend/src/packages/harness/config/models.py`, `config/env_names.py` (new), `config/validation_reason.py` (new), `config/loader.py` (the import of `format_validation_reason` and `__all__` only), `config/wizard.py`, `config/wizard_fields.py`, `config/wizard_generators.py` (`mask_sensitive` and its import only — added at the review of the delivery), `backend/src/conftest.py` (the comment only — the seven overrides stay), `backend/red_manifest.toml`, `scripts/generate_examples_helpers.py`, `scripts/generate_examples_env.py`, the generated `backend/.env.example`, the test files `test_config_env_names.py` (new), `test_config_validation_reason.py` (new), `test_config_wizard.py`, `test_config_examples_generation.py`, and — only where a case must change because of this slice — the other ten files of §3.1; `docs/backend/config.md`, `docs/backend/README.md`, `docs/backend/channels.md`.
-- **Out of scope**: every other field default of `Settings` (do not turn them into `default_factory`), `config/settings.py`, `config/auth_policy.py`, `app/`, the frontend, `docs/LEDGER.md`, `scripts/.assertion_baseline.json`.
+- **Whitelist (edit only these)**: `backend/src/packages/harness/config/models.py`, `config/env_names.py` (new), `config/validation_reason.py` (new), `config/loader.py` (the import of `format_validation_reason` and `__all__` only), `config/wizard.py`, `config/wizard_fields.py`, `config/wizard_generators.py` (`mask_sensitive` and its import only — added at the review of the delivery), `config/wizard_parsers.py` (the two decoding functions), `backend/pyproject.toml` and `backend/pixi.lock` (the one dependency line), `app/main.py` and `app/api/channels_qq.py` (one docstring each — all four after the first review), `backend/src/conftest.py` (the comment only — the seven overrides stay), `backend/red_manifest.toml`, `scripts/generate_examples_helpers.py`, `scripts/generate_examples_env.py`, the generated `backend/.env.example`, the test files `test_config_env_names.py` (new), `test_config_validation_reason.py` (new), `test_config_wizard.py`, `test_config_examples_generation.py`, and — only where a case must change because of this slice — the other ten files of §3.1; `docs/backend/config.md`, `docs/backend/README.md`, `docs/backend/channels.md`.
+- **Out of scope**: every other field default of `Settings` (do not turn them into `default_factory`), `config/settings.py`, `config/auth_policy.py`, `app/` (two docstrings excepted), the frontend, `docs/LEDGER.md`, `scripts/.assertion_baseline.json`.
 
 ---
 
@@ -322,4 +349,15 @@ Measured by the main agent on the delivery after those fixes: the targeted comma
 
 ### Oracle reviews
 
-Recorded when they happen.
+**Round 1 — tree `a6ccc79`, 2026-12-10 09:58 — `VERDICT: FAIL`, `Counts: P0=0 P1=0 P2=3 P3=9`.** Report verbatim: `.omo/handoff/t46/oracle-round-1.md`. The reviewer confirmed the decision on the real process path — every one of the seven keys, blank or whitespace, refuses through `import app.main` and through `python -m uvicorn app.main:app` with one `CONFIG_INVALID` naming the key and its default — and found the walk complete (31 classes), the lazy singleton harmless to its fifteen importers and `alembic/env.py`, the generator's change confined to seven fields, authentication weakened nowhere.
+
+- **P2 — the wizard judged "blank" on raw text.** python-dotenv, the reader behind pydantic-settings, decodes quotes and inline comments: an existing `KEY=""` or `KEY=  # note` was not blank for the wizard and blank for the next process; `KEY= #todo` was written back, leading space stripped, as a name that starts the service with the admin token resolved to `''`. The fail-open this slice exists to close, inside the gate that was meant to close it.
+- **P2 — a vacuous assertion.** W′2 asserted that the refusal names the default, but the key's name contains the default.
+- **P2 — three sentences said the import reads or builds no configuration.** The sub-configurations' defaults are still built at import.
+- **P3 (nine)**: the README conflated the two faces of the refusal; the test root's comment said the wrong cases run in subprocesses; matrix row 11 claimed more than its cases pin; four behaviours without a case (the default in a refusal, the singleton's cache, the interactive accept path, invisible-only names); two more places calling a blank name "authentication off"; the 400-character cut; no lock around the singleton's build; the book's summary stronger than the code.
+
+**What was done with each.** The main agent reproduced the first P2 with a probe (`/tmp/opencode/t46/probe_dotenv_blank.py`: `""`, `''`, `"   "` and an inline comment all decode to blank while the wizard's raw text is non-blank) and fixed the wording findings itself (`d8cff46`): the three sentences, the README row, the comment in the test root, two docstrings in `models.py` and one each in `app/main.py` and `app/api/channels_qq.py`, the clause of row 11, the summary's fifth line. The rest was implemented by a third agent and verified by the main agent: the wizard decodes with the service's own reader in two layers (§1.5) and `python-dotenv` is declared; `is_blank_env_name` is the one definition of blank and invisible-only names are refused; the refusal is cut at 2000; ten cases were added and three strengthened in place (§3.2); the matrix gained rows 14–21 (§3.3, §3.4).
+
+**Recorded, not fixed (P3).** The singleton's build has no lock: two threads racing for the first access each build one (the reviewer saw it in 300 of 300 trials at a 20 µs switch interval and in none at the default), and `importlib.reload` leaves the old instance bound to the old classes. No production path does either; all importers read the singleton at import, on the main thread.
+
+**Lessons of the round.** A gate is only as good as the reader it judges with: the wizard and the service had two definitions of "what a value is", and the gate sat on the wrong one — when a tool must agree with a service about a file, both read it with the same code or they do not agree. And an assertion about a message must name something the message would not contain by accident.
