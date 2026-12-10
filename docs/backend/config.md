@@ -101,7 +101,7 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 
 七个分节字段持有的是**密钥所在环境变量的名字**而非密钥本值：`SERVER_ADMIN_TOKEN_ENV` / `TELEGRAM_BOT_TOKEN_ENV` / `QQ_ACCESS_TOKEN_ENV` / `QQ_WEBHOOK_TOKEN_ENV` / `WECOM_SECRET_ENV` / `TOOLS_SANDBOX_TOKEN_ENV` / `TOOLS_BROWSER_SIDECAR_TOKEN_ENV`。规则以类型声明一次（`env_names.py` 的 `EnvVarName` 注解——校验、生成器、向导三个消费面读同一声明）：名字留空（含纯空白）不是「鉴权关闭」而是配置不完整。
 
-强制点在聚合器 `Settings`：生产上唯一的构造路径是模块级单例 `settings`（`build_isolated_settings` 是测试与工具的隔离构造工厂，没有生产调用方，规则同样覆盖）。子配置单独构造时容忍留空（生产路径不单独构造子配置），聚合进 `Settings` 即拒绝——`Settings()` 抛 pydantic `ValidationError`，校验消息逐键点名并附声明默认值（如 `SERVER_ADMIN_TOKEN_ENV（可填 ADMIN_AUTH_TOKEN）`）。导入 `config.models` 不构造任何配置：模块级 `settings` 在首次访问时经模块级 `__getattr__` 构建并缓存，配置不完整的目录里向导与工具仍可导入本模块；首次访问把上述校验失败收敛为一条 `BusinessException(CONFIG_INVALID)` 拒绝启动（消息含违规键名，不携带 pydantic 的输入值转储）。
+强制点在聚合器 `Settings`：生产上唯一的构造路径是模块级单例 `settings`（`build_isolated_settings` 是测试与工具的隔离构造工厂，没有生产调用方，规则同样覆盖）。子配置单独构造时容忍留空（生产路径不单独构造子配置），聚合进 `Settings` 即拒绝——`Settings()` 抛 pydantic `ValidationError`，校验消息逐键点名并附声明默认值（如 `SERVER_ADMIN_TOKEN_ENV（可填 ADMIN_AUTH_TOKEN）`）。导入 `config.models` 不构造聚合器与单例——各子配置的缺省实例仍在导入期构造并读取环境，所以其它配置错误仍会在导入期以 pydantic 的原始回溯暴露；名字字段留空这一类不再让导入本身失败，配置不完整的目录里向导与工具仍可导入本模块。模块级 `settings` 在首次访问时经模块级 `__getattr__` 构建并缓存；首次访问把上述校验失败收敛为一条 `BusinessException(CONFIG_INVALID)` 拒绝启动（消息含违规键名，不携带 pydantic 的输入值转储）。
 
 `.env.example` 模板与配置向导都承载这七个键的声明默认值（名字不是密钥，生成器不因键名含 token / secret 字样而留空，向导按普通必填文本询问——见下方配置向导一节）；`SEEKDB_PASSWORD_ENV` 是唯一的可选名字字段（留空 = 继承权威库 `DATABASE_PASSWORD`），不在拒绝面内。
 

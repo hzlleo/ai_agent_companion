@@ -1691,7 +1691,8 @@ def _include_routers(app: FastAPI) -> None:
           ``require_admin_token``
           依赖——经单一 ``APIRouter(dependencies=[...])`` 包装路由**一次
           注册**（依赖定义在 ``app/middleware/admin_auth``；token 经
-          ``ServerConfig.admin_token_env`` env 间接，空 = 鉴权关闭）；
+          ``ServerConfig.admin_token_env`` env 间接——名字必须给出，token
+          本值为空 = 鉴权关闭）；
         - **豁免路由**（显式清单——每项豁免理由如下，增删须同步
           docs/backend/README.md 认证一节的豁免契约表）：
 

@@ -97,8 +97,8 @@ def _require_webhook_auth(request: Request, qq_webhook_token_env: str) -> None:
 
     Args:
         request: 原始 ASGI 请求（Authorization 头消费面）。
-        qq_webhook_token_env: 入站校验 token 环境变量名（实际 token 从
-            该变量读取；空 = 鉴权关闭）。
+        qq_webhook_token_env: 入站校验 token 环境变量名（名字必须给出；实际
+            token 从该变量读取，token 本值为空 = 鉴权关闭）。
 
     Raises:
         BusinessException: token 已配置但请求头缺失 / scheme 不符 /

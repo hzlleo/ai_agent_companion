@@ -46,7 +46,7 @@
 
 | 字段 | 位置 | 默认 | 说明 |
 |---|---|---|---|
-| `admin_token_env` | `ServerConfig`（`packages/harness/config/models.py`） | `ADMIN_AUTH_TOKEN` | owner token 的**环境变量名**（间接引用）；实际 token 从该变量按请求读取。名字留空（含纯空白）属配置不完整——`Settings` 构造期即以 `CONFIG_INVALID` 拒绝启动并点名该键，**不是**「鉴权关闭」；关闭鉴权靠的是该变量指向的 token 本值为空（见下） |
+| `admin_token_env` | `ServerConfig`（`packages/harness/config/models.py`） | `ADMIN_AUTH_TOKEN` | owner token 的**环境变量名**（间接引用）；实际 token 从该变量按请求读取。名字留空（含纯空白）属配置不完整——`Settings()` 构造期即拒绝（pydantic `ValidationError`），经模块级单例首次访问时以 `CONFIG_INVALID` 拒绝启动并点名该键，**不是**「鉴权关闭」；关闭鉴权靠的是该变量指向的 token 本值为空（见下） |
 | `ADMIN_AUTH_TOKEN` | 进程环境变量 / `.env` | （空） | owner token 本值——**运维设置项**；非空 = 鉴权启用，空 / 未设置 = 开发 / 测试形态鉴权关闭（`ENV=prod` 强制非空，见下） |
 
 链路顺序（每请求）::

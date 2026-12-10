@@ -60,9 +60,10 @@ os.environ["SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS"] = "3.0"
 # TOOLS_SANDBOX_TOKEN_ENV / TOOLS_BROWSER_SIDECAR_TOKEN_ENV，分节注释见各自
 # 区块）逐键硬覆盖为非空名字——聚合器 Settings 的嵌套字段缺省实例在模块
 # 导入期即固化，名字留空（含纯空白）会让本进程内的每一次 Settings 构造被
-# 拒绝，整个 suite 无法分辨其他缺陷；必须看到留空名字的用例（聚合拒绝 /
-# 导入不构造单例 / 首次访问拒绝）在子进程里以自建最小环境运行，不继承本
-# 进程环境。开发者 shell 导出的同名变量同样不得泄入：SERVER_ADMIN_TOKEN_ENV
+# 拒绝，整个 suite 无法分辨其他缺陷；必须看到留空名字的用例因此分两路：聚合
+# 拒绝（把新构造的子配置装进 Settings）在进程内经 monkeypatch 留空；导入不
+# 构造单例 / 首次访问拒绝 / 出厂模板可构造在子进程里以自建最小环境运行，
+# 不继承本进程环境。开发者 shell 导出的同名变量同样不得泄入：SERVER_ADMIN_TOKEN_ENV
 # 指向的变量名漂移会让鉴权矩阵读取的变量随之漂移。
 os.environ["SERVER_ADMIN_TOKEN_ENV"] = "ADMIN_AUTH_TOKEN"
 # 管理面 owner token（admin_token_env 默认指向的变量）——硬置空 = 测试

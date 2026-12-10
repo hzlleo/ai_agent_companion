@@ -51,7 +51,8 @@
       env_prefix=``INTENT_``——intent 域；物理定义在
       harness/intent/intent_models（config → intent 单向聚合）
     - ``Settings``           —— 聚合器（模块级 ``settings`` 单例——首次访问时
-      构造并缓存，导入本模块不构建任何配置）
+      构造并缓存；导入本模块不构造聚合器与单例，各子配置的缺省实例
+      仍在导入期构造并读取环境）
     - ``LlmConfig``          —— config.yaml 的 ``llm`` 段（模型注册表 / 角色绑定 /
       条件路由策略 / 多模态回退链）
     - ``SearchProviderEntry`` / ``SearchConfig`` —— config.yaml 的
@@ -930,20 +931,22 @@ class QqChannelSettings(BaseSettings):
           ``CHANNEL_TOKEN_MISSING``（逐消息隔离，不阻断启动）；
         - ``webhook_token_env``——**入站**校验（NapCat 事件上报侧配置
           的 access token；webhook 端点按 ``Authorization: Bearer`` 恒时
-          比较）。**空 = 鉴权关闭**（仅适合 NapCat 与后端同机 / 可信
-          内网部署）；``ENV=prod`` 且本通道启用时启动期 fail-closed
-          （空 token 拒绝启动，见
+          比较）。名字必须给出（留空属配置不完整，``Settings`` 构造
+          期拒绝）；**token 本值为空 = 鉴权关闭**（仅适合 NapCat 与
+          后端同机 / 可信内网部署）；``ENV=prod`` 且本通道启用时启动期
+          fail-closed（空 token 拒绝启动，见
           :func:`packages.harness.config.auth_policy.ensure_auth_policy`）。
 
     Attributes:
         enabled: 是否启用 QQ 通道（False = 不装配适配器 / webhook 直传忽略）。
         http_api_base_url: NapCat HTTP API 基础 URL（单一动作对象包裹
             POST 的目标——见 harness/channels/qq/qq_client）。
-        access_token_env: 出站 access token 环境变量名（实际 token 从该
-            变量读取；空 = NapCat 未开启鉴权形态）。
-        webhook_token_env: 入站 webhook 校验 token 环境变量名（实际
-            token 从该变量读取；空 = 开发/测试入站鉴权关闭——生产
-            ``ENV=prod`` 且通道启用时强制非空）。
+        access_token_env: 出站 access token 环境变量名（名字必须给出；
+            实际 token 从该变量读取，token 本值为空 = NapCat 未开启
+            鉴权形态）。
+        webhook_token_env: 入站 webhook 校验 token 环境变量名（名字必须
+            给出；实际 token 从该变量读取，token 本值为空 = 开发 / 测试
+            入站鉴权关闭——生产 ``ENV=prod`` 且通道启用时强制本值非空）。
         request_timeout_seconds: 单次动作请求超时秒数。
     """
 
@@ -1619,10 +1622,11 @@ class Settings(BaseSettings):
         settings.database.type
 
     模块级 ``settings`` 不在导入期构造：首次属性访问时经 ``Settings()``
-    构建并缓存进模块全局（PEP 562）——导入本模块不读取任何配置，配置
-    损坏的目录里向导与工具仍可导入本模块。首次访问发现配置不完整或
-    非法（名字字段留空等）时以 ``CONFIG_INVALID`` 拒绝启动并点名全部
-    违规位置。
+    构建并缓存进模块全局（PEP 562）。导入本模块不构造聚合器与单例——
+    各子配置的缺省实例仍在导入期构造并读取环境，所以名字字段留空这一
+    类配置不完整不再让导入本身失败，配置损坏的目录里向导与工具仍可
+    导入本模块。首次访问发现配置不完整或非法时以 ``CONFIG_INVALID``
+    拒绝启动并点名全部违规位置。
     测试经显式值构造隔离实例（``Settings(database=DatabaseConfig(type="sqlite"))``），
     零真实配置依赖；生产使用模块级单例 ``settings``（.env + 进程环境变量）。
     ``env_nested_delimiter="__"`` 允许 ``DATABASE__POOL_SIZE`` 形式的嵌套
