@@ -905,7 +905,9 @@ async def test_wizard_refuses_a_typed_comment_shaped_env_name(
         run_wizard(non_interactive=False, confirm="y")
     assert exc_info.value.code == 1
     assert len(name_prompts) == _BOOL_PROMPT_MAX_ATTEMPTS
-    assert "（可填 TELEGRAM_BOT_TOKEN）" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "（可填 TELEGRAM_BOT_TOKEN）" in out
+    assert repr("#todo") not in out
     assert out_env.read_text(encoding="utf-8") == original
 
 
@@ -996,6 +998,48 @@ async def test_wizard_says_so_when_a_typed_name_is_discarded(
     run_wizard(non_interactive=False, confirm="y")
     assert repr(typed) in capsys.readouterr().out
     assert "TELEGRAM_BOT_TOKEN_ENV=TELEGRAM_BOT_TOKEN" in out_env.read_text(encoding="utf-8")
+
+
+async def test_wizard_says_so_when_a_typed_optional_name_is_discarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """可选名字现值为空白时输入含不可见字符的名字：只问一次、不重询，提示输入未被采用并保留空白。"""
+    out_env = _redirect_wizard_outputs(tmp_path, monkeypatch)
+    typed = "ADMIN\u200bPW"
+    name_prompts: list[str] = []
+
+    def _typed_input(prompt: str) -> str:
+        if "(SEEKDB_PASSWORD_ENV)" in prompt:
+            name_prompts.append(prompt)
+            return typed
+        return ""
+
+    monkeypatch.setattr("builtins.input", _typed_input)
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "")
+    run_wizard(non_interactive=False, confirm="y")
+    assert repr(typed) in capsys.readouterr().out
+    assert len(name_prompts) == 1
+    assert "SEEKDB_PASSWORD_ENV=\n" in out_env.read_text(encoding="utf-8")
+
+
+async def test_wizard_writes_an_optional_env_name_from_the_template_as_the_service_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """手改模板里可选名字键带行内注释（对服务是空值）：写回空值，不把注释写成名字。"""
+    template = tmp_path / "tpl.env"
+    text = wizard_paths.ENV_EXAMPLE.read_text(encoding="utf-8")
+    shipped_line = "\nSEEKDB_PASSWORD_ENV=\n"
+    assert text.count(shipped_line) == 1
+    template.write_text(
+        text.replace(shipped_line, "\nSEEKDB_PASSWORD_ENV=  # fill me\n"), encoding="utf-8"
+    )
+    monkeypatch.setattr(wizard_paths, "ENV_EXAMPLE", template)
+    out_env = _redirect_wizard_outputs(tmp_path, monkeypatch)
+
+    run_wizard(non_interactive=True)
+    written = out_env.read_text(encoding="utf-8")
+    assert "SEEKDB_PASSWORD_ENV=# fill me" not in written
+    assert "SEEKDB_PASSWORD_ENV=\n" in written
 
 
 async def test_wizard_writes_a_decoded_env_name(

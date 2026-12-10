@@ -11,7 +11,7 @@
 7. The template stops shipping the fault as a consequence of the same declaration: a name field's default is not a secret, so the generator emits it (`SERVER_ADMIN_TOKEN_ENV=ADMIN_AUTH_TOKEN`). The rule still stands — an operator who blanks a name by hand is refused.
 8. The wizard treats a name field as an ordinary required field: shown in plain text, re-asked when left blank, and checked once more before anything is written; a violation exits 1 with the keys named and writes nothing.
 9. Request-time behaviour does not change. The document comment 「空 = 开发/测试鉴权关闭」 — untrue since the field was written — is corrected: what switches authentication off is an empty token *value* behind a name that must be given.
-10. Tests: forty-four backend cases — four of them run a fresh interpreter in a controlled environment, so that the test root's hard overrides cannot hide the fault again; the template's shipped form and the wizard's own output are both fed through startup. The matrix has twenty-eight rows: eleven written before the implementation, seventeen added across the four reviews of the delivery.
+10. Tests: forty-six backend cases — four of them run a fresh interpreter in a controlled environment, so that the test root's hard overrides cannot hide the fault again; the template's shipped form and the wizard's own output are both fed through startup. The matrix has thirty-two rows: eleven written before the implementation, twenty-one added across the five reviews of the delivery.
 11. Out of this slice: any other invalid value still crashes the import (the aggregator's field defaults are built at import — an observation, §7); the three follow-ups the user added on 2026-12-09 (the wizard's pre-fill and the faults outside the gap entries, the console's edit mode); the derived-limits work.
 12. Commits as landed: ledger first (`d6b960f`), then this book, the implementation, the review records; the LEDGER slice record last.
 
@@ -115,8 +115,8 @@ A `mode="after"` model validator on `Settings`: `find_blank_env_names(self)` non
 
 - Blank is judged on the value the service reads, not on raw text (added after the first review). `parse_env_template` keeps everything after `=` as text, while python-dotenv — the reader behind pydantic-settings — decodes quotes and inline comments: an existing `KEY=""` or `KEY=  # note` was "not blank" for the wizard and blank for the next process, and `KEY= #todo` was written back, its leading space stripped, as a name that starts the service with authentication off. Now `wizard_parsers.read_env_file_values(path)` and `decode_env_value(raw)` use that same reader: a required name's current value is the decoded value from the existing file (or the decoded template default), a typed answer is decoded, and the pre-write check judges `decode_env_value` of the text exactly as it will be written after `=`. Two layers, each with its case: the load-time decode is the only one that catches an inline comment — the wizard's own line parser strips the leading space and turns the comment into a name — and the check-time decode is the one that catches raw text reaching the check from elsewhere, an injected answer. `python-dotenv` is declared as a direct dependency of the backend; it was a transitive one.
 - A third rule closes the two side roads the first review's fix left open (found by the second review). A value that starts with `#` once stripped is a comment, not a name: `is_blank_env_name` says so, so the service refuses `KEY=#todo` too, and the wizard refuses a hand-edited template default (`KEY=  # fill me`, which the line parser strips into `# fill me`) and a typed `#todo`. (The third review found the test reading the unstripped value, so that a quoted comment with a leading space — `KEY=" # note"`, which decodes to `" # note"` — started the service with that for a name; the strip closes it.) A typed answer that counts as blank under the rule is normalised to blank before the generic "blank keeps the current value" applies, so a typed comment keeps the valid current name instead of refusing or of becoming a name; when a valid current name is kept in place of what the operator typed, one line carrying the input's `repr` says so — the first form dropped a typed name with an invisible character without a word. And the pre-write check judges the raw text about to be written before it decodes it: a value across two lines decodes on its first line only, and the raw text is what catches it.
-- `EnvField.is_env_name` means every declared name field, required or optional; the re-ask and the refusal stay with the required ones. The optional name's current value is decoded like a required one's, so an existing `SEEKDB_PASSWORD_ENV=  # note` — blank for the service — is written back blank and not as the name `# note`. That rewrite was there before the slice (the third review found it); the property had meant "is a required name", which is why the first attempt at the fix did not reach the optional field.
-- Recorded, not fixed: `${VAR}` inside a name field is interpolated by python-dotenv in the wizard's own shell — never fail-open; pydantic-settings interpolates the same reference in the service's shell, so the wizard's refusal can be a false one. A name line the wizard's line pattern does not recognise (`export KEY=…`, a lower-case key) in a hand-edited template is copied as is and reported saved while the service refuses it — absurd input into a generated, byte-gated template, and fail-closed at the aggregate. An injected answer (`answers`, a test and automation input) for the optional name is written as given.
+- `EnvField.is_env_name` means every declared name field, required or optional; the re-ask and the refusal stay with the required ones. The optional name's current value is decoded like a required one's, so an existing `SEEKDB_PASSWORD_ENV=  # note` — blank for the service — is written back blank and not as the name `# note`. That rewrite was there before the slice (the third review found it); the property had meant "is a required name", which is why the first attempt at the fix did not reach the optional field. The template is read with the same reader too, for every name field — the fourth review found the template road still turning a hand-edited template's comment into the optional name — and the notice is not conditioned on a valid current value for an optional name, whose current value may legitimately be blank (the same review).
+- Recorded, not fixed: `${VAR}` inside a name field is interpolated by python-dotenv in the wizard's own shell — never fail-open; pydantic-settings interpolates the same reference in the service's shell, so the wizard's refusal can be a false one. A name line the wizard's line pattern does not recognise (`export KEY=…`, a lower-case key) in a hand-edited template is copied as is and reported saved while the service refuses it — absurd input into a generated, byte-gated template, and fail-closed at the aggregate. An injected answer (`answers`, a test and automation input) for the optional name is written as given. An existing glued `SEEKDB_PASSWORD_ENV=# note` is carried as the name `# note`, exactly as the service read it before the run — outside the rule, which leaves the optional name alone. A name made only of U+3164 or U+2800 — printable characters that look blank — stays a valid name, the misspelled-name class.
 
 **Why the check reads the values and not a constructed `Settings`:** in the wizard's own process the developer's environment overrides whatever a constructed settings object would read from the written file; the values about to be written are exactly what the next process will see in that file. A subprocess case (W′5) closes the loop by starting a configuration from the written file.
 
@@ -178,7 +178,7 @@ cd backend && mkdir -p /dev/shm/aac-tmp && TMPDIR=/dev/shm/aac-tmp pixi run pyte
   src/tests/unit/test_wecom_client.py -q --asyncio-mode=auto
 ```
 
-Expected: `329 passed` — the 285 that exist today (two of them changed in place) and the forty-four added.
+Expected: `331 passed` — the 285 that exist today (two of them changed in place) and the forty-six added.
 
 ### §3.2 Cases
 
@@ -212,7 +212,7 @@ Style as the repository's: `async def … -> None`, a one-line Chinese docstring
 
 | Case | Expected |
 |---|---|
-| W′1 `test_env_name_fields_are_not_sensitive` | for each of the seven keys `EnvField.is_sensitive` is False and `field_type` is `text`; for a key that is a secret (`DATABASE_PASSWORD`) it is True; for the optional name key `SEEKDB_PASSWORD_ENV` `is_sensitive` is False and `is_env_name` is False |
+| W′1 `test_env_name_fields_are_not_sensitive` | for each of the seven keys `EnvField.is_sensitive` is False and `field_type` is `text`; for a key that is a secret (`DATABASE_PASSWORD`) it is True; for the optional name key `SEEKDB_PASSWORD_ENV` `is_sensitive` is False, `is_env_name` is True and the key is not in `required_env_name_defaults()` |
 | W′2 `test_wizard_refuses_to_write_when_a_required_env_name_is_blank` | non-interactive; an existing `.env` with `TELEGRAM_BOT_TOKEN_ENV` blank → `SystemExit` code 1; the message names the key and its default — asserted as `（可填 TELEGRAM_BOT_TOKEN）`, since the bare default is contained in the key's name (the first review found the first form vacuous); no file written |
 | W′3 `test_wizard_reasks_a_blank_env_name_then_aborts` | injected blank answers for one name field → asked `_BOOL_PROMPT_MAX_ATTEMPTS` times; `SystemExit` code 1; nothing written |
 | W′4 `test_wizard_accepts_a_typed_env_name` | the interactive path — `builtins.input` patched to answer `MY_TELEGRAM_TOKEN` for that key's prompt and `""` for every other prompt (the first review found that the injected-answer branch never consults the name-field logic) | the written `.env` carries `TELEGRAM_BOT_TOKEN_ENV=MY_TELEGRAM_TOKEN` |
@@ -220,83 +220,93 @@ Style as the repository's: `async def … -> None`, a one-line Chinese docstring
 | W′7 `test_wizard_refuses_quoted_and_commented_blank_names` (parametrized: `double-quoted-empty`, `single-quoted-empty`, `double-quoted-spaces`, `inline-comment`, `todo-comment`) | an existing `.env` whose `TELEGRAM_BOT_TOKEN_ENV` line is `""`, `''`, `"   "`, `  # left blank on purpose` or ` #todo`; non-interactive | `SystemExit` code 1; the message names the key and `（可填 TELEGRAM_BOT_TOKEN）`; the existing file byte-identical; no other file written |
 | W′8 `test_wizard_writes_a_decoded_env_name` | an existing `TELEGRAM_BOT_TOKEN_ENV="MY_TOKEN"`; non-interactive | succeeds; the written `.env` carries `TELEGRAM_BOT_TOKEN_ENV=MY_TOKEN` |
 | W′9 `test_wizard_refuses_an_injected_quoted_blank_env_name` | an injected answer of `""` — two quote characters, non-blank as text — for a required name | `SystemExit` code 1; the message names the default; nothing written — the check decodes the text it is about to write |
-| W′10 `test_wizard_refuses_a_typed_comment_shaped_env_name` | the existing name is blank; the operator types `#todo` | asked three times; `SystemExit` code 1; the default named; the existing file byte-identical |
+| W′10 `test_wizard_refuses_a_typed_comment_shaped_env_name` | the existing name is blank; the operator types `#todo` | asked three times; `SystemExit` code 1; the default named; the typed text's `repr` absent from the transcript — over a blank current value the re-ask's hints and the refusal already say enough, and the notice is not repeated; the existing file byte-identical |
 | W′11 `test_wizard_refuses_a_comment_shaped_template_default` | the template's line for that key replaced by `TELEGRAM_BOT_TOKEN_ENV=  # fill me` (a hand-edited template); non-interactive | `SystemExit` code 1; the default named; nothing written |
 | W′12 `test_wizard_refuses_a_multiline_env_name` | an existing `TELEGRAM_BOT_TOKEN_ENV="MY_⏎TOKEN"` — a value across two lines; non-interactive | `SystemExit` code 1; the default named; the file byte-identical — the raw text is judged before it is decoded, since a single-line decode sees only the first line |
 | W′13 `test_wizard_keeps_the_current_name_when_a_comment_is_typed` | the current name is the template default; the operator types `#todo` | the written line is `TELEGRAM_BOT_TOKEN_ENV=TELEGRAM_BOT_TOKEN` — a typed comment counts as blank, and blank keeps the current value; the comment never becomes a name; the transcript carries the typed text's `repr` — the notice that the input was not used |
 | W′14 `test_wizard_writes_an_optional_env_name_as_the_service_reads_it` | an existing `SEEKDB_PASSWORD_ENV=  # note` — blank for the service; non-interactive | the written `.env` has `SEEKDB_PASSWORD_ENV=` on its own line and never `SEEKDB_PASSWORD_ENV=# note` |
 | W′15 `test_wizard_says_so_when_a_typed_name_is_discarded` | the operator types `ADMIN<U+200B>TOKEN` over the valid template default | the written line keeps `TELEGRAM_BOT_TOKEN_ENV=TELEGRAM_BOT_TOKEN`; the transcript carries the typed text's `repr` — the operator is told, not left with a silently dropped input |
+| W′16 `test_wizard_says_so_when_a_typed_optional_name_is_discarded` | the optional name's current value is blank; the operator types `ADMIN<U+200B>PW` | the transcript carries the typed text's `repr`; the key is asked exactly once — an optional name is never re-asked; the written line is `SEEKDB_PASSWORD_ENV=` |
+| W′17 `test_wizard_writes_an_optional_env_name_from_the_template_as_the_service_reads_it` | a hand-edited template whose `SEEKDB_PASSWORD_ENV=` line carries `  # fill me`; no existing `.env`; non-interactive | the written `.env` has `SEEKDB_PASSWORD_ENV=` and never `SEEKDB_PASSWORD_ENV=# fill me` — the template is read with the service's reader too |
 | W′5 `test_the_wizard_output_constructs_settings` | the wizard non-interactive against copies of the real templates in a temporary directory; then a subprocess with that directory as its working directory and a minimal environment imports the singleton → exit 0 |
 
 Existing cases that change, each stated in the report: those pinning `_stringify_default`'s two-argument form; any wizard case that relied on a name field being hidden; and the two cases that pin the old field-level constraint — `test_tools_sandbox_settings.py::TestValidation::test_token_env_must_be_non_empty` and `test_tools_browser_sidecar_settings.py::TestValidation::test_token_env_must_be_non_empty`, which assert that `ToolsSandboxSettings(token_env="")` and `ToolsBrowserSidecarSettings(token_env="")` raise. They move to the aggregate: `Settings(tools_sandbox=ToolsSandboxSettings(token_env=""))`, and the sidecar's counterpart, raise `ValidationError` naming `TOOLS_SANDBOX_TOKEN_ENV` and `TOOLS_BROWSER_SIDECAR_TOKEN_ENV`, while the sub-configuration alone constructs. The first version of this book did not list them; the review of the interrupted first delivery did (§7). The count of the command's expectation does not move: they change, they are not added. No wizard case pinned `_stringify_default`'s two-argument form or relied on a name field being hidden — the delivery found none, so the two tools cases were the only existing cases that changed.
 
 **`backend/src/tests/unit/test_config_wizard.py` gains one case at the review of the delivery** (added by the main agent with the third site of the conflation, §1.5): W′6 `test_mask_sensitive_keeps_env_name_fields_in_clear` — `mask_sensitive` leaves a name field's value in clear and still masks a secret.
 
-### §3.3 Mutation matrix (rows 1–11 written before the implementation, rows 12–13 added at the review of the delivery, rows 14–21 after the first review, rows 22–25 after the second, rows 26–28 after the third; observed by the main agent with a local executor, then reverted)
+### §3.3 Mutation matrix (rows 1–11 written before the implementation, rows 12–13 added at the review of the delivery, rows 14–21 after the first review, rows 22–25 after the second, rows 26–28 after the third, rows 29–32 after the fourth; observed by the main agent with a local executor, then reverted)
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
 | 1 | a blank required name refuses the settings | the aggregate validator neutralised (never raises) | N1 ×7, N2, N3, N5, N7, S1, S2, N9 ×4, N11 ×3 |
 | 2 | whitespace is blank | the strip removed from the shared predicate `is_blank_env_name` | N3 |
-| 3 | an optional name may stay blank | the walk treating every name field as required | N4 — and every in-process construction of `Settings` whose `SEEKDB_PASSWORD_ENV` is unset, each section checked for the rule's message |
+| 3 | an optional name may stay blank | the walk treating every name field as required | N4, and the two subprocess cases N8 and W′5, which build the singleton from a file whose optional name is blank |
 | 4 | the template carries the declared names | the template call site no longer passing `is_env_name` | the trio case `test_generated_trio_matches_committed_files` (it regenerates and compares bytes; the other template case reads the committed file) |
 | 5 | so does the docs table | the table call site no longer passing `is_env_name` | the table assertion of `test_template_keeps_env_name_defaults` |
 | 6 | the wizard refuses to write a blank name | the pre-write check removed | W′2, W′3, W′7 ×5, W′9, W′10, W′11, W′12 |
 | 7 | it re-asks first | the re-ask loop removed | W′3, W′10 |
-| 8 | a name is not a hidden secret | the shared predicate `is_sensitive_env_key` back to the key's spelling alone | W′1, W′3, W′4, W′4b, W′13 (a name asked as a secret is asked another way), W′6, W′10, W′15 |
+| 8 | a name is not a hidden secret | the shared predicate `is_sensitive_env_key` back to the key's spelling alone | W′1, W′3, W′4, W′4b, W′13 (a name asked as a secret is asked another way), W′6, W′10, W′15, W′16 |
 | 9 | import does not construct the singleton | `settings = Settings()` restored at module level | N6, N7 (the import then refuses with pydantic's dump) |
 | 10 | the refusal is one named error | the guard removed (the `ValidationError` raised raw) | N7 |
 | 11 | the loader's reasons name every location and carry no URL | the loader given a private copy that returns pydantic's text | `test_loader_reason_names_every_failing_location` (existing) — this is all the cases pin; a private copy that differs only in separator is not observable, and the clause is worded to what is |
 | 12 | the summary shows a name in clear | `mask_sensitive` judging by the key's spelling alone, bypassing the shared predicate | W′6 |
-| 13 | an optional name is no secret either | the shared predicate back to the required names only | W′1 |
+| 13 | an optional name is no secret either | the shared predicate back to the required names only | W′1, W′16 (the optional name asked as a secret) |
 | 14 | blank is judged on the decoded value | `decode_env_value` returning its input unchanged | W′9 (raw text reaching the check), W′4b (a typed quoted answer) |
 | 15 | the check decodes the text it is about to write | the `decode_env_value` call removed from the check | W′9 |
 | 16 | the aggregate's refusal names each key's default | the default dropped from the validator's message | N1 ×7, N7 |
 | 17 | so does the wizard's | the default dropped from the wizard's refusal | W′2, W′7 ×5, W′9, W′10, W′11, W′12 |
 | 18 | the singleton is built once | the line that stores it in the module globals removed | N10 |
-| 19 | a name containing an invisible character is blank | the `isprintable` half of the predicate removed | N9 ×4, W′12 (the multi-line value is caught by that half on its raw text), W′15 |
+| 19 | a name containing an invisible character is blank | the `isprintable` half of the predicate removed | N9 ×4, W′12 (the multi-line value is caught by that half on its raw text), W′15, W′16 |
 | 20 | a typed answer is decoded | the decode of the typed answer removed | W′4b |
 | 21 | the existing file is decoded where it is read | `read_env_file_values` replaced by the raw line parse | W′8, W′14 — the comment instances of W′7 are saved twice, by this decode and by the `#` rule, and go red only when both are removed (row 25) |
-| 22 | a value that starts with `#` is a comment, not a name | the `#` clause removed from `is_blank_env_name` | N11 ×3, W′10, W′11, W′13 |
+| 22 | a value that starts with `#` is a comment, not a name | the `#` clause removed from `is_blank_env_name` | N11 ×3, W′10, W′13 — a hand-edited template's comment (W′11) is now also caught by the template's own decode, and goes red only under row 32 |
 | 23 | the raw text is judged before it is decoded | the raw-text half of the pre-write check removed | W′12 |
-| 24 | a typed comment counts as blank | the normalisation of a rule-blank typed answer removed | W′13, W′15 (the wizard refuses, or writes the name, instead of keeping the current one) |
-| 25 | rows 21 and 22 together | the load-time decode and the `#` clause both removed | W′8, W′14, W′7 `[inline-comment]`, `[todo-comment]`, W′10, W′11, W′13, N11 ×3 |
+| 24 | a typed comment counts as blank | the normalisation of a rule-blank typed answer removed | W′13, W′15, W′16 (the wizard refuses, or writes the name, instead of keeping the current one) |
+| 25 | rows 21 and 22 together | the load-time decode and the `#` clause both removed | W′8, W′14, W′7 `[inline-comment]`, `[todo-comment]`, W′10, W′13, N11 ×3 |
 | 26 | a comment is recognised after its leading space too | the `strip()` removed from the `#` test | N11 `[quoted-space-comment]` only |
-| 27 | the operator is told when a typed name is discarded | the notice removed | W′13, W′15 |
-| 28 | the optional name is a name field | `is_env_name` back to the required names only | W′1, W′14 |
+| 27 | the operator is told when a typed name is discarded | the notice removed | W′13, W′15, W′16 |
+| 28 | the optional name is a name field | `is_env_name` back to the required names only | W′1, W′14, W′16, W′17 |
+| 29 | the optional name is told too when its current value is blank | the notice conditioned on a valid current value again | W′16 |
+| 30 | an optional name is never re-asked | `is_required` forced to True | W′16 (asked three times, and no notice) |
+| 31 | the template is read with the service's reader | the template's decoded values replaced by an empty mapping | W′17 |
+| 32 | rows 22 and 31 together | the `#` clause removed and the template not decoded | N11 ×3, W′10, W′11, W′13, W′17 |
 
-### §3.4 Observed (main agent; 359 cases on the unmutated tree across the sixteen files the executor runs — the fifteen of §3.1 and the loader's file; every row restored byte-identical; failures and setup errors both compared)
+### §3.4 Observed (main agent; 361 cases on the unmutated tree across the sixteen files the executor runs — the fifteen of §3.1 and the loader's file; every row restored byte-identical; failures and setup errors both compared)
 
 | Row | Failed / passed | Red, as specified |
 |---|---|---|
-| 1 | 20 / 339 | N1 ×7, N2, N3, N5, N7, S1, S2, N9 ×4, N11 ×3 |
-| 2 | 1 / 358 | N3 |
-| 3 | 3 / 356 | N4, and two in-process constructions whose `SEEKDB_PASSWORD_ENV` is unset — each section carrying the rule's message |
-| 4 | 1 / 358 | T1 |
-| 5 | 1 / 358 | G1 |
-| 6 | 11 / 348 | W′2, W′3, W′7 ×5, W′9, W′10, W′11, W′12 |
-| 7 | 2 / 357 | W′3, W′10 |
-| 8 | 8 / 351 | W′1, W′3, W′4, W′4b, W′6, W′10, W′13, W′15 |
-| 9 | 2 / 357 | N6, N7 |
-| 10 | 1 / 358 | N7 |
-| 11 | 4 / 355 | L7, and the model-entry slice's wizard case `test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault` (three instances) — the loader's private copy puts pydantic's URL back into a reason |
-| 12 | 1 / 358 | W′6 |
-| 13 | 1 / 358 | W′1 |
-| 14 | 2 / 357 | W′9, W′4b |
-| 15 | 1 / 358 | W′9 |
-| 16 | 8 / 351 | N1 ×7, N7 |
-| 17 | 10 / 349 | W′2, W′7 ×5, W′9, W′10, W′11, W′12 |
-| 18 | 1 / 358 | N10 |
-| 19 | 6 / 353 | N9 ×4, W′12, W′15 |
-| 20 | 1 / 358 | W′4b |
-| 21 | 2 / 357 | W′8, W′14 — W′7's comment instances stay green: the `#` rule catches them |
-| 22 | 6 / 353 | N11 ×3, W′10, W′11, W′13 |
-| 23 | 1 / 358 | W′12 |
-| 24 | 2 / 357 | W′13, W′15 |
-| 25 | 10 / 349 | W′8, W′14, W′7 `[inline-comment]`, `[todo-comment]`, W′10, W′11, W′13, N11 ×3 |
-| 26 | 1 / 358 | N11 `[quoted-space-comment]` |
-| 27 | 2 / 357 | W′13, W′15 |
-| 28 | 2 / 357 | W′1, W′14 |
+| 1 | 20 / 341 | N1 ×7, N2, N3, N5, N7, S1, S2, N9 ×4, N11 ×3 |
+| 2 | 1 / 360 | N3 |
+| 3 | 3 / 358 | N4, N8 and W′5 — the two subprocess cases build the singleton from a file whose optional name is blank |
+| 4 | 1 / 360 | T1 |
+| 5 | 1 / 360 | G1 |
+| 6 | 11 / 350 | W′2, W′3, W′7 ×5, W′9, W′10, W′11, W′12 |
+| 7 | 2 / 359 | W′3, W′10 |
+| 8 | 9 / 352 | W′1, W′3, W′4, W′4b, W′6, W′10, W′13, W′15, W′16 |
+| 9 | 2 / 359 | N6, N7 |
+| 10 | 1 / 360 | N7 |
+| 11 | 4 / 357 | L7, and the model-entry slice's wizard case `test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault` (three instances) — the loader's private copy puts pydantic's URL back into a reason |
+| 12 | 1 / 360 | W′6 |
+| 13 | 2 / 359 | W′1, W′16 |
+| 14 | 2 / 359 | W′9, W′4b |
+| 15 | 1 / 360 | W′9 |
+| 16 | 8 / 353 | N1 ×7, N7 |
+| 17 | 10 / 351 | W′2, W′7 ×5, W′9, W′10, W′11, W′12 |
+| 18 | 1 / 360 | N10 |
+| 19 | 7 / 354 | N9 ×4, W′12, W′15, W′16 |
+| 20 | 1 / 360 | W′4b |
+| 21 | 2 / 359 | W′8, W′14 — W′7's comment instances stay green: the `#` rule catches them |
+| 22 | 5 / 356 | N11 ×3, W′10, W′13 |
+| 23 | 1 / 360 | W′12 |
+| 24 | 3 / 358 | W′13, W′15, W′16 |
+| 25 | 9 / 352 | W′8, W′14, W′7 `[inline-comment]`, `[todo-comment]`, W′10, W′13, N11 ×3 |
+| 26 | 1 / 360 | N11 `[quoted-space-comment]` |
+| 27 | 3 / 358 | W′13, W′15, W′16 |
+| 28 | 4 / 357 | W′1, W′14, W′16, W′17 |
+| 29 | 1 / 360 | W′16 |
+| 30 | 1 / 360 | W′16 |
+| 31 | 1 / 360 | W′17 |
+| 32 | 7 / 354 | N11 ×3, W′10, W′11, W′13, W′17 |
 
 What the observation corrected. Row 3 was unobservable on the first completed delivery: the optional name field was not declared, so no mutation of the "required" test could change anything — the matrix found the dead branch before the review did. Row 4's first expectation named a template case that reads the committed file and cannot see the generator; the trio case is the one that regenerates. Rows 8 and 9 gained collateral that is the clause itself — a name asked as a secret, a refusal that is pydantic's dump again. And after the first review the matrix again corrected its own author: rows 14 and 15 were first written to go red through W′7, but the wizard decodes an existing file where it reads it, so by the check the value is already blank — the check's own decode guards raw text that reaches it from elsewhere, and only a new case (W′9, an injected answer) could see it; row 21 on `58d9c85`, before the `#` rule, showed the division of labour between the two layers — without the load-time decode the two comment instances passed, the three quoted ones were still caught by the check — which is the fail-open the reviewer found, pinned where it lives; on the final tree that is row 25, both protections removed at once. After the third review the matrix corrected its author twice more: row 13's mutation named an import that the fix had just removed, so thirty-seven cases went red on a `NameError` and not on the rule — a mutation has to be written in names the file still has; and `EnvField.is_env_name` was found meaning "is a required name" at the moment the optional field was being wired to it — a property named for a set has to mean the set.
 
@@ -306,8 +316,8 @@ What the observation corrected. Row 3 was unobservable on the first completed de
 
 | Check | Command | Expected |
 |---|---|---|
-| Unit (targeted) | §3.1 | exit 0, 329 passed |
-| Full unit suite | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run tests-unit` | exit 0 — the count equals the last run's plus forty-four |
+| Unit (targeted) | §3.1 | exit 0, 331 passed |
+| Full unit suite | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run tests-unit` | exit 0 — the count equals the last run's plus forty-six |
 | Static | `cd backend && pixi run lint`; `pixi run typecheck` | clean |
 | Repo gates | from the repository root: `TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run gates` (after the assertion baseline refresh) | exit 0 |
 | Coverage gate | `cd backend && TMPDIR=/dev/shm/aac-tmp pixi run coverage-gates` | exit 0 |
@@ -317,7 +327,7 @@ What the observation corrected. Row 3 was unobservable on the first completed de
 | The fault, gone, by hand | the probe `/tmp/opencode/t46/probe_blank_names.py` on the final tree | the shipped form imports; blanking any one of the seven refuses with the key named |
 | Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice blank-env-names-fail-closed` | 8/8 PASS on the final tree |
 
-Acceptance narrative for the LEDGER: "A blank environment-variable name refuses to start. One rule, declared as a type on the seven name fields, is enforced wherever a Settings is built through validation and names every offending key with its conventional default; whitespace, a name containing an invisible character and a value that starts with # all count as blank. Importing the configuration module no longer constructs the aggregate or the singleton — the sub-configurations' defaults are still built at import — and the first access that finds the configuration invalid raises one named CONFIG_INVALID. The template and the wizard carry the declared names instead of blanking them as if they were secrets; the wizard judges a name on the value the service reads (python-dotenv decodes quotes and inline comments) and refuses to write a blank one in every mode, having written nothing. The comments that called a blank name 'authentication off' are corrected."
+Acceptance narrative for the LEDGER: "A blank environment-variable name refuses to start. One rule, declared as a type on the seven name fields, is enforced wherever a Settings is built through validation and names every offending key with its conventional default; whitespace, a name containing an invisible character and a value that starts with # once stripped all count as blank. Importing the configuration module no longer constructs the aggregate or the singleton — the sub-configurations' defaults are still built at import — and the first access that finds the configuration invalid raises one named CONFIG_INVALID. The template and the wizard carry the declared names instead of blanking them as if they were secrets; the wizard judges a name on the value the service reads (python-dotenv decodes quotes and inline comments) and refuses to write a blank one in every mode, having written nothing. The comments that called a blank name 'authentication off' are corrected."
 
 ---
 
@@ -403,10 +413,24 @@ Measured by the main agent on the delivery after those fixes: the targeted comma
 - **A quoted comment with a leading space still became a name.** `KEY=" # note"` decodes to `" # note"`; the `#` clause read the unstripped value, so the service started with that for a name and the token resolved to empty outside production — one space from the refused shape.
 - **A typed name containing an invisible character was discarded without a word.** The normalisation of the second round turned every rule-blank typed answer into blank; for a comment that is the design, for a mistyped name it hid the operator's mistake.
 - **The user-facing documents did not carry the fourth form**; and one sentence of §3.4 was stale for row 21.
-- **Two shapes recorded, not fixed:** a name line the wizard's line pattern does not recognise is copied and reported saved (absurd input into a byte-gated template, fail-closed at the aggregate); and — pre-existing, outside the rule — an optional name with an inline comment was written back as a name after any wizard run.
+- **One shape recorded, one fixed:** a name line the wizard's line pattern does not recognise is copied and reported saved (absurd input into a byte-gated template, fail-closed at the aggregate) — recorded; and the optional name with an inline comment, which any wizard run wrote back as a name — pre-existing, and fixed below.
 
 **What was done with each — by the main agent.** The `#` test now reads the stripped value (N11 gained `quoted-space-comment`; row 26). When a valid current name is kept in place of a rule-blank typed answer, one line carries the input's `repr` (W′13 asserts it, W′15 is the invisible-character case; row 27). The three documents were brought to the code. The optional name's current value is decoded like a required one's — which needed `EnvField.is_env_name` to mean every declared name field, since it had meant "is a required name" — and the re-ask stays with the required ones (W′14; row 28; W′1 now asserts the optional field is a name field and not a required one). The book records the two shapes and corrects its sentence. Three cases were added; the matrix gained rows 26–28 (§3.3, §3.4).
 
 **Why these three were fixed rather than recorded.** The reviewer called them discretionary and did not hold the merge for them. The first two are the class this slice exists to close — a comment read as a name, and an input dropped without telling the operator — one space and one character away from shapes the slice refuses. The third was there before the slice, in a field the slice declares. All three change behaviour, so they go back for a narrow review before the slice is closed.
 
 **Lessons of the round.** A rule about the shape of a value has to be written on the shape the reader produces: the clause was written against the raw text and the reader strips nothing. A tool that overrides an operator's input owes it a line saying so. And a property named for a set has to mean the set — `is_env_name` meaning "required name" is what left the optional field on the raw-text road twice.
+
+**Round 4 — tree `4974bb9`, 2026-12-10 15:19 — `VERDICT: PASS`, `Counts: P0=0 P1=0 P2=0 P3=7`.** Report verbatim: `.omo/handoff/t46/oracle-round-4.md`. A narrow review of the three behaviour changes of the round before. The reviewer confirmed each on the real surface — `KEY=" # note"` refused for all seven keys through the singleton and through `import app.main`; every shape the third round had verified unchanged; the notice printed exactly once in each of the eight cases where it should fire and never otherwise; the optional name asked as plain text, never re-asked, never refused, written as the service reads it; the lock and the install still right under CI's pixi — and left seven P3s to the main agent's discretion.
+
+- **Two leftovers of the round before, on the optional name:** a hand-edited template's inline comment still became the optional name (the fix had covered the existing file, not the template road); and a typed name with an invisible character was still dropped without a word when the optional name's current value was blank (the notice asked for a valid current value).
+- **Two clauses without a case:** the re-ask's `is_required` gate and the notice's "valid current value" half.
+- **Wording:** the re-ask described as every name field's in two places; the notice's reason wrong for a typed quoted blank; two sentences of this record contradicting the tree; the matrix's row 3 calling two subprocess cases "in-process constructions"; the narrative's "starts with #" missing "once stripped"; U+3164 / U+2800 recorded in the drafts but not in the book.
+
+**What was done with each — by the main agent.** The template is now read with the service's reader for every name field, so the fallback to a template value is the value the service reads (W′17; rows 31 and 32). The notice no longer asks for a valid current value on an optional name, whose current value may legitimately be blank (W′16; rows 29 and 30). The two clauses have their cases (W′10 asserts that no notice follows the re-ask over a blank current value; W′16 asserts one prompt and the notice). The wording was corrected in the document, the docstring, the notice and the book; row 3 says what its collateral is; the record says one shape recorded and one fixed; the narrative says "once stripped"; the two characters are recorded in §1.5. Two cases were added; the matrix gained rows 29–32 and four rows gained W′16 as collateral (§3.3, §3.4).
+
+**A closing rule for this slice, set here.** Every behaviour change goes back for a narrow review, and each round's discretionary findings are fixed only when they change behaviour in the class this slice exists to close; wording, records and cases that pin an existing clause are fixed without a further round. From the next round on, a discretionary P3 that does not fall in that class is recorded, not fixed — otherwise the slice never closes.
+
+**An incident with the executor, the second.** The network dropped while the full matrix ran; the process was killed in the combined row, after both mutations had been written and before the restore. The working tree carried two mutated lines for seven minutes. The integrity probe (`/tmp/opencode/t46/probe_matrix_anchors.py` — every anchor of every row counted on the tree, no test run) found them; the lines were put back by hand and the tree re-verified. The executor now writes an on-disk undo journal before any mutation lands — original bytes and two hashes — and refuses to run while a journal is left; `--recover` restores a file only if it is still in its mutated state, and refuses one that was changed since, so that a stale journal can never overwrite a later edit. The right design is not to mutate the real tree at all but a scratch export, as the reviewers do; that is the change to make before the next slice's executor runs.
+
+**Lessons of the round.** A fix that covers one road has to be checked against every road that reads the same value — the existing file was fixed, the template was not. A condition written for one field ("a valid current value") has to be asked of every field the code now serves. And a tool that mutates the working tree owes a recovery that survives its own death — the restore in a `finally` is not one.

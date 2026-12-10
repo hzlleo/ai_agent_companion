@@ -129,12 +129,13 @@ def _prompt_field(
     """交互式提示用户输入单个字段值。
 
     - 敏感字段使用 getpass（隐藏输入）
-    - 环境变量名字段按普通必填文本处理：明文显示当前值；应答与当前值
-      同时为空白时提示补填并重新询问（上限 ``_BOOL_PROMPT_MAX_ATTEMPTS``
-      次），上限内仍空白按留空继续（写入前检查统一裁决）。应答按服务
-      读取 ``.env`` 的同一解码器解码（引号 / 行内注释），留空判定用
-      解码后的值；按规则算留空的应答（纯空白 / 含不可见字符 / 以 ``#``
-      开头）与留空同义——现值有效即保留现值，并提示一句输入未被采用
+    - 环境变量名字段（必填 ``*_ENV`` 与可选的 ``SEEKDB_PASSWORD_ENV``）按普通
+      文本处理：明文显示当前值；应答按服务读取 ``.env`` 的同一解码器解码
+      （引号 / 行内注释），留空判定用解码后的值。必填名字另有：应答与当前
+      值同时为空白时提示补填并重新询问（上限 ``_BOOL_PROMPT_MAX_ATTEMPTS``
+      次），上限内仍空白按留空继续（写入前检查统一裁决）；可选名字既不重询
+      也不受写入前检查。按规则算留空的应答（纯空白 / 含不可见字符 / 以
+      ``#`` 开头）与留空同义——现值有效即保留现值，并提示一句输入未被采用
     - 布尔字段严格解析 y/yes/true/n/no/false（大小写不敏感）：空输入
       保留当前值；非法输入重新提示（连续 ``_BOOL_PROMPT_MAX_ATTEMPTS``
       次无效后按 ``n`` 处理并提示）
@@ -201,10 +202,12 @@ def _prompt_field(
             if is_blank_env_name(new_val):
                 # 按规则算空白的应答（纯空白 / 含不可见字符 / 以 # 开头）与留空
                 # 同义：走下方「留空 = 保留现值」，不把注释或不可见字符带回。
-                if new_val and not is_blank_env_name(current_value):
+                # 可选名字的现值可以是空白——输入被弃用同样要提示；必填名字在
+                # 现值空白时已由重询提示与写入前拒绝说明，不再重复。
+                if new_val and (not is_required or not is_blank_env_name(current_value)):
                     _print_info(
                         f"{field.key} 的输入 {new_val!r} 按规则算留空"
-                        "（注释或含不可见字符），保留现值。"
+                        "（纯空白、注释或含不可见字符），保留现值。"
                     )
                 new_val = ""
 
@@ -407,6 +410,9 @@ def run_wizard(
         # 分歧）；其余字段保持原文。可选名字字段同样处理：带行内注释的
         # 可选名字对服务是空值，不能被原文写回成一个名字。
         decoded_name_values = read_env_file_values(wizard_paths.ENV_FILE)
+    # 模板同样经服务同一解码器读取：名字字段没有现值时回落到模板值，回落的
+    # 也必须是服务读到的值（手改模板里的行内注释不是名字）。
+    template_name_values = read_env_file_values(wizard_paths.ENV_EXAMPLE)
 
     # 按步骤收集用户输入
     use_defaults = dry_run or non_interactive
@@ -420,7 +426,11 @@ def run_wizard(
             if not any(f.key.startswith(p) for p in prefixes):
                 continue
             if f.is_env_name:
-                current = decoded_name_values.get(f.key, decode_env_value(f.default))
+                current = decoded_name_values.get(f.key)
+                if current is None:
+                    current = template_name_values.get(f.key)
+                if current is None:
+                    current = decode_env_value(f.default)
             else:
                 current = existing_values.get(f.key, f.default)
             if injected is not None:
