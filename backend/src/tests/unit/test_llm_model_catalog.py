@@ -62,7 +62,7 @@ async def test_reports_max_model_len_for_the_configured_model() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         return httpx.Response(
-            200, json=_vllm_body([{"id": "glm-5", "max_model_len": 32768}])
+            200, json=_vllm_body([_vllm_card(id="glm-5", max_model_len=32768)])
         )
 
     probe = await _probe_with(
