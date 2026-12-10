@@ -17,7 +17,8 @@ extensions_config.example.json 模板生成最终配置文件。
     - ``wizard_fields``    — ``EnvField`` dataclass、敏感 / 布尔 / 数字值
       判定、``parse_bool_answer`` 严格布尔应答解析
     - ``wizard_parsers``   — ``parse_env_template`` / ``parse_yaml_template`` /
-      ``parse_json_template``
+      ``parse_json_template``，以及以服务同一读取器解码 ``.env`` 值的
+      ``read_env_file_values`` / ``decode_env_value``
     - ``wizard_generators``— ``build_setup_schema`` / ``generate_env_content`` /
       ``mask_sensitive`` / ``write_config_files`` / ``_STEP_DEFINITIONS``
     - ``wizard_dtos``      — ``SetupSchema`` / ``SetupField`` / ``SetupStep`` /
@@ -40,14 +41,15 @@ extensions_config.example.json 模板生成最终配置文件。
     明文提示并显示当前值，经普通输入读取；应答与当前值同时为空白时
     提示补填并重新询问（上限与布尔提示同——``_BOOL_PROMPT_MAX_ATTEMPTS``），
     上限内仍空白则按留空继续（由写入前检查统一裁决）。留空以服务读取
-    ``.env`` 的解码值为准（python-dotenv 解码引号与行内注释；仅不可见
-    字符的名字同罪）。
+    ``.env`` 的解码值为准（python-dotenv 解码引号与行内注释；含不可见
+    字符或以 ``#`` 开头的名字同罪——那是在写注释，不是在写名字）。
 
 写入前必填名字检查契约:
     ``run_wizard`` 在写任何文件之前对收集值整体检查一次（真实运行在
     ``write_config_files`` 之前、``--dry-run`` 在预览之前）：模板承载的
-    必填名字键仍有留空（含纯空白与仅不可见字符，按写入文本的解码值判定
-    ——与服务的读取形态一致）即逐键点名（附声明默认值）并以
+    必填名字键仍有留空（纯空白、含不可见字符、以 ``#`` 开头——原文与
+    写入文本的解码值两道判定，见 ``_refuse_blank_env_names``）即逐键
+    点名（附声明默认值）并以
     ``_print_error`` 报告后 ``sys.exit(1)``——不写任何文件。键缺席不算
     留空（模板未承载的键在构造期回落声明默认值，聚合校验兜底）。
 
@@ -189,6 +191,10 @@ def _prompt_field(
                     f"填密钥所在环境变量的名字，如 {declared_default}。"
                 )
                 new_val = decode_env_value(read_line(prompt_text).strip())
+            if is_blank_env_name(new_val):
+                # 按规则算空白的应答（纯空白 / 含不可见字符 / 以 # 开头）与留空
+                # 同义：走下方「留空 = 保留现值」，不把注释或不可见字符带回。
+                new_val = ""
 
     if not new_val:
         return current_value
@@ -290,11 +296,11 @@ def _make_overwrite_confirm(
 def _refuse_blank_env_names(values: dict[str, str]) -> None:
     """写入前对收集值做一次必填名字字段检查（留空即退出 1，不写任何文件）。
 
-    模板承载的必填名字键仍有留空（含纯空白与仅不可见字符）即逐键点名
-    （附声明默认值）并退出——键缺席不算留空（模板未承载的键在构造期
-    回落声明默认值，聚合校验兜底）。判定对象是写入文本经服务同一解码器
-    解码后的值（python-dotenv 解码引号与行内注释）——向导与服务对
-    「值是什么」不能有分歧。
+    模板承载的必填名字键仍有留空（纯空白、含不可见字符、以 ``#`` 开头）
+    即逐键点名（附声明默认值）并退出——键缺席不算留空（模板未承载的键
+    在构造期回落声明默认值，聚合校验兜底）。判定两道：写入文本本身，以及
+    它经服务同一解码器（python-dotenv）解码后的值——向导与服务对「值是
+    什么」不能有分歧；跨行的值只按首行解码，所以原文先判。
 
     Args:
         values: 已收集的字段值映射（键 → 值，写入时 ``=`` 右侧原文）。
@@ -305,13 +311,17 @@ def _refuse_blank_env_names(values: dict[str, str]) -> None:
     blanks = [
         (key, default)
         for key, default in required_env_name_defaults().items()
-        if key in values and is_blank_env_name(decode_env_value(values[key]))
+        if key in values
+        and (
+            is_blank_env_name(values[key])
+            or is_blank_env_name(decode_env_value(values[key]))
+        )
     ]
     if not blanks:
         return
     named = "、".join(f"{key}（可填 {default}）" for key, default in blanks)
     _print_error(
-        "环境变量名字段留空，拒绝写入："
+        "环境变量名字段留空、含不可见字符或以 # 开头，拒绝写入："
         + named
         + "。这里填的是密钥所在环境变量的名字；留空不是关闭。"
     )

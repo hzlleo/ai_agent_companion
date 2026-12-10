@@ -1713,7 +1713,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _require_env_names(self) -> Settings:
-        """必填环境变量名字段留空即拒绝构造（含纯空白与仅不可见字符——名字不是开关）。
+        """必填环境变量名字段留空即拒绝构造（纯空白、含不可见字符、以 # 开头——名字不是开关）。
 
         名字字段承载密钥所在环境变量的名字，留空属配置不完整而非「关闭」。
         规则在聚合器统一裁决：子配置可单独带空名字构造（生产路径不单独
@@ -1730,7 +1730,7 @@ class Settings(BaseSettings):
         if blanks:
             named = "、".join(f"{key}（可填 {default}）" for key, default in blanks)
             raise ValueError(
-                "环境变量名字段留空或仅含不可见字符，拒绝启动："
+                "环境变量名字段留空、含不可见字符或以 # 开头，拒绝启动："
                 + named
                 + "。这里填的是密钥所在环境变量的名字；留空不是关闭。"
             )

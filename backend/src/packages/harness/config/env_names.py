@@ -4,7 +4,7 @@
 ``QQ_ACCESS_TOKEN_ENV`` / ``QQ_WEBHOOK_TOKEN_ENV`` / ``WECOM_SECRET_ENV`` /
 ``TOOLS_SANDBOX_TOKEN_ENV`` / ``TOOLS_BROWSER_SIDECAR_TOKEN_ENV``）持有的是
 **密钥所在环境变量的名字**而非密钥本值——密钥永不落配置树，配置只间接引用。
-名字留空（含纯空白与仅含不可见字符）不是「关闭」而是配置不完整：聚合器
+名字留空（纯空白、含不可见字符、以 ``#`` 开头）不是「关闭」而是配置不完整：聚合器
 ``Settings`` 在构造期统一拒绝（见 ``Settings._require_env_names``）；模板
 生成器照常下发声明默认值；配置向导按普通必填字段询问。
 
@@ -188,10 +188,12 @@ def _walk_model_instances(instance: BaseModel) -> Iterator[BaseModel]:
 def is_blank_env_name(value: object) -> bool:
     """判断名字值是否视为留空（聚合校验与向导共用的唯一判定）。
 
-    三种形态同罪：非 ``str``；``strip()`` 后为空（纯空白与空串）；仅含
-    不可见字符（``str.isprintable()`` 为 ``False``——零宽空格 U+200B /
-    BOM U+FEFF / 词连接符 U+2060 等格式字符不可见，纯不可见名字在消费点
-    解析为空 token，与留空同属一类故障）。
+    四种形态同罪：非 ``str``；``strip()`` 后为空（纯空白与空串）；含不可见
+    字符（``str.isprintable()`` 为 ``False``——零宽空格 U+200B / BOM U+FEFF /
+    词连接符 U+2060 等格式字符不可见，带它们的名字在消费点查不到变量、
+    解析为空 token，与留空同属一类故障）；以 ``#`` 开头（``.env`` 里 ``#``
+    引出注释——``KEY=  # note`` 与 ``KEY=#todo`` 都是在写注释而不是在写
+    名字，服务会把后者读成名字 ``#todo``）。
 
     Args:
         value: 待判定的字段值（任意类型——非字符串一律视为留空）。
@@ -203,6 +205,8 @@ def is_blank_env_name(value: object) -> bool:
         return True
     if not value.strip():
         return True
+    if value.startswith("#"):
+        return True
     return not value.isprintable()
 
 
@@ -211,7 +215,7 @@ def find_blank_env_names(instance: BaseModel) -> list[tuple[str, str]]:
 
     只看必填名字字段（声明默认值 strip 后非空）；字段值经
     :func:`is_blank_env_name` 判定为留空即上榜——非字符串、纯空白、空串
-    与仅含不可见字符同罪。
+    与含不可见字符、以 ``#`` 开头的名字同罪。
 
     Args:
         instance: 聚合器或任意子配置实例。
