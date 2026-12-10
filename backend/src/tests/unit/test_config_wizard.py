@@ -2949,6 +2949,15 @@ class TestBackFillModelLimits:
                 "      roles: [vip]\n",
                 id="unknown-role",
             ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: params\n"
+                "      base_url: http://a/v1\n"
+                "      model: ma\n"
+                "      default_params: 5\n",
+                id="default-params-shape",
+            ),
         ],
     )
     async def test_back_fill_makes_no_query_for_an_unfixable_entry(
