@@ -89,7 +89,7 @@ def find_blank_env_names(instance: BaseModel) -> list[tuple[str, str]]   # (env 
 
 A `mode="after"` model validator on `Settings`: `find_blank_env_names(self)` non-empty → `ValueError` whose text names every offending key with its conventional default — 「环境变量名字段留空，拒绝启动：SERVER_ADMIN_TOKEN_ENV（可填 ADMIN_AUTH_TOKEN）、…。这里填的是密钥所在环境变量的名字；留空不是关闭。」
 
-**Why the aggregate and not each field.** The field default of every sub-configuration is constructed while the `Settings` class body runs (§0.2). A constraint on the field itself is a crash at import of `config.models` — the very thing being removed — and it leaves the wizard dead in a broken directory. At the aggregate the rule holds wherever a `Settings` can come from (§0.2: the singleton and `build_isolated_settings`), and the import stays clean. The price is stated and tested (N5): a sub-configuration constructed on its own with a blank name exists until it is aggregated. No production code constructs one on its own.
+**Why the aggregate and not each field.** The field default of every sub-configuration is constructed while the `Settings` class body runs (§0.2). A constraint on the field itself is a crash at import of `config.models` — the very thing being removed — and it leaves the wizard dead in a broken directory. At the aggregate the rule holds wherever a `Settings` can come from (§0.2: the singleton and `build_isolated_settings`), and the import stays clean. The price is stated and tested (N5): a sub-configuration constructed on its own with a blank name exists until it is aggregated. No production code constructs one on its own. And two existing cases that pinned the constraint on the field move to the aggregate with it (§3.2).
 
 ### §1.3 Import does not construct; the first access refuses by name — `models.py`
 
@@ -204,7 +204,7 @@ Style as the repository's: `async def … -> None`, a one-line Chinese docstring
 | W′4 `test_wizard_accepts_a_typed_env_name` | an injected non-blank name → written to `.env` |
 | W′5 `test_the_wizard_output_constructs_settings` | the wizard non-interactive against copies of the real templates in a temporary directory; then a subprocess with that directory as its working directory and a minimal environment imports the singleton → exit 0 |
 
-Existing cases that change, each stated in the report: those pinning `_stringify_default`'s two-argument form; any wizard case that relied on a name field being hidden.
+Existing cases that change, each stated in the report: those pinning `_stringify_default`'s two-argument form; any wizard case that relied on a name field being hidden; and the two cases that pin the old field-level constraint — `test_tools_sandbox_settings.py::TestValidation::test_token_env_must_be_non_empty` and `test_tools_browser_sidecar_settings.py::TestValidation::test_token_env_must_be_non_empty`, which assert that `ToolsSandboxSettings(token_env="")` and `ToolsBrowserSidecarSettings(token_env="")` raise. They move to the aggregate: `Settings(tools_sandbox=ToolsSandboxSettings(token_env=""))`, and the sidecar's counterpart, raise `ValidationError` naming `TOOLS_SANDBOX_TOKEN_ENV` and `TOOLS_BROWSER_SIDECAR_TOKEN_ENV`, while the sub-configuration alone constructs. The first version of this book did not list them; the review of the interrupted first delivery did (§7). The count of the command's expectation does not move: they change, they are not added.
 
 ### §3.3 Mutation matrix (written before the implementation; observed by the main agent with a local executor, then reverted)
 
@@ -275,7 +275,13 @@ Acceptance narrative for the LEDGER: "A blank environment-variable name refuses 
 
 ### Main-agent review before Oracle
 
-Recorded when the implementer's delivery is judged against this book.
+**The interrupted first delivery (2026-12-09).** The first implementer stopped at 17:33, before the tests, when the account's quota ran out; it left no report. The main agent read what it left in the working tree before anyone continued it, with read-only commands:
+
+- In place and true to §1: the seven fields with `EnvVarName` and without `min_length=1`; `Settings._require_env_names`; the lazy singleton (`settings = Settings()` gone, the `TYPE_CHECKING` declaration and the module `__getattr__` present, the guard raising `CONFIG_INVALID` with the formatted reason and a structured `details.errors`); the loader importing `format_validation_reason` from the new module; `env_names.py` (the marker, the walk, required meaning a non-blank declared default, blank meaning blank after strip); the wizard's pre-write check in both the real and the dry-run path, the re-ask loop, the plain-text classification; the generator's two call sites; the regenerated template with the seven names; the generated docs table.
+- Measured on that half-delivered tree: importing the module succeeds and leaves `settings` out of the module's globals; mypy clean on 234 files; the thirteen files of §3.1 give 283 passed and **2 failed** — the two cases that pinned the field-level constraint, red by design and missing from §3.2 of the first version of this book (added since); `ruff` reports two errors, an unused loop variable in `env_names.py` and an unused import in `models.py`.
+- Not started: every new case, the two test files that needed adapting, the manifest, the comment in the test root, three documents and the hand-written part of the fourth, the full-suite run.
+
+Recorded when the completed delivery is judged against this book.
 
 **Observation to carry, not fixed here.** Any other invalid value in the environment still crashes the import of `packages.harness.config.models`: the aggregator's field defaults (`server: ServerConfig = ServerConfig()` and its siblings) are constructed while the class body runs. Turning them into `default_factory` would make the import independent of the environment for every field, and would change when each `Settings()` reads the environment — a wider change than this slice's class of fault.
 
