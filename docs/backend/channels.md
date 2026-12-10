@@ -586,8 +586,8 @@ env 面（`env_prefix=QQ_`；嵌套覆写 `CHANNELS__QQ__*` 亦可用）：
 |---|---|---|---|
 | `enabled` | `QQ_ENABLED` | `false` | 是否装配 QQ 通道适配器（false = 零通道对象构造） |
 | `http_api_base_url` | `QQ_HTTP_API_BASE_URL` | `http://127.0.0.1:3000` | NapCat HTTP API 基础 URL（单一动作对象包裹 POST 目标） |
-| `access_token_env` | `QQ_ACCESS_TOKEN_ENV` | `QQ_ACCESS_TOKEN` | **出站** access token 环境变量名（间接——本值以 `Authorization: Bearer` 头携带；空 = NapCat 未开启鉴权形态） |
-| `webhook_token_env` | `QQ_WEBHOOK_TOKEN_ENV` | `QQ_WEBHOOK_TOKEN` | **入站**校验 token 环境变量名（间接——恒时比较；为空 = 开发/测试鉴权关闭；生产 `ENV=prod` 且通道启用时强制非空，见部署要点 3） |
+| `access_token_env` | `QQ_ACCESS_TOKEN_ENV` | `QQ_ACCESS_TOKEN` | **出站** access token 环境变量名（间接——名字必须给出，留空属配置不完整、`Settings` 构造期拒绝启动；本值以 `Authorization: Bearer` 头携带，token **本值**为空 = NapCat 未开启鉴权形态） |
+| `webhook_token_env` | `QQ_WEBHOOK_TOKEN_ENV` | `QQ_WEBHOOK_TOKEN` | **入站**校验 token 环境变量名（间接——恒时比较；名字必须给出，留空属配置不完整、`Settings` 构造期拒绝启动；token **本值**为空 = 开发/测试入站鉴权关闭；生产 `ENV=prod` 且通道启用时强制本值非空，见部署要点 3） |
 | `request_timeout_seconds` | `QQ_REQUEST_TIMEOUT_SECONDS` | `15` | 单次动作请求超时秒数（> 0） |
 
 ```bash

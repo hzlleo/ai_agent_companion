@@ -100,8 +100,8 @@ class NapCatOneBotClient:
             http_client: 共享 HTTP 客户端（硬规则：不得私建连接）。
             base_url: NapCat HTTP API 基础 URL（尾斜杠容错；部署机上的
                 NapCat 服务地址）。
-            access_token_env: access token 环境变量名（实际 token 从该
-                变量读取；空 = NapCat 侧未开启鉴权形态）。
+            access_token_env: access token 环境变量名（名字必须给出；实际
+                token 从该变量读取，token 本值为空 = NapCat 侧未开启鉴权形态）。
             request_timeout_seconds: 单次动作请求超时秒数。
         """
         self._http = http_client

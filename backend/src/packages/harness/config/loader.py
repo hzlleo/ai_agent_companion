@@ -61,6 +61,7 @@ from packages.harness.config.models import (
     Settings,
 )
 from packages.harness.config.multimodal_fallback_loader import record_multimodal_fallback
+from packages.harness.config.validation_reason import format_validation_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging import setup_logging
 from packages.harness.llm.intimate_models import IntimateChannelConfig
@@ -344,28 +345,6 @@ def _rebuild_runtime_resolver(
             entry = resolver.get(bound_entry_name)
             if entry is not None:
                 resolver.register_route_target(role, entry)
-
-
-def format_validation_reason(exc: ValidationError, limit: int) -> str:
-    """把 pydantic ``ValidationError`` 收敛为「定位: 原因」分号清单（有界截断）。
-
-    逐条取 ``exc.errors()`` 的 ``loc``（点号拼接——模型级规则 loc 为空元组，
-    记为「条目」）与 ``msg``——不携带 pydantic 的说明 URL，缺失字段与规则
-    违反的每个位置都逐一命名。公共纯函数：loader 自身的 ``details`` 渲染
-    与非运行时消费方（配置向导的能力字段回填——中止 / 重询原因面）共用，
-    保证两处拒绝文案同源不漂移。
-
-    Args:
-        exc: pydantic 校验异常。
-        limit: 结果字符串上限（字符数）。
-
-    Returns:
-        有界的原因清单文本。
-    """
-    return "; ".join(
-        f"{'.'.join(str(part) for part in error['loc']) or '条目'}: {error['msg']}"
-        for error in exc.errors()
-    )[:limit]
 
 
 def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = None) -> LlmConfig:

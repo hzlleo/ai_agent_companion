@@ -45,7 +45,8 @@ import pytest
 # ---------------------------------------------------------------------------
 # 测试配置独立化：Settings 全量 env 面逐键硬覆盖为测试专用安全值。
 # 必须在导入任何业务模块之前完成（pydantic-settings 在模块导入时读取
-# 环境变量构造 settings 单例——环境变量优先级高于 .env 文件）。
+# 环境变量构造各子配置的缺省实例——环境变量优先级高于 .env 文件；聚合器
+# 单例虽已改为首次访问时构造，读到的仍是这些导入期定型的子配置）。
 # 全部使用硬赋值（os.environ[...] = ...）而非 setdefault：
 # 开发者 shell 中残留的同名真实配置（如 DATABASE_TYPE=mysql）不得泄漏进测试。
 # ---------------------------------------------------------------------------
@@ -55,9 +56,16 @@ os.environ["SERVER_HOST"] = "127.0.0.1"
 os.environ["SERVER_PORT"] = "8000"
 os.environ["SERVER_WORKERS"] = "1"
 os.environ["SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS"] = "3.0"
-# 管理面 owner token 的间接变量名（admin_token_env 字段——指向的变量名
-# 本身也必须硬覆盖：开发者 shell 若导出 SERVER_ADMIN_TOKEN_ENV=OTHER_ENV，
-# 鉴权矩阵读取的变量就会漂移）
+# 七个环境变量名字段的键（SERVER_ADMIN_TOKEN_ENV / TELEGRAM_BOT_TOKEN_ENV /
+# QQ_ACCESS_TOKEN_ENV / QQ_WEBHOOK_TOKEN_ENV / WECOM_SECRET_ENV /
+# TOOLS_SANDBOX_TOKEN_ENV / TOOLS_BROWSER_SIDECAR_TOKEN_ENV，分节注释见各自
+# 区块）逐键硬覆盖为非空名字——聚合器 Settings 的嵌套字段缺省实例在模块
+# 导入期即固化，名字留空（含纯空白）会让本进程内的每一次 Settings 构造被
+# 拒绝，整个 suite 无法分辨其他缺陷；必须看到留空名字的用例因此分两路：聚合
+# 拒绝（把新构造的子配置装进 Settings）在进程内经 monkeypatch 留空；导入不
+# 构造单例 / 首次访问拒绝 / 出厂模板可构造在子进程里以自建最小环境运行，
+# 不继承本进程环境。开发者 shell 导出的同名变量同样不得泄入：SERVER_ADMIN_TOKEN_ENV
+# 指向的变量名漂移会让鉴权矩阵读取的变量随之漂移。
 os.environ["SERVER_ADMIN_TOKEN_ENV"] = "ADMIN_AUTH_TOKEN"
 # 管理面 owner token（admin_token_env 默认指向的变量）——硬置空 = 测试
 # 默认鉴权关闭（既有路由测试全量不受影响，S3 硬覆盖——开发者 shell

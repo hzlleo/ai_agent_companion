@@ -36,7 +36,7 @@ from packages.harness.config.wizard_dtos import (
     SetupSchema,
     SetupStep,
 )
-from packages.harness.config.wizard_fields import _is_sensitive_key
+from packages.harness.config.wizard_fields import is_sensitive_env_key
 from packages.harness.config.wizard_parsers import _ENV_KEY_PATTERN, parse_env_template
 from packages.harness.config.wizard_ui import _print_error, _print_info
 
@@ -181,11 +181,12 @@ def mask_sensitive(values: dict[str, str]) -> dict[str, str]:
         values: 原始配置值字典。
 
     Returns:
-        敏感字段值替换为 ``***`` 的副本，非敏感字段保持原值。
+        敏感字段值替换为 ``***`` 的副本，非敏感字段保持原值（环境变量名字段
+        不是密钥，明文保留——判定与询问分类共用 ``is_sensitive_env_key``）。
     """
     result: dict[str, str] = {}
     for key, val in values.items():
-        if _is_sensitive_key(key) and val:
+        if is_sensitive_env_key(key) and val:
             result[key] = "***"
         else:
             result[key] = val

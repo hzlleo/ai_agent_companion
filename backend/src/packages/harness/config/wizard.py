@@ -17,7 +17,8 @@ extensions_config.example.json 模板生成最终配置文件。
     - ``wizard_fields``    — ``EnvField`` dataclass、敏感 / 布尔 / 数字值
       判定、``parse_bool_answer`` 严格布尔应答解析
     - ``wizard_parsers``   — ``parse_env_template`` / ``parse_yaml_template`` /
-      ``parse_json_template``
+      ``parse_json_template``，以及以服务同一读取器解码 ``.env`` 值的
+      ``read_env_file_values`` / ``decode_env_value``
     - ``wizard_generators``— ``build_setup_schema`` / ``generate_env_content`` /
       ``mask_sensitive`` / ``write_config_files`` / ``_STEP_DEFINITIONS``
     - ``wizard_dtos``      — ``SetupSchema`` / ``SetupField`` / ``SetupStep`` /
@@ -34,6 +35,23 @@ extensions_config.example.json 模板生成最终配置文件。
     （大小写不敏感）；非法输入不默认可 / 默认否——交互模式重新提示
     （连续 3 次无效按 ``n`` 处理并提示），注入模式按「未提供」处理
     （回退当前值）并告警。
+
+环境变量名字段契约（必填 ``*_ENV``——键集来自 ``env_names`` 的声明面）:
+    名字字段承载密钥所在环境变量的名字而非密钥本值，不当敏感字段隐藏：
+    明文提示并显示当前值，经普通输入读取；应答与当前值同时为空白时
+    提示补填并重新询问（上限与布尔提示同——``_BOOL_PROMPT_MAX_ATTEMPTS``），
+    上限内仍空白则按留空继续（由写入前检查统一裁决）。留空以服务读取
+    ``.env`` 的解码值为准（python-dotenv 解码引号与行内注释；含不可见
+    字符或以 ``#`` 开头的名字同罪——那是在写注释，不是在写名字）。
+
+写入前必填名字检查契约:
+    ``run_wizard`` 在写任何文件之前对收集值整体检查一次（真实运行在
+    ``write_config_files`` 之前、``--dry-run`` 在预览之前）：模板承载的
+    必填名字键仍有留空（纯空白、含不可见字符、以 ``#`` 开头——原文与
+    写入文本的解码值两道判定，见 ``_refuse_blank_env_names``）即逐键
+    点名（附声明默认值）并以
+    ``_print_error`` 报告后 ``sys.exit(1)``——不写任何文件。键缺席不算
+    留空（模板未承载的键在构造期回落声明默认值，聚合校验兜底）。
 
 覆写确认契约（config.yaml / extensions_config.json 已存在且与模板
 内容相异时）:
@@ -58,6 +76,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from packages.harness.config import wizard_paths
+from packages.harness.config.env_names import is_blank_env_name, required_env_name_defaults
 from packages.harness.config.wizard_fields import (
     EnvField,
     _is_numeric_value,
@@ -70,9 +89,11 @@ from packages.harness.config.wizard_generators import (
 )
 from packages.harness.config.wizard_limits import back_fill_model_limits
 from packages.harness.config.wizard_parsers import (
+    decode_env_value,
     parse_env_template,
     parse_json_template,
     parse_yaml_template,
+    read_env_file_values,
 )
 from packages.harness.config.wizard_ui import (
     _Color,
@@ -108,6 +129,14 @@ def _prompt_field(
     """交互式提示用户输入单个字段值。
 
     - 敏感字段使用 getpass（隐藏输入）
+    - 环境变量名字段（必填 ``*_ENV`` 与可选的 ``SEEKDB_PASSWORD_ENV``）按普通
+      文本处理：明文显示当前值；应答按服务读取 ``.env`` 的同一解码器解码
+      （引号 / 行内注释），留空判定用解码后的值。必填名字另有：应答与当前
+      值同时为空白时提示补填并重新询问（上限 ``_BOOL_PROMPT_MAX_ATTEMPTS``
+      次），上限内仍空白按留空继续（写入前检查统一裁决）；可选名字既不重询
+      也不受写入前检查。按规则算留空的应答（纯空白 / 含不可见字符 / 以
+      ``#`` 开头）与留空同义——保留现值；必填名字在现值有效时、可选名字不论
+      现值是否空白，都提示一句输入未被采用
     - 布尔字段严格解析 y/yes/true/n/no/false（大小写不敏感）：空输入
       保留当前值；非法输入重新提示（连续 ``_BOOL_PROMPT_MAX_ATTEMPTS``
       次无效后按 ``n`` 处理并提示）
@@ -154,6 +183,34 @@ def _prompt_field(
         return "false"
     else:
         new_val = read_line(prompt_text).strip()
+        if field.is_env_name:
+            new_val = decode_env_value(new_val)
+            required_names = required_env_name_defaults()
+            is_required = field.key in required_names
+            declared_default = required_names.get(field.key, "")
+            for _attempt in range(_BOOL_PROMPT_MAX_ATTEMPTS - 1):
+                if (
+                    not is_required
+                    or not is_blank_env_name(new_val)
+                    or not is_blank_env_name(current_value)
+                ):
+                    break
+                _print_info(
+                    f"{field.key} 是环境变量名字段，不能留空——"
+                    f"填密钥所在环境变量的名字，如 {declared_default}。"
+                )
+                new_val = decode_env_value(read_line(prompt_text).strip())
+            if is_blank_env_name(new_val):
+                # 按规则算空白的应答（纯空白 / 含不可见字符 / 以 # 开头）与留空
+                # 同义：走下方「留空 = 保留现值」，不把注释或不可见字符带回。
+                # 可选名字的现值可以是空白——输入被弃用同样要提示；必填名字在
+                # 现值空白时已由重询提示与写入前拒绝说明，不再重复。
+                if new_val and (not is_required or not is_blank_env_name(current_value)):
+                    _print_info(
+                        f"{field.key} 的输入 {new_val!r} 按规则算留空"
+                        "（纯空白、注释或含不可见字符），保留现值。"
+                    )
+                new_val = ""
 
     if not new_val:
         return current_value
@@ -252,6 +309,41 @@ def _make_overwrite_confirm(
     return _confirm_overwrite_interactive
 
 
+def _refuse_blank_env_names(values: dict[str, str]) -> None:
+    """写入前对收集值做一次必填名字字段检查（留空即退出 1，不写任何文件）。
+
+    模板承载的必填名字键仍有留空（纯空白、含不可见字符、以 ``#`` 开头）
+    即逐键点名（附声明默认值）并退出——键缺席不算留空（模板未承载的键
+    在构造期回落声明默认值，聚合校验兜底）。判定两道：写入文本本身，以及
+    它经服务同一解码器（python-dotenv）解码后的值——向导与服务对「值是
+    什么」不能有分歧；跨行的值只按首行解码，所以原文先判。
+
+    Args:
+        values: 已收集的字段值映射（键 → 值，写入时 ``=`` 右侧原文）。
+
+    Raises:
+        SystemExit: 任一模板承载的必填名字键值为空白（退出码 1）。
+    """
+    blanks = [
+        (key, default)
+        for key, default in required_env_name_defaults().items()
+        if key in values
+        and (
+            is_blank_env_name(values[key])
+            or is_blank_env_name(decode_env_value(values[key]))
+        )
+    ]
+    if not blanks:
+        return
+    named = "、".join(f"{key}（可填 {default}）" for key, default in blanks)
+    _print_error(
+        "环境变量名字段留空、含不可见字符或以 # 开头，拒绝写入："
+        + named
+        + "。这里填的是密钥所在环境变量的名字；留空不是关闭。"
+    )
+    sys.exit(1)
+
+
 def run_wizard(
     dry_run: bool = False,
     non_interactive: bool = False,
@@ -265,11 +357,12 @@ def run_wizard(
     2. 如已有 .env，以现有值作为默认值
     3. 按步骤交互式收集用户输入（布尔应答严格解析，见模块 docstring）
     4. 展示配置摘要
-    5. ``--dry-run``：先对盘上 config.yaml 做能力字段缺项的只读报告与
-       加载器可接受性检查（失败退出 1），再打印写入预览并返回——不写
-       任何文件
-    6. 确认后写入三个文件（config.yaml / extensions_config.json 覆写
-       既有相异内容前需经覆写确认通道，见模块 docstring）
+    5. ``--dry-run``：先做必填名字字段检查（留空逐键点名退出 1），再对
+       盘上 config.yaml 做能力字段缺项的只读报告与加载器可接受性检查
+       （失败退出 1），然后打印写入预览并返回——不写任何文件
+    6. 确认后先做必填名字字段检查（留空退出 1、不写任何文件——见模块
+       docstring），再写入三个文件（config.yaml / extensions_config.json
+       覆写既有相异内容前需经覆写确认通道，见模块 docstring）
     7. 对盘上 config.yaml 做模型条目能力字段回填
        （``back_fill_model_limits``——缺项逐项询问并按注册表规则校验，
        补齐后整段再经加载器校验；失败以 ``_print_error`` 报告并退出 1；
@@ -308,10 +401,19 @@ def run_wizard(
 
     # 加载已有 .env 值作为默认值
     existing_values: dict[str, str] = {}
+    decoded_name_values: dict[str, str] = {}
     if wizard_paths.ENV_FILE.exists():
         _print_info("检测到已有 .env 文件，将以现有值作为默认值。")
         existing_fields = parse_env_template(wizard_paths.ENV_FILE)
         existing_values = {f.key: f.default for f in existing_fields}
+        # 环境变量名字段的现值以服务读取 .env 的同一解码器解码后的值为准
+        # （引号 / 行内注释解码后再判断留空——向导与服务对值形态不能有
+        # 分歧）；其余字段保持原文。可选名字字段同样处理：带行内注释的
+        # 可选名字对服务是空值，不能被原文写回成一个名字。
+        decoded_name_values = read_env_file_values(wizard_paths.ENV_FILE)
+    # 模板同样经服务同一解码器读取：名字字段没有现值时回落到模板值，回落的
+    # 也必须是服务读到的值（手改模板里的行内注释不是名字）。
+    template_name_values = read_env_file_values(wizard_paths.ENV_EXAMPLE)
 
     # 按步骤收集用户输入
     use_defaults = dry_run or non_interactive
@@ -324,7 +426,14 @@ def run_wizard(
         for f in fields:
             if not any(f.key.startswith(p) for p in prefixes):
                 continue
-            current = existing_values.get(f.key, f.default)
+            if f.is_env_name:
+                current = decoded_name_values.get(f.key)
+                if current is None:
+                    current = template_name_values.get(f.key)
+                if current is None:
+                    current = decode_env_value(f.default)
+            else:
+                current = existing_values.get(f.key, f.default)
             if injected is not None:
                 injected_raw = injected.get(f.key, "")
                 if f.field_type == "boolean" and injected_raw:
@@ -347,6 +456,8 @@ def run_wizard(
 
     # 确认并保存
     if dry_run:
+        # 写入预览前先做必填名字字段检查（留空即退出 1——不写任何文件）。
+        _refuse_blank_env_names(values)
         # dry-run 也不跳过能力字段回填的只读面：报告缺项清单并检查盘上
         # 既有 config.yaml 能否被加载器接受（不问询、不写任何文件——
         # 加载器拒绝的文件以错误面退出 1，与真实运行同一失败语义）。
@@ -373,7 +484,9 @@ def run_wizard(
         _print_info("已取消，未写入任何文件。")
         return
 
-    # 写入文件（管理面文件覆写经确认通道）
+    # 写入文件（管理面文件覆写经确认通道）；写入前先做必填名字字段检查
+    # （留空即退出 1——不写任何文件）。
+    _refuse_blank_env_names(values)
     overwrite_confirm = _make_overwrite_confirm(injected, non_interactive)
     write_config_files(values, confirm_overwrite=overwrite_confirm)
 

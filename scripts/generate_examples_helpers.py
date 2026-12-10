@@ -18,7 +18,8 @@ from typing import Any, get_args, get_origin
 from pydantic import BaseModel, SecretStr
 from pydantic_settings import BaseSettings
 
-#: 敏感字段关键词（小写匹配）——这些字段的默认值在 .env.example 中始终为空
+#: 敏感字段关键词（小写匹配）——这些字段的默认值在 .env.example 中留空
+#: （环境变量名字段除外——名字不是密钥，见 :func:`_stringify_default`）
 _SENSITIVE_PARTS: tuple[str, ...] = ("password", "secret", "token", "api_key")
 
 
@@ -35,18 +36,22 @@ def _is_sensitive_key(key: str) -> bool:
     return any(part in normalized for part in _SENSITIVE_PARTS)
 
 
-def _stringify_default(value: Any, env_var: str) -> str:
+def _stringify_default(value: Any, env_var: str, *, is_env_name: bool = False) -> str:
     """将字段默认值转换为 .env 字符串格式。
 
     - ``SecretStr`` → 始终输出空字符串（不泄露密钥明文）
     - ``bool`` → ``"true"`` / ``"false"``
-    - 敏感字段（含 password/secret/token/api_key）→ 空字符串
+    - 环境变量名字段（注解携带 ``EnvVarName`` 标记）→ 声明默认值原样输出
+      （名字不是密钥——该键按键名命中敏感关键词，但留空属配置不完整，
+      聚合器构造期拒绝启动，模板照常下发声明值）
+    - 其余敏感字段（含 password/secret/token/api_key）→ 空字符串
     - ``None`` → 空字符串
     - 其他 → ``str(value)``
 
     Args:
         value: 字段默认值。
         env_var: 对应的环境变量名（敏感判定用）。
+        is_env_name: 字段是否为环境变量名字段（名字字段的默认值原样输出）。
 
     Returns:
         .env 兼容的字符串值。
@@ -57,6 +62,8 @@ def _stringify_default(value: Any, env_var: str) -> str:
         return "true" if value else "false"
     if value is None:
         return ""
+    if is_env_name:
+        return str(value)
     if _is_sensitive_key(env_var):
         return ""
     return str(value)

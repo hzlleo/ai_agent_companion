@@ -50,7 +50,9 @@
     - ``IntentSettings``    —— 意图快径分节（``Settings.intent``；
       env_prefix=``INTENT_``——intent 域；物理定义在
       harness/intent/intent_models（config → intent 单向聚合）
-    - ``Settings``           —— 聚合器（全局单例 ``settings``）
+    - ``Settings``           —— 聚合器（模块级 ``settings`` 单例——首次访问时
+      构造并缓存；导入本模块不构造聚合器与单例，各子配置的缺省实例
+      仍在导入期构造并读取环境）
     - ``LlmConfig``          —— config.yaml 的 ``llm`` 段（模型注册表 / 角色绑定 /
       条件路由策略 / 多模态回退链）
     - ``SearchProviderEntry`` / ``SearchConfig`` —— config.yaml 的
@@ -67,16 +69,23 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qsl, quote_plus, urlparse
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from packages.harness.channels.wechat_gui.wechat_gui_models import WechatGuiSettings
 from packages.harness.chat.flow_models import FlowGateSettings
 from packages.harness.chat.persona_rotation_models import GroupPersonaSettings
+from packages.harness.config.env_names import (
+    EnvVarName,
+    OptionalEnvVarName,
+    find_blank_env_names,
+)
 from packages.harness.config.model_entry import LlmModelEntry, ModelRole
+from packages.harness.config.validation_reason import format_validation_reason
+from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging_models import LoggingConfig
 from packages.harness.intent.intent_models import IntentSettings
 from packages.harness.llm.route_policy_models import RoutePolicyModel
@@ -169,7 +178,9 @@ class ServerConfig(BaseSettings):
     / 沙盒 ``token_env`` 同模式——**token 本值永不落 yaml / 配置树**），
     本配置只持有变量名；实际 token 由 ``app/middleware/admin_auth``
     鉴权依赖按请求从该变量读取。变量非空 = 管理路由要求
-    ``Authorization: Bearer <token>``；为空 = 开发 / 测试形态鉴权关闭。
+    ``Authorization: Bearer <token>``；变量值为空 = 开发 / 测试形态鉴权
+    关闭——关掉鉴权的是「变量值」，变量名必须给全（名字留空属配置不
+    完整，聚合器构造期拒绝启动，见 ``Settings`` 的名字字段规则）。
     **``ENV=prod`` 时启动期 fail-closed**（空 token 拒绝启动，见
     :func:`packages.harness.config.auth_policy.ensure_auth_policy` 与
     docs/backend/README.md 认证一节）。
@@ -184,8 +195,9 @@ class ServerConfig(BaseSettings):
             = CORS 关闭（不挂 CORSMiddleware——同源部署形态）。env 覆写
             形态为 JSON 数组字符串（pydantic-settings 复杂类型 JSON 解析）：
             ``SERVER_CORS_ORIGINS='["http://localhost:5173"]'``。
-        admin_token_env: 管理面 owner-token 鉴权的环境变量名（实际 token
-            从该变量读取；变量为空 = 鉴权关闭——见类 docstring 取舍）。
+        admin_token_env: 管理面 owner-token 所在环境变量的名字（填变量名而非
+            密钥本值；名字留空属配置不完整，拒绝启动；变量值为空 = 鉴权关闭
+            ——见类 docstring 取舍）。
         shutdown_channel_worker_drain_seconds: 企微 / QQ / WhatsApp 通道 runner
             停机时等待在途入站消息收尾的上限秒数（须小于通道停机等待 5 秒——
             装配期跨值校验；0 = 不等待，直接取消）。
@@ -201,10 +213,13 @@ class ServerConfig(BaseSettings):
         ],
         description="CORS 允许来源（默认 Vite dev server；空列表 = 关闭 CORS）",
     )
-    admin_token_env: str = Field(
+    admin_token_env: EnvVarName = Field(
         default="ADMIN_AUTH_TOKEN",
-        min_length=1,
-        description="管理面 owner-token 鉴权环境变量名（空 = 开发/测试鉴权关闭；生产 ENV=prod 强制非空）",
+        description=(
+            "管理面 owner-token 所在环境变量的名字（填变量名而非密钥本值；"
+            "名字留空属配置不完整，服务拒绝启动——留空名字不是「鉴权关闭」；"
+            "非生产环境关闭鉴权靠的是该变量的值为空，生产 ENV=prod 强制 token 值非空）"
+        ),
     )
     shutdown_channel_worker_drain_seconds: float = Field(
         default=3.0,
@@ -517,7 +532,7 @@ class SeekDBSettings(BaseSettings):
         default=None, ge=1, le=65535, description="检索池端口覆盖（留空 = 继承权威库）"
     )
     user: str | None = Field(default=None, description="检索池用户名覆盖（留空 = 继承权威库）")
-    password_env: str | None = Field(
+    password_env: OptionalEnvVarName = Field(
         default=None,
         description="密码环境变量名覆盖（留空 = 继承权威库 DATABASE_PASSWORD）",
     )
@@ -751,8 +766,8 @@ class ToolsSandboxSettings(BaseSettings):
     base_url: str = Field(
         default="http://127.0.0.1:8765", min_length=1, description="沙盒服务基础 URL"
     )
-    token_env: str = Field(
-        default="SANDBOX_TOKEN", min_length=1, description="鉴权 token 环境变量名"
+    token_env: EnvVarName = Field(
+        default="SANDBOX_TOKEN", description="鉴权 token 环境变量名"
     )
     request_timeout_seconds: float = Field(
         default=15.0, gt=0, description="单次请求超时（invoke / 健康探测共用）"
@@ -795,8 +810,8 @@ class ToolsBrowserSidecarSettings(BaseSettings):
     base_url: str = Field(
         default="http://127.0.0.1:8766", min_length=1, description="sidecar 服务基础 URL"
     )
-    token_env: str = Field(
-        default="BROWSER_SIDECAR_TOKEN", min_length=1, description="鉴权 token 环境变量名"
+    token_env: EnvVarName = Field(
+        default="BROWSER_SIDECAR_TOKEN", description="鉴权 token 环境变量名"
     )
     request_timeout_seconds: float = Field(
         default=30.0, gt=0, description="单次请求超时（invoke / 健康探测共用）"
@@ -839,8 +854,8 @@ class TelegramSettings(BaseSettings):
     """
 
     enabled: bool = Field(default=False, description="是否启用 Telegram 通道")
-    bot_token_env: str = Field(
-        default="TELEGRAM_BOT_TOKEN", min_length=1, description="bot token 环境变量名"
+    bot_token_env: EnvVarName = Field(
+        default="TELEGRAM_BOT_TOKEN", description="bot token 环境变量名"
     )
     api_base: str = Field(
         default="https://api.telegram.org", min_length=1, description="Bot API 基础 URL"
@@ -916,20 +931,22 @@ class QqChannelSettings(BaseSettings):
           ``CHANNEL_TOKEN_MISSING``（逐消息隔离，不阻断启动）；
         - ``webhook_token_env``——**入站**校验（NapCat 事件上报侧配置
           的 access token；webhook 端点按 ``Authorization: Bearer`` 恒时
-          比较）。**空 = 鉴权关闭**（仅适合 NapCat 与后端同机 / 可信
-          内网部署）；``ENV=prod`` 且本通道启用时启动期 fail-closed
-          （空 token 拒绝启动，见
+          比较）。名字必须给出（留空属配置不完整，``Settings`` 构造
+          期拒绝）；**token 本值为空 = 鉴权关闭**（仅适合 NapCat 与
+          后端同机 / 可信内网部署）；``ENV=prod`` 且本通道启用时启动期
+          fail-closed（空 token 拒绝启动，见
           :func:`packages.harness.config.auth_policy.ensure_auth_policy`）。
 
     Attributes:
         enabled: 是否启用 QQ 通道（False = 不装配适配器 / webhook 直传忽略）。
         http_api_base_url: NapCat HTTP API 基础 URL（单一动作对象包裹
             POST 的目标——见 harness/channels/qq/qq_client）。
-        access_token_env: 出站 access token 环境变量名（实际 token 从该
-            变量读取；空 = NapCat 未开启鉴权形态）。
-        webhook_token_env: 入站 webhook 校验 token 环境变量名（实际
-            token 从该变量读取；空 = 开发/测试入站鉴权关闭——生产
-            ``ENV=prod`` 且通道启用时强制非空）。
+        access_token_env: 出站 access token 环境变量名（名字必须给出；
+            实际 token 从该变量读取，token 本值为空 = NapCat 未开启
+            鉴权形态）。
+        webhook_token_env: 入站 webhook 校验 token 环境变量名（名字必须
+            给出；实际 token 从该变量读取，token 本值为空 = 开发 / 测试
+            入站鉴权关闭——生产 ``ENV=prod`` 且通道启用时强制本值非空）。
         request_timeout_seconds: 单次动作请求超时秒数。
     """
 
@@ -937,13 +954,12 @@ class QqChannelSettings(BaseSettings):
     http_api_base_url: str = Field(
         default="http://127.0.0.1:3000", min_length=1, description="NapCat HTTP API 基础 URL"
     )
-    access_token_env: str = Field(
-        default="QQ_ACCESS_TOKEN", min_length=1, description="出站 access token 环境变量名"
+    access_token_env: EnvVarName = Field(
+        default="QQ_ACCESS_TOKEN", description="出站 access token 环境变量名"
     )
-    webhook_token_env: str = Field(
+    webhook_token_env: EnvVarName = Field(
         default="QQ_WEBHOOK_TOKEN",
-        min_length=1,
-        description="入站 webhook 校验 token 环境变量名（生产环境通道启用时强制非空）",
+        description="入站 webhook 校验 token 环境变量名（生产环境通道启用时 token 值强制非空）",
     )
     request_timeout_seconds: float = Field(default=15.0, gt=0, description="单次动作请求超时（秒）")
 
@@ -995,8 +1011,8 @@ class WecomChannelSettings(BaseSettings):
     bot_id: str = Field(
         default="", description="智能机器人 BotID（enabled=true 时必填）"
     )
-    secret_env: str = Field(
-        default="WECOM_SECRET", min_length=1, description="长连接专用密钥的环境变量名"
+    secret_env: EnvVarName = Field(
+        default="WECOM_SECRET", description="长连接专用密钥的环境变量名"
     )
     ws_endpoint: str = Field(
         default="wss://openws.work.weixin.qq.com",
@@ -1605,6 +1621,12 @@ class Settings(BaseSettings):
         settings.server.host
         settings.database.type
 
+    模块级 ``settings`` 不在导入期构造：首次属性访问时经 ``Settings()``
+    构建并缓存进模块全局（PEP 562）。导入本模块不构造聚合器与单例——
+    各子配置的缺省实例仍在导入期构造并读取环境，所以名字字段留空这一
+    类配置不完整不再让导入本身失败，配置损坏的目录里向导与工具仍可
+    导入本模块。首次访问发现配置不完整或非法时以 ``CONFIG_INVALID``
+    拒绝启动并点名全部违规位置。
     测试经显式值构造隔离实例（``Settings(database=DatabaseConfig(type="sqlite"))``），
     零真实配置依赖；生产使用模块级单例 ``settings``（.env + 进程环境变量）。
     ``env_nested_delimiter="__"`` 允许 ``DATABASE__POOL_SIZE`` 形式的嵌套
@@ -1689,10 +1711,84 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @model_validator(mode="after")
+    def _require_env_names(self) -> Settings:
+        """必填环境变量名字段留空即拒绝构造（纯空白、含不可见字符、以 # 开头——名字不是开关）。
 
-# 全局单例——app 层 lifespan 与各业务模块共享。
+        名字字段承载密钥所在环境变量的名字，留空属配置不完整而非「关闭」。
+        规则在聚合器统一裁决：子配置可单独带空名字构造（生产路径不单独
+        构造子配置），聚合进 ``Settings`` 时拒绝——生产上的模块级单例与
+        测试 / 工具的隔离构造 ``build_isolated_settings`` 都被覆盖。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: 任一必填名字字段留空（逐键点名并附声明默认值）。
+        """
+        blanks = find_blank_env_names(self)
+        if blanks:
+            named = "、".join(f"{key}（可填 {default}）" for key, default in blanks)
+            raise ValueError(
+                "环境变量名字段留空、含不可见字符或以 # 开头，拒绝启动："
+                + named
+                + "。这里填的是密钥所在环境变量的名字；留空不是关闭。"
+            )
+        return self
+
+
+# 全局单例——app 层 lifespan 与各业务模块共享；导入本模块不构造，
+# 首次属性访问经下方模块级 __getattr__ 构建并缓存（PEP 562）。
 # 测试不消费本单例（fixture 显式构造隔离 Settings，见 tests/conftest.py）。
-settings = Settings()
+if TYPE_CHECKING:
+    settings: Settings
+
+
+def _build_settings() -> Settings:
+    """构造全局配置单例（校验失败收敛为 ``CONFIG_INVALID``——拒绝启动）。
+
+    pydantic 的原始 ``ValidationError`` 含输入值转储，不适合作为启动失败
+    的最终形态；此处收敛为业务异常：消息逐位置点名（复用
+    ``format_validation_reason``），``details.errors`` 携带结构化清单。
+
+    Returns:
+        构造并校验通过的 :class:`Settings` 实例。
+
+    Raises:
+        BusinessException: 配置不完整或非法（``CONFIG_INVALID``）。
+    """
+    try:
+        return Settings()
+    except ValidationError as exc:
+        raise BusinessException(
+            code=ErrorCode.CONFIG_INVALID,
+            message="配置不完整或非法，拒绝启动：" + format_validation_reason(exc, 2000),
+            details={
+                "errors": [
+                    {"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]}
+                    for error in exc.errors()
+                ]
+            },
+        ) from None
+
+
+def __getattr__(name: str) -> Any:
+    """模块级延迟属性（PEP 562）——``settings`` 首次访问时构造并缓存。
+
+    Args:
+        name: 被访问的模块属性名。
+
+    Returns:
+        ``name`` 为 ``settings`` 时返回全局配置单例。
+
+    Raises:
+        AttributeError: 访问的名字不是 ``settings``（模块无该属性）。
+    """
+    if name != "settings":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = _build_settings()
+    globals()["settings"] = value
+    return value
 
 
 class MultimodalFallbackConfig(BaseModel):
