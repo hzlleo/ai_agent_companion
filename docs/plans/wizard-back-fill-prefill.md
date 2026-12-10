@@ -246,7 +246,7 @@ Expected: the four files all passed; the count is the previous count of `test_co
 
 **Existing cases that change.** Every `test_back_fill_*` and `test_run_wizard_*` case that today reaches a prompt gains `probe=_no_report` — the default probe is the real one, and no case may make an outbound call. Their assertions do not change otherwise. The implementer reports the exact list (the count of cases given a probe) in the delivery report; the main agent checks it against the suite.
 
-**Added or corrected after the first review round.** The clauses below had no case that could fail (§7, P2-7) or belong to the fixes of that round; each row is a case that goes red when its clause is broken (§3.3, rows 23–41).
+**Added or corrected after the first review round.** The clauses below had no case that could fail (§7, P2-7) or belong to the fixes of that round; each row is a case that goes red when its clause is broken (§3.3, rows 23–42).
 
 `backend/src/tests/unit/test_llm_model_catalog.py`:
 
@@ -360,7 +360,54 @@ The "must fail" column is as it was written before the implementation. What else
 
 **What the observation corrected.** Row 8 could not go red on the first run: the case built the client with httpx's default timeout, which is five seconds — the same number the request carries — so removing the request's timeout changed nothing the case could see. P11 now builds the client with a thirty-second timeout, and the row is red for its stated reason. The lesson is the one T39 recorded for the backup's `os.replace`: a value that equals the default around it cannot show that it is set. Rows 2, 5–7, 9–11, 13, 15, 16 and 19 gained the collateral listed above — each checked against its mutation before it was registered: a case that walks every branch, a case whose injected answer is the empty string, a case that counts the probe's calls or inspects its targets, or a case with a gap entry under row 19.
 
-**After the first review round.** The tree that carries the fixes is observed in full again — rows 1–41; the record is written here once the run is done.
+**Observed again after the first review round** (main agent; the sandbox executor on the committed tree `c7d20f0`, which carries the fixes — 276 cases on the unmutated tree across the same five files; all 42 rows consistent with "must fail ∪ explained").
+
+| Row | Failed / passed | Red, as specified — and what else went red with it |
+|---|---|---|
+| 1 | 2 / 274 | P2; P7 `[card-without-id]` with it — the empty id is a substring of every model name, and the exact match is what keeps a card without an id from being the target |
+| 2 | 3 / 273 | P5 ×2; P15 (as before) |
+| 3 | 1 / 275 | P4 |
+| 4 | 1 / 275 | P3 |
+| 5 | 8 / 268 | P6 ×7; P16 |
+| 6 | 5 / 271 | P8 ×4; P16 |
+| 7 | 4 / 272 | P9 ×2; P16; P18 — `InvalidURL` escapes the function when it is dropped from the `except` |
+| 8 | 1 / 275 | P11 |
+| 9 | 2 / 274 | P13; P14 (as before) |
+| 10 | 4 / 272 | P14; P13, P15, P16 (as before) |
+| 11 | 2 / 274 | P15; P16 |
+| 12 | 2 / 274 | P17 `[keyless-no-fallback]`; B22 `[keyless]` with it — the same function, seen from the wizard |
+| 13 | 7 / 269 | B1, B12; B4, B6, B13, B16, B21 — every case whose answer for the context length is the empty string or whitespace |
+| 14 | 1 / 275 | B2 |
+| 15 | 8 / 268 | B4; B1, B10, B13, B21, B22 ×2, B25 — the cases that look at what the probe was given |
+| 16 | 15 / 261 | B5 ×2; B1, B4, B6, B7, B10, B13, B19 ×3, B21, B22 ×2, B25 — an extra early call reaches every case that counts the probe's calls or inspects its targets |
+| 17 | 1 / 275 | B7 |
+| 18 | 12 / 264 | B8 ×7, B9, B11; B18 and B23 ×2 with them — the same judgement in its other arrangements |
+| 19 | 36 / 240 | B10, B1, B2, B3, B4, B6, B7, B12, B13; B5 `[dry-run]`, B8 `[policy-member-shape]` and `[binding-unknown-role-to-gap]`; B14, B15, B16, B17, B20, B21, B22 ×2, B24, B25; and the fourteen existing cases — every case with a gap entry is refused when the section is judged unmodified, because the gap entry's own missing numbers are in it. That is the clause: a back-fill that judges the whole file can never ask a question |
+| 20 | 1 / 275 | B9 |
+| 21 | 1 / 275 | B12 |
+| 22 | 1 / 275 | B13 |
+| 23 | 1 / 275 | B24 |
+| 24 | 2 / 274 | B23 ×2 — `index=0` for the member at position 1, `#0 over` for the entry at position 2 |
+| 25 | 1 / 275 | P18 |
+| 26 | 1 / 275 | P10 `[card-id-not-a-string]` |
+| 27 | 3 / 273 | P6 `[string]`, `[bool]`, `[float]` |
+| 28 | 20 / 256 | P1, P2, P3, P4, P5 ×2, P6 ×7, P7 ×2, P11, P13, P14, P15, P16 — every case whose body carries a field the wire models do not read |
+| 29 | 1 / 275 | B25 |
+| 30 | 1 / 275 | B20 |
+| 31 | 12 / 264 | B19 ×3; and nine existing cases of unfixable entries — with the query moved before the pre-check, the unfixable entry reaches the construction of the probe target and raises there. The existing case whose entry is unfixable only through its default parameters stays green: that entry is valid for the target, and without an injected probe nothing records the call — which is why B19 has its third instance |
+| 32 | 1 / 275 | B21 |
+| 33 | 2 / 274 | B14; B15 with it — an empty answer without a pre-fill takes a value for either key |
+| 34 | 1 / 275 | B12 |
+| 35 | 1 / 275 | B15 |
+| 36 | 1 / 275 | B16 |
+| 37 | 1 / 275 | B17 |
+| 38 | 1 / 275 | B18 |
+| 39 | 1 / 275 | B22 `[declared-variable-unset]` |
+| 40 | 1 / 275 | B22 `[keyless]` |
+| 41 | 3 / 273 | B10; B24 with it (its binding names a gap entry too); B8 `[binding-unknown-role-to-gap]` — the guard's text replaces the loader's reason |
+| 42 | 1 / 275 | B8 `[binding-unknown-role-to-gap]` — the operator is asked |
+
+**What this observation corrected.** Rows 33 and 35 could not go red on the first run: B14's and B15's entries carried numbers of their own that refused the slipped-in value (1 broke the sum rule, so did 32768), and the run aborted after three rounds either way. Their arrangements now take numbers for which the slipped-in value passes, so that only the missing rule can stop the run. Row 28 could not go red until P1's body carried the unread fields. Row 31's first expectation listed an existing case that stays green, and spelled one instance id with an underscore where pytest has a hyphen; the executor reported both. Row 41's first mutation read the copy's bindings — already pointed at the empty name — and never fired; it reads the file's now. Rows 1, 7, 12, 13, 15, 16, 18 and 19 gained the new cases that share their clause. Rows 23 and 42 pin the two halves of the corrected rule for a binding that names a gap entry: it must not resolve in the copy, and its role must still be judged.
 
 ## §4 Acceptance (machine-checkable; main agent)
 
@@ -445,4 +492,17 @@ The "must fail" column is as it was written before the implementation. What else
 
 *Closing rule for this slice (as for T46):* a behaviour change goes back to a narrow review; a discretionary P3 is fixed when it falls inside the class this slice closes — the query / pre-fill contract, or the soundness of the outside judgement — and recorded otherwise.
 
-**Next:** the fixes above, the gates and the matrix on the tree that carries them, then the second review round.
+**The fix round — delivered on `11a1f07`, verified by the main agent on `c7d20f0` (2026-12-10 22:10).**
+
+*Delivery:* one implementer wrote `llm/model_catalog_models.py` (new), the changes to `llm/model_catalog.py` and `config/wizard_limits.py`, P18, the new instances of P6 / P7 / P10 and the cases B14–B25, the three corrected assertions, the two renames, the three manifest probes and the three documents. The whitelist held and no git ran. It reported two departures from the letter of its prompt: the book's tables give 19 new instances, not the 18 its prompt's ball park said (B19, B22 and B23 have two each), and it listed P18 under the existing `probe_context_length` probe. Both stand.
+
+*What the main agent changed while verifying the delivery:*
+- **A binding that names a gap entry keeps its role.** The delivered code — and this book, which the main agent had written to the reviewer's suggestion — left such a binding out of the copy. The loader refuses an unknown role whatever the binding points at (`models.py:1929-1931`); with the binding gone, an unknown role bound to a gap entry would have been found only after the questions, where the first implementation found it before them. The copy now points the binding at the empty name — no entry can have it — and keeps its role. B8 has a seventh instance; rows 23 and 42 pin the two halves. This book, the docstrings, the comment at the call site (which the delivery had left unchanged) and `config.md` state the corrected rule.
+- B19 has a third instance. An entry unfixable only through its `default_params` is valid for the probe target, so under the mutation of row 31 the probe is what runs; the other two instances fail earlier, when the target construction raises.
+- B14 and B15 take entries for which a slipped-in number would pass (§3.4); P1's card carries the unread fields like every other body; B23 asserts `#2 over` as one marker; B21's fallback entry declares `roles: [look_at]`.
+- The `resolve_entry_api_key` probe names P17, B1 and B22 — not the eighteen wizard cases the delivery had listed, which pass through the function without asserting on it.
+- Two docstrings were rewritten: one claimed more than the sources hold (「部分网关携带字符串」), one said less than the code does (why `_endpoint_entry` drops `default_params`, and how the loader compares a binding's target).
+
+*Verification on `c7d20f0`:* the targeted command 245 passed (224 before the round, plus 21 instances), and again with every proxy pointed at a closed local port; `ruff` and `mypy` clean (236 files); the four red probes RED with `errors=0` — 32, 19, 4 and 6 failures — and the red-probe gate passing (53 probes over 49 files); the full unit suite 4222 passed; the coverage gate 4224 passed with every module group ≥ 80 %; the root `gates` chain exit 0, the prose-pin ratchet unchanged at 71 and the assertion baseline at 11569 asserts and 856 raises; the document gates pass; all 42 matrix rows observed consistent (§3.4).
+
+**Next:** the second review round.
