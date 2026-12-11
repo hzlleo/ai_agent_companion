@@ -597,3 +597,63 @@ tests = [
     "tests/unit/test_config_validation_reason.py::test_format_validation_reason_names_every_location_and_cuts",
     "tests/unit/test_config_loader.py::test_loader_reason_names_every_failing_location",
 ]
+
+[[probes]]
+name = "model-catalog-probe-removal"
+symbol = "packages.harness.llm.model_catalog:probe_context_length"
+tests = [
+    "tests/unit/test_llm_model_catalog.py::test_reports_max_model_len_for_the_configured_model",
+    "tests/unit/test_llm_model_catalog.py::test_matches_the_model_id_exactly",
+    "tests/unit/test_llm_model_catalog.py::test_sends_the_bearer_token_when_a_key_is_resolved",
+    "tests/unit/test_llm_model_catalog.py::test_sends_no_authorization_header_without_a_key",
+    "tests/unit/test_llm_model_catalog.py::test_requests_the_models_route_under_the_base_url",
+    "tests/unit/test_llm_model_catalog.py::test_treats_a_missing_or_unusable_field_as_not_reported",
+    "tests/unit/test_llm_model_catalog.py::test_treats_a_model_absent_from_the_list_as_not_listed",
+    "tests/unit/test_llm_model_catalog.py::test_an_error_status_is_not_a_prefill",
+    "tests/unit/test_llm_model_catalog.py::test_an_unreachable_endpoint_is_not_a_prefill",
+    "tests/unit/test_llm_model_catalog.py::test_a_malformed_body_is_not_a_prefill",
+    "tests/unit/test_llm_model_catalog.py::test_the_request_carries_the_short_timeout",
+    "tests/unit/test_llm_model_catalog.py::test_an_entry_without_an_endpoint_makes_no_request",
+    "tests/unit/test_llm_model_catalog.py::test_one_client_serves_every_target_and_is_closed",
+    "tests/unit/test_llm_model_catalog.py::test_the_bridge_runs_inside_a_running_loop",
+    "tests/unit/test_llm_model_catalog.py::test_a_raising_probe_does_not_stop_the_others",
+    "tests/unit/test_llm_model_catalog.py::test_no_key_material_in_the_outcome",
+    "tests/unit/test_llm_model_catalog.py::test_a_malformed_base_url_is_unreachable",
+]
+
+[[probes]]
+name = "model-catalog-wire-model-removal"
+symbol = "packages.harness.llm.model_catalog_models:usable_max_model_len"
+tests = [
+    "tests/unit/test_llm_model_catalog.py::test_reports_max_model_len_for_the_configured_model",
+    "tests/unit/test_llm_model_catalog.py::test_matches_the_model_id_exactly",
+    "tests/unit/test_llm_model_catalog.py::test_sends_the_bearer_token_when_a_key_is_resolved",
+    "tests/unit/test_llm_model_catalog.py::test_sends_no_authorization_header_without_a_key",
+    "tests/unit/test_llm_model_catalog.py::test_requests_the_models_route_under_the_base_url",
+    "tests/unit/test_llm_model_catalog.py::test_treats_a_missing_or_unusable_field_as_not_reported",
+    "tests/unit/test_llm_model_catalog.py::test_treats_a_model_absent_from_the_list_as_not_listed",
+    "tests/unit/test_llm_model_catalog.py::test_the_request_carries_the_short_timeout",
+    "tests/unit/test_llm_model_catalog.py::test_one_client_serves_every_target_and_is_closed",
+    "tests/unit/test_llm_model_catalog.py::test_the_bridge_runs_inside_a_running_loop",
+    "tests/unit/test_llm_model_catalog.py::test_a_raising_probe_does_not_stop_the_others",
+    "tests/unit/test_llm_model_catalog.py::test_no_key_material_in_the_outcome",
+]
+
+[[probes]]
+name = "model-catalog-bridge-removal"
+symbol = "packages.harness.llm.model_catalog:fetch_context_lengths"
+tests = [
+    "tests/unit/test_llm_model_catalog.py::test_one_client_serves_every_target_and_is_closed",
+    "tests/unit/test_llm_model_catalog.py::test_the_bridge_runs_inside_a_running_loop",
+    "tests/unit/test_llm_model_catalog.py::test_a_raising_probe_does_not_stop_the_others",
+    "tests/unit/test_llm_model_catalog.py::test_no_key_material_in_the_outcome",
+]
+
+[[probes]]
+name = "entry-api-key-resolve-removal"
+symbol = "packages.harness.config.llm_wire:resolve_entry_api_key"
+tests = [
+    "tests/unit/test_llm_model_catalog.py::test_a_keyless_entry_gets_no_fallback_key",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_offers_the_reported_context_length_and_enter_accepts_it",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_resolves_the_probe_key_like_the_runtime",
+]

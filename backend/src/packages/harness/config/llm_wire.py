@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from packages.harness.config.model_entry import LlmModelEntry, resolve_api_key
 
-__all__ = ["LlmClientConfigModel", "build_llm_wire_config"]
+__all__ = ["LlmClientConfigModel", "build_llm_wire_config", "resolve_entry_api_key"]
 
 
 class LlmClientConfigModel(BaseModel):
@@ -37,6 +37,30 @@ class LlmClientConfigModel(BaseModel):
     multimodal: bool = Field(default=False, description="是否支持多模态输入")
 
 
+def resolve_entry_api_key(api_key_env: str, *, fallback_api_key: str | None = None) -> str:
+    """解析单条目的 API Key（环境变量 → 显式兜底 → 空串——解析的单一收口点）。
+
+    解析序：条目 ``api_key_env`` 指向的环境变量（裸名或 ``${VAR}`` 形式）
+    → ``fallback_api_key`` 显式兜底（仅当条目声明了密钥变量但变量未设置
+    时启用）→ 空串。条目显式声明免鉴权（``api_key_env`` 为空）时不读
+    兜底——免鉴权端点不应被意外注入全局密钥。
+
+    Args:
+        api_key_env: 条目声明的密钥环境变量名（空 = 免鉴权端点）。
+        fallback_api_key: 变量未设置时的兜底明文（调用方从 Settings 的
+            SecretStr 取出传入）。
+
+    Returns:
+        解析出的 API Key 明文（未解析到时为空串）。
+    """
+    if not api_key_env:
+        return ""
+    api_key = resolve_api_key(api_key_env)
+    if not api_key and fallback_api_key:
+        api_key = fallback_api_key
+    return api_key
+
+
 def build_llm_wire_config(
     entry: LlmModelEntry,
     *,
@@ -56,11 +80,7 @@ def build_llm_wire_config(
     Returns:
         :class:`LlmClientConfigModel` wire 配置实例。
     """
-    api_key = ""
-    if entry.api_key_env:
-        api_key = resolve_api_key(entry.api_key_env)
-        if not api_key and fallback_api_key:
-            api_key = fallback_api_key
+    api_key = resolve_entry_api_key(entry.api_key_env, fallback_api_key=fallback_api_key)
     return LlmClientConfigModel(
         provider=entry.provider,
         base_url=entry.base_url,
