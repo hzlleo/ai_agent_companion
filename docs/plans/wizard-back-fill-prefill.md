@@ -13,7 +13,7 @@
 9. Behaviour that does not change: the loader's rules, the admin API, the console form (T48), the non-interactive mode (gaps are still a failure with a list), the abort semantics (no write, no backup), the atomic write.
 10. Tests: every probe case runs on `httpx.MockTransport` — no case in the repository makes a real outbound call; every existing back-fill case that reaches a prompt injects a probe. The matrix rows are listed in §3.3.
 11. Out of this slice: llama.cpp's `meta.n_ctx` and Ollama's `/api/show` (not in the audit's text — §1.7); a pre-fill for the two numbers the endpoint does not report; T39's other recorded observations; T48.
-12. Commits as landed: ledger first (`3727dbb`, which also records T46's merge point), then this book, the implementation, the review records; the LEDGER slice record last.
+12. Commits as landed: `3727dbb` ledger first (it also records T46's merge point) → `a83cc27` this book → `87823ca` implementation → `8d1b2eb` delivery review → `6050e30` / `ea7d417` first review, book and ledger → `11a1f07` / `1efd1e4` / `3f1821e` / `c7d20f0` first fix → `aae4650` / `673b455` its record → `20f1007` second review → `30567ff` / `72d6864` second fix → `277f258` its record → `9dbfbdc` / `f84a98c` third review → `fca0863` / `2bcd95f` fourth review → the pass-round record; the LEDGER slice record last.
 
 ## §0 Background and measured data
 
@@ -588,4 +588,8 @@ A PASS counts when the tree does not change after it. These are wording only, an
 - **P2-1** (`record`, `in-class`): the exclusion written into the module docstring, the `Raises` of `probe_context_length` and `llm.md` said 「四类」 without naming the four classes — and in `llm.md` the four exception names printed just before it are different ones, those mapped to `unreachable`, so the sentence pointed at the wrong four. The four caught classes are now written out in all three places.
 - **P3-1** (`record`, `in-class`): three slips in this book's new sentences — the diff claim about `9dbfbdc` is true under `backend/` only; the sentence about the bridge's `Raises` paired `aclose()` with a cancellation without naming the client construction; and the record quoted a wording that only one of the three files had. All three are corrected.
 
-**Next:** the fifth review round, on the diff since `277f258`.
+**Fifth review round — tree `2bcd95f`, 2026-12-11 20:55 (oracle; the report is kept verbatim in `.omo/handoff/t47/oracle-round-5.md`).**
+
+*Verdict:* PASS — P0 0 / P1 0 / P2 0 / P3 0; the reviewer's next-round scope: none. Both findings of the fourth round are closed. The reviewer confirmed that the diff since the third round's tree is three files of wording and record, that `model_catalog.py` is the same code with the docstrings stripped across `277f258`, `72d6864`, `9dbfbdc`, `fca0863` and `2bcd95f`, that every sentence of the raising contract is true and complete — the four caught classes named at each place that excludes them, the bridge's two `Exception` kinds under its `Raises` and a cancellation outside it — and that the record of the fourth round and the third observation of the matrix are accurate (rows 7, 45, 46 and 47 sampled as §3.4).
+
+Five rounds in all: FAIL (P2 10 / P3 11) → FAIL (P2 2 / P3 3) → PASS (P3 2) → FAIL (P2 1 / P3 1) → PASS (P3 0). Every finding is closed or recorded in §5.
