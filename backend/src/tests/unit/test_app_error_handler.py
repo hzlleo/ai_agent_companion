@@ -8,14 +8,34 @@ ResultDTO error 形态、details 透传、headers 透传、400 校验形态。
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Annotated
 
 import pytest
 from fastapi import FastAPI, Query
 from httpx import ASGITransport, AsyncClient
+from pydantic import BaseModel, field_validator
 
 from app.middleware.error_handler import register_exception_handlers
 from packages.harness.core.dtos import ResultDTO
 from packages.harness.core.errors import BusinessException
+
+
+class ProbeCustomQueryModel(BaseModel):
+    """查询参数模型（自定义字段校验器——值含字母 x 即拒绝）。
+
+    Attributes:
+        q: 查询字符串（含 ``x`` 触发 pydantic ``value_error``）。
+    """
+
+    q: str
+
+    @field_validator("q")
+    @classmethod
+    def reject_x(cls, value: str) -> str:
+        """值含字母 x 即拒绝（触发 value_error 的 400 形态探针）。"""
+        if "x" in value:
+            raise ValueError("查询参数不能包含字母 x")
+        return value
 
 
 @pytest.fixture
@@ -46,6 +66,13 @@ async def error_app() -> AsyncIterator[FastAPI]:
     async def probe_validation(q: int = Query(...)) -> ResultDTO[int]:
         """请求校验探针（缺 q / 非整型触发 RequestValidationError）。"""
         return ResultDTO.ok(data=q)
+
+    @app.get("/probe/custom-validation")
+    async def probe_custom_validation(
+        q: Annotated[ProbeCustomQueryModel, Query()],
+    ) -> ResultDTO[None]:
+        """自定义校验规则探针（q 含 x 触发 value_error 的 400）。"""
+        return ResultDTO.ok()
 
     register_exception_handlers(app)
     yield app
@@ -137,6 +164,23 @@ async def test_validation_error_bad_type_400(client: AsyncClient) -> None:
     response = await client.get("/probe/validation", params={"q": "not-int"})
     assert response.status_code == 400
     assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_validation_error_custom_rule_400_keeps_pydantic_msg_verbatim(
+    client: AsyncClient,
+) -> None:
+    """自定义校验规则 400：data.errors 恰好一行，msg 保留 pydantic 原文（含前缀）。"""
+    response = await client.get("/probe/custom-validation", params={"q": "x"})
+    assert response.status_code == 400
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["data"]["errors"] == [
+        {
+            "loc": ["query", "q"],
+            "msg": "Value error, 查询参数不能包含字母 x",
+            "type": "value_error",
+        }
+    ]
 
 
 async def test_registration_idempotent(error_app: FastAPI, client: AsyncClient) -> None:

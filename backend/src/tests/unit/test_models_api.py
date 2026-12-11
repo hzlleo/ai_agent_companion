@@ -703,6 +703,14 @@ async def test_create_entry_with_inconsistent_limits_is_rejected(
     assert body["success"] is False
     assert body["code"] == "VALIDATION_ERROR"
     assert body["data"]["name"] == "sum-entry"
+    assert body["data"]["errors"] == [
+        {
+            "loc": [],
+            "msg": "Value error, max_input_tokens + max_output_tokens 不得超过 max_context_length",
+            "type": "value_error",
+        }
+    ]
+    assert isinstance(body["data"]["reason"], str)
     state = await registry_admin_service.state()
     assert all(entry.name != "sum-entry" for entry in state.entries)
     on_disk = _read_yaml(config_dir / "config.yaml")
@@ -800,6 +808,13 @@ async def test_update_entry_rejects_a_sum_over_the_context(
     body = response.json()
     assert body["code"] == "VALIDATION_ERROR"
     assert body["data"]["name"] == "sum-guard"
+    assert body["data"]["errors"] == [
+        {
+            "loc": [],
+            "msg": "Value error, max_input_tokens + max_output_tokens 不得超过 max_context_length",
+            "type": "value_error",
+        }
+    ]
     assert yaml_path.read_bytes() == original_bytes
 
 
@@ -856,6 +871,10 @@ async def test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_r
     assert exc_info.value.http_status == 422
     assert exc_info.value.details is not None
     assert exc_info.value.details["name"] == "flex-embed"
+    errors = exc_info.value.details["errors"]
+    assert len(errors) == 1
+    assert errors[0]["type"] == "value_error"
+    assert "不能绑定生成角色" in errors[0]["msg"]
     assert yaml_path.read_bytes() == original_bytes
 
 
@@ -885,4 +904,76 @@ async def test_create_entry_named_by_a_dangling_binding_is_rejected(tmp_path: Pa
     assert exc_info.value.http_status == 422
     assert exc_info.value.details is not None
     assert exc_info.value.details["name"] == "future-entry"
+    errors = exc_info.value.details["errors"]
+    assert len(errors) == 1
+    assert errors[0]["type"] == "value_error"
+    assert "不能绑定生成角色" in errors[0]["msg"]
     assert yaml_path.read_bytes() == original_bytes
+
+
+#: 条目级 default_params 规则种子（单条目——既有缺省 max_tokens 高于更新后的 O）。
+_DEFAULT_PARAMS_YAML = """
+llm:
+  models:
+    - name: main
+      provider: openai_compatible
+      base_url: http://127.0.0.1:9000/v1
+      api_key_env: ""
+      model: glm-5.3
+      max_context_length: 16384
+      max_input_tokens: 4096
+      max_output_tokens: 8192
+      roles: [chat]
+      default_params:
+        max_tokens: 4096
+"""
+
+
+async def test_update_entry_refused_by_the_default_params_rule_lists_the_rule(
+    tmp_path: Path,
+) -> None:
+    """更新 O 低于条目缺省 max_tokens：422 列出该规则一行，文件字节不变。"""
+    directory = tmp_path / "default-params-config"
+    directory.mkdir()
+    yaml_path = directory / "config.yaml"
+    yaml_path.write_text(_DEFAULT_PARAMS_YAML, encoding="utf-8")
+    config_loader.load_all_config(config_dir=directory)
+    original_bytes = yaml_path.read_bytes()
+
+    service = RegistryAdminService()
+    with pytest.raises(BusinessException) as exc_info:
+        await service.update_entry(
+            "main",
+            ModelEntryUpdateDTO.model_validate({"max_output_tokens": 1024}),
+        )
+    assert exc_info.value.code is ErrorCode.VALIDATION_ERROR
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["name"] == "main"
+    assert exc_info.value.details["errors"] == [
+        {
+            "loc": [],
+            "msg": "Value error, default_params.max_tokens 不得超过 max_output_tokens",
+            "type": "value_error",
+        }
+    ]
+    assert yaml_path.read_bytes() == original_bytes
+
+
+async def test_entry_refusal_details_carry_exactly_name_reason_and_errors(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """条目拒绝 details 恰好携带 name / reason / errors，errors 行键恰好 loc / msg / type。"""
+    response = await client.post(
+        "/api/v1/models/entries",
+        json=_create_payload(
+            name="shape-entry",
+            max_context_length=9,
+            max_input_tokens=5,
+            max_output_tokens=5,
+        ),
+    )
+    assert response.status_code == 422
+    data = response.json()["data"]
+    assert set(data) == {"name", "reason", "errors"}
+    for item in data["errors"]:
+        assert set(item) == {"loc", "msg", "type"}

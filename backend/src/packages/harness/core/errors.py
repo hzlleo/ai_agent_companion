@@ -18,9 +18,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import StrEnum
 from typing import Any
+
+from pydantic_core import ErrorDetails
+
+from packages.harness.core.dtos import ValidationErrorItemModel
 
 # 消息解析器回调——由 app 层（i18n 装配点）在模块加载时注册。
 # 使用回调注册而非直接 import，避免 harness core → app 反向依赖。
@@ -48,14 +52,13 @@ class BusinessException(Exception):
     """业务异常基类。
 
     对应 Java 生态的 BusinessException，保留命名以保持跨语言一致性。
-    由全局异常处理器捕获后转为统一响应体::
+    由全局异常处理器捕获后转为统一响应体（``details`` 落在 ``data`` 键）::
 
         {
             "success": false,
             "code": "PERSONA_NOT_FOUND",
             "message": "人格不存在",
-            "details": {"persona_id": "abc"},
-            "data": null
+            "data": {"persona_id": "abc"}
         }
 
     Attributes:
@@ -223,9 +226,45 @@ def get_http_status_for_code(code: str) -> int:
     return _CODE_TO_HTTP_STATUS.get(code, 400)
 
 
+# =========================================================================== []
+# 校验错误 → wire 模型折叠（400 请求校验 / 422 条目拒绝共用）
+# =========================================================================== []
+
+
+def validation_error_items(errors: Iterable[ErrorDetails]) -> list[ValidationErrorItemModel]:
+    """把 pydantic ``errors()`` 列表折叠为 ``[{loc, msg, type}]`` wire 模型列表。
+
+    参数是 ``errors()`` 列表而非异常本身：pydantic 的 ``ValidationError``
+    与 FastAPI 的 ``RequestValidationError`` 在当前安装版本（FastAPI
+    0.162.4 / pydantic 2.14.3）无共同基类，``errors()`` 列表是两类调用方
+    唯一的公共形态——每个调用方传 ``exc.errors()``。
+
+    每个条目只保留 ``loc`` / ``msg`` / ``type`` 三键；``msg`` 为 pydantic
+    原文（自定义校验器的「Value error, 」前缀原样保留）；``input``（整个
+    条目的转储）/ ``ctx`` / ``url`` 永不进入 wire 面。
+
+    Args:
+        errors: ``ValidationError.errors()`` 或 ``RequestValidationError.errors()``
+            返回的逐错误字典列表。
+
+    Returns:
+        逐条 :class:`ValidationErrorItemModel`（字段序 loc → msg → type，
+        与 400 请求校验响应既有的键序一致）。
+    """
+    return [
+        ValidationErrorItemModel(
+            loc=list(error.get("loc", [])),
+            msg=error.get("msg", ""),
+            type=error.get("type", ""),
+        )
+        for error in errors
+    ]
+
+
 __all__ = [
     "BusinessException",
     "ErrorCode",
     "get_http_status_for_code",
     "register_message_resolver",
+    "validation_error_items",
 ]

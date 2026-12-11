@@ -112,6 +112,20 @@ class ResultDTO(BaseModel, Generic[T]):
         return cls(success=False, code=code, message=message, data=None)
 
 
+class ValidationErrorItemModel(BaseModel):
+    """单条校验错误（400 请求校验 / 422 条目拒绝共用的 ``errors[]`` 行）。
+
+    Attributes:
+        loc: 字段路径（如 ``["query", "q"]``；空列表 = 关于整个条目的规则）。
+        msg: 错误消息（pydantic 原文——自定义校验器保留「Value error, 」前缀）。
+        type: pydantic 错误类型标识（如 ``"value_error"`` / ``"greater_than_equal"``）。
+    """
+
+    loc: list[str | int] = Field(description="字段路径（空列表 = 整条目级规则）")
+    msg: str = Field(description="错误消息（pydantic 原文）")
+    type: str = Field(description="pydantic 错误类型标识")
+
+
 class PageResponse(BaseModel, Generic[T]):
     """分页响应封装。
 
@@ -191,4 +205,4 @@ class PageResponse(BaseModel, Generic[T]):
         )
 
 
-__all__ = ["ResultDTO", "PageResponse", "encode_cursor", "decode_cursor"]
+__all__ = ["ResultDTO", "ValidationErrorItemModel", "PageResponse", "encode_cursor", "decode_cursor"]

@@ -83,7 +83,7 @@ from packages.harness.config.section_admin import (
     DEFAULT_BACKUP_KEEP,
     ConfigSectionAdmin,
 )
-from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.core.errors import BusinessException, ErrorCode, validation_error_items
 
 __all__ = [
     "RegistryAdminService",
@@ -93,6 +93,34 @@ __all__ = [
 
 #: 备份保留份数（轮换上限——超出即清理最旧备份；值单一真源为基座默认）。
 REGISTRY_BACKUP_KEEP: Final[int] = DEFAULT_BACKUP_KEEP
+
+
+# ---------------------------------------------------------------------------
+# 条目级校验拒绝（3 处 raise 共用的异常构造）
+# ---------------------------------------------------------------------------
+
+
+def _validation_refusal(message: str, name: str, exc: ValidationError) -> BusinessException:
+    """构造条目级 422 拒绝异常（``VALIDATION_ERROR``，details 携带 name / reason / errors）。
+
+    Args:
+        message: 面向用户的拒绝消息（条目能力字段非法 / 角色绑定与条目能力字段冲突）。
+        name: 操作目标的条目名（错误面定位）。
+        exc: 裁决失败的 pydantic 校验异常。
+
+    Returns:
+        details 携带 ``name`` / ``reason``（截断原因）与 ``errors``
+        （逐条 ``{loc, msg, type}``）的 :class:`BusinessException`。
+    """
+    return BusinessException(
+        code=ErrorCode.VALIDATION_ERROR,
+        message=message,
+        details={
+            "name": name,
+            "reason": str(exc)[:300],
+            "errors": [item.model_dump() for item in validation_error_items(exc.errors())],
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +365,8 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
         容器的绑定校验（输出为 0 的条目不得绑定生成角色——既有绑定指名
         更新后的条目 / 悬挂绑定指名新建条目）在构造期即裁决：裸
         ``ValidationError`` 上抛会成为未处理 500，此处与条目级规则同一
-        错误面（``VALIDATION_ERROR``，details 携带条目名与原因）。
+        错误面（``VALIDATION_ERROR``，details 携带条目名、原因与逐条
+        错误列表）。
 
         Args:
             models: 新条目列表。
@@ -351,7 +380,7 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
 
         Raises:
             BusinessException: 容器级校验失败（``VALIDATION_ERROR`` → 422，
-                details 携带 name 与 reason）。
+                details 携带 name、reason 与 errors（逐条 ``{loc, msg, type}``））。
         """
         try:
             return LlmConfig(
@@ -361,11 +390,7 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                 route_policies=route_policies,
             )
         except ValidationError as exc:
-            raise BusinessException(
-                code=ErrorCode.VALIDATION_ERROR,
-                message="角色绑定与条目能力字段冲突",
-                details={"name": entry_name, "reason": str(exc)[:300]},
-            ) from exc
+            raise _validation_refusal("角色绑定与条目能力字段冲突", entry_name, exc) from exc
 
     async def create_entry(
         self, req: ModelEntryCreateDTO, *, yaml_path: Path | None = None
@@ -382,7 +407,8 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
         Raises:
             BusinessException: 条目名已存在（``CONFLICT`` → 409）；条目
                 能力字段非法（``VALIDATION_ERROR`` → 422，details 携带
-                name 与 reason）；角色绑定与条目能力字段冲突（悬挂绑定
+                name、reason 与 errors（逐条 ``{loc, msg, type}``））；
+                角色绑定与条目能力字段冲突（悬挂绑定
                 指名新建条目且其输出为 0——``VALIDATION_ERROR`` → 422）；
                 持久化 I/O 失败（``INTERNAL_ERROR``
                 → 500）；热重建失败（``CONFIG_INVALID`` → 422，内存已
@@ -412,11 +438,7 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
                     multimodal=req.multimodal,
                 )
             except ValidationError as exc:
-                raise BusinessException(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    message="模型条目能力字段非法",
-                    details={"name": req.name, "reason": str(exc)[:300]},
-                ) from exc
+                raise _validation_refusal("模型条目能力字段非法", req.name, exc) from exc
             new_config = self._build_container_or_reject(
                 models=[*current.models, entry],
                 role_bindings=dict(current.role_bindings),
@@ -448,7 +470,8 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
         Raises:
             BusinessException: 条目不存在（``NOT_FOUND`` → 404）；条目
                 能力字段非法（``VALIDATION_ERROR`` → 422，details 携带
-                name 与 reason）；角色绑定与条目能力字段冲突（既有绑定
+                name、reason 与 errors（逐条 ``{loc, msg, type}``））；
+                角色绑定与条目能力字段冲突（既有绑定
                 以生成角色指名更新后的条目且其输出为 0——``VALIDATION_ERROR``
                 → 422）；持久化 I/O 失败（``INTERNAL_ERROR``）；
                 热重建失败（``CONFIG_INVALID``，内存已回滚写前快照）。
@@ -489,11 +512,7 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
             try:
                 updated = LlmModelEntry.model_validate(merged)
             except ValidationError as exc:
-                raise BusinessException(
-                    code=ErrorCode.VALIDATION_ERROR,
-                    message="模型条目能力字段非法",
-                    details={"name": name, "reason": str(exc)[:300]},
-                ) from exc
+                raise _validation_refusal("模型条目能力字段非法", name, exc) from exc
             new_config = self._build_container_or_reject(
                 models=[updated if item.name == name else item for item in current.models],
                 role_bindings=dict(current.role_bindings),
