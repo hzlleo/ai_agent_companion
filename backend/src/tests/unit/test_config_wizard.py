@@ -2550,6 +2550,45 @@ class TestBackFillModelLimits:
                 ("vip",),
                 id="binding-unknown-role-to-gap",
             ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: dup\n"
+                "      base_url: http://g/v1\n"
+                "      model: mg\n"
+                "      roles: [chat]\n"
+                "    - name: dup\n"
+                "      base_url: http://d/v1\n"
+                "      model: md\n"
+                "      max_context_length: 8192\n"
+                "      max_input_tokens: 7168\n"
+                "      max_output_tokens: 0\n"
+                "      roles: [embed]\n"
+                "  role_bindings:\n"
+                "    chat: dup\n",
+                ("('chat', 'dup')",),
+                id="duplicate-name-gap-first",
+            ),
+            pytest.param(
+                "llm:\n"
+                "  models:\n"
+                "    - name: fb\n"
+                "      base_url: http://d/v1\n"
+                "      model: md\n"
+                "      max_context_length: 8192\n"
+                "      max_input_tokens: 7168\n"
+                "      max_output_tokens: 0\n"
+                "      roles: [embed]\n"
+                "  multimodal_fallback:\n"
+                "    local:\n"
+                "      name: fb\n"
+                "      base_url: http://fb/v1\n"
+                "      model: mfb\n"
+                "  role_bindings:\n"
+                "    look_at: fb\n",
+                ("('look_at', 'fb')",),
+                id="fallback-gap-shares-the-name",
+            ),
         ],
     )
     async def test_back_fill_aborts_before_any_question_on_a_fault_outside_the_gap_entries(
@@ -2559,7 +2598,7 @@ class TestBackFillModelLimits:
         content: str,
         markers: tuple[str, ...],
     ) -> None:
-        """缺口之外缺陷（七形态）：首问前中止——零问询零探测、文件与备份不动、消息携带加载器定位。"""
+        """缺口之外缺陷（九形态）：首问前中止——零问询零探测、文件与备份不动、消息携带加载器定位。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         _PROBE_TARGETS.clear()

@@ -3,13 +3,13 @@
 定位：配置向导能力字段回填的**预填来源**——对缺口条目声明的端点发一次
 模型列表请求（``base_url`` 已含 ``/v1``，本模块只追加 ``/models`` 路径），
 取 ``id`` 与条目 ``model`` 精确相等的模型卡上的 ``max_model_len`` 整数。
-这是尽力而为的一面：**地址或端点造成的**任何失败（URL 形态非法 / 不可达 /
-错误状态 / 响应体畸形 / 模型不在列表 / 字段缺失或形态不可用）都只表现
-为**一种结果（outcome）**——不因这些原因抛出，也不中断向导；预填只是
-便利，问询照常进行。既非地址也非端点造成的异常（注入的 client 已关闭、
-值无法编码进请求头等）不在结果化范围内——原样离开本函数，由同步桥逐
-条目降级为 ``PROBE_FAILED``（向导不因此被打断，但探测函数本身不承诺
-「绝不抛出」）。响应体经 :mod:`packages.harness.llm.model_catalog_models`
+这是尽力而为的一面：**地址、请求头或端点造成的**任何失败（URL 形态
+非法、主机名无法编码、端口越界、请求头无法编码、不可达、错误状态、
+响应体畸形、模型不在列表、字段缺失或形态不可用）都只表现为**一种结果
+（outcome）**——不因这些原因抛出，也不中断向导；预填只是便利，问询
+照常进行。会原样离开探测函数的只有探测通道自身的意外异常（注入的
+client 已关闭、传输实现自己抛出的异常），由同步桥逐条目降级为
+``PROBE_FAILED``。响应体经 :mod:`packages.harness.llm.model_catalog_models`
 的 wire 模型类型化解析（Model Classes 优先于裸 dict——传输客户端同例）。
 
 边界（与传输客户端分工）：:class:`packages.harness.llm.client.LlmHttpClient`
@@ -57,7 +57,10 @@ _CATALOG_REQUEST_TIMEOUT_SECONDS: Final[float] = 5.0
 
 
 class CatalogOutcome(StrEnum):
-    """单条目探测结果（任何失败形态都是一种结果，而非异常）。"""
+    """单条目探测结果——地址、请求头与端点造成的每一种失败都是其中一种。
+
+    ``probe_failed`` 留给探测通道自身的意外异常（由同步桥降级）。
+    """
 
     REPORTED = "reported"
     MODEL_NOT_LISTED = "model_not_listed"
@@ -99,6 +102,13 @@ class CatalogProbe:
     detail: str = ""
 
 
+def _failure_class(exc: BaseException) -> str:
+    """失败的类名（单成员异常组取成员的类名——传输栈把单个系统错误包进任务组）。"""
+    if isinstance(exc, ExceptionGroup) and len(exc.exceptions) == 1:
+        return type(exc.exceptions[0]).__name__
+    return type(exc).__name__
+
+
 async def probe_context_length(
     target: CatalogTarget, http_client: httpx.AsyncClient
 ) -> CatalogProbe:
@@ -109,13 +119,14 @@ async def probe_context_length(
         http_client: 注入的共享 ``httpx.AsyncClient``。
 
     Returns:
-        探测结果——地址或端点造成的任何失败（URL 形态非法 / 不可达 /
-        错误状态 / 响应体畸形 / 模型不在列表 / 字段缺失或形态不可用）
-        都是一种结果，不是异常。
+        探测结果——地址、请求头或端点造成的任何失败（URL 形态非法、
+        主机名无法编码、端口越界、请求头无法编码、不可达、错误状态、
+        响应体畸形、模型不在列表、字段缺失或形态不可用）都是一种结果，
+        不是异常。
 
     Raises:
-        Exception: 既非地址也非端点造成的异常原样上抛（注入的 client
-            已关闭、值无法编码进请求头等）——同步桥逐条目降级为
+        Exception: 探测通道自身的意外异常原样上抛（注入的 client 已
+            关闭、传输实现自己抛出的异常）——同步桥逐条目降级为
             ``PROBE_FAILED``，调用方向导不被打断。
     """
     if not target.base_url or not target.model:
@@ -130,10 +141,13 @@ async def probe_context_length(
             headers=headers,
             timeout=httpx.Timeout(_CATALOG_REQUEST_TIMEOUT_SECONDS),
         )
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
-        # InvalidURL 不是 HTTPError 子类：条目模型对 base_url 只做非空
-        # 校验，形态非法的地址在这里以结果化落地（不可达面）。
-        return CatalogProbe(None, CatalogOutcome.UNREACHABLE, type(exc).__name__)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, ExceptionGroup) as exc:
+        # 地址与请求头造成的失败同样是结果：InvalidURL 不是 HTTPError 子类
+        # （条目模型对 base_url 只做非空校验）；主机名的 IDNA 编码失败与
+        # 无法编码进请求头的密钥都是 ValueError；传输栈在任务组里抛出的
+        # 系统错误（如端口越界的 OverflowError）被包成 ExceptionGroup 抵达
+        # 这里。detail 只取类名——异常原文可能回显密钥的字符。
+        return CatalogProbe(None, CatalogOutcome.UNREACHABLE, _failure_class(exc))
     if response.status_code != 200:
         return CatalogProbe(None, CatalogOutcome.HTTP_ERROR, f"HTTP {response.status_code}")
     try:
@@ -154,7 +168,7 @@ async def probe_context_length(
 async def _probe_all(
     targets: Sequence[CatalogTarget], http_client: httpx.AsyncClient
 ) -> list[CatalogProbe]:
-    """在同一 client 上逐个探测（单条目意外异常降级为 PROBE_FAILED）。"""
+    """在同一 client 上逐个探测（探测通道自身的意外异常降级为 PROBE_FAILED）。"""
     probes: list[CatalogProbe] = []
     for target in targets:
         try:
@@ -203,7 +217,8 @@ def fetch_context_lengths(
         （``async def`` 测试 / 内嵌宿主），协程改在独立线程上跑完）。
 
     Raises:
-        Exception: client 构建失败原样上抛（调用方按整轮降级处理）。
+        Exception: client 构建失败原样上抛；关闭失败同样上抛（发生在结果
+            已取得之后）。两者由调用方按整轮降级处理。
     """
     factory = (
         client_factory

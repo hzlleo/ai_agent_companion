@@ -336,17 +336,21 @@ chat_by_role(role, messages, params, intimacy_level=N)
 同例；`extra="ignore"` 容忍 vLLM 卡上的 `object` / `created` / `owned_by`
 等本项目不读的字段；`max_model_len` 的非整数形态经 `mode="before"` 校验器
 归一为 None——赶在 pydantic 宽松强转把 `"32768"` / `true` 变成整数之前）。
-**地址或端点造成的**失败都是一种**结果（`CatalogOutcome`）**而非异常：
-`no_endpoint`（缺 base_url 或 model，不发请求）/ `unreachable`（连接与
-读写失败**及 `base_url` 形态非法**——`httpx.InvalidURL` 不是
-`httpx.HTTPError` 子类，条目模型对 base_url 只做非空校验；detail 只带
-异常类名）/ `http_error`（detail 只带状态码）/ `malformed`（响应体非 JSON、
-缺 `data`、卡片形态非法或 `id` 非字符串）/ `model_not_listed` /
-`not_reported` / `reported` / `probe_failed`（意外异常降级）。**既非地址
-也非端点造成的异常原样离开 `probe_context_length`**（注入的 client 已
-关闭、值无法编码进请求头等）——同步桥把它逐条目降级为 `probe_failed`，
-调用方向导不被打断。密钥明文不进任何 detail、日志或异常消息
-（`CatalogTarget.api_key` repr 关闭）。单请求超时五秒（`httpx.Timeout(5.0)`
+**地址、请求头或端点造成的**失败都是一种**结果（`CatalogOutcome`）**而非
+异常：`no_endpoint`（缺 base_url 或 model，不发请求）/ `unreachable`（连接与
+读写失败，以及 HTTP 栈拒绝的地址与请求头——`base_url` 形态非法的
+`httpx.InvalidURL`、主机名 IDNA 编码失败的 `InvalidCodepoint`、无法编码进
+请求头的密钥 `UnicodeEncodeError`、端口越界时传输栈包成异常组的
+`OverflowError`；条目模型对 base_url 只做非空校验；detail 只带异常类名，
+单成员异常组取成员的类名）/ `http_error`（detail 只带状态码）/ `malformed`
+（响应体非 JSON、缺 `data`、卡片形态非法或 `id` 非字符串）/
+`model_not_listed` / `not_reported` / `reported` / `probe_failed`（探测通道
+自身意外异常的降级）。**会原样离开 `probe_context_length` 的只有探测通道
+自身的意外异常**（注入的 client 已关闭、传输实现自己抛出的异常）——同步桥
+把它逐条目降级为 `probe_failed`，调用方向导不被打断；桥的 client 构建失败
+与关闭失败原样上抛，由调用方按整轮降级。密钥明文不进任何 detail、日志或
+异常消息（`CatalogTarget.api_key` repr 关闭；`UnicodeEncodeError` 的原文会
+回显那个字符，所以 detail 只取类名）。单请求超时五秒（`httpx.Timeout(5.0)`
 分别限 connect / read / write / pool **各步**——不是整个请求的总上限；
 无重试——预填是交互向导里的便利面）；同步桥 `fetch_context_lengths` 经
 既定的共享 client 构建器构建**一个** `httpx.AsyncClient`、逐目标探测
@@ -436,6 +440,23 @@ data: {"id":"resp-1","model":"glm-5.3","choices":[],"usage":{"prompt_tokens":52,
 
 data: [DONE]
 ```
+
+模型列表响应体（`GET {base_url}/models`，`model_catalog.py` 只读两个字段）：
+
+```json
+{
+  "object": "list",
+  "data": [
+    {"id": "glm-5.3", "object": "model", "created": 1767225600, "owned_by": "test-owner", "max_model_len": 32768},
+    {"id": "lora-adapter", "object": "model", "created": 1767225600, "owned_by": "test-owner", "max_model_len": null}
+  ]
+}
+```
+
+`object` / `created` / `owned_by` 等本项目不读的字段被 `extra="ignore"` 丢弃；
+`max_model_len` 的非整数形态（null / 字符串 / 浮点 / 布尔）归一为 None，按
+「端点未报告」处理；缺 `data`、`data` 非 list、卡片非 mapping 或 `id` 非字符串
+的响应体按畸形处理。
 
 ## logprobs 与置信度（强制字段）
 
@@ -595,6 +616,10 @@ prompt_logprobs；端点未回传 / 旧端点缺失时对应字段为 ``None``�
 `TokenUsageModel`：`input_tokens` / `output_tokens` / `total_tokens`（未提供时按 input+output 归一）。
 
 `ChatStreamChunkModel`：`content`（本块增量，可空串）/ `finish_reason` / `usage`（仅末块）。
+
+`WireModelList`：`data`（`list[WireModelCard]`，必填——缺 `data` 的响应体按畸形拒绝）；响应体其余字段忽略。
+
+`WireModelCard`：`id`（模型名，缺省空串——空串永远不会是目标卡）/ `max_model_len`（`int | None`，缺省 None；非整数形态经 `usable_max_model_len` 归一为 None，赶在 pydantic 宽松强转之前）；卡上其余字段忽略。
 
 `LlmUsageEvent`（网关 → usage 注入契约）：
 

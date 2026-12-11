@@ -17,18 +17,18 @@ CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；
 
 流程（``back_fill_model_limits``）：读文件（loader 纯函数）→ 缺项检测 →
 无缺项时整段校验 → 有缺项时先判「缺口条目之外」（把缺口条目从段中
-摘除、目标指向它们的角色绑定改指空名后交加载器裁决——零输出规则按
-绑定读取条目名，改指空名让这类绑定按未绑定处理而角色名仍受检；拒绝
-原因的条目下标映射回文件位置——缺口之外的缺陷问询无法修复，首问
-之前即中止，dry-run 与非交互模式同一裁决）→ dry-run 只报告（不查
-端点、不问询、不写任何文件）
+摘除、名字最后由缺口条目承载的绑定改指空名后交加载器裁决——零输出
+规则只读 models、对重名取最后一个，这类绑定离开缺口的数值无从裁决，
+按未绑定处理而角色名仍受检；拒绝原因的条目下标映射回文件位置——
+缺口之外的缺陷问询无法修复，首问之前即中止，dry-run 与非交互模式
+同一裁决）→ dry-run 只报告（不查端点、不问询、不写任何文件）
 → 非交互失败返回清单（不查端点）→ 全部缺口条目统一不可修复预检（首问
 之前一次过——任一条目不可修复即中止，不发生任何问询、不打印查证提示；
 缺项以占位三元组填满后按注册表同一条目规则预检，models 与回退链两级
 同规则——无名条目 / 角色面被拒 / 校验失败指向能力字段之外 / 其余异常
 均不进入问询；占位值自身引发的规则违反按可修复放行，其余异常视为不可
 解析并携带类型与原文）→ 向全部缺口条目端点查询 ``max_model_len``（一次、
-逐条目、五秒——预检之后、首问之前；目标端点 / 模型名读取自条目规则
+逐条目、连接 / 读 / 写 / 取连接各步五秒——预检之后、首问之前；目标端点 / 模型名读取自条目规则
 （去除首尾空白等）产出的条目对象，与运行时读取同形；探测异常或结果
 数量不符按全部未报告降级）→ 打印查证提示与逐条目查证结果 → 逐字段问询（``max_context_length``
 在端点报告时以报告值预填——回车采用、整数覆盖；其余字段与端点未报告时
@@ -387,26 +387,29 @@ def _fault_outside_gaps(
     gap_pairs: list[tuple[EntryLimitsGap, dict[str, object]]],
     config_path: Path,
 ) -> str | None:
-    """缺口条目之外的缺陷裁决（缺口条目摘除、指向它们的绑定改指空名后交加载器裁决）。
+    """缺口条目之外的缺陷裁决（缺口条目摘除、名字最后由缺口条目承载的绑定改指空名后交加载器裁决）。
 
     构建浅拷贝：顶层与 ``llm`` 段各一层。拷贝的 ``models`` 保留全部非缺口
     成员（按同一 dict 对象的身份剔除——非 mapping 成员留给加载器），并
     记录每个保留成员在文件 ``models`` 列表中的位置（供拒绝下标映射回
     文件）；拷贝的 ``multimodal_fallback`` 为去掉缺口级的拷贝；拷贝的
-    ``role_bindings`` 把「目标指向缺口条目」的绑定改指空名——条目名取
-    条目模型去除首尾空白后的形态（不含空名），绑定目标按其字符串本身
-    比较，与加载器的比较同形；``role_bindings`` 非 mapping 时保持共享
-    引用，由加载器拒绝拷贝；其余键全部共享。
+    ``role_bindings`` 保留全部绑定，其中「目标所指的名字在 ``models`` 里
+    的最后一个承载者是缺口条目」的绑定改指空名——名字按加载器的比较同形
+    取值（条目名去除首尾空白，绑定目标取其字符串本身）；名字的最后承载者
+    是保留下来的条目、或只出现在回退链两级时，绑定原样保留；
+    ``role_bindings`` 非 mapping 时保持共享引用，由加载器拒绝拷贝；其余
+    键全部共享。
 
-    摘除缺口条目的裁决是可靠的，条件有二。其一，目标指向缺口条目的角色
-    绑定不随条目消失，而是改指空名：条目模型拒绝空名，空名必然不指向
-    任何保留条目，绑定按未绑定处理——容器的零输出规则按绑定读取条目名、
-    并对重名条目取最后一个，指向已摘除条目的绑定既无法裁决、也不应在
-    此裁决（补齐后的整段校验自会裁决它们）；绑定的角色名留在拷贝里，
-    未知角色照旧在首问之前被拒绝。其二，拒绝原因里的条目下标经文件
-    位置映射改写——加载器按它拿到的列表编号，拷贝内下标不是文件位置。
-    其余面：路由策略不引用条目、空 models 与缺级回退链均合法。拷贝被
-    加载器拒绝即意味着存在问询无法修复的缺口之外缺陷。
+    摘除缺口条目的裁决是可靠的，条件有二。其一，容器的零输出规则按绑定
+    读取条目名、只读 ``models``、并对重名取最后一个：名字最后由缺口条目
+    承载的绑定离开缺口的数值无从裁决，改指空名（条目模型拒绝空名，空名
+    必然不指向任何保留条目，绑定按未绑定处理——补齐后的整段校验自会
+    裁决它）；名字最后由保留条目承载的绑定现在就能裁决，且与补齐后的
+    真实裁决同值，原样保留。绑定的角色名一律留在拷贝里，未知角色照旧在
+    首问之前被拒绝。其二，拒绝原因里的条目下标经文件位置映射改写——
+    加载器按它拿到的列表编号，拷贝内下标不是文件位置。其余面：路由策略
+    不引用条目、空 models 与缺级回退链均合法。拷贝被加载器拒绝即意味着
+    存在问询无法修复的缺口之外缺陷。
 
     Args:
         data: config.yaml 顶层 mapping（``llm`` 段必须已是 mapping）。
@@ -417,33 +420,33 @@ def _fault_outside_gaps(
         缺口之外缺陷的渲染原因（None = 拷贝被接受——无缺口之外缺陷）。
     """
     gap_entry_ids = {id(raw_entry) for _gap, raw_entry in gap_pairs}
-    gap_names = {
-        stripped
-        for stripped in (
-            str(raw_entry.get("name", "")).strip() for _gap, raw_entry in gap_pairs
-        )
-        if stripped
-    }
     raw_llm_section = data.get(LLM_SECTION_KEY)
     llm_copy: dict[str, object] = (
         dict(raw_llm_section) if isinstance(raw_llm_section, dict) else {}
     )
     file_positions: list[int] = []
+    # 每个名字在 models 里的最后一个承载者是否是缺口条目：零输出规则只读
+    # models、对重名取最后一个，所以只有「最后承载者就是缺口条目」的绑定
+    # 离开缺口的数值无从裁决；回退链两级的名字不进这张表（规则不读它们）。
+    last_bearer_is_gap: dict[str, bool] = {}
     raw_models = llm_copy.get("models")
     if isinstance(raw_models, list):
         kept_members: list[object] = []
         for file_index, member in enumerate(raw_models):
+            if isinstance(member, dict):
+                last_bearer_is_gap[str(member.get("name", "")).strip()] = (
+                    id(member) in gap_entry_ids
+                )
             if id(member) not in gap_entry_ids:
                 kept_members.append(member)
                 file_positions.append(file_index)
         llm_copy["models"] = kept_members
     raw_bindings = llm_copy.get("role_bindings")
     if isinstance(raw_bindings, dict):
-        # 目标指向缺口条目的绑定改指空名：角色名留在拷贝里继续受检；
-        # 条目模型拒绝空名，空名必然不指向任何保留条目——零输出规则
-        # （按绑定读取条目名、重名取最后一个）据此按未绑定处理。
+        # 改指空名的绑定：角色名留在拷贝里继续受检；条目模型拒绝空名，
+        # 空名必然不指向任何保留条目——零输出规则据此按未绑定处理。
         llm_copy["role_bindings"] = {
-            role: ("" if str(target) in gap_names else target)
+            role: ("" if last_bearer_is_gap.get(str(target), False) else target)
             for role, target in raw_bindings.items()
         }
     raw_fallback = llm_copy.get("multimodal_fallback")
@@ -487,9 +490,10 @@ def _endpoint_entry(section: str, raw_entry: dict[str, object]) -> LlmModelEntry
     （``max_tokens`` 不超过最大输出）裁决的是运维尚未键入的输出数值，
     与端点读取无关；随后按与
     预检相同的分派（``parse_model_entry`` / ``LlmModelEntry.model_validate``）
-    校验——``base_url`` / ``model`` / ``api_key_env`` 由此得到条目规则
-    （去除首尾空白、非空校验等）产出的形态，探测目标从该条目对象读取，
-    与运行时读取完全一致（不从原始 mapping 直接取值）。
+    校验——``base_url`` / ``model`` 由此得到去除首尾空白、非空的形态，
+    ``api_key_env`` 原样取条目规则接受的那个字符串（去空白与非空校验只
+    作用于前两者），探测目标从该条目对象读取，与运行时读取完全一致
+    （不从原始 mapping 直接取值）。
 
     Args:
         section: 条目所在段（``models`` 经归一化入口；回退链两级直接
@@ -670,9 +674,9 @@ def back_fill_model_limits(
 
     流程：读文件（loader 纯函数——解析失败即失败返回）→ 缺项检测 →
     无缺项时整段经加载器校验（loader 拒绝的文件不以成功收尾）→ 有缺项时
-    先判「缺口条目之外」（缺口条目摘除、目标指向它们的角色绑定改指
-    空名后交加载器裁决——拒绝即中止，未提问、未写盘，原因里的条目
-    下标为文件位置；dry-run 与非交互模式同一裁决）→ dry-run 只报告
+    先判「缺口条目之外」（缺口条目摘除、名字最后由缺口条目承载的绑定
+    改指空名后交加载器裁决——拒绝即中止，未提问、未写盘，原因里的
+    条目下标为文件位置；dry-run 与非交互模式同一裁决）→ dry-run 只报告
     （不查端点、不问询、不写任何文件）→ 非交互失败返回清单（不查端点）
     → 全部缺口条目统一不可修复预检（首问之前一次过——任一条目不可修复
     即中止，不打印查证提示、不发生任何问询；占位三元组填满缺项后按
@@ -761,9 +765,9 @@ def back_fill_model_limits(
     gap_list = "\n".join(gap.describe() for gap in gaps)
 
     # 缺口条目之外的缺陷裁决（三种模式同一裁决，先于一切输出与问询）：
-    # 缺口条目摘除后交加载器自身裁决——指向缺口条目的绑定改指空名
-    # （零输出规则按绑定读条目名；角色名仍受检）、拒绝下标映射回文件
-    # 位置；拷贝被拒即问询无法修复的缺陷。
+    # 缺口条目摘除后交加载器自身裁决——名字最后由缺口条目承载的绑定
+    # 改指空名（零输出规则只读 models、重名取最后一个；角色名仍受检）、
+    # 拒绝下标映射回文件位置；拷贝被拒即问询无法修复的缺陷。
     outside_reason = _fault_outside_gaps(data, gap_pairs, config_path)
     if outside_reason is not None:
         return _abort_report(

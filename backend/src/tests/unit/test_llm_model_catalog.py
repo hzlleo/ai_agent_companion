@@ -456,19 +456,79 @@ async def test_no_key_material_in_the_outcome() -> None:
     assert api_key not in repr(CatalogTarget(base_url="u", model="m", api_key=api_key))
 
 
-async def test_a_malformed_base_url_is_unreachable() -> None:
-    """base_url 形态非法（InvalidURL 不是 HTTPError）：UNREACHABLE、零请求。"""
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        pytest.param("http://[::1:8000/v1", "InvalidURL", id="bad-bracket"),
+        pytest.param("http://xn--abc/v1", "InvalidCodepoint", id="bad-idna-label"),
+    ],
+)
+async def test_a_malformed_base_url_is_unreachable(base_url: str, expected: str) -> None:
+    """base_url 形态非法（括号残缺的 InvalidURL、主机名 IDNA 编码失败都不是
+    HTTPError 子类）：UNREACHABLE 只带类名、零请求抵达传输。
+    """
     calls: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         return httpx.Response(200, json=_vllm_body([_vllm_card(id="m", max_model_len=8)]))
 
-    probe = await _probe_with(
-        handler, CatalogTarget(base_url="http://[::1:8000/v1", model="m")
-    )
-    assert probe == CatalogProbe(None, CatalogOutcome.UNREACHABLE, "InvalidURL")
+    probe = await _probe_with(handler, CatalogTarget(base_url=base_url, model="m"))
+    assert probe == CatalogProbe(None, CatalogOutcome.UNREACHABLE, expected)
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("group", "expected"),
+    [
+        pytest.param(
+            ExceptionGroup(
+                "unhandled errors in a TaskGroup",
+                [OverflowError("connect(): port must be 0-65535.")],
+            ),
+            "OverflowError",
+            id="one-member",
+        ),
+        pytest.param(
+            ExceptionGroup(
+                "unhandled errors in a TaskGroup",
+                [OverflowError("first"), RuntimeError("second")],
+            ),
+            "ExceptionGroup",
+            id="two-members",
+        ),
+    ],
+)
+async def test_a_transport_error_group_is_unreachable(
+    group: ExceptionGroup[Exception], expected: str
+) -> None:
+    """传输栈在任务组里抛出的异常组是结果：单成员取成员类名，多成员取组的类名。
+
+    真实传输对端口越界的地址就是这样把 connect 的 OverflowError 送达探测函数；
+    这里经注入的传输给出同一个异常组，不发起任何连接。
+    """
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise group
+
+    probe = await _probe_with(
+        handler, CatalogTarget(base_url="http://127.0.0.1:99999/v1", model="m")
+    )
+    assert probe == CatalogProbe(None, CatalogOutcome.UNREACHABLE, expected)
+
+
+async def test_a_key_that_cannot_be_encoded_in_a_header_is_unreachable() -> None:
+    """无法编码进请求头的密钥是结果（UNREACHABLE，只带类名）；密钥与其字符不进任何字段。"""
+    api_key = "sk-\u4e2d"
+    probe = await _probe_with(
+        lambda _request: httpx.Response(
+            200, json=_vllm_body([_vllm_card(id="m", max_model_len=8)])
+        ),
+        CatalogTarget(base_url="http://127.0.0.1:8000/v1", model="m", api_key=api_key),
+    )
+    assert probe == CatalogProbe(None, CatalogOutcome.UNREACHABLE, "UnicodeEncodeError")
+    assert api_key not in repr(probe)
+    assert "\u4e2d" not in repr(probe)
 
 
 @pytest.mark.parametrize(
