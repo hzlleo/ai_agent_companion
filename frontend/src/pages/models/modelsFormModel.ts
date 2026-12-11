@@ -5,12 +5,12 @@
  * - 创建与编辑共用一套字段态（编辑期 name 只读——后端不可变标识）；
  * - 校验与后端 DTO 契约对齐（name 1-128 / base_url http(s) / model
  *   1-256 / api_key_env ≤128 / concurrency ≥1 整数或留空 / 三个能力
- *   字段创建必填且满足 I + O ≤ C 与 embed 专用 O=0 规则），前端先拦
- *   一道，后端 400/409 形态仍可能到达（服务端校验兜底）；
+ *   字段创建与编辑均必填且满足 I + O ≤ C 与 embed 专用 O=0 规则），
+ *   前端先拦一道，后端 400/409/422 形态仍可能到达（服务端校验兜底）；
  * - concurrency 的三态：留空 = 创建时全局默认 / 编辑时不变；
  *   「重置全局默认」勾选（仅编辑）= 显式 null；
- * - 三个能力字段：创建必填；编辑留空 = 不变，填了须满足同一边界，
- *   I + O ≤ C 仅在三者全填时校验（其余留空交给后端合并裁决）。
+ * - 三个能力字段：创建与编辑均必填（每个条目必须带全部三个能力数值），
+ *   请求体恒携带三个数值；I + O ≤ C 在三个数值均可解析时校验。
  */
 
 import type {
@@ -32,6 +32,16 @@ export const ROLE_LABELS: Record<ModelRole, string> = {
   embed: '向量化',
 }
 
+/** 三个能力字段的键（对话框标签与校验文案的键集）。 */
+type CapabilityLimitKey = 'max_context_length' | 'max_input_tokens' | 'max_output_tokens'
+
+/** 三个能力字段键 → 中文标签（对话框标签与校验文案的唯一来源）。 */
+export const CAPABILITY_LABELS: Record<CapabilityLimitKey, string> = {
+  max_context_length: '上下文总长（token）',
+  max_input_tokens: '最大输入（token）',
+  max_output_tokens: '最大输出（token）',
+}
+
 /** 模型条目表单字段态。 */
 export interface ModelEntryFormState {
   /** 条目唯一标识（编辑期只读）。 */
@@ -44,11 +54,11 @@ export interface ModelEntryFormState {
   api_key_env: string
   /** 模型名。 */
   model: string
-  /** 上下文总长（token，字符串态；空 = 编辑时不变）。 */
+  /** 上下文总长（token，字符串态；创建与编辑均必填）。 */
   max_context_length: string
-  /** 最大输入 token 数（字符串态；空 = 编辑时不变）。 */
+  /** 最大输入 token 数（字符串态；创建与编辑均必填）。 */
   max_input_tokens: string
-  /** 最大输出 token 数（字符串态；空 = 编辑时不变）。 */
+  /** 最大输出 token 数（字符串态；创建与编辑均必填）。 */
   max_output_tokens: string
   /** 声明角色集（勾选面）。 */
   roles: ModelRole[]
@@ -112,7 +122,7 @@ export function isValidHttpBaseUrl(value: string): boolean {
 }
 
 /** 能力字段表单定义（键 → 边界下限；embed 专用 0 规则单独裁决）。 */
-const CAPABILITY_LIMITS: readonly { key: string; min: number }[] = [
+const CAPABILITY_LIMITS: readonly { key: CapabilityLimitKey; min: number }[] = [
   { key: 'max_context_length', min: 1 },
   { key: 'max_input_tokens', min: 1 },
   { key: 'max_output_tokens', min: 0 },
@@ -126,9 +136,10 @@ const CAPABILITY_LIMITS: readonly { key: string; min: number }[] = [
  * - model：1-256 字符；
  * - api_key_env：≤128 字符；
  * - concurrency：留空合法；填了须为 ≥1 整数；
- * - 能力字段：创建必填整数（C ≥ 1 / I ≥ 1 / O ≥ 0，O = 0 仅限只承接
- *   embed 角色的条目）且 I + O ≤ C；编辑填了须满足同一边界，留空 =
- *   不变，I + O ≤ C 仅在三者全填时校验。
+ * - 能力字段：创建与编辑均必填——留空即报错（每个模型条目必须带全部
+ *   三个能力数值）；填了须为整数（C ≥ 1 / I ≥ 1 / O ≥ 0，O = 0 仅限
+ *   只承接 embed 角色的条目）；I + O ≤ C 在三个数值均可解析时校验
+ *   （留空 / 非整数的字段已在各自字段报错，不重复计数）。
  *
  * @returns 错误集（空对象 = 校验通过）。
  */
@@ -162,11 +173,9 @@ export function validateEntryForm(form: ModelEntryFormState, mode: 'create' | 'e
 
   const limitValues: Record<string, number | undefined> = {}
   for (const { key, min } of CAPABILITY_LIMITS) {
-    const raw = (form[key as keyof ModelEntryFormState] as string).trim()
+    const raw = form[key].trim()
     if (raw === '') {
-      if (mode === 'create') {
-        errors[key] = '能力字段必填（正整数上限，留空 = 编辑时不变）'
-      }
+      errors[key] = `${CAPABILITY_LABELS[key]}不能留空：每个模型条目必须带全部三个能力数值`
       continue
     }
     const parsed = Number(raw)
@@ -209,50 +218,51 @@ function concurrencyToRequestValue(form: ModelEntryFormState): number | null | u
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined
 }
 
-/** 能力字段收敛（表单字符串 → 请求体数值；编辑留空 = 缺席）。 */
-function capabilityLimitToRequestValue(raw: string): number | undefined {
-  const trimmed = raw.trim()
-  if (trimmed === '') {
-    return undefined
-  }
-  const parsed = Number(trimmed)
-  return Number.isInteger(parsed) ? parsed : undefined
+/** 能力字段收敛（表单字符串 → 请求体数值）。 */
+function capabilityLimitToNumber(raw: string): number {
+  return Number(raw.trim())
 }
 
-/** 表单态 → 创建请求体。 */
+/**
+ * 表单态 → 创建请求体。
+ *
+ * 前置条件同 formToUpdateRequest：表单已通过 validateEntryForm（能力字段
+ * 均为合法数值——留空在提交前已被拦下）。
+ */
 export function formToCreateRequest(form: ModelEntryFormState): ModelEntryCreateRequest {
-  const context = capabilityLimitToRequestValue(form.max_context_length)
-  const input = capabilityLimitToRequestValue(form.max_input_tokens)
-  const output = capabilityLimitToRequestValue(form.max_output_tokens)
   return {
     name: form.name.trim(),
     provider: form.provider.trim(),
     base_url: form.base_url.trim(),
     api_key_env: form.api_key_env.trim(),
     model: form.model.trim(),
-    max_context_length: context ?? 0,
-    max_input_tokens: input ?? 0,
-    max_output_tokens: output ?? 0,
+    max_context_length: capabilityLimitToNumber(form.max_context_length),
+    max_input_tokens: capabilityLimitToNumber(form.max_input_tokens),
+    max_output_tokens: capabilityLimitToNumber(form.max_output_tokens),
     roles: form.roles,
     concurrency: concurrencyToRequestValue(form) ?? null,
     multimodal: form.multimodal,
   }
 }
 
-/** 表单态 → 部分更新请求体（name 不携带——不可变；concurrency 三态 / 能力字段留空 = 缺席）。 */
+/**
+ * 表单态 → 部分更新请求体。
+ *
+ * 前置条件：表单已通过 validateEntryForm（对话框为唯一调用方且提交前
+ * 先校验）——能力字段恒携带三个数值（留空在提交前已被拦下）。name 不
+ * 携带——后端不可变标识；concurrency 三态：留空 = 缺席 / 填写 = 数值 /
+ * 勾选重置 = 显式 null。
+ */
 export function formToUpdateRequest(form: ModelEntryFormState): ModelEntryUpdateRequest {
   const concurrency = concurrencyToRequestValue(form)
-  const context = capabilityLimitToRequestValue(form.max_context_length)
-  const input = capabilityLimitToRequestValue(form.max_input_tokens)
-  const output = capabilityLimitToRequestValue(form.max_output_tokens)
   return {
     provider: form.provider.trim(),
     base_url: form.base_url.trim(),
     api_key_env: form.api_key_env.trim(),
     model: form.model.trim(),
-    ...(context === undefined ? {} : { max_context_length: context }),
-    ...(input === undefined ? {} : { max_input_tokens: input }),
-    ...(output === undefined ? {} : { max_output_tokens: output }),
+    max_context_length: capabilityLimitToNumber(form.max_context_length),
+    max_input_tokens: capabilityLimitToNumber(form.max_input_tokens),
+    max_output_tokens: capabilityLimitToNumber(form.max_output_tokens),
     roles: form.roles,
     ...(concurrency === undefined ? {} : { concurrency }),
     multimodal: form.multimodal,

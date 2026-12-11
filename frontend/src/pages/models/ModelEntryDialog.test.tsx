@@ -96,6 +96,40 @@ describe('ModelEntryDialog（创建）', () => {
     expect(await screen.findByText('模型条目名已存在: main')).toBeInTheDocument()
   })
 
+  it('a request-validation refusal names its field', async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.post(`${BACKEND_ORIGIN}/models/entries`, () =>
+        HttpResponse.json(
+          errorResult('请求校验失败', 'VALIDATION_ERROR', {
+            errors: [
+              {
+                loc: ['body', 'max_output_tokens'],
+                msg: 'Input should be greater than or equal to 0',
+                type: 'greater_than_equal',
+              },
+            ],
+          }),
+          { status: 400 },
+        ),
+      ),
+    )
+    renderWithProviders(
+      <ModelEntryDialog open onOpenChange={() => undefined} mode="create" entry={null} />,
+    )
+    await screen.findByRole('heading', { name: '新建模型条目' })
+    await user.type(screen.getByLabelText(/条目名（唯一标识）/), 'aux')
+    await user.type(screen.getByLabelText('API 基础 URL'), 'http://127.0.0.1:9100/v1')
+    await user.type(screen.getByLabelText('模型名'), 'aux-model')
+    await user.type(screen.getByLabelText('上下文总长（token）'), '131072')
+    await user.type(screen.getByLabelText('最大输入（token）'), '122880')
+    await user.type(screen.getByLabelText('最大输出（token）'), '8192')
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    expect(
+      await screen.findByText('请求校验失败（max_output_tokens: Input should be greater than or equal to 0）'),
+    ).toBeInTheDocument()
+  })
+
   it('全字段交互：provider / api_key_env / 并发 / 多模态 + 取消关闭', async () => {
     const user = userEvent.setup()
     let closed = false
@@ -170,5 +204,70 @@ describe('ModelEntryDialog（编辑）', () => {
       max_input_tokens: 122880,
       max_output_tokens: 8192,
     })
+  })
+
+  it('edit: a cleared limit is refused before any request', async () => {
+    const user = userEvent.setup()
+    let putCalls = 0
+    server.use(
+      http.put(`${BACKEND_ORIGIN}/models/entries/:name`, () => {
+        putCalls += 1
+        return HttpResponse.json(okResult(null, '模型条目已更新'))
+      }),
+    )
+    renderWithProviders(
+      <ModelEntryDialog open onOpenChange={() => undefined} mode="edit" entry={mockModelEntry()} />,
+    )
+    await screen.findByRole('heading', { name: /编辑模型条目（main）/ })
+    await user.clear(screen.getByLabelText('最大输出（token）'))
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    expect(
+      await screen.findByText('最大输出（token）不能留空：每个模型条目必须带全部三个能力数值'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('最大输出（token）')).toHaveAttribute('aria-invalid', 'true')
+    expect(await screen.findByText('表单校验未通过，请检查标红字段')).toBeInTheDocument()
+    expect(putCalls).toBe(0)
+  })
+
+  it('the limit inputs carry no leave-blank placeholder', async () => {
+    renderWithProviders(
+      <ModelEntryDialog open onOpenChange={() => undefined} mode="edit" entry={mockModelEntry()} />,
+    )
+    await screen.findByRole('heading', { name: /编辑模型条目（main）/ })
+    expect(screen.getByLabelText('上下文总长（token）')).toHaveAttribute('placeholder', '提示 + 补全的上限')
+    expect(screen.getByLabelText('最大输入（token）')).toHaveAttribute('placeholder', '提示侧上限')
+    expect(screen.getByLabelText('最大输出（token）')).toHaveAttribute('placeholder', '生成侧上限（0 仅限 embed 专用）')
+  })
+
+  it('a refusal about the whole entry shows its rule beside the message', async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.put(`${BACKEND_ORIGIN}/models/entries/:name`, () =>
+        HttpResponse.json(
+          errorResult('模型条目能力字段非法', 'VALIDATION_ERROR', {
+            name: 'main',
+            reason: '1 validation error for LlmModelEntry …',
+            errors: [
+              {
+                loc: [],
+                msg: 'Value error, default_params.max_tokens 不得超过 max_output_tokens',
+                type: 'value_error',
+              },
+            ],
+          }),
+          { status: 422 },
+        ),
+      ),
+    )
+    renderWithProviders(
+      <ModelEntryDialog open onOpenChange={() => undefined} mode="edit" entry={mockModelEntry()} />,
+    )
+    await screen.findByRole('heading', { name: /编辑模型条目（main）/ })
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    expect(
+      await screen.findByText(
+        '模型条目能力字段非法（Value error, default_params.max_tokens 不得超过 max_output_tokens）',
+      ),
+    ).toBeInTheDocument()
   })
 })

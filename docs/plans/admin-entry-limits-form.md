@@ -5,7 +5,7 @@
 1. Scope: ledger T48 (P3; found in the fourth review of T39) — the admin console's create / edit dialog for an LLM model entry (`frontend/src/pages/models/`), and the payload of the two admin API refusals that dialog can still receive.
 2. The owner's decision, verbatim: 「“管理台编辑时故意清空某个数值，只有服务端会校验，提示比较笼统” -> 细化/明确化。」 The ledger's registered fix: in edit mode the console itself refuses a cleared number and names the field and the reason; when the server refuses, `details.reason` is rendered as a readable, field-level hint.
 3. What is wrong today, in one paragraph: in edit mode a cleared capability number passes the console's validation; the request omits the field, the server reads 「缺席 = 不变」, and the console reports success while the entry keeps its old number. And a server refusal (422 `VALIDATION_ERROR`) carries only pydantic's prose, which the console never reads — the operator sees one sentence, 「模型条目能力字段非法」.
-4. The console now refuses a cleared number in both modes: the error sits under the field and reads 「最大输出（token）不能留空：每个模型条目必须带全部三个能力数值」. The sum rule is checked on every submit. The three inputs lose the placeholder 「留空 = 保持不变」.
+4. The console now refuses a cleared number in both modes: the error sits under the field and reads 「最大输出（token）不能留空：每个模型条目必须带全部三个能力数值」. A form that passes validation always carries the three numbers, so the sum rule has been decided before any request leaves. The three inputs lose the placeholder 「留空 = 保持不变」.
 5. The API is unchanged. `ModelEntryUpdateDTO` keeps absent / null = unchanged for scripts; the console simply always sends the three numbers.
 6. The server carries the structure it used to throw away: beside `name` and `reason`, a 422 entry refusal carries `errors: [{loc, msg, type}]` — the same shape the 400 request-validation path has had all along, built by the same function.
 7. The console renders that structure: every error as readable text beside the message — a rule about the whole entry as its sentence, a field-located one as `字段路径: 信息` — in place of the generic sentence alone.
@@ -54,7 +54,7 @@ The dialog (`ModelEntryDialog.tsx`) and its typed form model (`modelsFormModel.t
 
 - `CAPABILITY_LABELS` is exported: the three labels the dialog shows — `上下文总长（token）` / `最大输入（token）` / `最大输出（token）` — one source for the labels and the messages.
 - `validateEntryForm`: a capability field that is blank after `trim()` is an error in create mode and in edit mode, `` `${CAPABILITY_LABELS[key]}不能留空：每个模型条目必须带全部三个能力数值` ``. The create-mode message 「能力字段必填（正整数上限，留空 = 编辑时不变）」 goes.
-- The integer and bound checks and the embed-only rule for an output of 0 stay as they are. The sum rule runs whenever the three values parsed — after the blank check that is always — so its 「only when all three are filled」 condition goes.
+- The integer and bound checks and the embed-only rule for an output of 0 stay as they are, and so does the sum rule with its condition: it needs the three parsed numbers, and a field that is blank or not an integer already carries its own error. What changes is that a blank number no longer passes validation in edit mode — so a form that reaches the request builders always carries three parsed numbers, and the sum rule has been decided. (The first draft of this bullet said the condition could go; it cannot: a non-blank value that is not an integer still leaves its slot unset, and strict TypeScript refuses arithmetic on it. Corrected when the main agent verified the delivery.)
 - `capabilityLimitToNumber(raw)` (`Number(raw.trim())`) serves both builders. `formToCreateRequest` loses `?? 0`; `formToUpdateRequest` always carries the three numbers and loses its conditional spreads. Its JSDoc states the precondition: the form has passed `validateEntryForm`. The dialog is the only caller and validates first.
 - The API does not change: `ModelEntryUpdateDTO` keeps absent / null = unchanged for scripts.
 - **Why not keep 「留空 = 不变」 and only add a hint:** an entry must carry all three numbers (the owner's 「如果没有是违规」, T39), so a cleared number can never be a valid edit; the affordance could only ever produce a silent no-op or a request the console could not check.
@@ -82,7 +82,7 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 
 ### §1.5 The console renders the structure (`errorDetails.ts`, the dialog)
 
-- `apiErrorDetailHint(error: ApiError): string`: every well-formed item of `details.errors` as text — a non-empty path → `${formatFieldLoc(loc)}: ${msg}`; an empty path, a rule about the whole object → `msg`; items joined with `；`; `''` when the list is absent or malformed. `apiErrorFieldSuffix` keeps its behaviour for the pages that use it and shares the reader.
+- `apiErrorDetailHint(error: ApiError): string`: every well-formed item of `details.errors` as text — a non-empty path → `${formatFieldLoc(loc)}: ${msg}`; an empty path, a rule about the whole object → `msg`; items joined with `；`; `''` when the list is absent or malformed. `apiErrorFieldSuffix` keeps serving the pages that use it through the same reader: for every list the server sends, whose items are all well-formed, its output is identical; a list whose first item is malformed now yields the first well-formed item instead of nothing.
 - The dialog: `` toast.error(`${apiError.message}${hint === '' ? '' : `（${hint}）`}`) ``.
 - **What an operator sees:** 「模型条目能力字段非法（Value error, default_params.max_tokens 不得超过 max_output_tokens）」 and 「角色绑定与条目能力字段冲突（Value error, 输出为 0 的条目不能绑定生成角色: [('chat', 'x')]）」.
 - **Why not under the field:** every refusal the console can reach after its own validation is a rule about the whole entry (`loc: []`). A field-located error on this form comes only from the DTO's bounds, which the 400 path already locates — and the hint shows it as `max_output_tokens: Input should be greater than or equal to 0`. No reachable refusal names one field, so nothing maps errors onto inputs.
@@ -177,7 +177,7 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 |---|---|---|---|
 | 1 | a blank limit is an error in edit mode | the old `continue` for edit mode is back | F2, D1 |
 | 2 | the blank error names the field | a generic text for every key | F1, F2, D1 |
-| 3 | the sum rule runs on every submit | the sum check skipped | F5, F6 |
+| 3 | the sum rule decides a form that carries three numbers | the sum check skipped | F5, F6 |
 | 4 | the update body carries the three numbers | `formToUpdateRequest` without `max_output_tokens` | F8, D `编辑保存：roles=[] 清空声明（解绑语义）→ 成功 toast` |
 | 5 | the create body carries the three numbers | `formToCreateRequest` without `max_output_tokens` | F7, D `submits the three limits on a valid create` |
 | 6 | no leave-blank placeholder | the edit-mode placeholder 「留空 = 保持不变」 is back | D2 |
