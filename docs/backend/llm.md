@@ -346,7 +346,8 @@ chat_by_role(role, messages, params, intimacy_level=N)
 （响应体非 JSON、缺 `data`、卡片形态非法或 `id` 非字符串）/
 `model_not_listed` / `not_reported` / `reported` / `probe_failed`（探测通道
 自身意外异常的降级）。**会原样离开 `probe_context_length` 的只有探测通道
-自身的意外异常**（注入的 client 已关闭、传输实现自己抛出的异常）——同步桥
+自身的意外异常**（注入的 client 已关闭、传输实现自己抛出的四类之外的
+异常）——同步桥
 把它逐条目降级为 `probe_failed`，调用方向导不被打断；桥的 client 构建失败
 与关闭失败原样上抛，由调用方按整轮降级。密钥明文不进任何 detail、日志或
 异常消息（`CatalogTarget.api_key` repr 关闭；`UnicodeEncodeError` 的原文会
