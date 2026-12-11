@@ -6,10 +6,12 @@
 这是尽力而为的一面：**地址、请求头或端点造成的**任何失败（URL 形态
 非法、主机名无法编码、端口越界、请求头无法编码、不可达、错误状态、
 响应体畸形、模型不在列表、字段缺失或形态不可用）都只表现为**一种结果
-（outcome）**——不因这些原因抛出，也不中断向导；预填只是便利，问询
-照常进行。会原样离开探测函数的只有探测通道自身的意外异常——注入的
-client 已关闭，或传输实现自己抛出的、不属于上述四类的异常——由同步桥
-逐条目降级为 ``PROBE_FAILED``。响应体经 :mod:`packages.harness.llm.model_catalog_models`
+（outcome）**：请求点的 ``httpx.HTTPError``、``httpx.InvalidURL``、
+``ValueError`` 与 ``ExceptionGroup`` 一律结果化，不因这些原因抛出，也
+不中断向导；预填只是便利，问询照常进行。会原样离开探测函数的只有探测
+通道自身的意外异常——注入的 client 已关闭，或传输实现自己抛出的、不属于
+这四类的异常——由同步桥逐条目降级为 ``PROBE_FAILED``。响应体经
+:mod:`packages.harness.llm.model_catalog_models`
 的 wire 模型类型化解析（Model Classes 优先于裸 dict——传输客户端同例）。
 
 边界（与传输客户端分工）：:class:`packages.harness.llm.client.LlmHttpClient`
@@ -126,8 +128,10 @@ async def probe_context_length(
 
     Raises:
         Exception: 探测通道自身的意外异常原样上抛（注入的 client 已
-            关闭、传输实现自己抛出的四类之外的异常）——同步桥逐条目
-            降级为 ``PROBE_FAILED``，调用方向导不被打断。
+            关闭、传输实现自己抛出的 ``httpx.HTTPError`` /
+            ``httpx.InvalidURL`` / ``ValueError`` / ``ExceptionGroup``
+            之外的异常）——同步桥逐条目降级为 ``PROBE_FAILED``，调用方
+            向导不被打断。
     """
     if not target.base_url or not target.model:
         return CatalogProbe(None, CatalogOutcome.NO_ENDPOINT)
