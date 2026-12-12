@@ -1,0 +1,243 @@
+# T49–T54 — config entry parity: one entry rule for both sections, binding targets that bind, one question per entry object, a wizard that judges before it writes
+
+## Summary (12 lines)
+
+1. Scope: ledger T49–T54 (all P3; found in the reviews of T47 and T48, reproduced and registered by the main agent). Six defects in `backend/src/packages/harness/config/` and one stale sentence about the pools.
+2. No new decision by the owner: the rows were registered with the fix method left to this slice; the fixes below follow the registered directions (「与回退链两级同口径」「按对象身份去重」「裁决提到写任何文件之前」「改准 docstring」; for the binding target the row offers stripping or refusing, and this book strips).
+3. T49 / T52 — `parse_model_entry` stringifies raw values before the model sees them: `base_url: null` becomes the string `"None"`, `model: 7` becomes `"7"`, `api_key_env: null` becomes a declared variable named `"None"` that receives the runtime fallback key — all accepted by the loader, while the same shapes on a fallback level are refused. **Fix:** `parse_model_entry` hands the raw values to pydantic, which refuses every non-string shape (`string_type`) for both sections alike.
+4. The same constructor coerced three more fields (`provider` with `str()`, `concurrency` with `int()`, `multimodal` with `bool()`): `concurrency: 2.5` became 2, `concurrency: "abc"` escaped as a bare `ValueError`, `multimodal: "false"` became `True`. Same root cause, same fix — the raw value goes to the model (measured in §0.2).
+5. T54 — the loader compares a stripped entry name with an unstripped binding target, so `chat: " dup "` is accepted, never binds, and raises nothing. **Fix:** one function, `binding_target(value)`, strips the target where the loader reads it and where the wizard compares it.
+6. T50 — a YAML alias that repeats a gap entry is asked twice and probed twice. **Fix:** `_collect_gap_pairs` keeps the first occurrence of each entry object.
+7. T51 — a real run writes `.env` and `extensions_config.json` before the back-fill's verdict, so an abort leaves them written. **Fix:** the three files are planned first (the overwrite question included), the content that will stay on disk as `config.yaml` is judged before anything is written, and only then are the files written.
+8. The judgement is one function — `judge_back_fill` — used by the wizard before writing and by `back_fill_model_limits`; as a consequence `--dry-run` and the non-interactive mode now also refuse a gap entry the back-fill cannot fix (they returned the gap list first).
+9. T53 — three places say the LLM gateway builds a client per entry; it takes the pool manager's client. **Fix:** the sentences are corrected.
+10. Tests: backend only. The wizard tests run the real `run_wizard` with redirected paths; the loader tests the real `parse_llm_config_section`. No case makes a real call.
+11. Out of this slice: `roles` coercion in `parse_model_entry` (it already refuses, naming the offending value); the loader's rejection message hint 「常见原因：能力字段缺失或不一致」; `T55` / `T56` (slice 20).
+12. Commits as landed: ledger first (`6930eff`, which also records T48's merge point), then this book, the implementation (parsing, then the wizard), the review records; the LEDGER slice record last.
+
+## §0 Background and measured data
+
+### §0.1 What is wrong today
+
+**Two entry rules for one entry.** Under `models`, `parse_model_entry` turns every raw value into a string before `LlmModelEntry` validates it; under `multimodal_fallback` the loader calls `LlmModelEntry.model_validate` on the raw mapping. So `base_url: null` is `"None"` in one section and a rejection in the other, and `api_key_env: null` is a declared variable that silently resolves to the global fallback key.
+
+**A binding that binds nothing.** Entry names are stripped by the entry model; a binding target is not. `role_bindings: {chat: " gen "}` passes the container's zero-output rule (the padded target matches no name), is logged by the resolver as 「指向不存在的条目名」, and never binds.
+
+**A wizard that writes before it judges.** In a real run `write_config_files` writes `.env` unconditionally and the two managed files through the overwrite channel, and only then does `back_fill_model_limits` run. A fault outside the gap entries, or a gap entry no number can fix, stops the wizard after those files were written.
+
+**An alias asked twice.** `yaml.safe_load` resolves an alias to the same dict object; `_collect_gap_pairs` yields it once per position, so the operator answers the same three questions twice and the endpoint is probed twice.
+
+### §0.2 Measured facts (main agent; tree `6930eff`; probes under `/tmp/opencode/t49-probe/`)
+
+**`parse_model_entry` (`model_entry.py:198-276`).**
+- The five string fields are coerced at 261-266: `name=str(raw.get("name", ""))`, the same for `provider` (default `openai_compatible`), `base_url`, `api_key_env`, `model`. The docstring states it (203-205): 「值统一字符串化后交由模型校验」.
+- `concurrency = int(concurrency_raw) if concurrency_raw is not None else None` (252); `multimodal=bool(raw.get("multimodal", False))` (274); `roles = [str(role) for role in roles_raw]` (238).
+- Through it today: `base_url: 5` with `model: 7` → accepted as `'5'` / `'7'`; `api_key_env: None` → `'None'`; `provider: None` → `'None'`; `concurrency: "8"` → 8, `2.5` → 2, `True` → 1, `"abc"` → a bare `ValueError` (`invalid literal for int() with base 10: 'abc'`) that is neither `BusinessException` nor `ValidationError`; `multimodal: "false"` → `True`, `"no"` → `True`, `1` → `True`, `None` → `False`.
+- pydantic 2.14.3 with the raw value: every non-string shape on a `str` field is refused with `string_type` — `5`, `True`, a list, `None` (probe on `base_url`, `model`, `api_key_env`, `provider`); `concurrency: "8"` → 8, `2.5` → `int_from_float`, `"abc"` → `int_parsing`, `True` → 1; `multimodal: "false"` → `False`, `"no"` → `False`, `1` → `True`, `None` → `bool_type`.
+- `LlmModelEntry._strip_non_empty` (123-140) strips and emptiness-checks `name` / `base_url` / `model`; `api_key_env` is `str = ""` with no validator (108); there is no URL-format check on the entry model.
+- The fallback levels: `MultimodalFallbackConfig.model_validate(raw_fallback)` (`loader.py:418-433`), no coercion — `base_url: null` there is `('base_url',), 'string_type'` today.
+- Call sites in `backend/src`: `loader.py:389` and `wizard_limits.py:288` (`_validate_entry`, which dispatches `models` to `parse_model_entry` and the fallback levels to `model_validate`). The admin API builds entries through its DTOs, a third normalisation (strip + http(s) scheme, `registry_admin_dtos.py:107-155`), and never calls `parse_model_entry`.
+- Consumers of a parsed entry's fields: `resolve_entry_api_key` (`llm_wire.py:40-61`; a truthy junk name is looked up as an environment variable, unset → the fallback key), the gateway's wire build (`gateway.py:772-773`), the pool key (`llm_pool.py:63`, `base_url.rstrip("/")`), the admin registry's serialization and masked views (`registry_admin.py:131-157`, `259-283`) — none re-normalises.
+- No template, example, script, document or test in the repository carries `base_url: null`, `api_key_env: null`, `multimodal: null`, a quoted boolean or a quoted `concurrency` (grep over `backend/config.example.yaml`, `backend/src/tests`, `scripts/`, `docs/`): nothing in the repository relies on the coerced shapes.
+
+**Binding targets.**
+- `loader.py:416`: `bindings = {str(key): str(value) for key, value in raw_bindings.items()}` — no strip. Keys are checked against the role set (`models.py:1925-1931`: an unknown role key is rejected, so a padded key fails loudly today).
+- The container's zero-output rule (`models.py:1934-1941`) builds its map from stripped `entry.name` and looks the raw target up; the resolver (`model_resolver.py:112-133`) indexes stripped names and looks the raw target up, warning 「显式角色绑定指向不存在的条目名，按未绑定处理」; the admin registry compares exactly (`registry_admin.py:340-351`) and passes `current.role_bindings` — the loader's output — into its container build (`444`, `518`), so a strip at the loader reaches it.
+- The wizard's outside judgement compares a stripped name with the raw target and says so (`wizard_limits.py:396-399`, `437-449`).
+- Probe: `binding chat -> ' gen '` is accepted by the container and the padded target resolves to nothing explicit (the role falls back to the entry's declared role, or to none); `chat: " dup "` on a zero-output entry is accepted, where `chat: "dup"` is refused.
+- `test_config_loader.py:220-255` pins `config.role_bindings == {"chat_night": "missing-night"}` verbatim (no padding — unchanged by this slice).
+
+**The alias.** Probe: the same dict twice under `models`, and once under `models` and once under `multimodal_fallback.local` — six prompts, two probe targets, one write. `_iter_candidate_entries` (`wizard_limits.py:163-189`) and `_collect_gap_pairs` (192-211) never look at identity; `_fault_outside_gaps` already removes by identity and tolerates the duplicate.
+
+**The wizard's order (`wizard.py:349-516`, `wizard_generators.py:196-299`).**
+- A real run: confirm gate (493-495) → `_refuse_blank_env_names` (499) → `write_config_files` (501) → `back_fill_model_limits` (506-511) → on `ok=False`, `_print_error` and `sys.exit(1)` (512-514). `write_config_files` writes `.env` unconditionally (295) and `config.yaml` / `extensions_config.json` through `_write_managed_file` (196-229: absent or identical → written; different → warning, the confirmation channel, written only when approved).
+- A dry run judges the on-disk file first (474-482) and writes nothing.
+- `back_fill_model_limits` refuses before any question when: the file cannot be parsed (721-728), the `llm` section is not a mapping (736-740), a file without gaps is refused by the loader (745-754), a fault lies outside the gap entries (771-777), or a gap entry cannot be fixed (801-804). The last check runs after the dry-run and non-interactive returns (779-796), so those two modes never reach it.
+- `test_run_wizard_exits_when_the_back_fill_fails` (`test_config_wizard.py:3418-3443`) runs the non-interactive mode over a preserved file with fixable gaps and asserts `.env` is written before exit 1 — the non-interactive gap-list exit, which this slice keeps; it does not pin the defect.
+- `write_config_files` is called directly by seven cases (`test_config_wizard.py:301-444`); `_redirect_wizard_files` (3341-3368) points the three templates and the three outputs at a temporary directory; its `config.yaml` template has no `llm` section.
+- The real `config.example.yaml` carries complete entries, so a first run's generated file has no gaps.
+- Baseline: `cd backend && pixi run pytest src/tests/unit/test_config_model_entry.py src/tests/unit/test_config_loader.py src/tests/unit/test_config_wizard.py src/tests/unit/test_models_api.py src/tests/unit/test_config_model_resolver.py src/tests/unit/test_pools_manager.py -q --asyncio-mode=auto -p no:cacheprovider` → 264 passed.
+
+**The stale sentence.** `pools/http_pool.py:8-9` (module docstring) 「LLM 端点专用连接隔离由 LLM 网关按模型条目自建 client 承担（带 per-entry 超时）」; the same in `docs/backend/pools.md:62` and in a comment at `pools/manager.py:123`. The gateway builds `LlmHttpClient(wire, self._require_pool_manager().get_http_client(), request_timeout_seconds=…)` per call (`gateway.py:775-784`); the entry-level isolation is the entry pool (`manager.py:126`), and `docs/backend/llm.md:706` already says the registry has no per-entry timeout field.
+
+### §0.3 Out of this slice
+
+- `roles: [str(role) …]`: a non-string role is refused today with the offending value in `details["invalid_roles"]`.
+- The loader's rejection message hint 「常见原因：能力字段缺失或不一致」, shown for any entry failure.
+- `T55` (the URL validator echoes the rejected value) and `T56` (the toast box has no maximum width).
+
+## §1 Design decisions
+
+### §1.1 One entry rule for both sections (`model_entry.py`)
+
+- `parse_model_entry` no longer coerces: `name`, `provider`, `base_url`, `api_key_env` and `model` are passed to `LlmModelEntry` as they came; so are `concurrency` and `multimodal`. pydantic's own validation decides — a non-string shape on a string field is `string_type`, exactly as on a fallback level.
+- The structure guards stay (non-mapping, `roles` not a list, unknown roles → `CONFIG_INVALID`), and so does the `roles` coercion: an unknown role is already refused with its value in `details["invalid_roles"]`.
+- The docstring's rule list says what the function does now: values are handed to the model as they came; non-string shapes of the five string fields, a fractional or non-numeric `concurrency` and a non-boolean `multimodal` are `ValidationError` at the field's location.
+- **Why not a stricter mode or a new validator:** the entry model already refuses these shapes — the fallback levels prove it every time a file loads. The only difference between the two sections was the coercion in front of the model.
+- **What changes for a running deployment:** a `config.yaml` with `api_key_env: null` runs today on the fallback key by accident and will be refused at startup after this slice, with `entries[0].reason` naming `api_key_env`. The same for a null or numeric `base_url` / `model` / `provider`, for `multimodal: null`, and for `concurrency: 2.5` (today 2). Nothing in the repository has such a value; the README's upgrade note says so.
+- **A number that is meant as text** (a model id like `1.5`) is quoted in YAML from now on; unquoted it is a float and is refused.
+
+### §1.2 A binding target is compared like a name (`model_entry.py`, `loader.py`, `wizard_limits.py`)
+
+- A module-level function `binding_target(value: object) -> str` in `model_entry.py`: `str(value).strip()` — the same surrounding-whitespace rule the entry model applies to a name. Exported.
+- The loader builds its bindings with it (`loader.py:416`): `{str(key): binding_target(value) …}`. Keys are not touched: an unknown role key is refused by the container with the key in the message.
+- The wizard's outside judgement looks a target up through the same function (`wizard_limits.py:449`); its docstring and the comment at the call site say the comparison is the loader's.
+- Everything downstream reads the loader's output: the container's zero-output rule, the resolver, the admin registry's container build and its delete guard. A padded target on a zero-output entry is now refused at load; a padded target on a normal entry now binds; the admin delete guard now sees it.
+- **Why strip and not refuse:** a name with surrounding whitespace is read as the name; a target is a name. Refusing would turn a formatting slip into a startup failure where the meaning is not in doubt.
+- A target that is empty after the strip stays what it is today: unbound.
+
+### §1.3 One question per entry object (`wizard_limits.py`)
+
+- `_collect_gap_pairs` keeps a set of the `id()` of the entry objects it has already collected and skips a repeat. Discovery order decides which occurrence is kept — `models` first, then the fallback levels — so the kept pair carries the first section's label and rule.
+- The write fills the one object, and `yaml.safe_dump` renders it in both positions.
+- **What the first-occurrence rule leaves:** a dict that is both a `models` member and a fallback level is validated during the questions by the `models` rule only; the fallback rule (an output of 0) is then decided by the final whole-section judgement, after the questions. Recorded in §5.
+
+### §1.4 The wizard judges before it writes (`wizard_limits.py`, `loader.py`, `wizard_generators.py`, `wizard.py`)
+
+- `parse_config_text(text, *, source) -> dict[str, object]` in `loader.py`: the parsing half of `load_config_structures`, which becomes `read_text` plus this function. Pure, same exceptions.
+- `judge_back_fill(data, *, config_path) -> BackFillReport` in `wizard_limits.py`: the read-only verdict — every reason a real run aborts before its first question, and nothing else. In order: the `llm` section is a mapping; the gap pairs; with no gaps, the whole section through the loader; a fault outside the gap entries; a gap entry no number can fix. `ok=True` with the gaps when the questions may begin, `ok=True` with no gaps when there is nothing to ask. No endpoint, no prompt, no write, no mode.
+- `judge_back_fill_text(content, *, config_path, label) -> BackFillReport`: `parse_config_text` then `judge_back_fill`; a text that cannot be parsed is `ok=False` with 「{label} config.yaml 无法解析：…」.
+- `back_fill_model_limits` loads, calls `judge_back_fill`, returns its verdict when it is a refusal or there are no gaps, then keeps its two mode returns and its questions as they are. **The order changes for two modes:** the dry-run and the non-interactive return now come after the unfixable-entry check, so a gap entry no number can fix stops them too — the same verdict in all three modes, which is what the dry run promises. The refusal message of a file without gaps carries the prefix 「既有 config.yaml 未通过加载器校验：」 in every mode (the dry run had it without).
+- `wizard_generators.py`: a `ConfigFilePlan` model (`env_content`, `config_content`, `extensions_content`, `write_config`, `write_extensions`); `render_config_files(values, …) -> dict[str, str]` (pure — the three contents); `plan_config_files(values, *, confirm_overwrite, …) -> ConfigFilePlan` (renders, then decides the two managed files: absent or identical → written, different → the warning and the question, written only when approved); `apply_config_files(plan, …)` (writes `.env`, then the two managed files the plan approved). `write_config_files` keeps its signature and its result: with `dry_run` the render, otherwise plan then apply — the seven cases that call it directly see no difference.
+- `run_wizard`, real run: `_refuse_blank_env_names` → `plan_config_files` with the overwrite channel → the verdict on the `config.yaml` that will stay on disk (the plan's content when the plan writes it, otherwise the existing file) through `judge_back_fill_text` → on `ok=False`, the error and `sys.exit(1)` with nothing written → `apply_config_files` → `back_fill_model_limits` as today, which repeats the same verdict on the identical text and then asks.
+- **Why the plan comes before the verdict:** which `config.yaml` stays on disk is decided by the overwrite question, so the question has to be asked before the content can be judged. With the plan in hand the judgement sees exactly the bytes the real back-fill will read.
+- **Why the real back-fill still repeats the verdict:** it reads the file, not the plan; the two cannot disagree in one process, and the repetition costs nothing.
+- **The non-interactive exit on a file with fixable gaps stays after the writes:** gaps that questions can fix are not a refusal — the file is written, then the non-interactive back-fill exits 1 with the gap list, as today.
+
+### §1.5 The stale sentence (`http_pool.py`, `manager.py`, `pools.md`)
+
+The three places say what the gateway does: it builds an `LlmHttpClient` per call on the pool manager's shared client, with the global request timeout; the per-entry isolation is the entry pool's semaphore and breaker.
+
+### §1.6 Documents
+
+- `docs/backend/config.md`: the entry field table gains a paragraph on shapes (a non-string shape of a string field, a fractional or non-numeric `concurrency` and a non-boolean `multimodal` are refused at load, the same under `models` and under the fallback levels; a number meant as text is quoted); the role resolution chain says a binding target is compared like an entry name; the back-fill section says the real run judges before it writes and that the three modes share the verdict.
+- `docs/backend/pools.md:62`: the corrected sentence.
+- `README.md`, the 「升级注意」 paragraph: a config that relied on a null or numeric `api_key_env` / `base_url` / `model` is refused at startup and names the field.
+- The docstrings of `parse_model_entry`, `run_wizard` (steps 6 and 7), the wizard module docstring, `write_config_files`, `back_fill_model_limits`, `_collect_gap_pairs`, `_fault_outside_gaps`; the comment at `manager.py:123`.
+
+## §2 Implementation checklist
+
+### §2.1 Parsing (first implementer). `backend/src/packages/harness/config/model_entry.py`, `config/loader.py` (the binding line, `parse_config_text`, `load_config_structures`), `config/wizard_limits.py` (only the target comparison inside `_fault_outside_gaps` and its docstring), `pools/http_pool.py`, `pools/manager.py`; tests `backend/src/tests/unit/test_config_model_entry.py`, `test_config_loader.py`, `test_models_api.py`; `test_config_wizard.py` (W15 only); `docs/backend/config.md` (the field table and the role resolution chain), `docs/backend/pools.md`, `README.md`.
+
+### §2.2 The wizard (second implementer, after the first is verified). `config/wizard_limits.py`, `config/loader.py` (`parse_config_text` if the first implementer left it), `config/wizard_generators.py`, `config/wizard.py`; tests `test_config_wizard.py`; `docs/backend/config.md` (the back-fill section); `backend/red_manifest.toml` (one `[[probes]]` for each new public function: `binding_target`, `parse_config_text`, `judge_back_fill`, `judge_back_fill_text`, `plan_config_files`, `apply_config_files` — naming only the cases the one-shot probe turns red).
+
+### §2.3 Out of the whitelist: `config/models.py`, `config/registry_admin*.py`, `config/model_resolver.py`, `config/llm_wire.py`, `llm/*`, the admin API, `frontend/`, `scripts/`, the loader's rejection messages.
+
+## §3 Tests
+
+### §3.1 Targeted command
+
+Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry.py src/tests/unit/test_config_loader.py src/tests/unit/test_config_wizard.py src/tests/unit/test_models_api.py src/tests/unit/test_config_model_resolver.py src/tests/unit/test_pools_manager.py -q --asyncio-mode=auto -p no:cacheprovider` — 264 passed before the slice. Static: `pixi run lint && pixi run typecheck`.
+
+### §3.2 Cases
+
+**`test_config_model_entry.py`**
+
+| Case | Arrangement | Expected |
+|---|---|---|
+| E1 (new) `test_parse_model_entry_refuses_a_non_string_base_url_or_model` (parametrized: `base_url-none`, `base_url-number`, `base_url-bool`, `base_url-list`, `model-number`) | a complete entry with the field replaced | `ValidationError` with exactly one error, `loc == (field,)`, `type == "string_type"` |
+| E2 (new) `test_parse_model_entry_refuses_a_non_string_api_key_env` (parametrized: `none`, `number`, `bool`, `list`) | — | one error, `loc == ("api_key_env",)`, `type == "string_type"` |
+| E3 (new) `test_parse_model_entry_refuses_a_null_provider` | `provider: None` | one error, `loc == ("provider",)`, `type == "string_type"` |
+| E4 (new) `test_parse_model_entry_hands_concurrency_and_multimodal_to_the_model` (parametrized) | `concurrency` `"8"` → 8; `2.5` → `int_from_float`; `"abc"` → `int_parsing`; `multimodal` `"false"` → `False`; `"no"` → `False`; `None` → `bool_type`; `1` → `True` | the value, or one error with that `type` at that `loc` |
+| E5 (existing) `test_parse_model_entry_strips_whitespace` | — | unchanged: real strings are still stripped |
+
+**`test_config_loader.py`**
+
+| Case | Arrangement | Expected |
+|---|---|---|
+| E6 (new) `test_both_sections_refuse_a_null_base_url` | `base_url: null` on a `models` entry; then on a fallback level | `CONFIG_INVALID`; from `models`: `details["entries"] == [{"name": "probe", "index": 0, "reason": <names base_url>}]`; from the fallback level: `details["multimodal_fallback"]["reason"]` names `base_url` |
+| E7 (new) `test_the_loader_refuses_a_null_api_key_env_on_a_models_entry` | `api_key_env: null` | `details["entries"][0]["reason"]` names `api_key_env` |
+| E8 (new) `test_a_padded_binding_target_binds_like_the_entry_name` | two entries with no declared roles; `role_bindings: {chat: " b "}` | `config.role_bindings == {"chat": "b"}`; the global resolver resolves `chat` to the entry named `b` |
+| E9 (new) `test_a_padded_binding_to_a_zero_output_entry_is_refused` | a zero-output embed-only entry; `role_bindings: {chat: " dup "}` | `CONFIG_INVALID`; `details["reason"]` carries `('chat', ' dup ')` |
+
+**`test_models_api.py`**
+
+| Case | Arrangement | Expected |
+|---|---|---|
+| E10 (new) `test_the_delete_guard_sees_a_padded_binding` | a config with a complete entry `aux` and `role_bindings: {chat_night: " aux "}`; `delete_entry("aux")` | `CONFLICT`; `details["bound_roles"] == ["chat_night"]` |
+
+**`test_config_wizard.py`**
+
+| Case | Arrangement | Expected |
+|---|---|---|
+| W1 (new) `test_the_gap_pairs_are_collected_once_per_entry_object` | the same dict twice under `models` through a YAML anchor | three prompts; one probe target; written; the rendered file has the numbers in both positions |
+| W2 (new) `test_an_alias_across_models_and_a_fallback_level_is_asked_once` | one dict under `models` and under `multimodal_fallback.local` | three prompts; one probe target; written |
+| W3 (new) `test_find_entries_missing_limits_lists_an_aliased_entry_once` | — | one gap |
+| W4 (new) `test_judge_back_fill_refuses_a_fault_outside_the_gap_entries` | `models: [gap, over]` (`over` breaks the sum rule) | `ok=False`, `gaps` has the one gap, the message carries `("over", "#1")` |
+| W5 (new) `test_judge_back_fill_refuses_an_unfixable_entry` | a gap entry without a name | `ok=False`; the message carries `<未命名条目>` |
+| W6 (new) `test_judge_back_fill_accepts_a_file_that_may_be_asked_about` | one fixable gap | `ok=True`, `gaps` has it, `written=False` |
+| W7 (new) `test_dry_run_and_non_interactive_refuse_an_unfixable_entry` (parametrized: `dry-run`, `non-interactive`) | a nameless gap entry; a counting probe and a recording reader | `ok=False`; the message carries `<未命名条目>`; the probe and the reader never called |
+| W8 (new) `test_run_wizard_writes_nothing_when_the_back_fill_would_abort` | a preserved `config.yaml` with a gap entry and a non-mapping member; the overwrite declined; a real run with injected answers | `SystemExit(1)`; no `.env`; `config.yaml` byte-identical; no `extensions_config.json` |
+| W9 (new) `test_run_wizard_writes_nothing_when_a_gap_entry_is_unfixable` | a preserved file with a nameless gap entry; a real run | `SystemExit(1)`; nothing written |
+| W10 (new) `test_run_wizard_judges_the_generated_config_before_writing_it` | no existing `config.yaml`; the `config.yaml` template carries a non-mapping member | `SystemExit(1)`; nothing written |
+| W11 (new) `test_run_wizard_judges_the_generated_config_when_the_overwrite_is_approved` | a valid existing `config.yaml` that differs from a faulty template; `confirm_overwrite` approved | `SystemExit(1)`; nothing written; the existing file byte-identical |
+| W12 (new) `test_plan_config_files_decides_before_writing` | an existing `config.yaml` different from the template; a declining channel, then an approving one | `write_config` `False`, then `True`; nothing on disk until `apply_config_files` |
+| W13 (new) `test_apply_config_files_writes_the_planned_files` | a plan with `write_config=False`, `write_extensions=True` | `.env` and `extensions_config.json` written, `config.yaml` untouched |
+| W14 (new) `test_judge_back_fill_text_names_the_source_of_an_unparseable_text` | `llm: [unclosed` with the label `待写入的` | `ok=False`; the message starts with `待写入的 config.yaml 无法解析` |
+| W15 (new, first implementer) `test_back_fill_judges_a_padded_binding_like_the_loader` (parametrized: `gap-first`, `complete-zero-first`) | `[gap "dup", complete "dup" (roles [embed], max_output_tokens 0)]` with `role_bindings: {chat: " dup "}`; then the reverse order | asked and written; then refused before any question, the message carrying `('chat', ' dup ')` |
+| existing `test_run_wizard_exits_when_the_back_fill_fails` | non-interactive, preserved file with fixable gaps | unchanged — `.env` written, exit 1 |
+
+**Existing assertions that change.** A case that pinned the dry-run wording of the no-gap refusal without its prefix, or the dry-run / non-interactive gap list for a file with an unfixable entry, is changed to the new behaviour with the reason in its docstring; the implementer lists every such case. Everything else stays.
+
+### §3.3 Mutation matrix (written before the implementation against the code paths of §1)
+
+| Row | Clause | Mutation | Must fail |
+|---|---|---|---|
+| 1 | a non-string `base_url` / `model` is refused | `str()` back on those two fields | E1, E6 |
+| 2 | a non-string `api_key_env` is refused | `str()` back on that field | E2, E7 |
+| 3 | `concurrency` is judged by the model | `int()` back | E4 (its three `concurrency` instances) |
+| 4 | `multimodal` is judged by the model | `bool()` back | E4 (its four `multimodal` instances) |
+| 5 | a non-string `provider` is refused | `str()` back on that field | E3 |
+| 6 | a binding target is stripped where the loader reads it | the strip removed in `loader.py` | E8, E9, E10 |
+| 7 | the wizard compares a target like the loader | `str(target)` instead of `binding_target(target)` in `_fault_outside_gaps` | W15 |
+| 8 | an entry object is collected once | the identity set removed | W1, W2, W3 |
+| 9 | the verdict refuses a fault outside the gap entries | the outside check removed from `judge_back_fill` | W4, W8 |
+| 10 | the verdict refuses an unfixable entry | the pre-check removed from `judge_back_fill` | W5, W9 |
+| 11 | the three modes share the verdict | the two mode returns moved back before the pre-check | W7 |
+| 12 | the real run writes only after the verdict | `apply_config_files` called before the verdict | W8, W9, W10, W11 |
+| 13 | the verdict sees the `config.yaml` that will stay on disk | the verdict always reads the existing file | W10, W11 |
+| 14 | the plan asks before a managed file is overwritten | `write_config` set to `True` without the channel | W12 |
+| 15 | the plan decides what is written | `apply_config_files` writes `config.yaml` regardless | W13 |
+| 16 | an unparseable text is a refusal that names its source | the label dropped from the message | W14 |
+
+### §3.4 Observed (main agent; the sandbox executor on the committed tree)
+
+The record is written here once the rows are observed.
+
+## §4 Acceptance (machine-checkable; main agent)
+
+| What | Command | Expected |
+|---|---|---|
+| Unit (targeted) | §3.1 | exit 0, all passed |
+| Static | backend `pixi run lint && pixi run typecheck` | clean |
+| Coverage | backend `pixi run coverage-gates` | every module group ≥ 80 % |
+| Red probes | one per new public function (§2.2), then `pixi run red-probe-gate` | each RED through assertion failures, `errors=0`; the gate passes |
+| Documents | `cd backend && pixi run docs-truth && pixi run doc-counts`; `python3 scripts/todo_freeze_check.py --enforce` at the root | clean |
+| Root gates | `pixi run gates` | exit 0 |
+| Mutations | §3.3 | every row red for the stated reason |
+| By hand | the real wizard in a scratch copy: a preserved file with an outside fault → the reason and exit 1, the three files untouched; a clean file → written and complete | as §1.4 |
+| Full chain | `cd backend && TMPDIR=/dev/shm/aac-tmp VITEST_MAX_WORKERS=6 pixi run verify-slice -- --with-seekdb --with-frontend --slice config-entry-parity` | 8/8 PASS on the final tree |
+
+## §5 Risks, recorded observations and mitigations
+
+1. **A running deployment with a null `api_key_env` stops at startup after the upgrade.** It ran on the fallback key by accident; the refusal names the field; the README's upgrade note says what to write instead.
+2. **An unquoted number that was meant as text** is refused; the refusal names the field.
+3. **A padded binding on a zero-output entry is refused at startup** where it was silently accepted; the refusal carries the binding pair.
+4. **A dict that is both a `models` member and a fallback level** is validated during the questions by the `models` rule only; an output of 0 is refused by the final whole-section judgement, after the questions. Nothing is written.
+5. **The dry run and the non-interactive mode refuse an unfixable entry earlier than before** — a deliberate change (§1.4); the message changes from the gap list to the refusal.
+6. **The wizard asks the overwrite question before it can refuse the run.** The operator may answer it and then be told that nothing was written.
+7. **T53 is three sentences and no test.**
+
+## §6 Discipline (verbatim constraints for implementers)
+
+- **Whitelist.** First implementer: `backend/src/packages/harness/config/model_entry.py`, `config/loader.py`, `config/wizard_limits.py` (only the target comparison inside `_fault_outside_gaps` and its docstring), `pools/http_pool.py`, `pools/manager.py`, `backend/src/tests/unit/test_config_model_entry.py`, `test_config_loader.py`, `test_models_api.py`, `test_config_wizard.py` (W15 only), `docs/backend/config.md` (the field table and the role resolution chain), `docs/backend/pools.md`, `README.md`. Second: `config/wizard_limits.py`, `config/loader.py`, `config/wizard_generators.py`, `config/wizard.py`, `test_config_wizard.py`, `docs/backend/config.md` (the back-fill section), `backend/red_manifest.toml`.
+- Every existing assertion stays, except a case named in §3.2 under 「Existing assertions that change」.
+- No `noqa`, `type: ignore`, skip, xfail, sleep, real network, new dependency, no change to an implementation to make a test pass.
+- Every test `async def … -> None` with a Chinese docstring; Chinese Google-style docstrings on every function and class; Model Classes in unit files; structured data through a model, not a bare dict.
+- Assert machine values: field names, error types, exit codes, bytes, counts, the binding pair a message carries. Never a sentence of an implementation message.
+- No defensive branch, helper or abstraction beyond what §1 names. Comments state why, never the slice or the review.
+- Report every place where this book and the code disagree.
+
+## §7 Review record
+
+**Next:** the implementation (parsing, then the wizard), the main agent's gates and matrix, the first review round.
