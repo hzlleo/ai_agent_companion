@@ -49,7 +49,7 @@
 | `voice/voiceprint_service.py:462`, message from `:727` | the audio `content_type` of a sample sent to the verify route | a content type; it reaches the refusal message and the handler's warning line | left — recorded |
 | `multimodal/sticker_service.py:825` | the image `content_type` of an upload item | a content type; a per-item result message, not a raise | left — recorded |
 | `multimodal/mm_models.py:122`, `:180` | the MIME type of an image | a content type; the first reaches a 422 through `details.reason`, the second is a tool argument | left — recorded |
-| `search/search_service.py:174` | pydantic's text for an invalid search query — the query in its truncated repr | the caller's own search text | left — recorded |
+| `search/search_service.py:174` | pydantic's text for an invalid search query — measured: a query over 256 characters appears in the message as its head and its tail | the caller's own search text | left — recorded |
 | `app/api/personas.py:181`, which feeds the raise at `:232-239` (`details.reason`) | a card file's parse error | the uploaded file's own text, to the uploader | left — recorded |
 | `registry_admin.py:423`, `:486`, `:560`, `:567`; `search_registry.py:576`, `:655`, `:707`, `:774`, `:784` (on `a53d8ed`); `persona/core_memory.py:353`, `:391` | an entry's name, a memory block's label | identifiers the caller must see to know which one | left |
 | `config/models.py:2133`; `search/search_service.py:409` | a `kind` | internal: both `kind` fields are `Literal`s (`config/models.py:2157`), so the branches are unreachable from a request | left |
@@ -263,7 +263,7 @@ The backend executor exports the committed tree, applies one mutation at a time 
 
 The plan named one case for row 10; the observation shows four — every case whose output floor comes from the default `max_tokens` (once the candidate is a plain 1, W1's instance is refused by the `max_tokens` rule, so its message no longer names the field of the sum rule). The plan named two instances for row 11; the observation shows ten planned cases — every case of this slice whose gap entry has a missing context — and the 38.
 
-**Row 13's mutation.** The first form written for it returned after the first candidate; that changes the search itself and turned 41 cases red — W1's five, the instances of W2, W4 and W5 that depend on the second candidate, and thirty existing cases. The form that was kept still tries every candidate and only returns the first refusal; under it exactly W1's five instances went red.
+**Row 13's mutation.** The first form written for it returned after the first candidate; that changes the search itself and turned 41 cases red — W1's five, the instances of W2, W4 and W5 that need the second candidate, and the existing cases that need it as well (that run's log was overwritten by the corrected one, so the split of the 41 is not on record). The form that was kept still tries every candidate and only returns the first refusal; under it exactly W1's five instances went red.
 
 **What the matrix found.** No weak case in either pass: every planned case went red under its own row. What the passes showed is where the plan was narrower than the mechanisms — the 38 of row 11 in the first pass, rows 10 and 11 again in the second.
 
