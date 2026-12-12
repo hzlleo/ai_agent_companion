@@ -281,11 +281,14 @@ def _validate_http_base_url(value: str) -> str:
 
     Raises:
         ValueError: scheme 非 http/https 或缺少 host。
+
+    拒绝信息只陈述规则、永不携带提交值：URL 可携带凭据，而该信息会到达
+    响应、控制台与日志。
     """
     stripped = value.strip()
     parsed = urlparse(stripped)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"base_url 必须为 http(s) URL（实际: {value!r}）")
+        raise ValueError("base_url 必须为 http(s) URL")
     return stripped
 
 
@@ -348,11 +351,11 @@ class SearchProviderCreateDTO(BaseModel):
             校验通过的 kind。
 
         Raises:
-            ValueError: 未知 kind。
+            ValueError: 未知 kind（错误信息只列合法值，永不携带提交值）。
         """
         stripped = value.strip().lower()
         if stripped not in SEARCH_PROVIDER_KINDS:
-            raise ValueError(f"未知搜索 provider kind: {value!r}（合法值: {list(SEARCH_PROVIDER_KINDS)}）")
+            raise ValueError(f"未知搜索 provider kind（合法值: {list(SEARCH_PROVIDER_KINDS)}）")
         return stripped
 
     @field_validator("base_url")
@@ -435,13 +438,13 @@ class SearchProviderUpdateDTO(BaseModel):
             校验通过的 kind 或 None。
 
         Raises:
-            ValueError: 提供了未知 kind。
+            ValueError: 提供了未知 kind（错误信息只列合法值，永不携带提交值）。
         """
         if value is None:
             return None
         stripped = value.strip().lower()
         if stripped not in SEARCH_PROVIDER_KINDS:
-            raise ValueError(f"未知搜索 provider kind: {value!r}（合法值: {list(SEARCH_PROVIDER_KINDS)}）")
+            raise ValueError(f"未知搜索 provider kind（合法值: {list(SEARCH_PROVIDER_KINDS)}）")
         return stripped
 
     @field_validator("base_url")

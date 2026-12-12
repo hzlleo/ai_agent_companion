@@ -345,6 +345,47 @@ async def test_update_entry_invalid_base_url_400(client: AsyncClient, config_dir
     assert response.json()["code"] == "VALIDATION_ERROR"
 
 
+@pytest.mark.parametrize(
+    ("case_id", "base_url"),
+    [
+        ("create-ftp-with-credentials", "ftp://alice:s3cret@example.com/v1"),
+        ("create-no-scheme", "example.com/v1"),
+        ("update-ftp-with-credentials", "ftp://alice:s3cret@example.com/v1"),
+        ("update-no-scheme", "example.com/v1"),
+    ],
+    ids=[
+        "create-ftp-with-credentials",
+        "create-no-scheme",
+        "update-ftp-with-credentials",
+        "update-no-scheme",
+    ],
+)
+async def test_a_rejected_base_url_is_not_echoed_in_the_400_body(
+    client: AsyncClient, config_dir: Path, case_id: str, base_url: str
+) -> None:
+    """拒绝的 base_url 不回显进 400 响应体（URL 可携带凭据）。"""
+    if case_id.startswith("create"):
+        response = await client.post(
+            "/api/v1/models/entries", json=_create_payload(base_url=base_url)
+        )
+    else:
+        response = await client.put(
+            "/api/v1/models/entries/main-chat", json={"base_url": base_url}
+        )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["data"]["errors"] == [
+        {
+            "loc": ["body", "base_url"],
+            "msg": "Value error, base_url 必须为 http(s) URL",
+            "type": "value_error",
+        }
+    ]
+    # 提交值（含凭据）不得出现在响应全文。
+    assert base_url not in response.text
+
+
 # ---------------------------------------------------------------------------
 # 删除（守卫 + 两步解绑流）
 # ---------------------------------------------------------------------------

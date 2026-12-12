@@ -4,6 +4,9 @@ import { ToastProvider } from './Toast'
 import { useToast } from './useToast'
 import { ToastContext, type ToastContextValue } from './toast-context'
 
+/** 长消息用例的输入：短中文前缀 + 约 400 字符的不可断行 URL——消息换行的最坏输入。 */
+const LONG_MESSAGE = `加载失败：https://example.com/${'a'.repeat(380)}`
+
 /** Toast 触发探针组件。 */
 function ToastProbe() {
   const toast = useToast()
@@ -14,6 +17,9 @@ function ToastProbe() {
       </button>
       <button type="button" onClick={() => toast.error('失败提示')}>
         触发失败
+      </button>
+      <button type="button" onClick={() => toast.error(LONG_MESSAGE)}>
+        触发长消息
       </button>
     </div>
   )
@@ -71,6 +77,22 @@ describe('ToastProvider', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('长消息：提示条宽度有上下限、消息可换行', () => {
+    // jsdom 不做布局，宽度契约以类名字符串断言（house idiom）；上下限在堆叠容器上。
+    render(
+      <ToastProvider>
+        <ToastProbe />
+      </ToastProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '触发长消息' }))
+    const stack = screen.getByRole('status').parentElement
+    expect(stack?.className).toContain('max-w-[min(28rem,calc(100%-2rem))]')
+    expect(stack?.className).toContain('min-w-[min(300px,calc(100%-2rem))]')
+    const message = screen.getByText(LONG_MESSAGE)
+    expect(message.className).toContain('min-w-0')
+    expect(message.className).toContain('wrap-break-word')
   })
 })
 

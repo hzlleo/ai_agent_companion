@@ -1810,6 +1810,160 @@ class TestBackFillModelLimits:
         assert report.ok is True
         assert [gap.missing for gap in report.gaps] == [missing]
 
+    @pytest.mark.parametrize(
+        ("text", "missing"),
+        [
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      max_context_length: 1\n",
+                ("max_input_tokens", "max_output_tokens"),
+                id="context-one-with-a-generating-role",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      max_context_length: 4\n"
+                "      max_input_tokens: 5\n",
+                ("max_output_tokens",),
+                id="input-over-context",
+            ),
+            pytest.param(
+                "llm:\n  multimodal_fallback:\n    local:\n      name: probe\n"
+                "      base_url: http://v/v1\n      model: mv\n      roles: [embed]\n"
+                "      max_context_length: 1\n",
+                ("max_input_tokens", "max_output_tokens"),
+                id="fallback-level-context-one",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [embed]\n      max_context_length: 1\n"
+                "  role_bindings:\n    chat: probe\n",
+                ("max_input_tokens", "max_output_tokens"),
+                id="embed-only-bound-with-context-one",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      max_context_length: 100\n"
+                "      default_params:\n        max_tokens: 500\n",
+                ("max_input_tokens", "max_output_tokens"),
+                id="default-max-tokens-over-context",
+            ),
+        ],
+    )
+    async def test_judge_back_fill_refuses_a_gap_entry_no_fill_can_satisfy(
+        self, tmp_path: Path, text: str, missing: tuple[str, ...]
+    ) -> None:
+        """任何候选拷贝都被注册表拒绝的缺口条目：首问前拒绝（问询没有可补的数值）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+
+        report = judge_back_fill_text(text, config_path=tmp_path / "config.yaml", label="probe")
+        assert report.ok is False
+        assert [gap.missing for gap in report.gaps] == [missing]
+        assert "probe" in report.message
+        # 报告的原因是最后一个候选的：末位候选能生成、只能败于求和规则
+        # （点名 max_context_length——候选 0 的零输出 / 绑定 / 回退拒绝不点名它）。
+        assert "max_context_length" in report.message
+
+    @pytest.mark.parametrize(
+        ("text", "missing"),
+        [
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      max_input_tokens: 2147483648\n",
+                ("max_context_length", "max_output_tokens"),
+                id="input-at-the-placeholder",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n"
+                "      max_input_tokens: \"2147483648\"\n",
+                ("max_context_length", "max_output_tokens"),
+                id="quoted-input-at-the-placeholder",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      default_params:\n"
+                "        max_tokens: 2147483648\n",
+                ("max_context_length", "max_input_tokens", "max_output_tokens"),
+                id="default-max-tokens-at-the-placeholder",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [embed]\n      max_input_tokens: 2147483649\n",
+                ("max_context_length", "max_output_tokens"),
+                id="input-over-the-placeholder-embed-only",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      max_output_tokens: 2147483648\n",
+                ("max_context_length", "max_input_tokens"),
+                id="output-at-the-placeholder",
+            ),
+        ],
+    )
+    async def test_judge_back_fill_asks_when_the_numbers_only_fit_above_the_placeholder(
+        self, tmp_path: Path, text: str, missing: tuple[str, ...]
+    ) -> None:
+        """数值只容于占位数之上的上下文：照常放行进入问询（上下文取较大者不误拒）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+
+        report = judge_back_fill_text(text, config_path=tmp_path / "config.yaml", label="probe")
+        assert report.ok is True
+        assert [gap.missing for gap in report.gaps] == [missing]
+
+    async def test_judge_back_fill_reads_a_default_params_model_instance(
+        self, tmp_path: Path
+    ) -> None:
+        """default_params 已是 ChatRequestParams 实例：候选照读（公开裁决与注册表同面）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill
+        from packages.harness.llm.llm_models import ChatRequestParams
+
+        data = {
+            "llm": {
+                "models": [
+                    {
+                        "name": "probe",
+                        "base_url": "http://p/v1",
+                        "model": "mp",
+                        "roles": ["chat"],
+                        "default_params": ChatRequestParams(max_tokens=500),
+                    }
+                ]
+            }
+        }
+        report = judge_back_fill(data, config_path=tmp_path / "config.yaml")
+        assert report.ok is True
+        assert [gap.missing for gap in report.gaps] == [
+            ("max_context_length", "max_input_tokens", "max_output_tokens")
+        ]
+
+    @pytest.mark.parametrize(
+        ("text", "missing"),
+        [
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [embed]\n      max_context_length: 1\n",
+                ("max_input_tokens", "max_output_tokens"),
+                id="embed-only-context-one",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      default_params:\n"
+                "        max_tokens: 500\n",
+                ("max_context_length", "max_input_tokens", "max_output_tokens"),
+                id="default-max-tokens-respected",
+            ),
+        ],
+    )
+    async def test_judge_back_fill_still_asks_when_a_fill_fits(
+        self, tmp_path: Path, text: str, missing: tuple[str, ...]
+    ) -> None:
+        """存在被接受的候选拷贝的缺口条目：照常放行进入问询（候选搜索不误拒）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+
+        report = judge_back_fill_text(text, config_path=tmp_path / "config.yaml", label="probe")
+        assert report.ok is True
+        assert [gap.missing for gap in report.gaps] == [missing]
+
     async def test_judge_back_fill_refuses_a_present_invalid_limit(self, tmp_path: Path) -> None:
         """已有的能力值非法（回填不会问它）：首问前拒绝，不进入问询。"""
         from packages.harness.config.wizard_limits import judge_back_fill_text
@@ -3986,6 +4140,32 @@ class TestWizardBackFillIntegration:
             entry_b["max_output_tokens"],
         ) == (8192, 8192, 0)
         assert (tmp_path / "w.yaml.bak").is_file()
+
+    async def test_run_wizard_writes_nothing_when_no_fill_can_satisfy_a_gap_entry(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """既有 config.yaml 携带任何候选拷贝都补不上的条目：首问前拒绝——一个文件都不写。"""
+        original = (
+            "llm:\n"
+            "  models:\n"
+            "    - name: main-a\n"
+            "      base_url: http://a/v1\n"
+            "      model: ma\n"
+            "      roles: [chat]\n"
+            "      max_context_length: 1\n"
+        )
+        out_env, out_yaml = _redirect_wizard_files(tmp_path, monkeypatch, original)
+        original_bytes = out_yaml.read_bytes()
+        _PROBE_TARGETS.clear()
+
+        with pytest.raises(SystemExit) as exc_info:
+            run_wizard(non_interactive=False, answers={}, confirm="y", probe=_no_report)
+
+        assert exc_info.value.code == 1
+        assert not out_env.exists()
+        assert out_yaml.read_bytes() == original_bytes
+        assert not (tmp_path / "w.json").exists()
+        assert _PROBE_TARGETS == []
 
     async def test_run_wizard_exits_when_the_back_fill_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -14,6 +14,11 @@ let toastIdCounter = 0
 /**
  * Toast 提供方：右下角浮层通知（success/error/warning/info）。
  *
+ * 提示条宽度有契约，由堆叠容器承担（固定定位、距右缘 1rem）：宽度不小于
+ * min(300px, 视口宽 - 2rem)、不大于 min(28rem, 视口宽 - 2rem)。百分比相对
+ * 不含滚动条的布局视口，所以带滚动条的页面与极窄视口里提示条两侧都留出
+ * 1rem；消息在行内换行，长 URL 不会撑出屏幕。
+ *
  * 自动消失计时器统一登记，unmount 时清理——否则计时器在测试环境
  * 拆除后仍触发状态更新（jsdom window 已释放 → unhandled error）。
  */
@@ -66,7 +71,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2">
+      <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 min-w-[min(300px,calc(100%-2rem))] max-w-[min(28rem,calc(100%-2rem))]">
         {toasts.map((toast) => {
           const config = toastVariantConfig[toast.variant]
           return (
@@ -74,12 +79,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={toast.id}
               role="status"
               className={cn(
-                'flex items-center gap-2 px-4 py-3 rounded-lg border bg-[var(--color-surface)] shadow-lg min-w-[300px]',
+                'flex items-center gap-2 px-4 py-3 rounded-lg border bg-[var(--color-surface)] shadow-lg',
                 config.className,
               )}
             >
               {config.icon}
-              <span className="text-sm text-[var(--color-text)] flex-1">{toast.message}</span>
+              <span className="text-sm text-[var(--color-text)] flex-1 min-w-0 wrap-break-word">
+                {toast.message}
+              </span>
               <button
                 onClick={() => {
                   removeToast(toast.id)
