@@ -599,6 +599,37 @@ tests = [
 ]
 
 [[probes]]
+name = "yaml-error-format-removal"
+symbol = "packages.harness.config.validation_reason:format_yaml_error"
+tests = [
+    "tests/unit/test_config_validation_reason.py::test_format_yaml_error_names_place_and_problem_not_the_line",
+]
+
+[[probes]]
+name = "yaml-rejection-reason-removal"
+symbol = "packages.harness.config.validation_reason:rejection_reason"
+tests = [
+    "tests/unit/test_config_validation_reason.py::test_rejection_reason_and_cause_follow_the_exception_kind",
+    "tests/unit/test_config_loader.py::test_yaml_syntax_error_reported_by_place_not_by_the_line",
+]
+
+[[probes]]
+name = "yaml-rejection-cause-removal"
+symbol = "packages.harness.config.validation_reason:rejection_cause"
+tests = [
+    "tests/unit/test_config_validation_reason.py::test_rejection_reason_and_cause_follow_the_exception_kind",
+    "tests/unit/test_config_loader.py::test_yaml_syntax_error_reported_by_place_not_by_the_line",
+]
+
+[[probes]]
+name = "yaml-failure-reason-removal"
+symbol = "packages.harness.config.validation_reason:yaml_failure_reason"
+tests = [
+    "tests/unit/test_config_validation_reason.py::test_yaml_failure_reason_lets_only_a_yaml_error_speak",
+    "tests/unit/test_config_loader.py::test_parser_internal_exception_is_named_by_its_class_only",
+]
+
+[[probes]]
 name = "model-catalog-probe-removal"
 symbol = "packages.harness.llm.model_catalog:probe_context_length"
 tests = [

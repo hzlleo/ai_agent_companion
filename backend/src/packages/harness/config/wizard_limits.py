@@ -362,7 +362,8 @@ def _describe_rejection(exc: BusinessException) -> str:
     ``CONFIG_INVALID`` 裸码。渲染规则：``entries`` 逐条以
     ``#<index> <name>: <reason>`` 拼接；``multimodal_fallback`` 取其
     ``reason``；其余结构键以 ``<key>=<value>`` 附入括号；``reason`` 已被
-    message 嵌入时（loader 包装形态的 message 携带原始异常全文）不再重复。
+    message 嵌入时（loader 包装形态的 message 以同一 reason 文本收尾）不再
+    重复。
 
     Args:
         exc: loader / :func:`parse_model_entry` 产出的拒绝异常。
