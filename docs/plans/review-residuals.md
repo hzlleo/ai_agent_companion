@@ -410,4 +410,6 @@ The plan named one case for row 10; the observation shows four — every case wh
 1. **P2 — a record named an archive that had not been written.** §7 said the round-4 report was kept verbatim in `.omo/handoff/t55/oracle-round-4.md`; the probes of that round had been archived, the report not. *Corrected:* the report is on disk.
 2. **P3 — one of pass 4's 35 arguments was not in its list of contents.** `llm/client.py:146` forwards a `message` parameter to a parent class and matches only because the pass resolves a call by bare function name. *Corrected.*
 
-**Next:** the sixth review round, on the tree that carries this record.
+**Review round 6 — PASS (tree `1179c57`; one P3, in a local archive).** The reviewer confirmed the two findings of round 5 corrected, read the book end to end — the Summary against the body, every sum (the buckets of pass 2, the kinds of pass 4, the second table's 22 sites, the test delta), the list of 38 names, the cross-references — and sampled the logs of §3.4 and §5 against the figures. Its one P3 is a transcription slip in the local archive of the round-4 report — a dropped 「(Finding 4)」 —, corrected in the archive. The report is kept verbatim in `.omo/handoff/t55/oracle-round-6.md`.
+
+**Passing round.** The sixth, on `1179c57`; the code it covers is at `a0cd232`. After it the tree changes only by this record and — once the pull request is open — by the slice's record in the ledger.
