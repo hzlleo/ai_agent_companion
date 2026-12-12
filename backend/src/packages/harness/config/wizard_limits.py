@@ -24,10 +24,11 @@ CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；
 问询够不着的位置均不进入问询；占位值自身引发的规则违反按可修复放行）
 → 每个缺口条目按补齐后的形态原位复判（回填只问缺项、改不了已有数值：
 缺的最大输出依次以 0 与最小可生成值（条目缺省 ``max_tokens``，未设置时
-1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位——首个被
-加载器接受的候选即放行，全部候选被拒即以最后一个候选的原因拒绝：此前
-候选败于输出 0 的规则（回退链条目必须能够生成、输出为 0 的条目不能绑定
-生成角色），最后候选败于候选数值）。裁决不打印、不查端点、不问询、不写
+1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位数与补齐后
+输入 + 输出之和中的较大者——首个被加载器接受的候选即放行，全部候选被
+拒即以最后一个候选的原因拒绝——最后一个候选能生成，它被拒只会是求和
+规则（输入 + 输出超过上下文）；输出已有时候选唯一，原因就是它被拒的那
+条规则）。裁决不打印、不查端点、不问询、不写
 任何文件、不区分模式；另两个入口：:func:`judge_back_fill_text`（向导裁决
 「将要写盘的渲染文本」）与 :func:`judge_back_fill_file`（裁决盘上文件——
 读不了 / 解析不了一律拒绝）。
@@ -75,7 +76,7 @@ from pathlib import Path
 from typing import Final
 
 import yaml
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from packages.harness.config.llm_wire import resolve_entry_api_key
 from packages.harness.config.loader import (
@@ -338,10 +339,14 @@ _PLACEHOLDER_LIMITS: Final[dict[str, int]] = {
     "max_output_tokens": 1,
 }
 
-#: 原位复判的补齐拷贝里，缺的最大上下文长度取这个足够大的数：上下文
-#: 缺项时求和规则总有解（运维可以填一个足够大的数），拷贝只裁决已有
-#: 数值决定的规则。
+#: 原位复判的补齐拷贝里，缺的最大上下文长度的填充下限：拷贝实际取该数
+#: 与补齐后输入 + 输出之和中的较大者（见 :func:`_filled_copy`）——取哪
+#: 个上下文都不小于输入 + 输出，缺失的上下文因此永远不会违反求和规则。
 _IN_PLACE_CONTEXT_PLACEHOLDER: Final[int] = 2**31
+
+#: 缺的最大上下文取较大者时，对补齐拷贝的输入 / 输出原值按条目模型同一
+#: 方式整型化（YAML 引号串等形态——预检已过，整型化不会失败）。
+_INT: Final = TypeAdapter(int)
 
 
 #: ``_describe_rejection`` 以 ``<key>=<value>`` 形态逐项附入括号的结构键
@@ -611,17 +616,18 @@ def _pre_check_unfixable_reason(
 ) -> str | None:
     """回填前不可修复预检（首问之前执行——问询无法修复的条目一律就地中止）。
 
-    预检是「不存在任何可补齐该条目的数值」的**单一裁决点**（models 与
-    回退链两级同规则）：缺项以占位三元组（C=2 / I=1 / O=1——自洽）填满后
-    按注册表同一条目规则预检（``parse_model_entry`` / ``LlmModelEntry``
-    按段分派）。三类不可修复：条目没有非空字符串 ``name``（应答键与提示
-    定位面失效）；``BusinessException``（角色面等结构缺陷——数值无法
-    触及）；``ValidationError`` 的失败位置落在问询够不着的地方——能力
-    字段之外（name / roles / base_url / 条目级参数等），或虽在能力字段上
-    但该字段并不缺项（回填只问缺项，改不了它已有的值）。占位三元组在
-    既有字段组合下引发的规则违反（位置全落在缺项的能力字段或模型级
-    空位）属可修复面——真实数值补齐后再裁决，预检不据此中止；最大输出
-    已有的缺口条目另由裁决的原位复判定论（见 :func:`_judge_back_fill`）。
+    预检拒绝的是问询够不着的缺陷（models 与回退链两级同规则）：缺项以
+    占位三元组（C=2 / I=1 / O=1——自洽）填满后按注册表同一条目规则预检
+    （``parse_model_entry`` / ``LlmModelEntry`` 按段分派）。三类不可修复：
+    条目没有非空字符串 ``name``（应答键与提示定位面失效）；
+    ``BusinessException``（角色面等结构缺陷——数值无法触及）；
+    ``ValidationError`` 的失败位置落在问询够不着的地方——能力字段之外
+    （name / roles / base_url / 条目级参数等），或虽在能力字段上但该字段
+    并不缺项（回填只问缺项，改不了它已有的值）。占位三元组在既有字段
+    组合下引发的规则违反（位置全落在缺项的能力字段或模型级空位）属可
+    修复面——真实数值补齐后再裁决，预检不据此中止；既有数值是否还留有
+    可补齐的余地不在此处定论，此后由 :func:`_fill_refusal` 对每个缺口
+    条目逐一原位复判（见 :func:`_judge_back_fill`）。
 
     Args:
         gap: 缺项记录。
@@ -695,12 +701,14 @@ def _output_candidates(raw_entry: dict[str, object]) -> list[object]:
     非回退链条目——不合资格的条目由注册表自身的规则在裁决时拒绝，先试
     它不会放行任何补不上的条目），再最小可生成值——条目缺省
     ``max_tokens`` 有值时取它（经 :class:`ChatRequestParams` 校验读取，
-    与注册表同一读取面），否则 1：能生成的输出里它最小，给求和规则留出
-    的余地最大，且天然满足缺省 ``max_tokens`` 不得超过最大输出的规则。
+    与注册表同一读取面——``default_params`` 不为 None 即读取：mapping 与
+    已构建的 :class:`ChatRequestParams` 实例都是注册表接受的形态，二者
+    同读），否则 1：能生成的输出里它最小，给求和规则留出的余地最大，且
+    天然满足缺省 ``max_tokens`` 不得超过最大输出的规则。
 
     前提：不可修复预检已先拒绝 ``default_params`` 形态非法的条目——读取
     候选时它要么缺席 / 为 None，要么可经 :class:`ChatRequestParams` 校验
-    （此处的校验异常没有调用方接住，依赖该前提）。
+    （mapping 或该类的实例——此处的校验异常没有调用方接住，依赖该前提）。
 
     Args:
         raw_entry: 缺口条目原始 dict（不可修复预检已通过）。
@@ -711,7 +719,7 @@ def _output_candidates(raw_entry: dict[str, object]) -> list[object]:
     if raw_entry.get("max_output_tokens") is not None:
         return [raw_entry["max_output_tokens"]]
     params = raw_entry.get("default_params")
-    if isinstance(params, Mapping):
+    if params is not None:
         validated = ChatRequestParams.model_validate(params)
         if validated.max_tokens is not None:
             return [0, validated.max_tokens]
@@ -725,11 +733,12 @@ def _filled_copy(
 
     已有数值原样保留；缺的最大输入取 1，缺的最大输出取 ``output_tokens``
     （候选值——见 :func:`_output_candidates`），缺的最大上下文取
-    :data:`_IN_PLACE_CONTEXT_PLACEHOLDER`——只补缺项。于是只读已有数值的
-    规则（输出为 0 的三条：仅限 embed 专用 / 不得绑定生成角色 / 回退链条目
-    必须能够生成；条目级缺省 ``max_tokens`` 不得超过最大输出）与补齐数值
-    之间的求和规则，按补齐后的形态受检；上下文缺项时求和规则恒有解，
-    不会误判。
+    :data:`_IN_PLACE_CONTEXT_PLACEHOLDER` 与补齐后输入 + 输出之和中的
+    较大者（和按条目模型同一方式整型化——预检已过，不会失败）——只补
+    缺项。于是只读已有数值的规则（输出为 0 的三条：仅限 embed 专用 /
+    不得绑定生成角色 / 回退链条目必须能够生成；条目级缺省 ``max_tokens``
+    不得超过最大输出）与补齐数值之间的求和规则，按补齐后的形态受检；
+    上下文缺项时取较大者恒 ≥ 输入 + 输出，求和规则恒有解，不会误判。
 
     Args:
         gap: 缺项记录。
@@ -745,7 +754,11 @@ def _filled_copy(
     if "max_output_tokens" in gap.missing:
         filled["max_output_tokens"] = output_tokens
     if "max_context_length" in gap.missing:
-        filled["max_context_length"] = _IN_PLACE_CONTEXT_PLACEHOLDER
+        filled["max_context_length"] = max(
+            _IN_PLACE_CONTEXT_PLACEHOLDER,
+            _INT.validate_python(filled["max_input_tokens"])
+            + _INT.validate_python(filled["max_output_tokens"]),
+        )
     return filled
 
 
@@ -761,10 +774,10 @@ def _fill_refusal(
     逐候选构建补齐拷贝（:func:`_filled_copy`）并以
     :func:`_fault_outside_gaps` 原位裁决：首个候选被接受（返回 None）即
     该条目存在问询可能补上的数值，搜索以 None 结束；全部候选被拒即条目
-    已有的数值排除了任何应答，返回**最后一个**候选的原因——此前的候选
-    败于输出 0 的规则（仅限 embed 专用 / 不得绑定生成角色 / 回退链条目
-    必须能够生成），最后的候选败于候选数值自身（求和规则 / 缺省
-    ``max_tokens`` 规则）：后者才定位「为何补不上」。
+    已有的数值排除了任何应答，返回**最后一个**候选的原因——输出缺项时
+    候选依次为 0 与最小可生成值，最后一个候选能生成，它被拒只会是求和
+    规则（输入 + 输出超过上下文）；输出已有时候选唯一，原因就是它被拒的
+    那条规则。
 
     Args:
         data: config.yaml 顶层 mapping（``llm`` 段必须已是 mapping）。
@@ -894,8 +907,11 @@ def judge_back_fill(
     :func:`_pre_check_unfixable_reason`——任一条目不可修复即拒绝）；每个
     缺口条目再按补齐后的形态原位复判——回填只问缺项、改不了已有数值：
     缺的最大输出依次以 0 与最小可生成值（条目缺省 ``max_tokens``，未设置
-    时 1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位，首个
-    被加载器接受的候选即放行，全部候选被拒即以最后一个候选的原因拒绝。
+    时 1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位数与
+    补齐后输入 + 输出之和中的较大者，首个被加载器接受的候选即放行；全部
+    候选被拒即以最后一个候选的原因拒绝——最后一个候选能生成，它被拒只会
+    是求和规则（输入 + 输出超过上下文）；输出已有时候选唯一，原因就是它
+    被拒的那条规则。
     全部通过即返回 ``ok=True``
     携带缺口清单：有缺口
     时 ``message`` 为空（问询可以开始），无缺口时 ``message`` 为「全部条目

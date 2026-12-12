@@ -1859,6 +1859,82 @@ class TestBackFillModelLimits:
         assert report.ok is False
         assert [gap.missing for gap in report.gaps] == [missing]
         assert "probe" in report.message
+        # 报告的原因是最后一个候选的：末位候选能生成、只能败于求和规则
+        # （点名 max_context_length——候选 0 的零输出 / 绑定 / 回退拒绝不点名它）。
+        assert "max_context_length" in report.message
+
+    @pytest.mark.parametrize(
+        ("text", "missing"),
+        [
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      max_input_tokens: 2147483648\n",
+                ("max_context_length", "max_output_tokens"),
+                id="input-at-the-placeholder",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n"
+                "      max_input_tokens: \"2147483648\"\n",
+                ("max_context_length", "max_output_tokens"),
+                id="quoted-input-at-the-placeholder",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      default_params:\n"
+                "        max_tokens: 2147483648\n",
+                ("max_context_length", "max_input_tokens", "max_output_tokens"),
+                id="default-max-tokens-at-the-placeholder",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [embed]\n      max_input_tokens: 2147483649\n",
+                ("max_context_length", "max_output_tokens"),
+                id="input-over-the-placeholder-embed-only",
+            ),
+            pytest.param(
+                "llm:\n  models:\n    - name: probe\n      base_url: http://p/v1\n"
+                "      model: mp\n      roles: [chat]\n      max_output_tokens: 2147483648\n",
+                ("max_context_length", "max_input_tokens"),
+                id="output-at-the-placeholder",
+            ),
+        ],
+    )
+    async def test_judge_back_fill_asks_when_the_numbers_only_fit_above_the_placeholder(
+        self, tmp_path: Path, text: str, missing: tuple[str, ...]
+    ) -> None:
+        """数值只容于占位数之上的上下文：照常放行进入问询（上下文取较大者不误拒）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+
+        report = judge_back_fill_text(text, config_path=tmp_path / "config.yaml", label="probe")
+        assert report.ok is True
+        assert [gap.missing for gap in report.gaps] == [missing]
+
+    async def test_judge_back_fill_reads_a_default_params_model_instance(
+        self, tmp_path: Path
+    ) -> None:
+        """default_params 已是 ChatRequestParams 实例：候选照读（公开裁决与注册表同面）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill
+        from packages.harness.llm.llm_models import ChatRequestParams
+
+        data = {
+            "llm": {
+                "models": [
+                    {
+                        "name": "probe",
+                        "base_url": "http://p/v1",
+                        "model": "mp",
+                        "roles": ["chat"],
+                        "default_params": ChatRequestParams(max_tokens=500),
+                    }
+                ]
+            }
+        }
+        report = judge_back_fill(data, config_path=tmp_path / "config.yaml")
+        assert report.ok is True
+        assert [gap.missing for gap in report.gaps] == [
+            ("max_context_length", "max_input_tokens", "max_output_tokens")
+        ]
 
     @pytest.mark.parametrize(
         ("text", "missing"),
