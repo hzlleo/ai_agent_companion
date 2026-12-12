@@ -72,6 +72,39 @@ async def test_header_env_placeholder_accepted() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "header_value",
+    [
+        pytest.param("Bearer sk-live-SECRET1234567890 {env:}", id="malformed-with-inline-secret"),
+        pytest.param(
+            "sk-live-SECRET1234567890{ENV:KEY}", id="uppercase-variant-with-inline-secret"
+        ),
+        pytest.param(
+            "{env:1BAD}sk-live-SECRET1234567890", id="bad-variable-name-with-inline-secret"
+        ),
+        pytest.param("Bearer {env:}", id="malformed-without-secret"),
+    ],
+)
+async def test_header_malformed_placeholder_refusal_states_the_rule_without_the_value(
+    header_value: str,
+) -> None:
+    """占位语法非法的拒绝点名请求头并陈述书写规则，不携带请求头的值。"""
+    expected = (
+        "Value error, 扩展工具请求头 Authorization 的 {env:} 占位语法非法；"
+        "须写作 {env:VAR_NAME}（小写 env，变量名以字母或下划线开头、只含字母数字下划线）"
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        HttpToolTargetModel(url="http://h/x", headers={"Authorization": header_value})
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["loc"] == ("headers",)
+    msg = errors[0]["msg"]
+    assert isinstance(msg, str)
+    assert msg == expected
+    assert "sk-live-SECRET1234567890" not in msg
+    assert "SECRET1234567890" not in msg
+
+
 async def test_header_secret_rejected_after_env_placeholder_removal() -> None:
     """占位不再豁免剩余字面：前缀 / 超长 / 大小写变体均拒绝。"""
     for bad in (
