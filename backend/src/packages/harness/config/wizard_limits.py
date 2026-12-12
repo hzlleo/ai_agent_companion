@@ -1,7 +1,9 @@
 """配置向导能力字段回填——config.yaml 模型条目补齐三个能力字段（CLI 步骤）。
 
-定位：``pixi run setup`` 写完三件套后，对盘上既有 ``config.yaml`` 做一次
-能力字段（``max_context_length`` / ``max_input_tokens`` / ``max_output_tokens``）
+定位：``pixi run setup`` 真实运行在写任何文件之前，先以
+:func:`judge_back_fill` 裁决「将要留在盘上的 ``config.yaml``」（拒绝即
+不写任何文件）；写完三件套后，再对盘上 ``config.yaml`` 做一次能力字段
+（``max_context_length`` / ``max_input_tokens`` / ``max_output_tokens``）
 缺项检查与交互回填——条目缺任一字段即逐项询问、按注册表同一条目规则
 （:func:`parse_model_entry` / ``LlmModelEntry.model_validate``）校验后写回。
 执行边界：本模块只被 CLI 向导（``wizard.run_wizard``）调用，问询与提示均为
@@ -9,26 +11,33 @@ CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；
 查证经 :mod:`packages.harness.llm.model_catalog` 的同步桥一次完成（尽力
 而为——任何失败只表现为「端点未报告」，问询照常）。
 
-不变量（锁定）：本步骤**不得**以成功收尾一个加载器会拒绝的 ``config.yaml``
-——读取经 :func:`load_config_structures`、整段校验经
-:func:`parse_llm_config_section`（loader 的公共纯函数入口），解析失败 /
-结构非法 / 补齐后整段（以将要写盘的渲染文本为准）仍不通过加载器校验一律
-``ok=False`` 返回，未写盘、未建备份。
+裁决（``judge_back_fill``——三种模式共用的同一个只读裁决函数，依次检查、
+任一不过即以拒绝返回）：``llm`` 段须为 mapping → 缺项检测 → 无缺项时整段
+经加载器校验（拒绝消息不点出来源——裁决对象既可能是盘上既有文件，也
+可能是将要写盘的文本）
+→ 有缺项时先判「缺口条目之外」（把缺口条目从段中摘除、名字最后由缺口
+条目承载的绑定改指空名后交加载器裁决——零输出规则只读 models、对重名取
+最后一个，这类绑定离开缺口的数值无从裁决，按未绑定处理而角色名仍受检；
+拒绝原因的条目下标映射回文件位置——缺口之外的缺陷问询无法修复）→ 全部
+缺口条目统一不可修复预检（缺项以占位三元组填满后按注册表同一条目规则
+预检，models 与回退链两级同规则——无名条目 / 角色面被拒 / 校验失败指向
+能力字段之外 / 其余异常均不进入问询；占位值自身引发的规则违反按可修复
+放行，其余异常视为不可解析并携带类型与原文）。裁决不打印、不查端点、
+不问询、不写任何文件、不区分模式；文本形态入口为
+:func:`judge_back_fill_text`（向导裁决「将要写盘的渲染文本」用）。
 
-流程（``back_fill_model_limits``）：读文件（loader 纯函数）→ 缺项检测 →
-无缺项时整段校验 → 有缺项时先判「缺口条目之外」（把缺口条目从段中
-摘除、名字最后由缺口条目承载的绑定改指空名后交加载器裁决——零输出
-规则只读 models、对重名取最后一个，这类绑定离开缺口的数值无从裁决，
-按未绑定处理而角色名仍受检；拒绝原因的条目下标映射回文件位置——
-缺口之外的缺陷问询无法修复，首问之前即中止，dry-run 与非交互模式
-同一裁决）→ dry-run 只报告（不查端点、不问询、不写任何文件）
-→ 非交互失败返回清单（不查端点）→ 全部缺口条目统一不可修复预检（首问
-之前一次过——任一条目不可修复即中止，不发生任何问询、不打印查证提示；
-缺项以占位三元组填满后按注册表同一条目规则预检，models 与回退链两级
-同规则——无名条目 / 角色面被拒 / 校验失败指向能力字段之外 / 其余异常
-均不进入问询；占位值自身引发的规则违反按可修复放行，其余异常视为不可
-解析并携带类型与原文）→ 向全部缺口条目端点查询 ``max_model_len``（一次、
-逐条目、连接 / 读 / 写 / 取连接各步五秒——预检之后、首问之前；目标端点 / 模型名读取自条目规则
+不变量（锁定）：本步骤**不得**以成功收尾一个加载器会拒绝的 ``config.yaml``
+——读取经 :func:`load_config_structures`（文本形态经 :func:`parse_config_text`，
+同一解析半程）、整段校验经 :func:`parse_llm_config_section`（loader 的
+公共纯函数入口），解析失败 / 结构非法 / 补齐后整段（以将要写盘的渲染
+文本为准）仍不通过加载器校验一律 ``ok=False`` 返回，未写盘、未建备份。
+
+流程（``back_fill_model_limits``）：读文件（loader 纯函数）→ 裁决
+（:func:`judge_back_fill`——拒绝或无缺项即按裁决返回；dry-run 与非交互
+模式因此同样被不可修复条目拦下）→ dry-run 只报告（不查端点、不问询、
+不写任何文件）→ 非交互失败返回清单（不查端点）→ 向全部缺口条目端点查询
+``max_model_len``（一次、逐条目、连接 / 读 / 写 / 取连接各步五秒——首问
+之前；目标端点 / 模型名读取自条目规则
 （去除首尾空白等）产出的条目对象，与运行时读取同形；探测异常或结果
 数量不符按全部未报告降级）→ 打印查证提示与逐条目查证结果 → 逐字段问询（``max_context_length``
 在端点报告时以报告值预填——回车采用、整数覆盖；其余字段与端点未报告时
@@ -55,7 +64,7 @@ config.yaml、不建备份**；写回阶段的 ``OSError`` 同样 ``ok=False`` �
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -67,6 +76,7 @@ from packages.harness.config.loader import (
     LLM_SECTION_KEY,
     format_validation_reason,
     load_config_structures,
+    parse_config_text,
     parse_llm_config_section,
 )
 from packages.harness.config.model_entry import (
@@ -91,6 +101,8 @@ __all__ = [
     "EntryLimitsGap",
     "BackFillReport",
     "find_entries_missing_limits",
+    "judge_back_fill",
+    "judge_back_fill_text",
     "back_fill_model_limits",
 ]
 
@@ -196,11 +208,22 @@ def _iter_candidate_entries(
 def _collect_gap_pairs(
     llm_section: dict[str, object],
 ) -> list[tuple[EntryLimitsGap, dict[str, object]]]:
-    """缺项条目 → ``(缺口记录, 原始条目引用)`` 配对（写回复用同一引用）。"""
+    """缺项条目 → ``(缺口记录, 原始条目引用)`` 配对（写回复用同一引用）。
+
+    同一 dict 对象只收录一次（按对象 ``id()`` 去重——``yaml.safe_load``
+    把 YAML alias 解析为同一对象，不去重则同一缺口被逐项询问两次、端点
+    被探测两次）；保留发现序中的首次出现——对象同时位于 ``models`` 与
+    某回退链级时，保留的缺口记录携带 ``models`` 段的段标识与条目规则。
+    写回填入这一个对象，``yaml.safe_dump`` 即在两个位置渲染同一份数值。
+    """
     pairs: list[tuple[EntryLimitsGap, dict[str, object]]] = []
+    collected_ids: set[int] = set()
     for section, raw_entry in _iter_candidate_entries(llm_section):
+        if id(raw_entry) in collected_ids:
+            continue
         missing = _missing_limit_keys(raw_entry)
         if missing:
+            collected_ids.add(id(raw_entry))
             name = raw_entry.get("name")
             pairs.append(
                 (
@@ -223,7 +246,8 @@ def find_entries_missing_limits(llm_section: dict[str, object]) -> list[EntryLim
 
     Returns:
         缺项条目清单（发现序：models 列表序 → 回退链 local → remote；
-        键不存在或值为 None 均记缺；非 mapping 成员留给 loader）。
+        键不存在或值为 None 均记缺；非 mapping 成员留给 loader；同一
+        dict 对象只计一次——见 :func:`_collect_gap_pairs`）。
     """
     return [gap for gap, _raw in _collect_gap_pairs(llm_section)]
 
@@ -387,7 +411,7 @@ def _remap_rejection_indices(exc: BusinessException, file_positions: list[int]) 
 
 
 def _fault_outside_gaps(
-    data: dict[str, object],
+    data: Mapping[str, object],
     gap_pairs: list[tuple[EntryLimitsGap, dict[str, object]]],
     config_path: Path,
 ) -> str | None:
@@ -628,6 +652,141 @@ def _validation_failure_is_unfixable(exc: ValidationError) -> bool:
     )
 
 
+def _judge_back_fill(
+    data: Mapping[str, object], *, config_path: Path
+) -> tuple[BackFillReport, list[tuple[EntryLimitsGap, dict[str, object]]]]:
+    """:func:`judge_back_fill` 的裁决本体——同时给出缺口配对。
+
+    回填的问询与端点查证循环要用「缺口记录 → 原始条目引用」配对，而
+    :class:`BackFillReport` 只携带缺口记录；裁决与配对出自同一次收集。
+
+    Returns:
+        ``(裁决报告, 缺口配对)``——报告恒 ``written=False``；配对在裁决
+        通过且确有缺口时非空（其余分支为空列表）。
+    """
+    raw_llm_section = data.get(LLM_SECTION_KEY)
+    if raw_llm_section is None:
+        llm_section: dict[str, object] = {}
+    elif isinstance(raw_llm_section, dict):
+        llm_section = raw_llm_section
+    else:
+        return (
+            BackFillReport(
+                ok=False,
+                written=False,
+                message="config.yaml 无法解析：llm 段结构非 mapping",
+            ),
+            [],
+        )
+
+    gap_pairs = _collect_gap_pairs(llm_section)
+    gaps = tuple(gap for gap, _raw in gap_pairs)
+
+    if not gap_pairs:
+        # 无缺项：整段经加载器校验——加载器拒绝的形态不得以成功收尾
+        # （问询没有缺口可问，拒绝理由必须在此给出）。
+        try:
+            parse_llm_config_section(data, source=str(config_path))
+        except BusinessException as exc:
+            return (
+                BackFillReport(
+                    ok=False,
+                    written=False,
+                    message=f"config.yaml 未通过加载器校验：{_describe_rejection(exc)}",
+                ),
+                [],
+            )
+        return (
+            BackFillReport(
+                ok=True,
+                gaps=(),
+                written=False,
+                message=(
+                    "全部模型条目均已携带能力字段"
+                    "（max_context_length / max_input_tokens / max_output_tokens）"
+                ),
+            ),
+            [],
+        )
+
+    outside_reason = _fault_outside_gaps(data, gap_pairs, config_path)
+    if outside_reason is not None:
+        return (
+            _abort_report(
+                gaps,
+                "config.yaml 存在能力字段之外的缺陷（回填无法修复），"
+                f"已中止（未提问、未写盘）：\n  原因：{outside_reason}",
+            ),
+            [],
+        )
+
+    for gap, raw_entry in gap_pairs:
+        unfixable_reason = _pre_check_unfixable_reason(gap, raw_entry)
+        if unfixable_reason is not None:
+            return _abort_report(gaps, unfixable_reason), []
+
+    return BackFillReport(ok=True, gaps=gaps, written=False, message=""), gap_pairs
+
+
+def judge_back_fill(
+    data: Mapping[str, object], *, config_path: Path
+) -> BackFillReport:
+    """回填前只读裁决（三种模式共用的中止理由清单——不打印、不查端点、不问询、不写盘）。
+
+    依次裁决（任一不过即以拒绝返回，后续检查不再发生）：``llm`` 段须为
+    mapping；缺项检测；无缺项时整段经加载器校验——加载器拒绝的形态不得
+    以成功收尾（拒绝消息不点出来源：裁决对象既可能是盘上既有文件，也
+    可能是向导将要写盘的文本，来源由加载器拒绝里的路径或
+    :func:`judge_back_fill_text` 的标签给出）；有缺项时先判「缺口条目之外」
+    （裁决细节见 :func:`_fault_outside_gaps`——拷贝被拒即存在问询无法
+    修复的缺口之外缺陷）；再对全部缺口条目统一做不可修复预检（细节见
+    :func:`_pre_check_unfixable_reason`——任一条目不可修复即拒绝，全部
+    通过才允许进入问询）。全部通过即返回 ``ok=True`` 携带缺口清单：有缺口
+    时 ``message`` 为空（问询可以开始），无缺口时 ``message`` 为「全部条目
+    均已携带能力字段」。
+
+    Args:
+        data: config.yaml 顶层 mapping（:func:`load_config_structures` /
+            :func:`parse_config_text` 的产物）。
+        config_path: 目标 config.yaml 路径（进入加载器拒绝的来源标注）。
+
+    Returns:
+        :class:`BackFillReport`（恒 ``written=False``——本函数不写任何
+        文件；``ok=True`` 且缺口非空表示问询可以开始）。
+    """
+    return _judge_back_fill(data, config_path=config_path)[0]
+
+
+def judge_back_fill_text(
+    content: str, *, config_path: Path, label: str
+) -> BackFillReport:
+    """文本形态的只读裁决（:func:`parse_config_text` 后交 :func:`judge_back_fill`）。
+
+    供持有「将要写盘的文本」的调用方（向导在覆写放行之后、写盘之前）与
+    持有既有文件原文的调用方共用同一解析与裁决——解析失败即拒绝，拒绝
+    消息以 ``label`` 点名文本来源（「待写入的」/「既有」），裁决规则与
+    :func:`judge_back_fill` 完全一致。
+
+    Args:
+        content: config.yaml 文本（UTF-8 解码后的内容）。
+        config_path: 目标 config.yaml 路径（进入加载器拒绝的来源标注）。
+        label: 拒绝消息中的文本来源标签（``待写入的`` / ``既有``）。
+
+    Returns:
+        :class:`BackFillReport`（文本无法解析时 ``ok=False``、消息形如
+        「{label} config.yaml 无法解析：…」；其余同 :func:`judge_back_fill`）。
+    """
+    try:
+        data = parse_config_text(content, source=str(config_path))
+    except BusinessException as exc:
+        return BackFillReport(
+            ok=False,
+            written=False,
+            message=f"{label} config.yaml 无法解析：{_describe_rejection(exc)}",
+        )
+    return judge_back_fill(data, config_path=config_path)
+
+
 def _atomic_write_with_backup(config_path: Path, content: str) -> Path:
     """渲染内容落盘：先经临时文件写好新版，再原子备份原文件，最后原子换名。
 
@@ -680,16 +839,14 @@ def back_fill_model_limits(
 ) -> BackFillReport:
     """检查 config.yaml 条目能力字段缺项并交互回填（写前备份，中止不动盘）。
 
-    流程：读文件（loader 纯函数——解析失败即失败返回）→ 缺项检测 →
-    无缺项时整段经加载器校验（loader 拒绝的文件不以成功收尾）→ 有缺项时
-    先判「缺口条目之外」（缺口条目摘除、名字最后由缺口条目承载的绑定
-    改指空名后交加载器裁决——拒绝即中止，未提问、未写盘，原因里的
-    条目下标为文件位置；dry-run 与非交互模式同一裁决）→ dry-run 只报告
-    （不查端点、不问询、不写任何文件）→ 非交互失败返回清单（不查端点）
-    → 全部缺口条目统一不可修复预检（首问之前一次过——任一条目不可修复
-    即中止，不打印查证提示、不发生任何问询；占位三元组填满缺项后按
-    注册表规则预检，models 与回退链两级同规则——无名 / 角色非法 / 校验
-    失败指向能力字段之外 / 条目无法解析不进问询）→ 端点查证（逐条目
+    流程：读文件（loader 纯函数——解析失败即失败返回）→ :func:`judge_back_fill`
+    只读裁决（三种模式共用的同一个裁决函数——``llm`` 段 mapping、缺项
+    检测、无缺项时整段经加载器校验、缺口条目之外的缺陷、全部缺口条目
+    统一不可修复预检；拒绝或无缺项即按裁决返回——dry-run 与非交互模式
+    因此同样被不可修复条目拦下，问询之前的全部中止理由集中在裁决一处）
+    → dry-run
+    只报告（不查端点、不问询、不写任何文件）→ 非交互失败返回清单（不查
+    端点）→ 端点查证（逐条目
     一次 ``GET /v1/models`` 读 ``max_model_len``；目标端点 / 模型名读取
     自条目规则产出的条目对象——去除首尾空白等，与运行时读取同形；
     探测异常或结果数量不符按「全部未报告」降级，向导不被打断）→ 打印
@@ -735,54 +892,17 @@ def back_fill_model_limits(
             message=f"既有 config.yaml 无法解析：{_describe_rejection(exc)}",
         )
 
-    raw_llm_section = data.get(LLM_SECTION_KEY)
-    if raw_llm_section is None:
-        llm_section: dict[str, object] = {}
-    elif isinstance(raw_llm_section, dict):
-        llm_section = raw_llm_section
-    else:
-        return BackFillReport(
-            ok=False,
-            written=False,
-            message="既有 config.yaml 无法解析：llm 段结构非 mapping",
-        )
+    # 三种模式共用的只读裁决（:func:`judge_back_fill`）：拒绝或无缺项即
+    # 按裁决返回——dry-run 与非交互模式同样被不可修复条目拦下。
+    # 三种模式共用的只读裁决（:func:`judge_back_fill` 的本体——裁决与
+    # 缺口配对出自同一次收集）：拒绝或无缺项即按裁决返回——dry-run 与
+    # 非交互模式同样被不可修复条目拦下。
+    verdict, gap_pairs = _judge_back_fill(data, config_path=config_path)
+    if not verdict.ok or not verdict.gaps:
+        return verdict
 
-    gap_pairs = _collect_gap_pairs(llm_section)
-    gaps = tuple(gap for gap, _raw in gap_pairs)
-
-    if not gap_pairs:
-        # 无缺项（dry-run 与真实运行同路径）：整段经加载器校验——既有文件
-        # 是加载器拒绝的形态时不得以成功收尾。
-        try:
-            parse_llm_config_section(data, source=str(config_path))
-        except BusinessException as exc:
-            prefix = "" if dry_run else "既有 config.yaml 未通过加载器校验："
-            return BackFillReport(
-                ok=False, written=False, message=f"{prefix}{_describe_rejection(exc)}"
-            )
-        return BackFillReport(
-            ok=True,
-            gaps=(),
-            written=False,
-            message=(
-                "全部模型条目均已携带能力字段"
-                "（max_context_length / max_input_tokens / max_output_tokens）"
-            ),
-        )
-
+    gaps = verdict.gaps
     gap_list = "\n".join(gap.describe() for gap in gaps)
-
-    # 缺口条目之外的缺陷裁决（三种模式同一裁决，先于一切输出与问询）：
-    # 缺口条目摘除后交加载器自身裁决——名字最后由缺口条目承载的绑定
-    # 改指空名（零输出规则只读 models、重名取最后一个；角色名仍受检）、
-    # 拒绝下标映射回文件位置；拷贝被拒即问询无法修复的缺陷。
-    outside_reason = _fault_outside_gaps(data, gap_pairs, config_path)
-    if outside_reason is not None:
-        return _abort_report(
-            gaps,
-            "既有 config.yaml 存在能力字段之外的缺陷（回填无法修复），"
-            f"已中止（未提问、未写盘）：\n  原因：{outside_reason}",
-        )
 
     if dry_run:
         return BackFillReport(
@@ -803,15 +923,7 @@ def back_fill_model_limits(
             ),
         )
 
-    # 全部缺口条目统一预检（首问之前一次过）：任一条目不可修复即中止
-    # ——端点查询、查证提示与首问都不发生（提示只在确有可修复问询时
-    # 才有意义）。
-    for gap, raw_entry in gap_pairs:
-        unfixable_reason = _pre_check_unfixable_reason(gap, raw_entry)
-        if unfixable_reason is not None:
-            return _abort_report(gaps, unfixable_reason)
-
-    # 端点查证（预检之后、首问之前，全部条目一次完成）：逐条目目标按
+    # 端点查证（首问之前，全部条目一次完成）：逐条目目标按
     # 发现序构造——base_url / model / api_key_env 读取自条目规则校验后
     # 的条目对象（条目模型去除首尾空白，与运行时读取同形），密钥经
     # resolve_entry_api_key 以运行时兜底解析（免鉴权条目不读兜底）；

@@ -5,8 +5,12 @@
     - ``build_setup_schema``: 基于 .env.example 构建表单 schema
     - ``generate_env_content``: 基于模板和用户值生成 .env 文件内容
     - ``mask_sensitive``: 敏感值打码（用于摘要展示）
-    - ``write_config_files``: 写入 .env / config.yaml / extensions_config.json
-      （后两者覆写既有相异文件前需经确认通道放行）
+    - ``render_config_files``: 渲染三件套内容（纯函数——只读模板不写盘）
+    - ``plan_config_files``: 渲染并决定两个管理面文件的写入放行（不写盘）
+    - ``apply_config_files``: 按写入计划落盘（``.env`` 无条件写入、
+      config.yaml / extensions_config.json 仅在计划放行时写入）
+    - ``write_config_files``: 计划 + 应用的组合入口（dry-run 只渲染预览；
+      后两者覆写既有相异文件前需经确认通道放行）
 
 路径常量（``ENV_EXAMPLE`` / ``ENV_FILE`` 等）定义在
 :mod:`packages.harness.config.wizard_paths`（两模块共享的叶子模块，
@@ -28,6 +32,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from packages.harness.config import wizard_paths
 from packages.harness.config.wizard_dtos import (
@@ -193,29 +199,56 @@ def mask_sensitive(values: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def _write_managed_file(
+class ConfigFilePlan(BaseModel):
+    """三件套写入计划（先计划后写盘——写盘动作只看本计划的放行标记）。
+
+    :func:`plan_config_files` 渲染三个文件内容并在计划步裁决两个管理面
+    文件的覆写放行；:func:`apply_config_files` 只按本计划落盘——「是否
+    写」的决定只发生在计划步，「写」只发生在应用步。
+
+    Attributes:
+        env_content: ``.env`` 渲染内容（应用步无条件写入——既有合并语义
+            不受放行标记约束）。
+        config_content: ``config.yaml`` 渲染内容（模板原文）。
+        extensions_content: ``extensions_config.json`` 渲染内容（模板原文）。
+        write_config: 是否放行写入 ``config.yaml``（目标缺失、与渲染内容
+            一致、或覆写经确认通道放行时为 True）。
+        write_extensions: 是否放行写入 ``extensions_config.json``（判定
+            同 ``write_config``）。
+    """
+
+    env_content: str
+    config_content: str
+    extensions_content: str
+    write_config: bool
+    write_extensions: bool
+
+
+def _confirm_managed_overwrite(
     output: Path,
     content: str,
     *,
     confirm_overwrite: Callable[[Path], bool] | None,
-) -> None:
-    """写入 registry_admin 管理的结构化配置文件（覆写需确认）。
+) -> bool:
+    """决定是否放行写入 registry_admin 管理的结构化配置文件（只裁决、不写盘）。
 
-    目标文件（config.yaml / extensions_config.json）不存在或与待写
-    内容一致时直接写入；已存在且内容相异时打印中文警告（文件位置 /
-    registry_admin 管理面语义 / ``.bak-<epoch-ms>`` 备份恢复路径），
-    经 ``confirm_overwrite`` 确认通道放行后才覆写——通道未提供或
-    拒绝时跳过写入并提示（fail-safe：不静默丢弃既有管理内容）。
+    目标文件不存在或与待写内容一致时放行；已存在且内容相异时打印中文
+    警告（文件位置 / registry_admin 管理面语义 / ``.bak-<epoch-ms>`` 备份
+    恢复路径），经 ``confirm_overwrite`` 确认通道放行——通道未提供或
+    拒绝时不放行并提示（fail-safe：不静默丢弃既有管理内容）。写盘动作
+    只发生在 :func:`apply_config_files`，本函数只产出放行标记。
 
     Args:
         output: 目标输出路径。
         content: 待写入的模板渲染内容。
         confirm_overwrite: 覆写确认通道（收到目标路径，返回是否放行
             覆写）；``None`` 时按拒绝处理。
+
+    Returns:
+        是否放行写入（True = 应用步应写入；False = 跳过）。
     """
     if not output.exists() or output.read_text(encoding="utf-8") == content:
-        output.write_text(content, encoding="utf-8")
-        return
+        return True
 
     _print_error(f"检测到已存在的管理面配置文件，内容与模板不同: {output}")
     _print_error(
@@ -225,8 +258,134 @@ def _write_managed_file(
     approved = confirm_overwrite(output) if confirm_overwrite is not None else False
     if not approved:
         _print_info(f"已跳过覆写（未确认）: {output}")
-        return
-    output.write_text(content, encoding="utf-8")
+        return False
+    return True
+
+
+def render_config_files(
+    values: dict[str, str],
+    *,
+    env_template: Path | None = None,
+    config_template: Path | None = None,
+    extensions_template: Path | None = None,
+) -> dict[str, str]:
+    """渲染三件套内容（纯函数——只读模板，不写任何文件）。
+
+    Args:
+        values: 用户输入的 .env 配置值。
+        env_template: 自定义 .env 模板路径（默认 ENV_EXAMPLE）。
+        config_template: 自定义 config.yaml 模板路径（默认 CONFIG_EXAMPLE）。
+        extensions_template: 自定义 extensions 模板路径（默认 EXTENSIONS_EXAMPLE）。
+
+    Returns:
+        ``{".env": …, "config.yaml": …, "extensions_config.json": …}``
+        三键内容字典（与 :func:`write_config_files` 的返回键一致）。
+    """
+    # 路径常量经 wizard_paths 模块对象限定访问，测试 monkeypatch
+    # wizard_paths.ENV_EXAMPLE 等一次即对全部消费方生效
+    env_tmpl = env_template or wizard_paths.ENV_EXAMPLE
+    config_tmpl = config_template or wizard_paths.CONFIG_EXAMPLE
+    ext_tmpl = extensions_template or wizard_paths.EXTENSIONS_EXAMPLE
+
+    # 生成 .env 内容（模板替换）
+    env_content = generate_env_content(env_tmpl, values)
+
+    # config.yaml 和 extensions_config.json 从模板复制
+    # （用户可配置的基础设施参数均在 .env 中，这两个文件为结构化配置）
+    config_content = config_tmpl.read_text(encoding="utf-8")
+    ext_content = ext_tmpl.read_text(encoding="utf-8")
+
+    return {
+        ".env": env_content,
+        "config.yaml": config_content,
+        "extensions_config.json": ext_content,
+    }
+
+
+def plan_config_files(
+    values: dict[str, str],
+    *,
+    confirm_overwrite: Callable[[Path], bool] | None = None,
+    env_template: Path | None = None,
+    config_template: Path | None = None,
+    extensions_template: Path | None = None,
+    config_output: Path | None = None,
+    extensions_output: Path | None = None,
+) -> ConfigFilePlan:
+    """渲染三件套并决定两个管理面文件的写入放行（只决定、不写任何文件）。
+
+    覆写确认通道在本步调用（管理面文件已存在且与渲染内容相异时）——
+    放行裁决记入 :class:`ConfigFilePlan` 的 ``write_config`` /
+    ``write_extensions``，写盘推迟到 :func:`apply_config_files`。
+
+    Args:
+        values: 用户输入的 .env 配置值。
+        confirm_overwrite: 覆写确认通道（config.yaml / extensions_config.json
+            已存在且内容相异时调用；``None`` = 拒绝覆写）。
+        env_template: 自定义 .env 模板路径（默认 ENV_EXAMPLE）。
+        config_template: 自定义 config.yaml 模板路径（默认 CONFIG_EXAMPLE）。
+        extensions_template: 自定义 extensions 模板路径（默认 EXTENSIONS_EXAMPLE）。
+        config_output: 自定义 config.yaml 输出路径（默认 CONFIG_FILE——
+            放行裁决读取的对象）。
+        extensions_output: 自定义 extensions 输出路径（默认 EXTENSIONS_FILE）。
+
+    Returns:
+        :class:`ConfigFilePlan`（三个渲染内容 + 两个管理面文件的放行标记）。
+    """
+    contents = render_config_files(
+        values,
+        env_template=env_template,
+        config_template=config_template,
+        extensions_template=extensions_template,
+    )
+    # 输出路径同样经 wizard_paths 模块对象限定访问（monkeypatch 一次生效）
+    config_out = config_output or wizard_paths.CONFIG_FILE
+    ext_out = extensions_output or wizard_paths.EXTENSIONS_FILE
+    return ConfigFilePlan(
+        env_content=contents[".env"],
+        config_content=contents["config.yaml"],
+        extensions_content=contents["extensions_config.json"],
+        write_config=_confirm_managed_overwrite(
+            config_out,
+            contents["config.yaml"],
+            confirm_overwrite=confirm_overwrite,
+        ),
+        write_extensions=_confirm_managed_overwrite(
+            ext_out,
+            contents["extensions_config.json"],
+            confirm_overwrite=confirm_overwrite,
+        ),
+    )
+
+
+def apply_config_files(
+    plan: ConfigFilePlan,
+    *,
+    env_output: Path | None = None,
+    config_output: Path | None = None,
+    extensions_output: Path | None = None,
+) -> None:
+    """按写入计划落盘三件套（``.env`` 无条件写入，管理面文件按放行标记）。
+
+    Args:
+        plan: :func:`plan_config_files` 产出的写入计划（放行标记在此生效
+            ——本函数不再询问、不再裁决）。
+        env_output: 自定义 .env 输出路径（默认 ENV_FILE）。
+        config_output: 自定义 config.yaml 输出路径（默认 CONFIG_FILE）。
+        extensions_output: 自定义 extensions 输出路径（默认 EXTENSIONS_FILE）。
+    """
+    # 路径常量经 wizard_paths 模块对象限定访问，测试 monkeypatch
+    # wizard_paths.ENV_FILE 等一次即对全部消费方生效
+    env_out = env_output or wizard_paths.ENV_FILE
+    config_out = config_output or wizard_paths.CONFIG_FILE
+    ext_out = extensions_output or wizard_paths.EXTENSIONS_FILE
+
+    # .env 保留既有合并语义（无条件写入——既有值已作为默认值并入 values）
+    env_out.write_text(plan.env_content, encoding="utf-8")
+    if plan.write_config:
+        config_out.write_text(plan.config_content, encoding="utf-8")
+    if plan.write_extensions:
+        ext_out.write_text(plan.extensions_content, encoding="utf-8")
 
 
 def write_config_files(
@@ -241,12 +400,13 @@ def write_config_files(
     extensions_output: Path | None = None,
     confirm_overwrite: Callable[[Path], bool] | None = None,
 ) -> dict[str, str]:
-    """写入三个配置文件。
+    """写入三个配置文件（dry-run 只渲染预览；否则先计划后应用）。
 
     - .env: 基于 .env.example 模板，用 ``values`` 替换对应字段（保留
       既有合并语义——既有值作为默认值回流，无条件写入）
     - config.yaml: 从 config.example.yaml 复制（已存在且内容相异时
-      需经 ``confirm_overwrite`` 确认，见 :func:`_write_managed_file`）
+      需经 ``confirm_overwrite`` 确认——裁决发生在
+      :func:`plan_config_files`，写盘发生在 :func:`apply_config_files`）
     - extensions_config.json: 从 extensions_config.example.json 复制
       （覆写确认语义同 config.yaml）
 
@@ -265,35 +425,32 @@ def write_config_files(
     Returns:
         ``{filename: content}`` 字典，包含三个文件的内容（用于预览/dry-run）。
     """
-    # 路径常量经 wizard_paths 模块对象限定访问，测试 monkeypatch
-    # wizard_paths.ENV_FILE 等一次即对全部消费方生效
-    env_tmpl = env_template or wizard_paths.ENV_EXAMPLE
-    config_tmpl = config_template or wizard_paths.CONFIG_EXAMPLE
-    ext_tmpl = extensions_template or wizard_paths.EXTENSIONS_EXAMPLE
-    env_out = env_output or wizard_paths.ENV_FILE
-    config_out = config_output or wizard_paths.CONFIG_FILE
-    ext_out = extensions_output or wizard_paths.EXTENSIONS_FILE
-
-    # 生成 .env 内容（模板替换）
-    env_content = generate_env_content(env_tmpl, values)
-
-    # config.yaml 和 extensions_config.json 从模板复制
-    # （用户可配置的基础设施参数均在 .env 中，这两个文件为结构化配置）
-    config_content = config_tmpl.read_text(encoding="utf-8")
-    ext_content = ext_tmpl.read_text(encoding="utf-8")
-
-    result: dict[str, str] = {
-        ".env": env_content,
-        "config.yaml": config_content,
-        "extensions_config.json": ext_content,
-    }
-
     if dry_run:
-        return result
+        return render_config_files(
+            values,
+            env_template=env_template,
+            config_template=config_template,
+            extensions_template=extensions_template,
+        )
 
-    # .env 保留既有合并语义（无条件写入——既有值已作为默认值并入 values）
-    env_out.write_text(env_content, encoding="utf-8")
-    _write_managed_file(config_out, config_content, confirm_overwrite=confirm_overwrite)
-    _write_managed_file(ext_out, ext_content, confirm_overwrite=confirm_overwrite)
-
-    return result
+    # 真实运行：覆写确认在计划步裁决，写盘在应用步按放行标记执行
+    plan = plan_config_files(
+        values,
+        confirm_overwrite=confirm_overwrite,
+        env_template=env_template,
+        config_template=config_template,
+        extensions_template=extensions_template,
+        config_output=config_output,
+        extensions_output=extensions_output,
+    )
+    apply_config_files(
+        plan,
+        env_output=env_output,
+        config_output=config_output,
+        extensions_output=extensions_output,
+    )
+    return {
+        ".env": plan.env_content,
+        "config.yaml": plan.config_content,
+        "extensions_config.json": plan.extensions_content,
+    }

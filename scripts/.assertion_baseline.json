@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 11592,
-    "raises": 860,
+    "asserts": 11714,
+    "raises": 873,
     "files": 255
   },
   "files": {
@@ -318,14 +318,14 @@
       "digest": "613fbb0755cc9043a843c6d7769cbca3f9eaf47541a4f432c6f3f1d35e81533f"
     },
     "backend/src/tests/unit/test_config_loader.py": {
-      "asserts": 104,
-      "raises": 15,
-      "digest": "17251a73e5508fe47120a26fb4146fc1b27d5b33810d5d7dd624225a37e2c90d"
+      "asserts": 123,
+      "raises": 19,
+      "digest": "b6d4d788cd1a947bc3dfc7f39c31b94ff32fcd168f9fe654564a4a599736e3db"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
-      "asserts": 62,
-      "raises": 15,
-      "digest": "391618e9d757481258da516d71d5f50bb63fa12f012b196585071413f3052646"
+      "asserts": 75,
+      "raises": 19,
+      "digest": "cf458c31e2eb51d75dddd2417c89db32a7a12df7842bac04b5b3b830d3bb4efe"
     },
     "backend/src/tests/unit/test_config_model_resolver.py": {
       "asserts": 31,
@@ -353,9 +353,9 @@
       "digest": "67a454d67443eef84cd7f7f890120227436ff28f512ff3cb910c7624ddded0fa"
     },
     "backend/src/tests/unit/test_config_wizard.py": {
-      "asserts": 460,
-      "raises": 14,
-      "digest": "e78c7389ece27585f46407da53d6d05c995edb29f915fe5852eb2337b579c987"
+      "asserts": 547,
+      "raises": 18,
+      "digest": "921f7e973eecbed5ae8af29d2416270c3c2a93e72f69aeb2e2c64ba07c3aebc1"
     },
     "backend/src/tests/unit/test_conftest_env_hardening.py": {
       "asserts": 16,
@@ -783,9 +783,9 @@
       "digest": "5e8f2a21835fa50656e3bf54af6889610c4f4cd0533359c8943a3744b62a713b"
     },
     "backend/src/tests/unit/test_models_api.py": {
-      "asserts": 179,
-      "raises": 4,
-      "digest": "8831aba802d7bbf8e2bd891fe2879601d7ea18ba59d934e857cf9f127cc5fe3a"
+      "asserts": 182,
+      "raises": 5,
+      "digest": "5ee6191bb16f0a2da2d06dcb87ef00af96d062ffd371d1853786ac891635e1c3"
     },
     "backend/src/tests/unit/test_outbound_guard.py": {
       "asserts": 25,

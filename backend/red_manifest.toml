@@ -672,3 +672,68 @@ tests = [
     "tests/unit/test_app_error_handler.py::test_validation_error_custom_rule_400_keeps_pydantic_msg_verbatim",
     "tests/unit/test_app_error_handler.py::test_validation_error_missing_query_400",
 ]
+
+[[probes]]
+name = "binding-target-strip-removal"
+symbol = "packages.harness.config.model_entry:binding_target"
+tests = [
+    "tests/unit/test_config_loader.py::test_a_padded_binding_target_binds_like_the_entry_name",
+    "tests/unit/test_config_loader.py::test_a_padded_binding_to_a_zero_output_entry_is_refused",
+    "tests/unit/test_models_api.py::test_the_delete_guard_sees_a_padded_binding",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_judges_a_padded_binding_like_the_loader",
+]
+
+[[probes]]
+name = "config-text-parse-removal"
+symbol = "packages.harness.config.loader:parse_config_text"
+tests = [
+    "tests/unit/test_config_loader.py::test_a_padded_binding_target_binds_like_the_entry_name",
+    "tests/unit/test_config_loader.py::test_a_padded_binding_to_a_zero_output_entry_is_refused",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_text_names_the_source_of_an_unparseable_text",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_reports_malformed_yaml_cleanly",
+]
+
+[[probes]]
+name = "back-fill-judge-removal"
+symbol = "packages.harness.config.wizard_limits:judge_back_fill"
+tests = [
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_refuses_a_fault_outside_the_gap_entries",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_refuses_an_unfixable_entry",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_accepts_a_file_that_may_be_asked_about",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_the_back_fill_would_abort",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_a_gap_entry_is_unfixable",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_judges_the_generated_config_before_writing_it",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_judges_the_generated_config_when_the_overwrite_is_approved",
+]
+
+[[probes]]
+name = "back-fill-judge-text-removal"
+symbol = "packages.harness.config.wizard_limits:judge_back_fill_text"
+tests = [
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_text_names_the_source_of_an_unparseable_text",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_the_back_fill_would_abort",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_a_gap_entry_is_unfixable",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_judges_the_generated_config_before_writing_it",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_judges_the_generated_config_when_the_overwrite_is_approved",
+]
+
+[[probes]]
+name = "config-file-plan-removal"
+symbol = "packages.harness.config.wizard_generators:plan_config_files"
+tests = [
+    "tests/unit/test_config_wizard.py::test_plan_config_files_decides_before_writing",
+    "tests/unit/test_config_wizard.py::test_write_config_files_writes_three_files",
+    "tests/unit/test_config_wizard.py::test_write_config_files_overwrite_declined_skips",
+    "tests/unit/test_config_wizard.py::test_write_config_files_identical_existing_writes_without_confirm",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_back_fills_the_preserved_config",
+]
+
+[[probes]]
+name = "config-file-apply-removal"
+symbol = "packages.harness.config.wizard_generators:apply_config_files"
+tests = [
+    "tests/unit/test_config_wizard.py::test_apply_config_files_writes_the_planned_files",
+    "tests/unit/test_config_wizard.py::test_write_config_files_writes_three_files",
+    "tests/unit/test_config_wizard.py::test_write_config_files_overwrite_confirmed_writes",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_back_fills_the_preserved_config",
+]

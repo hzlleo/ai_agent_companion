@@ -20,14 +20,17 @@ extensions_config.example.json 模板生成最终配置文件。
       ``parse_json_template``，以及以服务同一读取器解码 ``.env`` 值的
       ``read_env_file_values`` / ``decode_env_value``
     - ``wizard_generators``— ``build_setup_schema`` / ``generate_env_content`` /
-      ``mask_sensitive`` / ``write_config_files`` / ``_STEP_DEFINITIONS``
+      ``mask_sensitive`` / ``render_config_files`` / ``plan_config_files`` /
+      ``apply_config_files`` / ``write_config_files`` / ``_STEP_DEFINITIONS``
     - ``wizard_dtos``      — ``SetupSchema`` / ``SetupField`` / ``SetupStep`` /
       ``SetupConfigFileEntry``
-    - ``wizard_limits``    — ``back_fill_model_limits``（写盘后对 config.yaml
-      模型条目做能力字段缺项回填——缺口之外缺陷先裁、逐项询问 / 端点
-      查询 ``max_model_len`` 预填上下文长度（回车采用、整数覆盖）/
-      注册表规则校验 / 整段经加载器校验 / .bak 备份；``--dry-run`` 下只
-      报告缺项与缺口之外的缺陷裁决，不查端点）
+    - ``wizard_limits``    — ``judge_back_fill``（只读裁决——三种模式共用的
+      中止理由清单：真实运行在写任何文件之前先裁决「将要留在盘上的
+      config.yaml」，拒绝即不写任何文件）与 ``back_fill_model_limits``
+      （写盘后对 config.yaml 模型条目做能力字段缺项回填——先重申同一裁决，
+      再逐项询问 / 端点查询 ``max_model_len`` 预填上下文长度（回车采用、
+      整数覆盖）/ 注册表规则校验 / 整段经加载器校验 / .bak 备份；
+      ``--dry-run`` 下只报告缺项与裁决结果，不查端点）
     - ``wizard_paths``     — 模板 / 输出文件路径常量（本 facade 与
       ``wizard_generators`` 共享的叶子模块——两模块间无循环依赖，
       均经模块对象限定访问路径属性，测试 monkeypatch 一次即全局生效）
@@ -86,10 +89,18 @@ from packages.harness.config.wizard_fields import (
 )
 from packages.harness.config.wizard_generators import (
     _STEP_DEFINITIONS,
+    ConfigFilePlan,
+    apply_config_files,
     mask_sensitive,
+    plan_config_files,
     write_config_files,
 )
-from packages.harness.config.wizard_limits import ContextLengthProbe, back_fill_model_limits
+from packages.harness.config.wizard_limits import (
+    BackFillReport,
+    ContextLengthProbe,
+    back_fill_model_limits,
+    judge_back_fill_text,
+)
 from packages.harness.config.wizard_parsers import (
     decode_env_value,
     parse_env_template,
@@ -346,6 +357,32 @@ def _refuse_blank_env_names(values: dict[str, str]) -> None:
     sys.exit(1)
 
 
+def _judge_standing_config(plan: ConfigFilePlan) -> BackFillReport:
+    """裁决将要留在盘上的 config.yaml（计划覆写时裁渲染文本，否则裁既有文件）。
+
+    真实运行在写任何文件之前调用：覆写放行时盘上将出现计划渲染的内容，
+    裁决对象即该文本；覆写被拒（跳过）时盘上保留既有文件，裁决对象即
+    其原文——该文件必然存在（放行标记为 False 的前提是它已存在且与
+    模板相异）。裁决规则与回填完全一致（三种模式共用同一个裁决函数）；
+    拒绝的处置（打印错误并退出 1、不写任何文件）由调用方承担。
+
+    Args:
+        plan: :func:`plan_config_files` 产出的写入计划。
+
+    Returns:
+        :class:`BackFillReport`（只读裁决——不打印、不写盘）。
+    """
+    if plan.write_config:
+        return judge_back_fill_text(
+            plan.config_content, config_path=wizard_paths.CONFIG_FILE, label="待写入的"
+        )
+    return judge_back_fill_text(
+        wizard_paths.CONFIG_FILE.read_text(encoding="utf-8"),
+        config_path=wizard_paths.CONFIG_FILE,
+        label="既有",
+    )
+
+
 def run_wizard(
     dry_run: bool = False,
     non_interactive: bool = False,
@@ -365,14 +402,18 @@ def run_wizard(
        （拒绝即退出 1；不查端点、不问询），然后打印写入预览并返回——
        不写任何文件
     6. 确认后先做必填名字字段检查（留空退出 1、不写任何文件——见模块
-       docstring），再写入三个文件（config.yaml / extensions_config.json
-       覆写既有相异内容前需经覆写确认通道，见模块 docstring）
-    7. 对盘上 config.yaml 做模型条目能力字段回填
-       （``back_fill_model_limits``——缺口条目之外的缺陷先于一切问询
-       裁决；随后逐条目向端点查询 ``max_model_len`` 并以报告值预填
-       ``max_context_length``（回车采用、整数覆盖），缺项逐项询问并按
-       注册表规则校验，补齐后整段再经加载器校验；失败以 ``_print_error``
-       报告并退出 1；成功留 ``config.yaml.bak``）
+       docstring），再把三件套做成写入计划（``plan_config_files``——
+       config.yaml / extensions_config.json 覆写既有相异内容前在此经
+       覆写确认通道裁决，见模块 docstring），随后对「将要留在盘上的
+       config.yaml」（计划覆写时即计划渲染的文本、覆写被拒时即既有
+       文件）做只读裁决（``judge_back_fill_text``）——拒绝即打印错误并
+       退出 1，不写任何文件
+    7. 裁决通过才按计划写入三件套（``apply_config_files``），再对盘上
+       config.yaml 做模型条目能力字段回填（``back_fill_model_limits``
+       ——先重申同一裁决，随后逐条目向端点查询 ``max_model_len`` 并以
+       报告值预填 ``max_context_length``（回车采用、整数覆盖），缺项
+       逐项询问并按注册表规则校验，补齐后整段再经加载器校验；失败以
+       ``_print_error`` 报告并退出 1；成功留 ``config.yaml.bak``）
     8. 打印成功收尾
 
     Args:
@@ -494,15 +535,25 @@ def run_wizard(
         _print_info("已取消，未写入任何文件。")
         return
 
-    # 写入文件（管理面文件覆写经确认通道）；写入前先做必填名字字段检查
-    # （留空即退出 1——不写任何文件）。
+    # 写入前先做必填名字字段检查（留空即退出 1——不写任何文件）。
     _refuse_blank_env_names(values)
+    # 三件套先做成写入计划：管理面文件覆写既有相异内容时，覆写确认在
+    # 计划步裁决（写盘推迟到裁决之后——被拒的运行一个文件都不写）。
     overwrite_confirm = _make_overwrite_confirm(injected, non_interactive)
-    write_config_files(values, confirm_overwrite=overwrite_confirm)
+    plan = plan_config_files(values, confirm_overwrite=overwrite_confirm)
 
-    # 能力字段回填（盘上 config.yaml——覆写被拒时即既有保留内容；
-    # 失败以 error 报告并退出 1——盘面配置 loader 不认，向导不得以
-    # 「配置已保存」收尾）。真实运行注入端点查证通道；dry-run 不查端点。
+    # 裁决「将要留在盘上的 config.yaml」（计划覆写时即计划渲染文本、
+    # 覆写被拒时即既有文件——与回填共用的只读裁决）：拒绝即退出 1 且
+    # 不写任何文件（盘面配置 loader 不认，向导不得以「配置已保存」收尾）。
+    standing_report = _judge_standing_config(plan)
+    if not standing_report.ok:
+        _print_error(standing_report.message)
+        sys.exit(1)
+    apply_config_files(plan)
+
+    # 能力字段回填（盘上 config.yaml——覆写被拒时即既有保留内容；失败
+    # 以 error 报告并退出 1）。真实运行注入端点查证通道；回填先重申同一
+    # 裁决（它读文件而非计划——同进程内两者不可能分歧），随后问询。
     report = back_fill_model_limits(
         wizard_paths.CONFIG_FILE,
         non_interactive=non_interactive,

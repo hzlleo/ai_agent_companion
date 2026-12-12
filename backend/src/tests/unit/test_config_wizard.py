@@ -36,9 +36,12 @@ from packages.harness.config.wizard_fields import (
 )
 from packages.harness.config.wizard_generators import (
     _STEP_DEFINITIONS,
+    ConfigFilePlan,
+    apply_config_files,
     build_setup_schema,
     generate_env_content,
     mask_sensitive,
+    plan_config_files,
     write_config_files,
 )
 from packages.harness.config.wizard_parsers import (
@@ -453,6 +456,76 @@ async def test_write_config_files_identical_existing_writes_without_confirm(
     )
     assert "已跳过覆写" not in capsys.readouterr().out
     assert out_yaml.read_text(encoding="utf-8") == template_text
+
+
+async def test_plan_config_files_decides_before_writing(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """覆写裁决发生在计划步、写盘只发生在应用步：拒绝与放行都不落盘。"""
+    existing = "llm:\n  models: []\n  role_bindings:\n    chat: keep-me\n"
+    config_out = tmp_path / "out.yaml"
+    config_out.write_text(existing, encoding="utf-8")
+    original_bytes = config_out.read_bytes()
+    ext_out = tmp_path / "out.json"
+
+    declined = plan_config_files(
+        {"SERVER_PORT": "9000"},
+        confirm_overwrite=lambda _path: False,
+        env_template=wizard_paths.ENV_EXAMPLE,
+        config_template=wizard_paths.CONFIG_EXAMPLE,
+        extensions_template=wizard_paths.EXTENSIONS_EXAMPLE,
+        config_output=config_out,
+        extensions_output=ext_out,
+    )
+    assert declined.write_config is False
+    # extensions 目标缺失 → 放行（仅记入计划，盘面仍无此文件）
+    assert declined.write_extensions is True
+    assert config_out.read_bytes() == original_bytes
+    assert not ext_out.exists()
+    assert "已跳过覆写" in capsys.readouterr().out
+
+    approved = plan_config_files(
+        {"SERVER_PORT": "9000"},
+        confirm_overwrite=lambda _path: True,
+        env_template=wizard_paths.ENV_EXAMPLE,
+        config_template=wizard_paths.CONFIG_EXAMPLE,
+        extensions_template=wizard_paths.EXTENSIONS_EXAMPLE,
+        config_output=config_out,
+        extensions_output=ext_out,
+    )
+    assert approved.write_config is True
+    assert approved.write_extensions is True
+    assert config_out.read_bytes() == original_bytes
+    assert not ext_out.exists()
+    # 计划携带与 write_config_files 返回一致的三份渲染内容
+    assert "SERVER_PORT=9000" in approved.env_content
+    assert approved.config_content == wizard_paths.CONFIG_EXAMPLE.read_text(encoding="utf-8")
+    assert approved.extensions_content == (
+        wizard_paths.EXTENSIONS_EXAMPLE.read_text(encoding="utf-8")
+    )
+
+
+async def test_apply_config_files_writes_the_planned_files(tmp_path: Path) -> None:
+    """应用步按放行标记落盘：.env 与放行的 extensions 写入、未放行的 config 不动。"""
+    config_out = tmp_path / "out.yaml"
+    config_out.write_text("keep-me\n", encoding="utf-8")
+    plan = ConfigFilePlan(
+        env_content="SERVER_PORT=9000\n",
+        config_content="template-content\n",
+        extensions_content='{"tools": []}\n',
+        write_config=False,
+        write_extensions=True,
+    )
+
+    apply_config_files(
+        plan,
+        env_output=tmp_path / "out.env",
+        config_output=config_out,
+        extensions_output=tmp_path / "out.json",
+    )
+    assert (tmp_path / "out.env").read_text(encoding="utf-8") == "SERVER_PORT=9000\n"
+    assert (tmp_path / "out.json").read_text(encoding="utf-8") == '{"tools": []}\n'
+    assert config_out.read_text(encoding="utf-8") == "keep-me\n"
 
 
 # ---------------------------------------------------------------------------
@@ -1400,6 +1473,240 @@ class TestBackFillModelLimits:
         assert gaps[1].section == "multimodal_fallback.remote"
         assert gaps[1].name == "rv"
         assert gaps[1].missing == ("max_input_tokens", "max_output_tokens")
+
+    async def test_find_entries_missing_limits_lists_an_aliased_entry_once(self) -> None:
+        """同一 dict 对象横跨 models 与回退链级：缺口清单只列一次（保留 models 段标识）。"""
+        from packages.harness.config.wizard_limits import find_entries_missing_limits
+
+        entry: dict[str, object] = {
+            "name": "shared",
+            "base_url": "http://s/v1",
+            "model": "ms",
+        }
+        llm_section: dict[str, object] = {
+            "models": [entry],
+            "multimodal_fallback": {"local": entry, "remote": None},
+        }
+        gaps = find_entries_missing_limits(llm_section)
+        assert len(gaps) == 1
+        assert gaps[0].section == "models"
+        assert gaps[0].name == "shared"
+        assert gaps[0].missing == (
+            "max_context_length",
+            "max_input_tokens",
+            "max_output_tokens",
+        )
+
+    async def test_the_gap_pairs_are_collected_once_per_entry_object(
+        self, tmp_path: Path
+    ) -> None:
+        """YAML alias（同一 dict 对象出现两次）：恰好问三次、恰好探测一次、两个位置一次写满。"""
+        import yaml as yaml_lib
+
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        _PROBE_TARGETS.clear()
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - &dup\n"
+            "      name: dup\n"
+            "      base_url: http://d/v1\n"
+            "      model: md\n"
+            "      roles: [chat]\n"
+            "    - *dup\n",
+            encoding="utf-8",
+        )
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers=_DUP_LIMIT_ANSWERS,
+            probe=_no_report,
+        )
+        assert report.ok is True
+        assert report.written is True
+        assert len(prompts) == 3
+        # 保留发现序首次出现：缺口记录携带 models 段的段标识
+        assert prompts[0].startswith("models · dup · ")
+        assert len(_PROBE_TARGETS) == 1
+        assert [target.model for target in _PROBE_TARGETS[0]] == ["md"]
+        doc = yaml_lib.safe_load(config.read_text(encoding="utf-8"))
+        for position in doc["llm"]["models"]:
+            assert (
+                position["max_context_length"],
+                position["max_input_tokens"],
+                position["max_output_tokens"],
+            ) == (131072, 122880, 8192)
+
+    async def test_an_alias_across_models_and_a_fallback_level_is_asked_once(
+        self, tmp_path: Path
+    ) -> None:
+        """同一对象横跨 models 与回退链 local 级：只问一次、只探测一次、两级一次写满。"""
+        import yaml as yaml_lib
+
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        _PROBE_TARGETS.clear()
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - &shared\n"
+            "      name: shared\n"
+            "      base_url: http://s/v1\n"
+            "      model: ms\n"
+            "      roles: [look_at]\n"
+            "  multimodal_fallback:\n"
+            "    local: *shared\n",
+            encoding="utf-8",
+        )
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={
+                "shared.max_context_length": "131072",
+                "shared.max_input_tokens": "122880",
+                "shared.max_output_tokens": "8192",
+            },
+            probe=_no_report,
+        )
+        assert report.ok is True
+        assert report.written is True
+        assert len(prompts) == 3
+        assert len(_PROBE_TARGETS) == 1
+        assert [target.model for target in _PROBE_TARGETS[0]] == ["ms"]
+        doc = yaml_lib.safe_load(config.read_text(encoding="utf-8"))
+        level = doc["llm"]["multimodal_fallback"]["local"]
+        assert (
+            level["max_context_length"],
+            level["max_input_tokens"],
+            level["max_output_tokens"],
+        ) == (131072, 122880, 8192)
+
+    async def test_judge_back_fill_refuses_a_fault_outside_the_gap_entries(
+        self, tmp_path: Path
+    ) -> None:
+        """缺口条目之外的缺陷（完整条目破坏和式规则）：裁决拒绝并点名该条目与文件位置。"""
+        import yaml as yaml_lib
+
+        from packages.harness.config.wizard_limits import judge_back_fill
+
+        data = yaml_lib.safe_load(
+            "llm:\n"
+            "  models:\n"
+            "    - name: gap\n"
+            "      base_url: http://g/v1\n"
+            "      model: mg\n"
+            "    - name: over\n"
+            "      base_url: http://o/v1\n"
+            "      model: mo\n"
+            "      max_context_length: 9\n"
+            "      max_input_tokens: 5\n"
+            "      max_output_tokens: 5\n"
+        )
+        report = judge_back_fill(data, config_path=tmp_path / "config.yaml")
+        assert report.ok is False
+        assert report.written is False
+        assert [gap.name for gap in report.gaps] == ["gap"]
+        assert "over" in report.message
+        assert "#1" in report.message
+
+    async def test_judge_back_fill_refuses_an_unfixable_entry(self, tmp_path: Path) -> None:
+        """无名缺口条目：裁决拒绝并携带未命名占位（应答键与提示定位面失效）。"""
+        import yaml as yaml_lib
+
+        from packages.harness.config.wizard_limits import judge_back_fill
+
+        data = yaml_lib.safe_load(
+            "llm:\n  models:\n    - base_url: http://a/v1\n      model: ma\n      roles: [chat]\n"
+        )
+        report = judge_back_fill(data, config_path=tmp_path / "config.yaml")
+        assert report.ok is False
+        assert report.written is False
+        assert "<未命名条目>" in report.message
+
+    async def test_judge_back_fill_accepts_a_file_that_may_be_asked_about(
+        self, tmp_path: Path
+    ) -> None:
+        """可修复缺口：裁决放行（ok=True 携带缺口、恒不写盘、消息为空）。"""
+        import yaml as yaml_lib
+
+        from packages.harness.config.wizard_limits import judge_back_fill
+
+        data = yaml_lib.safe_load(
+            "llm:\n  models:\n    - name: solo\n      base_url: http://s/v1\n      model: ms\n      roles: [chat]\n"
+        )
+        report = judge_back_fill(data, config_path=tmp_path / "config.yaml")
+        assert report.ok is True
+        assert [gap.name for gap in report.gaps] == ["solo"]
+        assert report.written is False
+        assert report.message == ""
+
+    async def test_judge_back_fill_text_names_the_source_of_an_unparseable_text(
+        self, tmp_path: Path
+    ) -> None:
+        """文本无法解析：拒绝消息以 label 点名来源（待写入的 config.yaml 无法解析）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+
+        report = judge_back_fill_text(
+            "llm: [unclosed", config_path=tmp_path / "config.yaml", label="待写入的"
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert report.message.startswith("待写入的 config.yaml 无法解析")
+
+    @pytest.mark.parametrize(
+        ("dry_run", "non_interactive"),
+        [
+            pytest.param(True, False, id="dry-run"),
+            pytest.param(False, True, id="non-interactive"),
+        ],
+    )
+    async def test_dry_run_and_non_interactive_refuse_an_unfixable_entry(
+        self,
+        tmp_path: Path,
+        dry_run: bool,
+        non_interactive: bool,
+    ) -> None:
+        """三种模式共用同一裁决：dry-run 与非交互同样被无名缺口条目拦下（探测与读取零调用）。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n  models:\n    - base_url: http://a/v1\n      model: ma\n      roles: [chat]\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+        probe_calls: list[list[CatalogTarget]] = []
+
+        def _counting_probe(targets: list[CatalogTarget]) -> list[CatalogProbe]:
+            probe_calls.append(list(targets))
+            return [
+                CatalogProbe(None, CatalogOutcome.NOT_REPORTED, "") for _target in targets
+            ]
+
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=non_interactive,
+            dry_run=dry_run,
+            input_fn=_read,
+            answers={},
+            probe=_counting_probe,
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert "<未命名条目>" in report.message
+        assert probe_calls == []
+        assert prompts == []
+        assert config.read_bytes() == original_bytes
 
     async def test_back_fill_writes_the_limits_and_keeps_a_backup(self, tmp_path: Path) -> None:
         """注入应答回填两个条目：文件补齐、其余键值不变、.bak 字节等于写前。"""
@@ -3571,6 +3878,100 @@ class TestWizardBackFillIntegration:
         assert not out_env.exists()
         assert out_yaml.read_bytes() == original_bytes
         assert not (tmp_path / "w.yaml.bak").exists()
+
+    async def test_run_wizard_writes_nothing_when_the_back_fill_would_abort(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """既有文件带缺口条目与非 mapping 成员（缺口之外缺陷）：裁决即退出 1——三件套一个文件都不写。"""
+        original = (
+            "llm:\n"
+            "  models:\n"
+            "    - not-a-mapping\n"
+            "    - name: gap\n"
+            "      base_url: http://g/v1\n"
+            "      model: mg\n"
+            "      roles: [chat]\n"
+        )
+        out_env, out_yaml = _redirect_wizard_files(tmp_path, monkeypatch, original)
+        original_bytes = out_yaml.read_bytes()
+        _PROBE_TARGETS.clear()
+
+        with pytest.raises(SystemExit) as exc_info:
+            run_wizard(non_interactive=False, answers={}, confirm="y", probe=_no_report)
+        assert exc_info.value.code == 1
+        assert not out_env.exists()
+        assert out_yaml.read_bytes() == original_bytes
+        assert not (tmp_path / "w.json").exists()
+        assert _PROBE_TARGETS == []
+
+    async def test_run_wizard_writes_nothing_when_a_gap_entry_is_unfixable(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """既有文件带无名缺口条目（不可修复）：裁决即退出 1——三件套一个文件都不写。"""
+        original = (
+            "llm:\n"
+            "  models:\n"
+            "    - base_url: http://a/v1\n"
+            "      model: ma\n"
+            "      roles: [chat]\n"
+        )
+        out_env, out_yaml = _redirect_wizard_files(tmp_path, monkeypatch, original)
+        original_bytes = out_yaml.read_bytes()
+        _PROBE_TARGETS.clear()
+
+        with pytest.raises(SystemExit) as exc_info:
+            run_wizard(non_interactive=False, answers={}, confirm="y", probe=_no_report)
+        assert exc_info.value.code == 1
+        assert not out_env.exists()
+        assert out_yaml.read_bytes() == original_bytes
+        assert not (tmp_path / "w.json").exists()
+        assert _PROBE_TARGETS == []
+
+    async def test_run_wizard_judges_the_generated_config_before_writing_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """无既有 config.yaml、模板自带非 mapping 成员：写盘前裁决计划渲染文本——零写盘退出 1。"""
+        _out_env, out_yaml = _redirect_wizard_files(tmp_path, monkeypatch, "placeholder")
+        (tmp_path / "tpl.yaml").write_text(
+            "llm:\n  models:\n    - not-a-mapping\nserver:\n  host: 127.0.0.1\n",
+            encoding="utf-8",
+        )
+        out_yaml.unlink()
+        _PROBE_TARGETS.clear()
+
+        with pytest.raises(SystemExit) as exc_info:
+            run_wizard(non_interactive=False, answers={}, confirm="y", probe=_no_report)
+        assert exc_info.value.code == 1
+        assert not out_yaml.exists()
+        assert not (tmp_path / "w.env").exists()
+        assert not (tmp_path / "w.json").exists()
+        assert _PROBE_TARGETS == []
+
+    async def test_run_wizard_judges_the_generated_config_when_the_overwrite_is_approved(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """覆写放行且模板自带缺陷：裁决对象是计划渲染文本（既有合法文件原样保留）——零写盘退出 1。"""
+        original = "llm:\n  models: []\n  role_bindings:\n    chat: keep-me\n"
+        out_env, out_yaml = _redirect_wizard_files(tmp_path, monkeypatch, original)
+        original_bytes = out_yaml.read_bytes()
+        (tmp_path / "tpl.yaml").write_text(
+            "llm:\n  models:\n    - not-a-mapping\nserver:\n  host: 127.0.0.1\n",
+            encoding="utf-8",
+        )
+        _PROBE_TARGETS.clear()
+
+        with pytest.raises(SystemExit) as exc_info:
+            run_wizard(
+                non_interactive=False,
+                answers={"confirm_overwrite": "y"},
+                confirm="y",
+                probe=_no_report,
+            )
+        assert exc_info.value.code == 1
+        assert not out_env.exists()
+        assert out_yaml.read_bytes() == original_bytes
+        assert not (tmp_path / "w.json").exists()
+        assert _PROBE_TARGETS == []
 
     async def test_run_wizard_passes_its_probe_to_the_back_fill(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
