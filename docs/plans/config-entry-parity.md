@@ -217,7 +217,7 @@ Rows 1–16 were written before the implementation; where the observation disagr
 | 11 | the three modes share the verdict | the two mode returns moved back before the pre-check | W5, W7, W9 |
 | 12 | the real run writes only after the verdict | `apply_config_files` called before the verdict | W8, W9, W10, W11, W22, W23 |
 | 13 | the verdict sees the `config.yaml` that will stay on disk | the verdict always reads the existing file | W10, W11 |
-| 14 | the plan asks before a managed file is overwritten | `write_config` set to `True` without the channel | W12, W24 |
+| 14 | the plan asks before a managed file is overwritten | a decline not honoured: `_confirm_managed_overwrite` returns `True` after the channel declined | W12, W24 |
 | 15 | the plan decides what is written | `apply_config_files` writes `config.yaml` regardless | W13 |
 | 16 | an unparseable text is a refusal that names its source | the label dropped from the message | W14 |
 | 17 | a non-string `name` is refused | `str()` back on that field | E16 |
@@ -357,9 +357,14 @@ The executor exports the committed tree, applies one mutation at a time and comp
 **Between round 6 and round 7 — an audit of the book against the tree (main agent).** Every line citation of §0.2 was printed from `6930eff` and compared: three ranges were off by a line or two and are corrected (`model_entry.py:262-266`, `registry_admin_dtos.py:107-153`, `models.py:1934-1943`); the rest hold. The failure reasons recorded in the observed table were compared with the executor's logs of the last run (rows 8, 13, 14, 15), and the origin of every existing case a row calls 「since T47」 with the commit that introduced it.
 
 **Round 7 — FAIL (P2 1 / P3 1), on `1eb41b8`.** The report: `.omo/handoff/t49/oracle-round-7.md`. The four dispositions of round 6 held, and so did the audit recorded between the rounds — every line citation of §0.2, the four failure reasons it had compared, the origin of every case a row dates. Both findings are failure reasons of the observed table that the audit had not compared: rows 9 and 10 were left out of it.
-27. (P2) Row 10's reason said every connected case 「reached the probe or the questions and failed there on its own validation error」. The log of the row shows eleven uncaught exceptions while the probe targets were being built (seven `ValidationError`, four `BusinessException`) and two instances that ran the probe and asked a question. — The cell says what the log shows.
+27. (P2) Row 10's reason said the thirteen connected cases beside W21 「reached the probe or the questions and failed there on its own validation error」. Among those thirteen, the log of the row shows eleven uncaught exceptions while the probe targets were being built (seven `ValidationError`, four `BusinessException`) and two instances that ran the probe and asked a question. — The cell says what the log shows.
 28. (P3) Row 9's reason ended with 「or a file was written」 — true of W8, a planned case, of none of the connected ones. — The clause is removed.
 
-**Audit after round 7 (main agent).** The failure reasons of every row that carries one were compared with the executor's logs of the last run — rows 3, 6, 8, 9, 10, 13, 14, 15 and 19 — not with a sample of them.
+**Audit after round 7 (main agent).** Every failure reason the book states was compared with the executor's logs of the last run, not with a sample of them: in the observed table, the reasons of rows 3, 8, 9, 10, 13, 14, 15 and 19 and row 11's 「the same」; in the plan, row 7's reason and the notes of rows 3 and 4 on which instances change their reading; and the four bullets of 「What the matrix found」. (As first written this line left out rows 7 and 11 and named row 6, which carries no reason in the table; round 8 found that, and rows 7 and 11 were compared after it.)
 
-**Next:** the eighth review round, on this record.
+**Round 8 — FAIL (P2 2 / P3 1), on `1b3c6c7`.** The report: `.omo/handoff/t49/oracle-round-8.md`. The two dispositions of round 7 held; the reviewer compared every failure reason the book states and every row's failed set with the logs and found them true. Three statements were wrong, two of them written by the record of round 7 itself.
+29. (P2) The audit line named nine rows as 「every row that carries a reason」, leaving out rows 7 and 11 and naming row 6, which carries none in the table. — It now names, by place, every reason that was compared; rows 7 and 11 were compared after this round.
+30. (P2) Item 27 said 「every connected case」 where the report of round 7 and the log speak of the thirteen cases beside W21. — It says thirteen.
+31. (P3) Row 14 of the plan described its mutation as 「`write_config` set to `True` without the channel」; the executor's mutation asks the channel, prints the skip notice, and returns `True` after a decline. — The cell says that.
+
+**Next:** the ninth review round, on this record.
