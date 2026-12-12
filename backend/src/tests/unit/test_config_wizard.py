@@ -1458,6 +1458,15 @@ def _padded_binding_config(gap_first: bool) -> str:
     )
 
 
+#: 任务书 §1 形态 A——引号未闭合的文件文本。
+_T60_SHAPE_A_TEXT = (
+    "llm:\n  models:\n    - name: main\n      base_url: https://h/v1\n"
+    '      api_key: "sk-live-SECRET1234567890\n'
+)
+#: 既有文件无法解析报告的前缀（与实现字面同源——只经常量引用，不在断言内重写）。
+_T60_UNPARSEABLE_REPORT_PREFIX = "既有 config.yaml 无法解析："
+
+
 class TestBackFillModelLimits:
     """back_fill_model_limits / find_entries_missing_limits 直测。"""
 
@@ -2303,6 +2312,26 @@ class TestBackFillModelLimits:
         assert report.ok is False
         assert report.written is False
         assert config.read_bytes() == original_bytes
+
+    async def test_back_fill_yaml_error_reported_by_place_not_the_line(
+        self, tmp_path: Path
+    ) -> None:
+        """Y6：引号未闭合——报告以位置渲染，密钥与出错行不入消息；文件字节不变。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        config = tmp_path / "config.yaml"
+        config.write_text(_T60_SHAPE_A_TEXT, encoding="utf-8")
+        original_bytes = config.read_bytes()
+        report = back_fill_model_limits(
+            config, non_interactive=False, dry_run=False, answers={}
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert config.read_bytes() == original_bytes
+        assert report.message.startswith(_T60_UNPARSEABLE_REPORT_PREFIX)
+        assert "line 5, column 16" in report.message
+        assert "sk-live-SECRET1234567890" not in report.message
+        assert "api_key" not in report.message
 
     async def test_back_fill_rejects_a_file_still_invalid_after_the_fill(
         self, tmp_path: Path

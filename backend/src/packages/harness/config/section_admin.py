@@ -75,6 +75,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel
 
+from packages.harness.config.validation_reason import rejection_cause, rejection_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.thread_pool import run_blocking_ops
 from packages.harness.core.time_utils import now_ms
@@ -118,11 +119,12 @@ def _read_raw_yaml_blocking(yaml_path: Path) -> dict[str, Any] | None:
     try:
         data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     except Exception as exc:
+        reason = rejection_reason(exc)
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
             message=f"既有 config.yaml 不可解析，拒绝覆写: {yaml_path}",
-            details={"path": str(yaml_path), "reason": str(exc)},
-        ) from exc
+            details={"path": str(yaml_path), "reason": reason},
+        ) from rejection_cause(exc)
     if data is None:
         return {}
     if not isinstance(data, dict):

@@ -34,7 +34,7 @@ config.yaml / extensions_config.json（结构化面：llm 模型注册表 /
 角色绑定 / 多模态回退链 / 工具清单——经 loader 运行时加载）
 ```
 
-env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）走 env；多端点结构化配置（模型注册表）走 config.yaml。文件缺失为合法状态（首次部署 / 测试 scratch CWD——保持默认值）；文件存在但解析失败为 `CONFIG_INVALID` fail loud。
+env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）走 env；多端点结构化配置（模型注册表）走 config.yaml。文件缺失为合法状态（首次部署 / 测试 scratch CWD——保持默认值）；文件存在但解析失败为 `CONFIG_INVALID` fail loud。YAML 语法错误按其位置与解析器的问题上报、绝不携带出错行的内容——消息、`details.reason` 与启动 traceback 三处一致，且解析器错误不保留为 cause。
 
 ## env 面分节（.env.example 由 `pixi run gen-examples` 自动生成）
 

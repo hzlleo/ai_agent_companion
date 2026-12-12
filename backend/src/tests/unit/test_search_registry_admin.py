@@ -18,6 +18,7 @@ web_search 子块持久化（env 已合并值整体落盘）。
 from __future__ import annotations
 
 import asyncio
+import traceback
 from pathlib import Path
 
 import pytest
@@ -435,3 +436,40 @@ class TestConcurrencyAndLoad:
             assert "test-only" not in entry.model_dump_json()
         assert state.web_search.enabled is True
         assert state.web_search.daily_budget_per_persona == 30
+
+
+#: 任务书 §1 形态 A——引号未闭合的文件文本与应给的原因文本。
+_T60_SHAPE_A_TEXT = (
+    "llm:\n  models:\n    - name: main\n      base_url: https://h/v1\n"
+    '      api_key: "sk-live-SECRET1234567890\n'
+)
+_T60_SHAPE_A_REASON = (
+    "while scanning a quoted scalar\n"
+    '  in "<unicode string>", line 5, column 16:\n'
+    "found unexpected end of stream\n"
+    '  in "<unicode string>", line 6, column 1:'
+)
+#: 搜索段加载解析失败文案的前缀（与实现字面同源——只经常量引用，不在断言内重写）。
+_T60_SEARCH_PARSE_PREFIX = "config.yaml 解析失败（搜索段加载）: "
+
+
+async def test_unparseable_yaml_reported_by_place_not_the_line(tmp_path: Path) -> None:
+    """Y5：引号未闭合（搜索段加载）——消息=前缀+位置文本；source/reason 契约；无 cause、traceback 不带密钥。"""
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text(_T60_SHAPE_A_TEXT, encoding="utf-8")
+    with pytest.raises(BusinessException) as exc_info:
+        load_search_config(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.message == _T60_SEARCH_PARSE_PREFIX + _T60_SHAPE_A_REASON
+    assert exc.details["source"] == str(yaml_path)
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == _T60_SHAPE_A_REASON
+    for leaked in (_T60_SHAPE_A_TEXT, "sk-live-SECRET1234567890", "api_key"):
+        assert leaked not in exc.message
+        assert leaked not in reason
+    assert exc.__cause__ is None
+    traceback_text = "".join(traceback.format_exception(exc))
+    assert "sk-live-SECRET1234567890" not in traceback_text
+    assert "api_key" not in traceback_text

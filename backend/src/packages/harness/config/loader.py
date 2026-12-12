@@ -63,7 +63,11 @@ from packages.harness.config.models import (
     Settings,
 )
 from packages.harness.config.multimodal_fallback_loader import record_multimodal_fallback
-from packages.harness.config.validation_reason import format_validation_reason
+from packages.harness.config.validation_reason import (
+    format_validation_reason,
+    rejection_cause,
+    rejection_reason,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging import setup_logging
 from packages.harness.llm.intimate_models import IntimateChannelConfig
@@ -161,11 +165,13 @@ def _raise_config_invalid(source: str, exc: Exception) -> NoReturn:
     校验器的输入——被校验值的头尾都在——校验器内部的拒绝文案再干净，也无法
     单独把值挡在启动期报错之外；规则以「在哪里失败、说了什么」上报。
 
-    异常链按原因分治：``ValidationError`` 以 ``from None`` 截断链——启动失败时
-    异常链会整条打到终端（Starlette 把它格式化进 ``lifespan.startup.failed``，
-    uvicorn 原样记日志），留着它作 cause 等于把那份输入再送一遍；其余异常保留
-    cause 以便定位——它们的文本来自解析器或系统，其中 YAML 语法错误会带出错
-    行的上下文（Settings 的启动期拒绝与 ``llm`` 段违规清单已作同一选择）。
+    异常链按原因分治：``ValidationError`` 与 YAML 解析异常以 ``from None``
+    截断链——前者的文本在错误旁重复校验器的输入，后者的文案由
+    :func:`format_yaml_error` 以解析器原话与出错位置渲染（从不携带出错行
+    的内容）；两者的异常链都会被 Starlette / uvicorn 在启动失败时整条打到
+    终端，留 cause 等于把同一内容再送一遍。其余异常保留 cause 以便定位，
+    文案为其 ``str(exc)``——文本来自解析器或系统且不携带行内容（Settings
+    的启动期拒绝与 ``llm`` 段违规清单已作同一选择）。
 
     Args:
         source: 配置来源描述（文件路径等）。
@@ -173,16 +179,14 @@ def _raise_config_invalid(source: str, exc: Exception) -> NoReturn:
 
     Raises:
         BusinessException: 携带来源与原因的 ``CONFIG_INVALID`` 业务异常
-            （``ValidationError`` 的异常链被截断，其余异常保留原链）。
+            （校验异常与 YAML 解析异常的异常链被截断，其余异常保留原链）。
     """
-    reason = (
-        format_validation_reason(exc, 2000) if isinstance(exc, ValidationError) else str(exc)
-    )
+    reason = rejection_reason(exc)
     raise BusinessException(
         code=ErrorCode.CONFIG_INVALID,
         details={"source": source, "reason": reason},
         message=f"配置解析失败（{source}）: {reason}",
-    ) from (None if isinstance(exc, ValidationError) else exc)
+    ) from rejection_cause(exc)
 
 
 def parse_config_text(text: str, *, source: str) -> dict[str, object]:

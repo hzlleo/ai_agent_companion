@@ -65,6 +65,7 @@ from packages.harness.config.section_admin import (
     DEFAULT_BACKUP_KEEP,
     ConfigSectionAdmin,
 )
+from packages.harness.config.validation_reason import rejection_cause, rejection_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = [
@@ -149,11 +150,12 @@ def load_search_config(
     try:
         data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     except Exception as exc:
+        reason = rejection_reason(exc)
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            message=f"config.yaml 解析失败（搜索段加载）: {exc}",
-            details={"source": str(yaml_path), "reason": str(exc)},
-        ) from exc
+            message=f"config.yaml 解析失败（搜索段加载）: {reason}",
+            details={"source": str(yaml_path), "reason": reason},
+        ) from rejection_cause(exc)
     if data is None:
         data = {}
     if not isinstance(data, dict):
