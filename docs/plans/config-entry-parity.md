@@ -13,7 +13,7 @@
 9. T53 — three places say the LLM gateway builds a client per entry; it takes the pool manager's client. **Fix:** the sentences are corrected.
 10. Tests: backend only. The wizard tests run the real `run_wizard` with redirected paths; the loader tests the real `parse_llm_config_section`. No case makes a real call.
 11. Out of this slice: `roles` coercion in `parse_model_entry` (it already refuses, naming the offending value); the loader's rejection message hint 「常见原因：能力字段缺失或不一致」; `T55` / `T56` (slice 20).
-12. Commits as landed: ledger first (`6930eff`, which also records T48's merge point), then this book (`d266bb9`), the implementation (parsing `8b9539a`, then the wizard `f1b1474`), one case strengthened (`4536ad9`), the first record (`3044813`), the README note (`f06462c`, `be1af93`); then the first review round's fixes (`4e35837`, `bf61fa1`, `b31205a`), the second round's (`3ae51cb`), the third round's (`07a5721`, `0456e2d`), the record of the fourth round (`6d5ecc9`), the record of the fifth (`12de6fa`) and the record of the sixth — this commit; the LEDGER slice record last.
+12. Commits as landed: ledger first (`6930eff`, which also records T48's merge point), then this book (`d266bb9`), the implementation (parsing `8b9539a`, then the wizard `f1b1474`), one case strengthened (`4536ad9`), the first record (`3044813`), the README note (`f06462c`, `be1af93`); then the first review round's fixes (`4e35837`, `bf61fa1`, `b31205a`), the second round's (`3ae51cb`), the third round's (`07a5721`, `0456e2d`), and from the fourth round on the review records, which change the book only (`6d5ecc9`, `12de6fa`, `8ae35f2`, `34d89cf`, and those that follow); the LEDGER slice record last.
 
 ## §0 Background and measured data
 
