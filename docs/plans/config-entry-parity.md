@@ -367,4 +367,6 @@ The executor exports the committed tree, applies one mutation at a time and comp
 30. (P2) Item 27 said 「every connected case」 where the report of round 7 and the log speak of the thirteen cases beside W21. — It says thirteen.
 31. (P3) Row 14 of the plan described its mutation as 「`write_config` set to `True` without the channel」; the executor's mutation asks the channel, prints the skip notice, and returns `True` after a decline. — The cell says that. The other twenty-one cells of the plan were then read against the executor's row definitions as well: one more was imprecise in the same way (row 8 said 「the identity set removed」; the executor disables the skip and keeps the set) and is corrected; the rest describe what the executor does.
 
-**Next:** the ninth review round, on this record.
+**Round 9 — PASS (no finding), on `9cb3886`.** The report: `.omo/handoff/t49/oracle-round-9.md`. The three dispositions of round 8 held; every cell of the plan's 「Mutation」 column describes what the executor does; §7 was read whole against the eight reports, the history and the logs, and nothing in the book was found that the tree does not support.
+
+**The pass round is round 9.** The code does not change after it: what follows is the full-chain evidence, the LEDGER entries and the pull request.
