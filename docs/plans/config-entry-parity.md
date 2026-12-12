@@ -227,7 +227,7 @@ Rows 1–16 were written before the implementation; where the observation disagr
 | 21 | an unreadable managed file goes through the confirmation | the comparison raises again | W23, W24 |
 | 22 | the declined branch reads through the loader | the raw text read again | W23 |
 
-### §3.4 Observed (main agent; the sandbox executor on the committed tree `bf61fa1`)
+### §3.4 Observed (main agent; the sandbox executor on the committed tree `07a5721`; first observed on `4536ad9`, then on `bf61fa1` with the same counts)
 
 The executor exports the committed tree, applies one mutation at a time and compares the failed set with 「must fail ∪ explained」; the real tree was untouched in every row. Baseline in the sandbox: 334 passed (264 before the slice, 70 new instances).
 
@@ -262,10 +262,10 @@ The executor exports the committed tree, applies one mutation at a time and comp
 - Row 13 stopped turning W10 red once the declined branch of the verdict reads the file through the loader (a missing file is refused cleanly instead of raising). W10 now also asserts that the refusal names the template's own fault (`index=0`), so it tells 「the template was judged」 from 「no file was there」.
 - Row 6 turned W18 red as well as its planned cases: the in-place judgement recognises a padded target only because the container strips it. W18 is a planned case of the row since.
 
-**Gates on `bf61fa1`.** The targeted command 334 passed; `lint` and `typecheck` clean; `coverage-gates` — 4304 passed in the full suite with coverage, all 24 module groups ≥ 80 %; `red-probe-gate` passes (seven probes for the new public functions, each red through assertion failures); root `gates` exit 0 (comment gates 0 violations, assertion freeze 11758 / 880, prose pins 71, the ratchets unchanged).
+**Gates on `07a5721`.** The targeted command 334 passed; `lint` and `typecheck` clean; `coverage-gates` — 4304 passed in the full suite with coverage, all 24 module groups ≥ 80 %; `red-probe-gate` passes (seven probes for the new public functions, each red through assertion failures); root `gates` exit 0 (comment gates 0 violations, assertion freeze 11758 / 880, prose pins 71, the ratchets unchanged).
 
-**By hand** (a scratch copy of `bf61fa1` exported with `git archive`, its own environment, the real templates; scripts outside the repository).
-- `--non-interactive` over a preserved `config.yaml` with a gap entry and a non-mapping member: 「已跳过覆写（未确认）」, then exit 1 with 「config.yaml 存在能力字段之外的缺陷（回填无法修复），已中止（未提问、未写盘）」 and the loader's reason (`index=1`); the three files untouched.
+**By hand** (a scratch copy of `07a5721` exported with `git archive`, its own environment, the real templates; scripts outside the repository).
+- `--non-interactive` over a preserved `config.yaml` with a gap entry and a non-mapping member: 「已跳过覆写（未确认）」, then exit 1 with 「config.yaml 存在缺口条目之外的缺陷（回填无法修复），已中止（未提问、未写盘）」 and the loader's reason (`index=1`); the three files untouched.
 - `--dry-run --non-interactive` over a preserved file with a nameless gap entry: exit 1 with the pre-check's own reason, not the gap list; the three files untouched.
 - The interactive path over a preserved file whose gap entry is one object in two positions (a YAML anchor), driven with injected answers and the real endpoint probe against a closed loopback port: one probe target (「端点未报告 max_model_len（ConnectError）」), both positions filled with 8192 / 7168 / 1024, the `.bak` left, the other two files written, stdin never touched.
 - `--non-interactive` as a first run: exit 0, the three files written, `config.yaml` equal to the template; a dry run over that state: exit 0, no gap reported.
