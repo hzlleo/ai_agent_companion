@@ -22,9 +22,12 @@ CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；
 缺口条目统一不可修复预检（缺项以占位三元组填满后按注册表同一条目规则
 预检，models 与回退链两级同规则——无名条目 / 角色面被拒 / 校验失败落在
 问询够不着的位置均不进入问询；占位值自身引发的规则违反按可修复放行）
-→ 最大输出已有的缺口条目按补齐后的形态原位复判（回填只问缺项、改不了
-已有数值：回退链条目必须能够生成、输出为 0 的条目不能绑定生成角色、已有
-数值之间的一致性规则现在就能定论）。裁决不打印、不查端点、不问询、不写
+→ 每个缺口条目按补齐后的形态原位复判（回填只问缺项、改不了已有数值：
+缺的最大输出依次以 0 与最小可生成值（条目缺省 ``max_tokens``，未设置时
+1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位——首个被
+加载器接受的候选即放行，全部候选被拒即以最后一个候选的原因拒绝：此前
+候选败于输出 0 的规则（回退链条目必须能够生成、输出为 0 的条目不能绑定
+生成角色），最后候选败于候选数值）。裁决不打印、不查端点、不问询、不写
 任何文件、不区分模式；另两个入口：:func:`judge_back_fill_text`（向导裁决
 「将要写盘的渲染文本」）与 :func:`judge_back_fill_file`（裁决盘上文件——
 读不了 / 解析不了一律拒绝）。
@@ -91,6 +94,7 @@ from packages.harness.config.models import LlmEndpointConfig
 from packages.harness.config.wizard_ui import _print_info
 from packages.harness.core.errors import BusinessException
 from packages.harness.core.time_utils import now_ms
+from packages.harness.llm.llm_models import ChatRequestParams
 from packages.harness.llm.model_catalog import (
     CatalogOutcome,
     CatalogProbe,
@@ -683,19 +687,54 @@ def _validation_failure_is_unfixable(exc: ValidationError, gap: EntryLimitsGap) 
     )
 
 
-def _filled_copy(gap: EntryLimitsGap, raw_entry: dict[str, object]) -> dict[str, object]:
-    """最大输出已有的缺口条目的补齐拷贝（原位复判用）。
+def _output_candidates(raw_entry: dict[str, object]) -> list[object]:
+    """缺口条目的最大输出候选值（升序——0 在前、最小可生成值在后）。
 
-    已有数值原样保留；缺的最大输入取 1，缺的最大上下文取
+    最大输出已有即唯一候选（原样保留——只读已有数值的规则按它裁决）；
+    缺项时两个候选：先 0（输出为 0 仅限 embed 专用、不被生成绑定指名且
+    非回退链条目——不合资格的条目由注册表自身的规则在裁决时拒绝，先试
+    它不会放行任何补不上的条目），再最小可生成值——条目缺省
+    ``max_tokens`` 有值时取它（经 :class:`ChatRequestParams` 校验读取，
+    与注册表同一读取面），否则 1：能生成的输出里它最小，给求和规则留出
+    的余地最大，且天然满足缺省 ``max_tokens`` 不得超过最大输出的规则。
+
+    前提：不可修复预检已先拒绝 ``default_params`` 形态非法的条目——读取
+    候选时它要么缺席 / 为 None，要么可经 :class:`ChatRequestParams` 校验
+    （此处的校验异常没有调用方接住，依赖该前提）。
+
+    Args:
+        raw_entry: 缺口条目原始 dict（不可修复预检已通过）。
+
+    Returns:
+        候选值列表（非空——最大输出已有时恰一个，缺项时恰两个）。
+    """
+    if raw_entry.get("max_output_tokens") is not None:
+        return [raw_entry["max_output_tokens"]]
+    params = raw_entry.get("default_params")
+    if isinstance(params, Mapping):
+        validated = ChatRequestParams.model_validate(params)
+        if validated.max_tokens is not None:
+            return [0, validated.max_tokens]
+    return [0, 1]
+
+
+def _filled_copy(
+    gap: EntryLimitsGap, raw_entry: dict[str, object], output_tokens: object
+) -> dict[str, object]:
+    """缺口条目的补齐拷贝（原位复判用——候选拷贝按补齐后的形态受检）。
+
+    已有数值原样保留；缺的最大输入取 1，缺的最大输出取 ``output_tokens``
+    （候选值——见 :func:`_output_candidates`），缺的最大上下文取
     :data:`_IN_PLACE_CONTEXT_PLACEHOLDER`——只补缺项。于是只读已有数值的
     规则（输出为 0 的三条：仅限 embed 专用 / 不得绑定生成角色 / 回退链条目
-    必须能够生成；条目级缺省 ``max_tokens`` 不得超过最大输出）与已有数值
+    必须能够生成；条目级缺省 ``max_tokens`` 不得超过最大输出）与补齐数值
     之间的求和规则，按补齐后的形态受检；上下文缺项时求和规则恒有解，
     不会误判。
 
     Args:
-        gap: 缺项记录（``max_output_tokens`` 不在其中）。
+        gap: 缺项记录。
         raw_entry: 缺口条目原始 dict。
+        output_tokens: 缺的最大输出取的候选值（输出已有时不读该参数）。
 
     Returns:
         补齐后的拷贝。
@@ -703,9 +742,51 @@ def _filled_copy(gap: EntryLimitsGap, raw_entry: dict[str, object]) -> dict[str,
     filled = dict(raw_entry)
     if "max_input_tokens" in gap.missing:
         filled["max_input_tokens"] = 1
+    if "max_output_tokens" in gap.missing:
+        filled["max_output_tokens"] = output_tokens
     if "max_context_length" in gap.missing:
         filled["max_context_length"] = _IN_PLACE_CONTEXT_PLACEHOLDER
     return filled
+
+
+def _fill_refusal(
+    data: Mapping[str, object],
+    gap_pairs: list[tuple[EntryLimitsGap, dict[str, object]]],
+    config_path: Path,
+    gap: EntryLimitsGap,
+    raw_entry: dict[str, object],
+) -> str | None:
+    """单个缺口条目的候选补齐裁决（首个被加载器接受的候选即放行）。
+
+    逐候选构建补齐拷贝（:func:`_filled_copy`）并以
+    :func:`_fault_outside_gaps` 原位裁决：首个候选被接受（返回 None）即
+    该条目存在问询可能补上的数值，搜索以 None 结束；全部候选被拒即条目
+    已有的数值排除了任何应答，返回**最后一个**候选的原因——此前的候选
+    败于输出 0 的规则（仅限 embed 专用 / 不得绑定生成角色 / 回退链条目
+    必须能够生成），最后的候选败于候选数值自身（求和规则 / 缺省
+    ``max_tokens`` 规则）：后者才定位「为何补不上」。
+
+    Args:
+        data: config.yaml 顶层 mapping（``llm`` 段必须已是 mapping）。
+        gap_pairs: ``(缺口记录, 原始条目引用)`` 配对（身份剔除依据）。
+        config_path: 目标 config.yaml 路径（进入加载器拒绝的来源标注）。
+        gap: 当前缺口记录。
+        raw_entry: 当前缺口条目原始 dict。
+
+    Returns:
+        全部候选被拒时的原因文本（None = 存在被接受的候选——问询可继续）。
+    """
+    refusal: str | None = None
+    for candidate in _output_candidates(raw_entry):
+        refusal = _fault_outside_gaps(
+            data,
+            gap_pairs,
+            config_path,
+            {id(raw_entry): _filled_copy(gap, raw_entry, candidate)},
+        )
+        if refusal is None:
+            return None
+    return refusal
 
 
 def _judge_back_fill(
@@ -780,25 +861,20 @@ def _judge_back_fill(
         unfixable_reason = _pre_check_unfixable_reason(gap, raw_entry)
         if unfixable_reason is not None:
             return _abort_report(gaps, unfixable_reason), []
-        if "max_output_tokens" not in gap.missing:
-            # 最大输出已有的缺口条目：回填只问缺项、改不了它——按补齐后的
-            # 形态原位复判，只读已有数值的规则现在就能定论。
-            kept_reason = _fault_outside_gaps(
-                data,
-                gap_pairs,
-                config_path,
-                {id(raw_entry): _filled_copy(gap, raw_entry)},
+        # 全部缺口条目都按补齐后的形态原位复判、与点名它的绑定同裁——
+        # 回填只问缺项，条目已有的数值就此定论；任何候选拷贝都被拒的
+        # 条目首问前拒绝（问询没有可补的数值）。
+        kept_reason = _fill_refusal(data, gap_pairs, config_path, gap, raw_entry)
+        if kept_reason is not None:
+            return (
+                _abort_report(
+                    gaps,
+                    "条目已有的能力数值回填改变不了（回填只补缺项），补齐后仍被"
+                    f"注册表规则拒绝，已中止（未提问、未写盘）：\n  - {gap.describe()}\n"
+                    f"  原因：{kept_reason}",
+                ),
+                [],
             )
-            if kept_reason is not None:
-                return (
-                    _abort_report(
-                        gaps,
-                        "条目已有的能力数值回填改变不了（回填只补缺项），补齐后仍被"
-                        f"注册表规则拒绝，已中止（未提问、未写盘）：\n  - {gap.describe()}\n"
-                        f"  原因：{kept_reason}",
-                    ),
-                    [],
-                )
 
     return BackFillReport(ok=True, gaps=gaps, written=False, message=""), gap_pairs
 
@@ -815,9 +891,12 @@ def judge_back_fill(
     :func:`judge_back_fill_text` 的标签给出）；有缺项时先判「缺口条目之外」
     （裁决细节见 :func:`_fault_outside_gaps`——拷贝被拒即存在问询无法
     修复的缺口之外缺陷）；再对全部缺口条目统一做不可修复预检（细节见
-    :func:`_pre_check_unfixable_reason`——任一条目不可修复即拒绝）；最大
-    输出已有的缺口条目再按补齐后的形态原位复判——回填只问缺项，已有数值
-    决定的规则现在就能定论，复判被拒即拒绝。全部通过即返回 ``ok=True``
+    :func:`_pre_check_unfixable_reason`——任一条目不可修复即拒绝）；每个
+    缺口条目再按补齐后的形态原位复判——回填只问缺项、改不了已有数值：
+    缺的最大输出依次以 0 与最小可生成值（条目缺省 ``max_tokens``，未设置
+    时 1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位，首个
+    被加载器接受的候选即放行，全部候选被拒即以最后一个候选的原因拒绝。
+    全部通过即返回 ``ok=True``
     携带缺口清单：有缺口
     时 ``message`` 为空（问询可以开始），无缺口时 ``message`` 为「全部条目
     均已携带能力字段」。
@@ -948,7 +1027,9 @@ def back_fill_model_limits(
     流程：读文件（loader 纯函数——解析失败即失败返回）→ :func:`judge_back_fill`
     只读裁决（三种模式共用的同一个裁决函数——``llm`` 段 mapping、缺项
     检测、无缺项时整段经加载器校验、缺口条目之外的缺陷、全部缺口条目
-    统一不可修复预检（最大输出已有的缺口条目另按补齐后的形态原位复判）；
+    统一不可修复预检（每个缺口条目再按补齐后的形态原位复判——缺的最大
+    输出依次以 0 与最小可生成值（缺省 ``max_tokens``，未设置时 1）为
+    候选拷贝裁决，首个被加载器接受的候选即放行、全部候选被拒即拒绝）；
     拒绝或无缺项即按裁决返回——dry-run 与非交互模式
     因此同样被不可修复条目拦下，问询之前的全部中止理由集中在裁决一处）
     → dry-run
