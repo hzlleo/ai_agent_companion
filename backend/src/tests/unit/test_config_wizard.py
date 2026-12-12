@@ -4142,9 +4142,9 @@ class TestWizardBackFillIntegration:
         assert not (tmp_path / "w.json").exists()
 
     async def test_run_wizard_judges_the_generated_config_before_writing_it(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
-        """无既有 config.yaml、模板自带非 mapping 成员：写盘前裁决计划渲染文本——零写盘退出 1。"""
+        """无既有 config.yaml、模板自带非 mapping 成员：写盘前裁决计划渲染文本（拒绝点名模板里的那处缺陷）——零写盘退出 1。"""
         _out_env, out_yaml = _redirect_wizard_files(tmp_path, monkeypatch, "placeholder")
         (tmp_path / "tpl.yaml").write_text(
             "llm:\n  models:\n    - not-a-mapping\nserver:\n  host: 127.0.0.1\n",
@@ -4160,6 +4160,8 @@ class TestWizardBackFillIntegration:
         assert not (tmp_path / "w.env").exists()
         assert not (tmp_path / "w.json").exists()
         assert _PROBE_TARGETS == []
+        # 拒绝来自模板文本自身（加载器拒绝了它的第 0 个成员），不是「盘上没有文件」
+        assert "index=0" in capsys.readouterr().out
 
     async def test_run_wizard_judges_the_generated_config_when_the_overwrite_is_approved(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
