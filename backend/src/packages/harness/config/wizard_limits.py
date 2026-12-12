@@ -645,7 +645,7 @@ def _pre_check_unfixable_reason(
     except ValidationError as exc:
         if _validation_failure_is_unfixable(exc, gap):
             return (
-                "条目存在回填无法修复的缺陷（校验失败指向能力字段之外），已中止（未写盘）：\n"
+                "条目存在回填无法修复的缺陷（校验失败落在问询够不着的位置），已中止（未写盘）：\n"
                 f"  - {gap.describe()}\n  原因：{format_validation_reason(exc, 300)}"
             )
         # 占位三元组在既有字段组合下可能引发规则违反——那是可修复面
@@ -864,6 +864,13 @@ def judge_back_fill_text(
     return judge_back_fill(data, config_path=config_path)
 
 
+def _unreadable_file_report(exc: BusinessException) -> BackFillReport:
+    """既有 config.yaml 读不了 / 解析不了时的拒绝报告（两个读盘入口共用同一句）。"""
+    return BackFillReport(
+        ok=False, written=False, message=f"既有 config.yaml 无法解析：{_describe_rejection(exc)}"
+    )
+
+
 def judge_back_fill_file(config_path: Path) -> BackFillReport:
     """盘上 config.yaml 的只读裁决（读不了 / 解析不了一律拒绝并点名「既有」）。
 
@@ -882,11 +889,7 @@ def judge_back_fill_file(config_path: Path) -> BackFillReport:
     try:
         data = load_config_structures(config_path)
     except BusinessException as exc:
-        return BackFillReport(
-            ok=False,
-            written=False,
-            message=f"既有 config.yaml 无法解析：{_describe_rejection(exc)}",
-        )
+        return _unreadable_file_report(exc)
     return judge_back_fill(data, config_path=config_path)
 
 
@@ -991,11 +994,7 @@ def back_fill_model_limits(
     try:
         data = load_config_structures(config_path)
     except BusinessException as exc:
-        return BackFillReport(
-            ok=False,
-            written=False,
-            message=f"既有 config.yaml 无法解析：{_describe_rejection(exc)}",
-        )
+        return _unreadable_file_report(exc)
 
     # 三种模式共用的只读裁决（:func:`judge_back_fill` 的本体——裁决与
     # 缺口配对出自同一次收集）：拒绝或无缺项即按裁决返回——dry-run 与
