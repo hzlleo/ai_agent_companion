@@ -112,7 +112,7 @@ The three places say what the gateway does: it builds an `LlmHttpClient` per cal
 
 - `docs/backend/config.md`: the entry field table gains a paragraph on shapes (a non-string shape of a string field, a fractional or non-numeric `concurrency` and a non-boolean `multimodal` are refused at load, the same under `models` and under the fallback levels; a number meant as text is quoted); the role resolution chain says a binding target is compared like an entry name; the back-fill section says the real run judges before it writes and that the three modes share the verdict. (The sentence 「条目名去除首尾空白，绑定目标取其字符串本身」 lives in the docstring of `_fault_outside_gaps`, not in the document; the first implementer corrected it there.)
 - `docs/backend/pools.md:62`: the corrected sentence.
-- `README.md`, the 「升级注意」 paragraph: a config that relied on a null or numeric `api_key_env` / `base_url` / `model` is refused at startup and names the field.
+- `README.md`, the 「升级注意」 paragraphs: the real run judges before it writes, and the two modes that read no stdin refuse an unfixable entry too; and the upgrade note names every startup refusal the slice introduces — a null or numeric `provider` / `base_url` / `api_key_env` / `model`, a non-boolean `multimodal`, a fractional or non-numeric `concurrency`, and a padded binding target on a zero-output entry.
 - The docstrings of `parse_model_entry`, `run_wizard` (steps 6 and 7), the wizard module docstring, `write_config_files`, `back_fill_model_limits`, `_collect_gap_pairs`, `_fault_outside_gaps`; the comment at `manager.py:123`.
 
 ## §2 Implementation checklist
