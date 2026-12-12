@@ -770,7 +770,7 @@ def _judge_back_fill(
         return (
             _abort_report(
                 gaps,
-                "config.yaml 存在能力字段之外的缺陷（回填无法修复），"
+                "config.yaml 存在缺口条目之外的缺陷（回填无法修复），"
                 f"已中止（未提问、未写盘）：\n  原因：{outside_reason}",
             ),
             [],

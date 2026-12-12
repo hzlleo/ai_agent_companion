@@ -2,7 +2,7 @@
 
 ## Summary (12 lines)
 
-1. Scope: ledger T49–T54 (all P3; found in the reviews of T47 and T48, reproduced and registered by the main agent). Six defects in `backend/src/packages/harness/config/` and one stale sentence about the pools.
+1. Scope: ledger T49–T54 (all P3; found in the reviews of T47, reproduced and registered by the main agent). Five defects in `backend/src/packages/harness/config/` and one stale sentence about the pools.
 2. No new decision by the owner: the rows were registered with the fix method left to this slice; the fixes below follow the registered directions (「与回退链两级同口径」「按对象身份去重」「裁决提到写任何文件之前」「改准 docstring」; for the binding target the row offers stripping or refusing, and this book strips).
 3. T49 / T52 — `parse_model_entry` stringifies raw values before the model sees them: `base_url: null` becomes the string `"None"`, `model: 7` becomes `"7"`, `api_key_env: null` becomes a declared variable named `"None"` that receives the runtime fallback key — all accepted by the loader, while the same shapes on a fallback level are refused. **Fix:** `parse_model_entry` hands the raw values to pydantic, which refuses every non-string shape (`string_type`) for both sections alike.
 4. The same constructor coerced three more fields (`provider` with `str()`, `concurrency` with `int()`, `multimodal` with `bool()`): `concurrency: 2.5` became 2, `concurrency: "abc"` and `concurrency: "8.0"` escaped as bare `ValueError`s, `multimodal: "false"` became `True`. Same root cause, same fix — the raw value goes to the model, which reads `concurrency` as an integer and `multimodal` as a boolean by its own rules (measured in §0.2).
@@ -336,4 +336,8 @@ The executor exports the committed tree, applies one mutation at a time and comp
 15. (P3) The unreadable-file report was written twice, in `judge_back_fill_file` and in `back_fill_model_limits`. — One private constructor, `_unreadable_file_report`.
 16. (Book) §1.6 and §5 said the README names `concurrency: "8.0"` among the changes that do not fail; it names the binding target instead. — The book now says what the README says.
 
-**Next:** the third review round, on the tree that carries these three corrections.
+**Round 3 — PASS (P3 1), on `3ae51cb`.** The report: `.omo/handoff/t49/oracle-round-3.md`. The three dispositions of round 2 held; the correction commit touched exactly the two files it names.
+17. (P3) The refusal of the outside judgement said 「存在能力字段之外的缺陷」; it also fires for a complete entry whose sole defect is a capability-field rule (the sum rule), so the heading contradicted the reason printed beneath it. — The heading now says 「存在缺口条目之外的缺陷」, the name the documents and the docstrings already used. The wording is older than this slice (T47); its book quotes the old sentence as what T47 shipped.
+18. (Book) The Summary said the six items were found in the reviews of T47 and T48, and counted six defects plus one sentence. — All six come from T47's reviews: five defects and one sentence.
+
+**Next:** the fourth review round, on the tree that carries these two corrections.
