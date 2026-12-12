@@ -36,7 +36,7 @@ The dialog (`ModelEntryDialog.tsx`) and its typed form model (`modelsFormModel.t
 - `registry_admin.py` builds a `BusinessException(code=VALIDATION_ERROR, details={"name": …, "reason": str(exc)[:300]})` at three sites: `_build_container_or_reject` (363-368, message 「角色绑定与条目能力字段冲突」), `create_entry` (414-419) and `update_entry` (491-496) (message 「模型条目能力字段非法」). The status is 422 and the body is the `ResultDTO` envelope with `data` = the details (`app/middleware/error_handler.py:44-73`).
 - `validation_exception_handler` (`error_handler.py:76-112`) builds the 400 path's `data.errors` inline: `[{loc, msg, type}]` from `exc.errors()`.
 - FastAPI's `RequestValidationError` (`fastapi.exceptions`, 0.162.4) derives from `ValidationException`, not from pydantic's `ValidationError`, and its `errors()` is typed `Sequence[Any]`. `pydantic.ErrorDetails` is not importable in pydantic 2.14.3; `pydantic_core.ErrorDetails` is (probe). The repository imports from `pydantic_core` directly in two modules (`voice/realtime_models.py:37`, `tools/extension_tools.py:58`).
-- The three entry rules (`model_entry.py:142-170`) raise `ValueError` inside a model validator. Probe: pydantic reports each as `{"type": "value_error", "loc": [], "msg": "Value error, <the rule's sentence>", "ctx": {"error": "<the same sentence>"}}` and adds the whole entry under `input`. A field-bound violation is `{"type": "greater_than_equal", "loc": ["max_input_tokens"], "msg": "Input should be greater than or equal to 1"}`. `str(exc)[:300]` starts `1 validation error for LlmModelEntry\n  Value error, max_input_tokens + max_output_tokens 不得超过 max_context_length [type=value_error, input_value={…` — a dump of the entry, cut mid-way.
+- The three entry rules (`model_entry.py:142-170`) raise `ValueError` inside a model validator. Probe: pydantic reports each as `{"type": "value_error", "loc": [], "msg": "Value error, <the rule's sentence>", "ctx": {"error": "<the same sentence>"}}` and adds the whole entry under `input`. A field-bound violation is `{"type": "greater_than_equal", "loc": ["max_input_tokens"], "msg": "Input should be greater than or equal to 1"}`. `str(exc)[:300]` for the sum rule is pydantic's own text, 274–295 characters for the three rules: it elides the entry's dump itself to its first and its last two dozen characters — `input_value={'name': 'main', 'provide... 'max_output_tokens': 5}, input_type=dict` — and ends with pydantic's documentation URL; `[:300]` shortens none of the three and only caps a longer text.
 - `ModelEntryUpdateDTO` (`registry_admin_dtos.py`): the three are `int | None = None`; absent or null means unchanged (the docstring; the merge at `registry_admin.py:477-482`). A blank or an out-of-range number in the request body fails the DTO's own bounds and takes the 400 path.
 - Tests: `test_models_api.py` asserts `data["name"]` for the 422 cases (688-709, 780-803, 838-859, 862-888) and nothing about `reason`; `test_app_error_handler.py:122-139` pins the 400 shape (`loc`, `type`). `cd backend && pixi run pytest src/tests/unit/test_models_api.py src/tests/unit/test_app_error_handler.py src/tests/unit/test_core_errors.py src/tests/unit/test_config_model_entry.py src/tests/unit/test_config_section_admin.py -q --asyncio-mode=auto -p no:cacheprovider` → 118 passed on `af2ca1d`.
 - Two refusals stay reachable after the console validates all three numbers: (a) the entry's stored `default_params.max_tokens` is above the new output — the dialog does not edit `default_params`; (b) an explicit `role_bindings` entry in config.yaml names this entry with a generating role while the entry is saved with output 0 (`models.py:1943`).
@@ -64,7 +64,7 @@ The dialog (`ModelEntryDialog.tsx`) and its typed form model (`modelsFormModel.t
 
 - The three labels come from `CAPABILITY_LABELS`.
 - The three inputs carry one placeholder each, the same in both modes: `提示 + 补全的上限` / `提示侧上限` / `生成侧上限（0 仅限 embed 专用）`. 「留空 = 保持不变」 goes.
-- On a server error both handlers render the readable hint of §1.5 beside the message.
+- Both handlers report a failure through one module-level function, `toastSubmitError(toast, error)`: the `ApiError`, the hint of §1.5, then `` toast.error(`${apiError.message}${hint === '' ? '' : `（${hint}）`}`) ``. **Why one function:** the first implementation wrote the clause twice, once per handler, and only the edit copy had a case that could fail — although a whole-entry refusal is reachable in create mode too (an embed-only entry with output 0, named by a dangling generating binding), the create handler's cases, a 409 without `errors` and a 400 with one field-located item, render identically through the old suffix. The first review round found it (§7). The clause now has one home, and each handler's wiring has its own case (D3, D6).
 - The component's JSDoc (44-49) no longer says 「编辑留空 = 不变」.
 
 ### §1.3 The server carries the structure beside the prose
@@ -82,7 +82,7 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 
 ### §1.5 The console renders the structure (`errorDetails.ts`, the dialog)
 
-- `apiErrorDetailHint(error: ApiError): string`: every well-formed item of `details.errors` as text — a non-empty path → `${formatFieldLoc(loc)}: ${msg}`; an empty path, a rule about the whole object → `msg`; items joined with `；`; `''` when the list is absent or malformed. `apiErrorFieldSuffix` keeps serving the pages that use it through the same reader: for every list the server sends, whose items are all well-formed, its output is identical; a list whose first item is malformed now yields the first well-formed item instead of nothing.
+- `apiErrorDetailHint(error: ApiError): string`: every well-formed item of `details.errors` as text — a non-empty path → `${formatFieldLoc(loc)}: ${msg}`; an empty path, a rule about the whole object → `msg`; items joined with `；`; `''` when the list is absent or malformed. `apiErrorFieldSuffix` keeps serving the pages that use it through the same reader: for every list the server sends, whose items are all well-formed, its output is identical; a list that mixes well-formed and malformed items now yields the first well-formed item instead of nothing — a shape the server cannot send, since every item is built by the model.
 - The dialog: `` toast.error(`${apiError.message}${hint === '' ? '' : `（${hint}）`}`) ``.
 - **What an operator sees:** 「模型条目能力字段非法（Value error, default_params.max_tokens 不得超过 max_output_tokens）」 and 「角色绑定与条目能力字段冲突（Value error, 输出为 0 的条目不能绑定生成角色: [('chat', 'x')]）」.
 - **Why not under the field:** every refusal the console can reach after its own validation is a rule about the whole entry (`loc: []`). A field-located error on this form comes only from the DTO's bounds, which the 400 path already locates — and the hint shows it as `max_output_tokens: Input should be greater than or equal to 0`. No reachable refusal names one field, so nothing maps errors onto inputs.
@@ -161,6 +161,7 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 | D3 (new) `a refusal about the whole entry shows its rule beside the message` | the edit dialog; PUT answers 422 with `data = {name: 'main', reason: '1 validation error for LlmModelEntry …', errors: [{loc: [], msg: 'Value error, default_params.max_tokens 不得超过 max_output_tokens', type: 'value_error'}]}` | one toast whose text is 「模型条目能力字段非法（Value error, default_params.max_tokens 不得超过 max_output_tokens）」 |
 | D4 (new) `a request-validation refusal names its field` | the create dialog, filled valid; POST answers 400 with `data = {errors: [{loc: ['body', 'max_output_tokens'], msg: 'Input should be greater than or equal to 0', type: 'greater_than_equal'}]}` | the toast text is 「请求校验失败（max_output_tokens: Input should be greater than or equal to 0）」 |
 | D5 (existing) `创建重名（409）→ toast 呈现后端 message` | 409 with `data = {name: 'main'}` | unchanged: the toast is the bare message — a payload without `errors` gives no hint |
+| D6 (new) `create: a refusal about the whole entry shows its rule beside the message` | the create dialog filled as the arrangement that can be refused this way — name `aux`, roles embed only, output `0`; POST answers 422 with `errorResult('角色绑定与条目能力字段冲突', 'VALIDATION_ERROR', { name: 'aux', reason: '1 validation error for LlmConfig …', errors: [{ loc: [], msg: "Value error, 输出为 0 的条目不能绑定生成角色: [('dream', 'aux')]", type: 'value_error' }] })` | one toast whose text is exactly `角色绑定与条目能力字段冲突（Value error, 输出为 0 的条目不能绑定生成角色: [('dream', 'aux')]）` |
 
 **Frontend — `errorDetails.test.ts`**
 
@@ -181,7 +182,7 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 | 4 | the update body carries the three numbers | `formToUpdateRequest` without `max_output_tokens` | F8, D `编辑保存：roles=[] 清空声明（解绑语义）→ 成功 toast` |
 | 5 | the create body carries the three numbers | `formToCreateRequest` without `max_output_tokens` | F7, D `submits the three limits on a valid create` |
 | 6 | no leave-blank placeholder | the edit-mode placeholder 「留空 = 保持不变」 is back | D2 |
-| 7 | the dialog shows the rule of a refusal | the dialog toasts `apiErrorFieldSuffix` again | D3 |
+| 7 | the shared function shows the hint | `toastSubmitError` toasts `apiErrorFieldSuffix` again | D3, D6 |
 | 8 | a rule about the whole entry is shown | `apiErrorDetailHint` returns `''` for an empty path | E1, D3 |
 | 9 | every error is shown | `apiErrorDetailHint` returns only the first item | E1 |
 | 10 | an entry refusal carries `errors` | the key dropped at the create and update sites | B1, B2, B4, B5 |
@@ -191,6 +192,8 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 | 14 | an item's `loc` is the error's own | the builder returns `[]` for every item | B6, B7, `test_validation_error_missing_query_400` |
 | 15 | every error becomes an item | the builder returns only the first | B6 (the two-violation arrangement) |
 | 16 | the 400 path is built by the shared function | the handler drops `type` from its items | B7, `test_validation_error_missing_query_400` |
+| 17 | the create handler reports through the shared function | the create handler toasts the bare `apiError.message` | D6 |
+| 18 | the edit handler reports through the shared function | the edit handler toasts the bare `apiError.message` | D3 |
 
 ### §3.4 Observed (main agent; the sandbox executors on the committed tree `1f125a3`)
 
@@ -239,7 +242,7 @@ The root gates refused the first form of B3: `「不能绑定生成角色」 in 
 
 1. **An operator who relied on 「留空 = 不变」 to leave a number alone.** The edit dialog prefills every number; leaving the prefilled value alone keeps it. Clearing it now stops the save with a reason under the field.
 2. **A blank that reaches a builder despite the precondition is sent as `0`.** The dialog is the only caller and validates first; the precondition is stated at the builder (§1.1).
-3. **`reason` keeps a truncated dump of the entry.** It holds the entry's fields as pydantic prints them — no key material (the entry carries a variable name, not a key). It stays for compatibility (§1.7, reading 3).
+3. **`reason` keeps pydantic's text of the refusal.** It shows the entry's name and the last two dozen characters of its dump, as pydantic elides them, and pydantic's documentation URL — no key material (the entry carries a variable name, not a key) and, given the field order, neither `base_url` nor `api_key_env`. It stays for compatibility (§1.7, reading 3).
 4. **pydantic's 「Value error, 」 prefix stays in the hint** (§1.4). Outside this slice's ask; three ways before the owner (§1.7, reading 2).
 5. **No gate covers `BusinessException.details`.** The shape of `errors` is pinned by B1-B7 and the document, not by a schema gate.
 6. **The models page's toast for a 409 (delete guard) does not change:** `extractBoundRoles` reads `details.bound_roles`, which this slice does not touch.

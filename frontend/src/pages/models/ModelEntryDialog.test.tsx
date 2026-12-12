@@ -130,6 +130,45 @@ describe('ModelEntryDialog（创建）', () => {
     ).toBeInTheDocument()
   })
 
+  it('create: a refusal about the whole entry shows its rule beside the message', async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.post(`${BACKEND_ORIGIN}/models/entries`, () =>
+        HttpResponse.json(
+          errorResult('角色绑定与条目能力字段冲突', 'VALIDATION_ERROR', {
+            name: 'aux',
+            reason: '1 validation error for LlmConfig …',
+            errors: [
+              {
+                loc: [],
+                msg: "Value error, 输出为 0 的条目不能绑定生成角色: [('dream', 'aux')]",
+                type: 'value_error',
+              },
+            ],
+          }),
+          { status: 422 },
+        ),
+      ),
+    )
+    renderWithProviders(
+      <ModelEntryDialog open onOpenChange={() => undefined} mode="create" entry={null} />,
+    )
+    await screen.findByRole('heading', { name: '新建模型条目' })
+    await user.type(screen.getByLabelText(/条目名（唯一标识）/), 'aux')
+    await user.type(screen.getByLabelText('API 基础 URL'), 'http://127.0.0.1:9100/v1')
+    await user.type(screen.getByLabelText('模型名'), 'aux-model')
+    await user.type(screen.getByLabelText('上下文总长（token）'), '8192')
+    await user.type(screen.getByLabelText('最大输入（token）'), '8192')
+    await user.type(screen.getByLabelText('最大输出（token）'), '0')
+    await user.click(screen.getByRole('checkbox', { name: '向量化' }))
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    expect(
+      await screen.findByText(
+        "角色绑定与条目能力字段冲突（Value error, 输出为 0 的条目不能绑定生成角色: [('dream', 'aux')]）",
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('全字段交互：provider / api_key_env / 并发 / 多模态 + 取消关闭', async () => {
     const user = userEvent.setup()
     let closed = false

@@ -43,6 +43,16 @@ function fieldError(errors: ModelEntryFormErrors, key: string): string | null {
 }
 
 /**
+ * 服务端拒绝保存时的 toast：message 之外呈现其结构化校验错误（字段路径或
+ * 整体规则）；载荷没有 errors 时只有 message。创建与更新两个处理器共用。
+ */
+function toastSubmitError(toast: ReturnType<typeof useToast>, error: unknown): void {
+  const apiError = toApiError(error)
+  const hint = apiErrorDetailHint(apiError)
+  toast.error(`${apiError.message}${hint === '' ? '' : `（${hint}）`}`)
+}
+
+/**
  * 模型条目创建 / 编辑对话框：typed 表单（name 编辑期只读 / base_url
  * http(s) 校验 / 三个能力字段——创建与编辑均必填、留空即报错 / 五角色
  * 勾选 / concurrency 三态——留空=不变或全局默认、勾选重置=显式 null）。
@@ -83,11 +93,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
           toast.success(`模型条目「${form.name.trim()}」已创建（注册表现存 ${state.entries.length} 条）`)
           onOpenChange(false)
         },
-        onError: (error) => {
-          const apiError = toApiError(error)
-          const hint = apiErrorDetailHint(apiError)
-          toast.error(`${apiError.message}${hint === '' ? '' : `（${hint}）`}`)
-        },
+        onError: (error) => toastSubmitError(toast, error),
       })
       return
     }
@@ -98,11 +104,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
           toast.success(`模型条目「${form.name}」已更新`)
           onOpenChange(false)
         },
-        onError: (error) => {
-          const apiError = toApiError(error)
-          const hint = apiErrorDetailHint(apiError)
-          toast.error(`${apiError.message}${hint === '' ? '' : `（${hint}）`}`)
-        },
+        onError: (error) => toastSubmitError(toast, error),
       },
     )
   }
