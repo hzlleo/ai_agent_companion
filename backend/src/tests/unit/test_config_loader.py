@@ -723,3 +723,95 @@ async def test_loader_loads_when_limit_env_values_are_blank(
     _write_config(tmp_path, yaml_payload=_sample_llm_payload())
     config = load_config_yaml(config_dir=tmp_path)
     assert config.models[0].name == "main"
+
+
+async def test_both_sections_refuse_a_null_base_url(tmp_path: Path) -> None:
+    """base_url 为 null：models 条目与回退链级同被拒绝（两级同口径）。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={"llm": {"models": [_model_entry_raw("probe", base_url=None)]}},
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    assert entries == [{"name": "probe", "index": 0, "reason": entries[0]["reason"]}]
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert "base_url" in reason
+
+    payload = _sample_llm_payload()
+    fallback = payload["llm"]["multimodal_fallback"]
+    assert isinstance(fallback, dict)
+    fallback["local"] = {"name": "lv", "base_url": None, "model": "lmv"}
+    _write_config(tmp_path, yaml_payload=payload)
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    fallback_detail = exc_info.value.details["multimodal_fallback"]
+    assert isinstance(fallback_detail, dict)
+    fallback_reason = fallback_detail["reason"]
+    assert isinstance(fallback_reason, str)
+    assert "base_url" in fallback_reason
+
+
+async def test_the_loader_refuses_a_null_api_key_env_on_a_models_entry(tmp_path: Path) -> None:
+    """api_key_env 为 null 的 models 条目：CONFIG_INVALID 且原因点名该字段。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={"llm": {"models": [_model_entry_raw("probe", api_key_env=None)]}},
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    entries = exc_info.value.details["entries"]
+    assert isinstance(entries, list)
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert "api_key_env" in reason
+
+
+async def test_a_padded_binding_target_binds_like_the_entry_name(tmp_path: Path) -> None:
+    """绑定目标去首尾空白后与条目名同形比较：填充目标正常绑定并被解析器命中。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [_model_entry_raw("a"), _model_entry_raw("b")],
+                "role_bindings": {"chat": " b "},
+            }
+        },
+    )
+    config = load_config_yaml(config_dir=tmp_path)
+    assert config.role_bindings == {"chat": "b"}
+    assert get_model_resolver().resolve("chat").name == "b"
+
+
+async def test_a_padded_binding_to_a_zero_output_entry_is_refused(tmp_path: Path) -> None:
+    """填充绑定指向零输出条目：加载器拒绝，原因携带同形后的绑定对。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "dup",
+                        "base_url": "http://h/v1",
+                        "model": "m",
+                        "max_context_length": 8192,
+                        "max_input_tokens": 8192,
+                        "max_output_tokens": 0,
+                        "roles": ["embed"],
+                    }
+                ],
+                "role_bindings": {"chat": " dup "},
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    reason = exc_info.value.details["reason"]
+    assert isinstance(reason, str)
+    assert "[('chat', 'dup')]" in reason

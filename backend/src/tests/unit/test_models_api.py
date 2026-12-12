@@ -456,6 +456,60 @@ async def test_delete_guard_covers_route_role_bindings(tmp_path: Path) -> None:
     assert on_disk["llm"]["role_bindings"] == {"chat_night": "chat-night"}
 
 
+_PADDED_BINDING_YAML = """
+llm:
+  models:
+    - name: main-chat
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: MAIN_CHAT_API_KEY
+      model: glm-5.3
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
+      roles: [chat]
+    - name: aux
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: AUX_API_KEY
+      model: glm-5.3-aux
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
+      roles: []
+  role_bindings:
+    chat_night: " aux "
+  multimodal_fallback:
+    local: null
+    remote: null
+  route_policies:
+    - name: night-chat
+      source_role: chat
+      target_role: chat_night
+      priority: 100
+      condition:
+        time_window:
+          start_hour: 22
+          end_hour: 6
+          timezone: Asia/Shanghai
+      fallback_to_source: true
+"""
+
+
+async def test_the_delete_guard_sees_a_padded_binding(tmp_path: Path) -> None:
+    """删除守卫以加载器同形（去空白）比较绑定目标：填充绑定同样拦删。"""
+    directory = tmp_path / "padded-binding-config"
+    directory.mkdir()
+    (directory / "config.yaml").write_text(_PADDED_BINDING_YAML, encoding="utf-8")
+    config_loader.load_all_config(config_dir=directory)
+
+    with pytest.raises(BusinessException) as exc_info:
+        await delete_entry("aux")
+    assert exc_info.value.code is ErrorCode.CONFLICT
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["bound_roles"] == ["chat_night"]
+
+
 # ---------------------------------------------------------------------------
 # 写路径故障面（原子性 / 回滚 / 备份轮换）
 # ---------------------------------------------------------------------------

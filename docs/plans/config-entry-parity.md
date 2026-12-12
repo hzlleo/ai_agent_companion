@@ -110,7 +110,7 @@ The three places say what the gateway does: it builds an `LlmHttpClient` per cal
 
 ### §1.6 Documents
 
-- `docs/backend/config.md`: the entry field table gains a paragraph on shapes (a non-string shape of a string field, a fractional or non-numeric `concurrency` and a non-boolean `multimodal` are refused at load, the same under `models` and under the fallback levels; a number meant as text is quoted); the role resolution chain says a binding target is compared like an entry name; the back-fill section says the real run judges before it writes and that the three modes share the verdict.
+- `docs/backend/config.md`: the entry field table gains a paragraph on shapes (a non-string shape of a string field, a fractional or non-numeric `concurrency` and a non-boolean `multimodal` are refused at load, the same under `models` and under the fallback levels; a number meant as text is quoted); the role resolution chain says a binding target is compared like an entry name; the back-fill section says the real run judges before it writes and that the three modes share the verdict. (The sentence 「条目名去除首尾空白，绑定目标取其字符串本身」 lives in the docstring of `_fault_outside_gaps`, not in the document; the first implementer corrected it there.)
 - `docs/backend/pools.md:62`: the corrected sentence.
 - `README.md`, the 「升级注意」 paragraph: a config that relied on a null or numeric `api_key_env` / `base_url` / `model` is refused at startup and names the field.
 - The docstrings of `parse_model_entry`, `run_wizard` (steps 6 and 7), the wizard module docstring, `write_config_files`, `back_fill_model_limits`, `_collect_gap_pairs`, `_fault_outside_gaps`; the comment at `manager.py:123`.
@@ -148,7 +148,7 @@ Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry
 | E6 (new) `test_both_sections_refuse_a_null_base_url` | `base_url: null` on a `models` entry; then on a fallback level | `CONFIG_INVALID`; from `models`: `details["entries"] == [{"name": "probe", "index": 0, "reason": <names base_url>}]`; from the fallback level: `details["multimodal_fallback"]["reason"]` names `base_url` |
 | E7 (new) `test_the_loader_refuses_a_null_api_key_env_on_a_models_entry` | `api_key_env: null` | `details["entries"][0]["reason"]` names `api_key_env` |
 | E8 (new) `test_a_padded_binding_target_binds_like_the_entry_name` | two entries with no declared roles; `role_bindings: {chat: " b "}` | `config.role_bindings == {"chat": "b"}`; the global resolver resolves `chat` to the entry named `b` |
-| E9 (new) `test_a_padded_binding_to_a_zero_output_entry_is_refused` | a zero-output embed-only entry; `role_bindings: {chat: " dup "}` | `CONFIG_INVALID`; `details["reason"]` carries `('chat', ' dup ')` |
+| E9 (new) `test_a_padded_binding_to_a_zero_output_entry_is_refused` | a zero-output embed-only entry; `role_bindings: {chat: " dup "}` | `CONFIG_INVALID`; `details["reason"]` carries `('chat', 'dup')` — the loader strips the target before the container rule sees it |
 
 **`test_models_api.py`**
 
@@ -174,10 +174,11 @@ Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry
 | W12 (new) `test_plan_config_files_decides_before_writing` | an existing `config.yaml` different from the template; a declining channel, then an approving one | `write_config` `False`, then `True`; nothing on disk until `apply_config_files` |
 | W13 (new) `test_apply_config_files_writes_the_planned_files` | a plan with `write_config=False`, `write_extensions=True` | `.env` and `extensions_config.json` written, `config.yaml` untouched |
 | W14 (new) `test_judge_back_fill_text_names_the_source_of_an_unparseable_text` | `llm: [unclosed` with the label `待写入的` | `ok=False`; the message starts with `待写入的 config.yaml 无法解析` |
-| W15 (new, first implementer) `test_back_fill_judges_a_padded_binding_like_the_loader` (parametrized: `gap-first`, `complete-zero-first`) | `[gap "dup", complete "dup" (roles [embed], max_output_tokens 0)]` with `role_bindings: {chat: " dup "}`; then the reverse order | asked and written; then refused before any question, the message carrying `('chat', ' dup ')` |
+| W15 (new, first implementer) `test_back_fill_judges_a_padded_binding_like_the_loader` (parametrized: `gap-first`, `complete-zero-first`) | `[gap "dup" (roles [chat]), complete "dup" (roles [embed], 8192 / 7168 / 0)]` with `role_bindings: {chat: " dup "}`; then the reverse order | `gap-first`: refused before any question — the last bearer of the name is a kept zero-output entry, so the copy keeps the binding and the loader refuses it; the message carries `('chat', 'dup')`; the probe and the reader never called; nothing written. `complete-zero-first`: asked (three prompts), one probe target, written — the last bearer is the gap, so the copy re-points the binding, and after the fill the last bearer is the filled entry |
+| existing `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (`concurrency-string`, `concurrency-list`) | a gap entry with `concurrency: four` / `[4]` | changed: the abort still comes at once with no question and the bytes unchanged, and its message now carries `concurrency: Input should be a valid integer` — the entry model judges the field — where it carried the bare exception's class name |
 | existing `test_run_wizard_exits_when_the_back_fill_fails` | non-interactive, preserved file with fixable gaps | unchanged — `.env` written, exit 1 |
 
-**Existing assertions that change.** A case that pinned the dry-run wording of the no-gap refusal without its prefix, or the dry-run / non-interactive gap list for a file with an unfixable entry, is changed to the new behaviour with the reason in its docstring; the implementer lists every such case. Everything else stays.
+**Existing assertions that change.** The two instances of `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (listed with W15 above) asserted the class name of the bare exception the slice removes; they now assert the field-level reason, and their docstring says why. A case that pinned the dry-run wording of the no-gap refusal without its prefix, or the dry-run / non-interactive gap list for a file with an unfixable entry, is changed to the new behaviour with the reason in its docstring; the second implementer lists every such case. Everything else stays.
 
 ### §3.3 Mutation matrix (written before the implementation against the code paths of §1)
 
@@ -189,7 +190,7 @@ Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry
 | 4 | `multimodal` is judged by the model | `bool()` back | E4 (its four `multimodal` instances) |
 | 5 | a non-string `provider` is refused | `str()` back on that field | E3 |
 | 6 | a binding target is stripped where the loader reads it | the strip removed in `loader.py` | E8, E9, E10 |
-| 7 | the wizard compares a target like the loader | `str(target)` instead of `binding_target(target)` in `_fault_outside_gaps` | W15 |
+| 7 | the wizard compares a target like the loader | `str(target)` instead of `binding_target(target)` in `_fault_outside_gaps` | W15 `[complete-zero-first]` — under the mutation its copy keeps the binding and is refused, where the case expects a successful fill |
 | 8 | an entry object is collected once | the identity set removed | W1, W2, W3 |
 | 9 | the verdict refuses a fault outside the gap entries | the outside check removed from `judge_back_fill` | W4, W8 |
 | 10 | the verdict refuses an unfixable entry | the pre-check removed from `judge_back_fill` | W5, W9 |

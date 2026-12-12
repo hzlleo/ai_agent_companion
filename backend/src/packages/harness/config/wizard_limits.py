@@ -69,7 +69,11 @@ from packages.harness.config.loader import (
     load_config_structures,
     parse_llm_config_section,
 )
-from packages.harness.config.model_entry import LlmModelEntry, parse_model_entry
+from packages.harness.config.model_entry import (
+    LlmModelEntry,
+    binding_target,
+    parse_model_entry,
+)
 from packages.harness.config.models import LlmEndpointConfig
 from packages.harness.config.wizard_ui import _print_info
 from packages.harness.core.errors import BusinessException
@@ -394,9 +398,11 @@ def _fault_outside_gaps(
     记录每个保留成员在文件 ``models`` 列表中的位置（供拒绝下标映射回
     文件）；拷贝的 ``multimodal_fallback`` 为去掉缺口级的拷贝；拷贝的
     ``role_bindings`` 保留全部绑定，其中「目标所指的名字在 ``models`` 里
-    的最后一个承载者是缺口条目」的绑定改指空名——名字按加载器的比较同形
-    取值（条目名去除首尾空白，绑定目标取其字符串本身）；名字的最后承载者
-    是保留下来的条目、或只出现在回退链两级时，绑定原样保留；
+    的最后一个承载者是缺口条目」的绑定改指空名——名字与绑定目标都按
+    加载器的比较同形取值（各自去除首尾空白：条目名由条目模型去除，
+    绑定目标经 :func:`binding_target` 取同形——加载器构建绑定即采用该
+    形态）；名字的最后承载者是保留下来的条目、或只出现在回退链两级时，
+    绑定原样保留；
     ``role_bindings`` 非 mapping 时保持共享引用，由加载器拒绝拷贝；其余
     键全部共享。
 
@@ -443,10 +449,12 @@ def _fault_outside_gaps(
         llm_copy["models"] = kept_members
     raw_bindings = llm_copy.get("role_bindings")
     if isinstance(raw_bindings, dict):
-        # 改指空名的绑定：角色名留在拷贝里继续受检；条目模型拒绝空名，
-        # 空名必然不指向任何保留条目——零输出规则据此按未绑定处理。
+        # 改指空名的绑定：角色名留在拷贝里继续受检；绑定目标经
+        # binding_target 取值——与加载器构建绑定同形（去除首尾空白），
+        # 查表口径即加载器自身的比较。条目模型拒绝空名，空名必然不指向
+        # 任何保留条目——零输出规则据此按未绑定处理。
         llm_copy["role_bindings"] = {
-            role: ("" if last_bearer_is_gap.get(str(target), False) else target)
+            role: ("" if last_bearer_is_gap.get(binding_target(target), False) else target)
             for role, target in raw_bindings.items()
         }
     raw_fallback = llm_copy.get("multimodal_fallback")

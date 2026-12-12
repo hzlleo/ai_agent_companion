@@ -86,6 +86,93 @@ async def test_parse_model_entry_strips_whitespace() -> None:
     assert entry.model == "m"
 
 
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        pytest.param("base_url", None, id="base_url-none"),
+        pytest.param("base_url", 5, id="base_url-number"),
+        pytest.param("base_url", True, id="base_url-bool"),
+        pytest.param("base_url", ["http://h/v1"], id="base_url-list"),
+        pytest.param("model", 7, id="model-number"),
+    ],
+)
+async def test_parse_model_entry_refuses_a_non_string_base_url_or_model(
+    field: str, bad_value: object
+) -> None:
+    """非字符串形态的 base_url / model 原值交模型裁决：恰一处 string_type。"""
+    raw = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    raw[field] = bad_value
+    with pytest.raises(ValidationError) as exc_info:
+        parse_model_entry(raw)
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["loc"] == (field,)
+    assert errors[0]["type"] == "string_type"
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(5, id="number"),
+        pytest.param(True, id="bool"),
+        pytest.param(["KEY"], id="list"),
+    ],
+)
+async def test_parse_model_entry_refuses_a_non_string_api_key_env(bad_value: object) -> None:
+    """非字符串形态的 api_key_env 原值交模型裁决：恰一处 string_type。"""
+    raw = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    raw["api_key_env"] = bad_value
+    with pytest.raises(ValidationError) as exc_info:
+        parse_model_entry(raw)
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["loc"] == ("api_key_env",)
+    assert errors[0]["type"] == "string_type"
+
+
+async def test_parse_model_entry_refuses_a_null_provider() -> None:
+    """provider 为 null 的原值交模型裁决：恰一处 string_type。"""
+    raw = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    raw["provider"] = None
+    with pytest.raises(ValidationError) as exc_info:
+        parse_model_entry(raw)
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["loc"] == ("provider",)
+    assert errors[0]["type"] == "string_type"
+
+
+@pytest.mark.parametrize(
+    ("field", "raw_value", "expected_value", "expected_type"),
+    [
+        pytest.param("concurrency", "8", 8, None, id="concurrency-numeric-string"),
+        pytest.param("concurrency", 2.5, None, "int_from_float", id="concurrency-fraction"),
+        pytest.param("concurrency", "abc", None, "int_parsing", id="concurrency-non-numeric"),
+        pytest.param("multimodal", "false", False, None, id="multimodal-false-string"),
+        pytest.param("multimodal", "no", False, None, id="multimodal-no-string"),
+        pytest.param("multimodal", None, None, "bool_type", id="multimodal-null"),
+        pytest.param("multimodal", 1, True, None, id="multimodal-number"),
+    ],
+)
+async def test_parse_model_entry_hands_concurrency_and_multimodal_to_the_model(
+    field: str, raw_value: object, expected_value: object, expected_type: str | None
+) -> None:
+    """concurrency / multimodal 原值交模型裁决：收敛为值或恰一处该类型错误。"""
+    raw = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    raw[field] = raw_value
+    if expected_type is None:
+        entry = parse_model_entry(raw)
+        assert getattr(entry, field) == expected_value
+    else:
+        with pytest.raises(ValidationError) as exc_info:
+            parse_model_entry(raw)
+        errors = exc_info.value.errors()
+        assert len(errors) == 1
+        assert errors[0]["loc"] == (field,)
+        assert errors[0]["type"] == expected_type
+
+
 async def test_parse_model_entry_empty_required_field_rejected() -> None:
     """空 name / model 被 min_length 校验拒绝。"""
     with pytest.raises(ValidationError):

@@ -5,8 +5,10 @@
 开销。连接上限与超时全部来自 :class:`PoolsConfig`（env 面
 ``POOLS_HTTP_*``）。
 
-LLM 端点专用连接隔离由 LLM 网关按模型条目自建 client 承担（带
-per-entry 超时），本模块只管「通用出站」池。
+LLM 网关不按条目自建 client：每次调用在本池的共享 client 上构建
+``LlmHttpClient``（携带全局请求超时，见 ``llm/gateway.py``）；条目级
+隔离由条目池的信号量与熔断器承担（``pools/manager.py`` 的
+``LlmEntryPool``）。
 """
 
 from __future__ import annotations

@@ -205,12 +205,19 @@ llm:
 config.yaml 加载即 `CONFIG_INVALID`，错误一次性列出全部违规条目（name / index /
 reason——`details` 形态见下方「加载器 API」一节）；示例三件套的 illustrative 数值满足全部规则。
 
+条目字段按 config.yaml 原值直接交由模型校验（加载前无字符串化）：五个字符串字段
+（`name` / `provider` / `base_url` / `api_key_env` / `model`）拒绝一切非字符串形态
+（null、数字、布尔、列表）——`models` 与 `multimodal_fallback` 两级同口径，错误定位在
+字段处（`string_type`）；`concurrency` 拒绝小数与非数字文本；`multimodal` 拒绝布尔之外
+的一切形态；本意作为文本的数字（如模型名 `1.5`）须加引号书写。
+
 ### 角色解析链（顺序）
 
 ```
 resolve(role)
     ↓ ① 显式角色绑定（llm.role_bindings[role] → 按条目名查表；
-    │     绑定指向不存在条目名 → 告警并视为未绑定）
+    │     绑定目标在加载期去除首尾空白（binding_target），与条目名
+    │     同形比较；绑定指向不存在条目名 → 告警并视为未绑定）
     ↓ ② 条目自身 roles 声明（注册表顺序，首个声明该角色的条目胜出；
     │     同角色重复声明 → 告警并保持先注册者）
     ↓ 未命中 → BusinessException(MODEL_NOT_FOUND, details 含角色名
@@ -220,7 +227,9 @@ resolve(role)
 显式绑定的能力约束：`max_output_tokens = 0` 的条目不得经 `role_bindings`
 绑定到 `embed` 以外的角色（条件路由策略声明的源 / 目标角色同样受此约束）
 ——违反在加载期即 `CONFIG_INVALID`；同名条目按最后一个裁决（与解析器的
-后注册者覆盖一致）。
+后注册者覆盖一致）。绑定目标与条目名同形比较：两者都在加载期去除首尾
+空白（条目名由条目模型、绑定目标经 `binding_target`），解析器索引与
+注册表管理面的删除守卫消费同一加载器产物。
 
 热重建语义：`ModelResolver.rebuild` 原子替换内部索引（条目表 + 角色→条目索引 + 条件路由策略 + 内置通道条目）；在途已解析条目引用不受影响（不可变 Pydantic 模型）。loader 每次加载 config.yaml 后经 `rebuild_model_resolver` 重建全局索引与路由状态。`route_policies` 与内置亲密策略随解析器热重建生效，网关不持装配期快照；config.yaml 的加载点只有进程启动与注册表写（落盘后重读）两处，无文件 watcher 与 reload 端点。**手改 `route_policies` 后须重启生效**：策略增删改没有管理 API，而注册表写以内存中的 `llm` 段整体回写（含 `route_policies` 与 `role_bindings`）再重读，尚未加载的手改内容会在重读前被覆盖、只留于 `config.yaml.bak-<epoch-ms>`——手改后、重启前不要做注册表写。内置通道启停走 `.env` 文件形态时下次加载即生效，走进程环境变量形态时仍需重启。关闭 / 半配置时热重建即清空（半配置 warning 每进程一次）。
 

@@ -1322,6 +1322,42 @@ def _recording_input() -> tuple[object, list[str]]:
     return _read, prompts
 
 
+_DUP_LIMIT_ANSWERS: dict[str, str] = {
+    "dup.max_context_length": "131072",
+    "dup.max_input_tokens": "122880",
+    "dup.max_output_tokens": "8192",
+}
+
+
+def _padded_binding_config(gap_first: bool) -> str:
+    """写一份「同名两条 + 填充绑定」的 config.yaml 文本（承载顺序按参数）。"""
+    gap_entry = (
+        "    - name: dup\n"
+        "      base_url: http://d/v1\n"
+        "      model: md\n"
+        "      roles: [chat]\n"
+    )
+    complete_zero_entry = (
+        "    - name: dup\n"
+        "      base_url: http://c/v1\n"
+        "      model: mc\n"
+        "      max_context_length: 8192\n"
+        "      max_input_tokens: 7168\n"
+        "      max_output_tokens: 0\n"
+        "      roles: [embed]\n"
+    )
+    first, second = (
+        (gap_entry, complete_zero_entry) if gap_first else (complete_zero_entry, gap_entry)
+    )
+    return (
+        "llm:\n"
+        "  models:\n"
+        f"{first}{second}"
+        "  role_bindings:\n"
+        '    chat: " dup "\n'
+    )
+
+
 class TestBackFillModelLimits:
     """back_fill_model_limits / find_entries_missing_limits 直测。"""
 
@@ -1519,6 +1555,56 @@ class TestBackFillModelLimits:
         assert len(context_prompts) == 3
         assert config.read_bytes() == original_bytes
         assert not (tmp_path / "config.yaml.bak").exists()
+
+    @pytest.mark.parametrize(
+        "gap_first",
+        [
+            pytest.param(True, id="gap-first"),
+            pytest.param(False, id="complete-zero-first"),
+        ],
+    )
+    async def test_back_fill_judges_a_padded_binding_like_the_loader(
+        self, tmp_path: Path, gap_first: bool
+    ) -> None:
+        """带首尾空白的绑定目标按加载器同形裁决（目标去空白、重名取最后一个承载者）。"""
+        import yaml as yaml_lib
+
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+
+        _PROBE_TARGETS.clear()
+        config = tmp_path / "config.yaml"
+        config.write_text(_padded_binding_config(gap_first), encoding="utf-8")
+        original_bytes = config.read_bytes()
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers=_DUP_LIMIT_ANSWERS,
+            probe=_no_report,
+        )
+        if gap_first:
+            # 末位承载者是保留的零输出条目：拷贝内填充绑定即被拒（与加载器
+            # 对补齐后文件的同形裁决一致），先于探测与问询中止。
+            assert report.ok is False
+            assert report.written is False
+            assert "[('chat', 'dup')]" in report.message
+            assert _PROBE_TARGETS == []
+            assert prompts == []
+            assert config.read_bytes() == original_bytes
+            assert not (tmp_path / "config.yaml.bak").exists()
+        else:
+            # 末位承载者是缺口条目：拷贝内改指空名放行；补齐后末位是补满
+            # 条目，整段通过并写盘（与加载器对补齐后文件的裁决同值）。
+            assert report.ok is True
+            assert report.written is True
+            assert len(_PROBE_TARGETS) == 1
+            assert [target.model for target in _PROBE_TARGETS[0]] == ["md"]
+            assert len(prompts) == 3
+            after = yaml_lib.safe_load(config.read_text(encoding="utf-8"))
+            assert [entry["max_output_tokens"] for entry in after["llm"]["models"]] == [0, 8192]
+            assert after["llm"]["role_bindings"] == {"chat": " dup "}
 
     @pytest.mark.parametrize(
         "content",
@@ -1943,14 +2029,18 @@ class TestBackFillModelLimits:
     @pytest.mark.parametrize(
         ("concurrency_raw", "expected_marker"),
         [
-            pytest.param("four", "ValueError", id="concurrency-string"),
-            pytest.param("[4]", "TypeError", id="concurrency-list"),
+            pytest.param("four", "concurrency: Input should be a valid integer", id="concurrency-string"),
+            pytest.param("[4]", "concurrency: Input should be a valid integer", id="concurrency-list"),
         ],
     )
     async def test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed(
         self, tmp_path: Path, concurrency_raw: str, expected_marker: str
     ) -> None:
-        """缺口条目 concurrency 不可解析（字符串 / 列表）：预检即中止——零问询、字节不变。"""
+        """缺口条目 concurrency 不可解析（字符串 / 列表）：预检即中止——零问询、字节不变。
+
+        中止原因指向字段：concurrency 由条目模型按声明类型裁决（不再是
+        解析器自身的裸异常），位置在能力字段之外即不可修复。
+        """
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
