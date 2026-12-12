@@ -8,7 +8,7 @@
 4. Tests: one model case over four shapes, one loader case over five shapes, one control for a non-pydantic error, one for the `llm` section's path through the same wrapper. No existing assertion changes.
 5. Documents: one sentence in 密钥规则 of `docs/backend/tools.md`.
 6. Out of this slice: the seven other sites that put pydantic's `str(exc)` into a `reason` (§5); the run-time twin of this check already names the header only.
-7. Commits as landed: ledger first (`d8d3ded`), this book, the change, the review records.
+7. Commits as landed: ledger first (`d8d3ded`), this book (`c077362`), the change (`34d3dd1`), then the records of the review rounds — from `34d3dd1` to the commit that carries this sentence, every commit changes this book only — until the ledger's slice record.
 
 ## §0 Measured before the fix (main agent; tree `d8d3ded`)
 
@@ -77,7 +77,30 @@ In the middle column pydantic's line breaks are written as 「 / 」; everything
 | 2 | a validation error is reported by places and rules | `_wrap_config_invalid` back to `str(exc)` for every exception | L1 — its five shapes; L3 |
 | 3 | another exception keeps its own text | the formatter applied to every exception | L2, and the existing `test_load_extensions_config_malformed_json_raises` |
 
-**Observed.** Written once the rows are run.
+**Observed** (main agent; the sandbox executor and the probes on the committed tree `34d3dd1`). The executor exports the committed tree, applies one mutation at a time to it and compares the failed set with 「must fail ∪ explained」; it runs the three files of the command above — 63 tests in the sandbox; the rest of the suite is not run under mutation. The real tree was untouched in every row.
+
+| Row | Red | Planned cases | Connected cases that went red with them |
+|---|---|---|---|
+| 1 | 8 | H1 ×4 | L1's four malformed shapes — their expected reason contains the refusal, so the echoed value turns the whole-string comparison |
+| 2 | 6 | L1 ×5, L3 | — |
+| 3 | 6 | L2, `test_load_extensions_config_malformed_json_raises`, `test_load_extensions_config_non_mapping_raises` | `test_load_config_yaml_malformed_yaml_raises`, `test_load_config_yaml_non_mapping_top_level_raises`, `test_load_config_yaml_llm_section_not_mapping_raises` — the same wrapper wraps the parse errors of `config.yaml` |
+
+The plan named three of H1's four instances for row 1 (the fourth fails on the whole-string equality as well) and two cases for row 3; the observation shows what the two mechanisms take down.
+
+**Why each went red** (read from the executor's logs): row 1 — every failure is the comparison of the message or of the reason with the expected string, whose other side now ends with the echoed value; row 3 — every failure ends in `AttributeError: 'ValueError' object has no attribute 'errors'`, the same for a `JSONDecodeError` and for pyyaml's `ParserError`, raised by the formatter so that no `BusinessException` reaches the test (for the YAML case pytest prints the original `ParserError` first; the chain ends at `validation_reason.py:37`).
+
+**Gates on `34d3dd1`.** The three files: 63 passed (52 before the slice). `coverage-gates` — 4337 passed in the full suite with coverage (4326 before the slice), all 24 module groups ≥ 80 %. `lint` and `typecheck` clean; comment gates 0 violations; `red-probe-gate` passes; the document gates pass; prose pins 71; the assertion freeze 11803 / 885 (11781 / 881 before the slice); root `gates` exit 0. (A first form of H1 wrote its expectation as 「Value error, 」 followed by a second literal; the prose-pin ratchet counted the first fragment and stopped the root gates at 72 — the expectation became one literal, and the count is 71 again.)
+
+**By hand** — the probes of §0, run again on `34d3dd1` (`probe_post3.log`, `probe_post4.log` under `/tmp/opencode/t58-probe/`):
+
+| Path | Before | After |
+|---|---|---|
+| `extensions_config.json`, the four malformed shapes | the secret in full in `message` and in `details["reason"]` | `CONFIG_INVALID`; `details["reason"]` is 「tools.0.http.headers: Value error, 」 + the refusal; neither the secret nor its end is in `message` or in the reason |
+| `extensions_config.json`, the inline secret alone | its end in both — `input_value={'Authorization': 'Bearer...-live-SECRET1234567890'}` | `details["reason"]` is 「tools.0.http.headers: Value error, 」 + the inline-secret refusal; neither the secret nor its end is in either |
+| the `llm` section, a binding target that is not a string | pydantic's text | 「配置解析失败（config.yaml）: role_bindings.chat: Input should be a valid string」 |
+| the `llm` section, a zero-output entry bound to a generating role | pydantic's text | 「配置解析失败（config.yaml）: 条目: Value error, 输出为 0 的条目不能绑定生成角色: [('chat', 'dup')]」 |
+
+The model alone still behaves as pydantic does: `str(exc)` of the model repeats the value's head and tail in `input_value=` — the end of the secret for `{env:1BAD}sk-live-…` and for the inline secret alone, a shorter fragment for the other two malformed shapes. The formatter's output carries none of it, and nothing on the load path puts pydantic's text into a message any more.
 
 ## §4 Acceptance (machine-checkable)
 
@@ -106,5 +129,7 @@ In the middle column pydantic's line breaks are written as 「 / 」; everything
 - **Never run the wizard in the real workspace**; the loader is driven with scratch files under pytest's `tmp_path`.
 
 ## §7 Review record
+
+**Implementation (`34d3dd1`).** One implementer (deep-low) delivered the change from the book; its report named no disagreement between the book and the code, and the main agent read the diff against the whitelist and re-ran every gate. One thing the report did not contain and the gates found: H1's expectation was first written as two literals, and the prose-pin ratchet counts a fragment of implementation prose that stands alone in an assertion; the expectation became one literal. The matrix, the probes and the gates are recorded in §3.
 
 **Next:** the implementation, the main agent's gates and matrix, then the first review round.
