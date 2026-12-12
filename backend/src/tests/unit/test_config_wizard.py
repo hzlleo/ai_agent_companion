@@ -1676,6 +1676,7 @@ class TestBackFillModelLimits:
         non_interactive: bool,
     ) -> None:
         """三种模式共用同一裁决：dry-run 与非交互同样被无名缺口条目拦下（探测与读取零调用）。"""
+
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -1693,6 +1694,10 @@ class TestBackFillModelLimits:
             ]
 
         _read, prompts = _recording_input()
+        # 参照：交互模式在同一文件上首问之前被裁决拦下，其消息即裁决消息。
+        reference = back_fill_model_limits(
+            config, non_interactive=False, input_fn=_read, answers={}, probe=_counting_probe
+        )
         report = back_fill_model_limits(
             config,
             non_interactive=non_interactive,
@@ -1701,9 +1706,11 @@ class TestBackFillModelLimits:
             answers={},
             probe=_counting_probe,
         )
+        assert reference.ok is False
+        assert reference.gaps[0].describe() in reference.message
         assert report.ok is False
         assert report.written is False
-        assert "<未命名条目>" in report.message
+        assert report.message == reference.message
         assert probe_calls == []
         assert prompts == []
         assert config.read_bytes() == original_bytes
