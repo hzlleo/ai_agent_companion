@@ -120,7 +120,8 @@ class PoolManager:
         # 1. core 共享线程池——同步库下沉（jwt.decode / zipfile / 同步 SDK）
         init_shared_thread_pool(pools.thread_pool_size)
 
-        # 2. 共享 HTTP 池——通用出站（LLM 专用连接由网关按条目自建）
+        # 2. 共享 HTTP 池——通用出站（LLM 网关在本池共享 client 上按调用
+        #    构建 LlmHttpClient；条目级隔离由 LlmEntryPool 的信号量与熔断器承担）
         self.http_client = build_shared_http_client(pools)
 
         # 3. LLM 条目池——per-entry 信号量 + 熔断器（网关消费；信号量惰性注册）

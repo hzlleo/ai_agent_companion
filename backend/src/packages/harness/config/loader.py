@@ -25,10 +25,11 @@ extensions_config.json 的 ``tools`` 加载到进程内运行时状态：
 CWD）；文件存在但解析失败为 ``CONFIG_INVALID`` fail loud（半生效配置
 不可审计）。
 
-纯函数入口：``load_config_structures``（读文件 + 顶层结构检查）与
-``parse_llm_config_section``（``llm`` 段解析）为零全局状态的公共解析面
-——非运行时消费方（配置向导的能力字段回填）复用同一套读取与解析规则，
-不触碰运行时状态。
+纯函数入口：``load_config_structures``（读文件 + 顶层结构检查）、
+``parse_config_text``（文本解析 + 顶层结构检查——前者的解析半程，供持有
+文本的调用方复用）与 ``parse_llm_config_section``（``llm`` 段解析）为零
+全局状态的公共解析面——非运行时消费方（配置向导的能力字段回填）复用
+同一套读取与解析规则，不触碰运行时状态。
 
 热重载地基：``register_reload_callback`` 注册重载后回调（轻量状态重置），
 ``load_all_config`` 每次完成即通知全部回调——重资源（引擎 / 池）重建由
@@ -75,6 +76,7 @@ __all__ = [
     "extensions_config",
     "load_config_yaml",
     "load_config_structures",
+    "parse_config_text",
     "parse_llm_config_section",
     "format_validation_reason",
     "load_extensions_config",
@@ -167,8 +169,43 @@ def _wrap_config_invalid(source: str, exc: Exception) -> BusinessException:
     )
 
 
+def parse_config_text(text: str, *, source: str) -> dict[str, object]:
+    """将 config.yaml 文本解析为顶层 mapping（纯函数——零全局状态、零日志）。
+
+    :func:`load_config_structures` 的解析半程：YAML 解析与顶层结构检查
+    在此，供持有文本的调用方（配置向导裁决「将要写盘的文本」）复用同一
+    解析与异常包装行为。
+
+    Args:
+        text: config.yaml 文本（UTF-8 解码后的内容）。
+        source: 配置来源描述（文件路径——进入错误 ``details`` 与包装文案）。
+
+    Returns:
+        顶层 mapping（空文本 → 空 dict）。
+
+    Raises:
+        BusinessException: YAML 解析失败或顶层结构非 mapping
+            （``CONFIG_INVALID``——携带来源与原因）。
+    """
+    try:
+        data = yaml.safe_load(text)
+    except Exception as exc:
+        raise _wrap_config_invalid(source, exc) from exc
+
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise _wrap_config_invalid(
+            source, ValueError(f"顶层结构非 mapping（实际 {type(data).__name__}）")
+        )
+    return data
+
+
 def load_config_structures(config_path: Path) -> dict[str, object]:
     """读取 config.yaml 并返回顶层 mapping（纯函数——零全局状态、零日志）。
+
+    文件读取在此，YAML 解析与顶层结构检查交由 :func:`parse_config_text`
+    完成（解析规则与异常包装同形）。
 
     Args:
         config_path: 目标 config.yaml 路径（文件必须存在）。
@@ -182,17 +219,9 @@ def load_config_structures(config_path: Path) -> dict[str, object]:
     """
     try:
         raw_text = config_path.read_text(encoding="utf-8")
-        data = yaml.safe_load(raw_text)
     except Exception as exc:
         raise _wrap_config_invalid(str(config_path), exc) from exc
-
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise _wrap_config_invalid(
-            str(config_path), ValueError(f"顶层结构非 mapping（实际 {type(data).__name__}）")
-        )
-    return data
+    return parse_config_text(raw_text, source=str(config_path))
 
 
 def parse_llm_config_section(data: Mapping[str, object], *, source: str) -> LlmConfig:
@@ -413,7 +442,6 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
             code=ErrorCode.CONFIG_INVALID,
             details={"reason": "llm.role_bindings 必须是 mapping"},
         )
-    bindings: dict[str, str] = {str(key): str(value) for key, value in raw_bindings.items()}
 
     raw_fallback = llm_section.get("multimodal_fallback", {})
     if raw_fallback is None:
@@ -472,9 +500,11 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
         )
     policies = [RoutePolicyModel.model_validate(item) for item in raw_policies]
 
+    # 绑定原值直接交给容器：目标的去空白与非字符串键 / 目标的拒绝都在
+    # LlmConfig 的字段校验器——加载器不在它前面做任何字符串化。
     return LlmConfig(
         models=models,
-        role_bindings=bindings,
+        role_bindings=raw_bindings,
         multimodal_fallback=fallback,
         route_policies=policies,
     )
