@@ -155,6 +155,12 @@ def _notify_reload_callbacks() -> None:
 def _wrap_config_invalid(source: str, exc: Exception) -> BusinessException:
     """把解析/校验异常包装为 ``CONFIG_INVALID`` 业务异常。
 
+    pydantic 的 ``ValidationError`` 经 :func:`format_validation_reason` 收敛
+    为「位置: 规则」清单（上限 2000 字符）：pydantic 自身文本会在错误旁重复
+    校验器的输入——被校验值的头尾都在——校验器内部的拒绝文案再干净，也无法
+    单独把值挡在启动期报错之外；规则以「在哪里失败、说了什么」上报。其余
+    异常保持 ``str(exc)``。
+
     Args:
         source: 配置来源描述（文件路径等）。
         exc: 原始异常。
@@ -162,10 +168,13 @@ def _wrap_config_invalid(source: str, exc: Exception) -> BusinessException:
     Returns:
         携带来源与原因的 :class:`BusinessException`。
     """
+    reason = (
+        format_validation_reason(exc, 2000) if isinstance(exc, ValidationError) else str(exc)
+    )
     return BusinessException(
         code=ErrorCode.CONFIG_INVALID,
-        details={"source": source, "reason": str(exc)},
-        message=f"配置解析失败（{source}）: {exc}",
+        details={"source": source, "reason": reason},
+        message=f"配置解析失败（{source}）: {reason}",
     )
 
 

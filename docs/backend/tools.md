@@ -128,6 +128,8 @@
   `api-key` / `secret` / `access_token` / `auth_token`）先剔除 `{...}`
   参数占位，剩余字面 ≥16 字符 → 拒绝，密钥必须改走 header 的 `{env:}`
   占位（`?access_token={user_access_token}` 合法）。
+- 加载期拒绝点名位置与规则（`tools.<下标>.http.headers: …`），请求头的值
+  不进入启动期报错。
 
 ## 装配与可见性
 

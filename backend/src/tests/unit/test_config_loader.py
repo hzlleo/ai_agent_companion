@@ -16,12 +16,13 @@ from packages.harness.config.loader import (
     load_all_config,
     load_config_yaml,
     load_extensions_config,
+    parse_llm_config_section,
     register_reload_callback,
     reset_config_runtime_state,
     setup_logging_from_settings,
 )
 from packages.harness.config.model_resolver import get_model_resolver
-from packages.harness.config.models import DatabaseConfig, LogConfig
+from packages.harness.config.models import DatabaseConfig, ExtensionsConfig, LogConfig
 from packages.harness.config.multimodal_fallback_loader import resolve_multimodal_chain
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
@@ -134,6 +135,26 @@ def _model_entry_raw(name: str, **overrides: object) -> dict[str, object]:
     }
     entry.update(overrides)
     return entry
+
+
+#: 占位语法非法的加载期拒绝文案（点名请求头、陈述规则、不携带值）。
+_MALFORMED_PLACEHOLDER_REFUSAL = (
+    "扩展工具请求头 Authorization 的 {env:} 占位语法非法；须写作 {env:VAR_NAME}"
+    "（小写 env，变量名以字母或下划线开头、只含字母数字下划线）"
+)
+#: 内联密钥形态的加载期拒绝文案（点名请求头与长度上限、不携带值）。
+_INLINE_SECRET_REFUSAL = (
+    "扩展工具请求头 Authorization 疑似直接写入密钥；请改用 {env:VAR_NAME} 占位（值长度上限 32）"
+)
+
+
+def _extensions_payload_with_header(header_value: str) -> dict[str, object]:
+    """示例工具首个工具的请求头面替换为给定值（加载期拒绝参数化承载）。"""
+    tool = ExtensionsConfig.default_tools()[0]
+    http = tool["http"]
+    assert isinstance(http, dict)
+    http["headers"] = {"Authorization": header_value}
+    return {"enabled": True, "tools": [tool]}
 
 
 async def test_load_config_yaml_populates_runtime_state(tmp_path: Path) -> None:
@@ -403,6 +424,74 @@ async def test_load_extensions_config_non_mapping_raises(tmp_path: Path) -> None
     (tmp_path / "extensions_config.json").write_text("[1, 2]", encoding="utf-8")
     with pytest.raises(BusinessException):
         load_extensions_config(config_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("header_value", "expected_refusal"),
+    [
+        pytest.param(
+            "Bearer sk-live-SECRET1234567890 {env:}",
+            _MALFORMED_PLACEHOLDER_REFUSAL,
+            id="extensions-malformed-with-inline-secret",
+        ),
+        pytest.param(
+            "sk-live-SECRET1234567890{ENV:KEY}",
+            _MALFORMED_PLACEHOLDER_REFUSAL,
+            id="extensions-uppercase-variant-with-inline-secret",
+        ),
+        pytest.param(
+            "{env:1BAD}sk-live-SECRET1234567890",
+            _MALFORMED_PLACEHOLDER_REFUSAL,
+            id="extensions-bad-variable-name-with-inline-secret",
+        ),
+        pytest.param(
+            "Bearer {env:}",
+            _MALFORMED_PLACEHOLDER_REFUSAL,
+            id="extensions-malformed-without-secret",
+        ),
+        pytest.param(
+            "Bearer sk-live-SECRET1234567890",
+            _INLINE_SECRET_REFUSAL,
+            id="extensions-inline-secret-only",
+        ),
+    ],
+)
+async def test_load_extensions_config_refusal_names_the_place_and_the_rule_not_the_value(
+    tmp_path: Path, header_value: str, expected_refusal: str
+) -> None:
+    """加载期拒绝定位到 headers 路径并陈述规则，密钥不入消息与原因。"""
+    _write_config(
+        tmp_path,
+        include_yaml=False,
+        extensions_payload=_extensions_payload_with_header(header_value),
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_extensions_config(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    source = exc.details["source"]
+    assert isinstance(source, str)
+    assert source == str(tmp_path / "extensions_config.json")
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == "tools.0.http.headers: Value error, " + expected_refusal
+    assert "sk-live-SECRET1234567890" not in exc.message
+    assert "SECRET1234567890" not in exc.message
+    assert "sk-live-SECRET1234567890" not in reason
+    assert "SECRET1234567890" not in reason
+
+
+async def test_load_extensions_config_non_mapping_keeps_the_plain_text(
+    tmp_path: Path,
+) -> None:
+    """顶层非 mapping 的拒绝保持纯文本原因（非 pydantic 异常不走收敛器）。"""
+    (tmp_path / "extensions_config.json").write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(BusinessException) as exc_info:
+        load_extensions_config(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    reason = exc_info.value.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == "顶层结构非 mapping（实际 list）"
 
 
 async def test_load_all_config_notifies_reload_callbacks(tmp_path: Path) -> None:
@@ -844,3 +933,21 @@ async def test_the_loader_refuses_a_non_string_binding_target(
     reason = exc_info.value.details["reason"]
     assert isinstance(reason, str)
     assert "role_bindings.chat" in reason
+
+
+async def test_llm_section_container_failure_names_the_place_and_the_rule() -> None:
+    """llm 段容器级失败：原因定位到绑定路径与规则，不重复输入值。"""
+    with pytest.raises(BusinessException) as exc_info:
+        parse_llm_config_section(
+            {
+                "llm": {
+                    "models": [_model_entry_raw("probe")],
+                    "role_bindings": {"chat": 5},
+                }
+            },
+            source="config.yaml",
+        )
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    reason = exc_info.value.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == "role_bindings.chat: Input should be a valid string"

@@ -2388,7 +2388,9 @@ class HttpToolTargetModel(BaseModel):
 
         Raises:
             ValueError: 头名非法 / 字面值像密钥（``Bearer `` / ``Basic `` /
-                ``sk-`` / 长度超过 32） / ``{env:}`` 占位语法非法。
+                ``sk-`` / 长度超过 32） / ``{env:}`` 占位语法非法——该拒绝
+                点名请求头、陈述书写规则，不携带请求头的值（值可能内联密钥，
+                且该消息会进入启动期报错）。
         """
         for name, header_value in value.items():
             if _HEADER_NAME_RE.fullmatch(name) is None:
@@ -2397,7 +2399,8 @@ class HttpToolTargetModel(BaseModel):
                 literal = _ENV_PLACEHOLDER_RE.sub("", header_value)
                 if "{env:" in literal.lower():
                     raise ValueError(
-                        f"扩展工具请求头 {name} 的 {{env:}} 占位语法非法: {header_value!r}"
+                        f"扩展工具请求头 {name} 的 {{env:}} 占位语法非法；须写作 {{env:VAR_NAME}}"
+                        "（小写 env，变量名以字母或下划线开头、只含字母数字下划线）"
                     )
             else:
                 literal = header_value
