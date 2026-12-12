@@ -13,7 +13,7 @@
 9. T53 — three places say the LLM gateway builds a client per entry; it takes the pool manager's client. **Fix:** the sentences are corrected.
 10. Tests: backend only. The wizard tests run the real `run_wizard` with redirected paths; the loader tests the real `parse_llm_config_section`. No case makes a real call.
 11. Out of this slice: `roles` coercion in `parse_model_entry` (it already refuses, naming the offending value); the loader's rejection message hint 「常见原因：能力字段缺失或不一致」; `T55` / `T56` (slice 20).
-12. Commits as landed: ledger first (`6930eff`, which also records T48's merge point), then this book, the implementation (parsing, then the wizard), one case strengthened, the first record, the README note; then the first review round's fixes (`4e35837`, `bf61fa1`) and this record; the LEDGER slice record last.
+12. Commits as landed: ledger first (`6930eff`, which also records T48's merge point), then this book (`d266bb9`), the implementation (parsing `8b9539a`, then the wizard `f1b1474`), one case strengthened (`4536ad9`), the first record (`3044813`), the README note (`f06462c`, `be1af93`); then the first review round's fixes (`4e35837`, `bf61fa1`, `b31205a`), the second round's (`3ae51cb`), the third round's (`07a5721`, `0456e2d`) and the record of the fourth round — this commit; the LEDGER slice record last.
 
 ## §0 Background and measured data
 
@@ -193,10 +193,10 @@ Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry
 | W22 (new, review-fix round) `test_run_wizard_writes_nothing_when_a_present_limit_makes_the_entry_unfixable` | a preserved file whose fallback level carries the W16 shape; a real run | `SystemExit(1)`; nothing written; the probe never called |
 | W23 (new, review-fix round) `test_run_wizard_refuses_cleanly_when_the_existing_config_is_not_utf8` | a preserved `config.yaml` with bytes that are not UTF-8; `--non-interactive`, then `--dry-run` | `SystemExit(1)` both times, no exception; the three files untouched |
 | W24 (new, review-fix round) `test_plan_config_files_treats_an_unreadable_file_as_different` | an existing output that is not UTF-8; a declining channel, then an approving one | `write_config` `False`, then `True`; the file untouched; the skip line printed |
-| existing `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (`concurrency-string`, `concurrency-list`) | a gap entry with `concurrency: four` / `[4]` | changed: the abort still comes at once with no question and the bytes unchanged, and its message now carries `concurrency: Input should be a valid integer` — the entry model judges the field — where it carried the bare exception's class name |
+| existing `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (`concurrency-string`, `concurrency-list`; the last row of this table) | a gap entry with `concurrency: four` / `[4]` | changed: the abort still comes at once with no question and the bytes unchanged, and its message now carries `concurrency: Input should be a valid integer` — the entry model judges the field — where it carried the bare exception's class name |
 | existing `test_run_wizard_exits_when_the_back_fill_fails` | non-interactive, preserved file with fixable gaps | unchanged — `.env` written, exit 1 |
 
-**Existing assertions that change.** The two instances of `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (listed with W15A above) asserted the class name of the bare exception the slice removes; they now assert the field-level reason, and their docstring says why. No other existing case changed. Of the slice's own cases, W7 and W10 were strengthened and W15 was split after observation — each is recorded in §3.4 and §7.
+**Existing assertions that change.** The two instances of `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (the last row of the table above) asserted the class name of the bare exception the slice removes; they now assert the field-level reason, and their docstring says why. No other existing case changed. Of the slice's own cases, W7 and W10 were strengthened and W15 was split after observation — each is recorded in §3.4 and §7.
 
 ### §3.3 Mutation matrix
 
@@ -206,7 +206,7 @@ Rows 1–16 were written before the implementation; where the observation disagr
 |---|---|---|---|
 | 1 | a non-string `base_url` / `model` is refused | `str()` back on those two fields | E1, E6 |
 | 2 | a non-string `api_key_env` is refused | `str()` back on that field | E2, E7 |
-| 3 | `concurrency` is judged by the model | `int()` back | E4 — four of its six `concurrency` instances change their reading (`"8.0"`, `2.5`, `"abc"`, `[]`); `"8"`, `2.0` and `1` read the same either way and stay green |
+| 3 | `concurrency` is judged by the model | `int()` back | E4 — four of its six `concurrency` instances change their reading (`"8.0"`, `2.5`, `"abc"`, `[]`); `"8"` and `2.0` read the same either way and stay green |
 | 4 | `multimodal` is judged by the model | `bool()` back | E4 — six of its eight `multimodal` instances change their reading; `0` and `1` read the same either way and stay green |
 | 5 | a non-string `provider` is refused | `str()` back on that field | E3 |
 | 6 | a binding target is stripped where the container reads it | the strip removed from the `LlmConfig` validator | E8, E9, E10, E12, W15A, W18 |
@@ -340,4 +340,6 @@ The executor exports the committed tree, applies one mutation at a time and comp
 17. (P3) The refusal of the outside judgement said 「存在能力字段之外的缺陷」; it also fires for a complete entry whose sole defect is a capability-field rule (the sum rule), so the heading contradicted the reason printed beneath it. — The heading now says 「存在缺口条目之外的缺陷」, the name the documents and the docstrings already used. The wording is older than this slice (T47); its book quotes the old sentence as what T47 shipped.
 18. (Book) The Summary said the six items were found in the reviews of T47 and T48, and counted six defects plus one sentence. — All six come from T47's reviews: five defects and one sentence.
 
-**Next:** the fourth review round, on the tree that carries these two corrections.
+**Round 4 — PASS (no finding), on `0456e2d`.** The report: `.omo/handoff/t49/oracle-round-4.md`. The two dispositions of round 3 held; the two commits since round 3 touched exactly what they name; on that tree the reviewer re-ran the targeted command, `lint`, `typecheck`, root `gates`, the seven probes, and two outside-fault runs of the real wizard (a non-mapping member, and a complete entry that breaks the sum rule — both refused under the new heading, nothing written). Three statements of this book were wrong and are corrected in this record: row 3 of §3.3 counted a `multimodal` instance among the `concurrency` ones, the Summary's commit list stopped at the first review round, and one cross-reference pointed at a row that had moved.
+
+**Next:** the fifth review round, on this record — the book is the only file it has to judge.
