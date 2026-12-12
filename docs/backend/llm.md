@@ -703,7 +703,26 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
 }
 ```
 
-字段规则：`name` 非空且全局唯一（strip 后校验）；`base_url` 须 http(s) URL；`model` 非空；`api_key_env` 只接受**环境变量名**（密钥值永不进请求 / 响应 / yaml——密钥唯一入口是 .env / 进程环境变量）；三个能力字段必填且满足条目一致性规则（`max_context_length` ≥ 1、`max_input_tokens` ≥ 1、`max_output_tokens` ≥ 0 且为 0 仅限 roles 非空全 embed 的条目、`max_input_tokens + max_output_tokens ≤ max_context_length`、条目级 `default_params.max_tokens` ≤ `max_output_tokens`——违反即 422 `VALIDATION_ERROR`）；`roles` 值域同 `ModelRole`；`concurrency` ≥ 1（本工程注册表无 per-entry 超时字段——请求超时统一走全局 `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`）。更新体无 `name`（不可变）；三个能力字段**缺席 = 不变**；`concurrency` **缺席 = 不变，显式 null = 重置全局默认**（经 `model_fields_set` 区分）；`roles: []` = 清空声明。此外，`max_output_tokens = 0` 的条目不得经 `role_bindings` 绑定到 `embed` 以外的角色（条件路由策略声明的源 / 目标角色包含在内）：加载期为 `CONFIG_INVALID`；经创建 / 更新端点触达（既有绑定指名更新后的条目 / 悬挂绑定指名新建条目）时为 422 `VALIDATION_ERROR`（`details` 携带条目名，持久化不发生）。
+字段规则：`name` 非空且全局唯一（strip 后校验）；`base_url` 须 http(s) URL；`model` 非空；`api_key_env` 只接受**环境变量名**（密钥值永不进请求 / 响应 / yaml——密钥唯一入口是 .env / 进程环境变量）；三个能力字段必填且满足条目一致性规则（`max_context_length` ≥ 1、`max_input_tokens` ≥ 1、`max_output_tokens` ≥ 0 且为 0 仅限 roles 非空全 embed 的条目、`max_input_tokens + max_output_tokens ≤ max_context_length`、条目级 `default_params.max_tokens` ≤ `max_output_tokens`——违反即 422 `VALIDATION_ERROR`）；`roles` 值域同 `ModelRole`；`concurrency` ≥ 1（本工程注册表无 per-entry 超时字段——请求超时统一走全局 `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`）。更新体无 `name`（不可变）；三个能力字段**缺席 = 不变**；`concurrency` **缺席 = 不变，显式 null = 重置全局默认**（经 `model_fields_set` 区分）；`roles: []` = 清空声明。此外，`max_output_tokens = 0` 的条目不得经 `role_bindings` 绑定到 `embed` 以外的角色（条件路由策略声明的源 / 目标角色包含在内）：加载期为 `CONFIG_INVALID`；经创建 / 更新端点触达（既有绑定指名更新后的条目 / 悬挂绑定指名新建条目）时为 422 `VALIDATION_ERROR`（`data` 携带 `name` / `reason` / `errors`，见下方示例；持久化不发生）。
+
+条目级规则违反与角色绑定冲突的 422 拒绝响应体（`errors` 列表由 `validation_error_items` 统一构建——与 400 请求校验载荷同一来源）：
+
+```json
+{
+  "success": false,
+  "code": "VALIDATION_ERROR",
+  "message": "模型条目能力字段非法",
+  "data": {
+    "name": "main",
+    "reason": "1 validation error for LlmModelEntry\n  Value error, default_params.max_tokens 不得超过 max_output_tokens [type=value_error, input_value={'name': 'main', 'provide..._p': None, 'extra': {}}}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+    "errors": [
+      {"loc": [], "msg": "Value error, default_params.max_tokens 不得超过 max_output_tokens", "type": "value_error"}
+    ]
+  }
+}
+```
+
+`data` 字段（即 `BusinessException` 的 `details`）：`name` 为被拒条目名；`reason` 为 pydantic 对该次校验的文字（`str(exc)[:300]`——pydantic 自己已把条目转储省略成首尾两段，并附其文档链接）；`errors[]` 行与 400 请求校验载荷同构——`loc` 为字段路径（**空列表 = 关于整个条目的规则**），`msg` 为 pydantic 消息原文（自定义校验器保留「Value error, 」前缀），`type` 为 pydantic 错误类型标识（如 `value_error` / `greater_than_equal`）。管理台保存条目时总是携带三个能力字段数值（清空的数值在其提交前即被拦截、不发请求），API 对脚本保持「缺席 = 不变」语义。
 
 读取面（脱敏 + 解析状态）：
 

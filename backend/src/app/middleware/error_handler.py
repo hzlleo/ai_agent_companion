@@ -31,7 +31,7 @@ from loguru import logger
 from starlette.types import ExceptionHandler
 
 from packages.harness.core.dtos import ResultDTO
-from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.core.errors import BusinessException, ErrorCode, validation_error_items
 from packages.harness.core.i18n import get_message
 
 __all__ = [
@@ -78,6 +78,10 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     """请求校验失败处理器——HTTP 400 + ResultDTO error 形态。
 
+    ``data.errors`` 列表经 harness 层的
+    ``validation_error_items(exc.errors())`` 统一构建——与 422 条目拒绝
+    共用同一折叠函数（键序 loc → msg → type）。
+
     Args:
         request: 触发校验失败的请求。
         exc: FastAPI 请求校验异常（携带逐字段错误列表）。
@@ -87,14 +91,7 @@ async def validation_exception_handler(
         （``code=VALIDATION_ERROR``；``data.errors`` 为
         ``[{loc, msg, type}]`` 列表）。
     """
-    errors = [
-        {
-            "loc": list(err.get("loc", [])),
-            "msg": err.get("msg", ""),
-            "type": err.get("type", ""),
-        }
-        for err in exc.errors()
-    ]
+    errors = [item.model_dump() for item in validation_error_items(exc.errors())]
     logger.warning(
         "请求校验失败: path={}, errors={}",
         request.url.path,

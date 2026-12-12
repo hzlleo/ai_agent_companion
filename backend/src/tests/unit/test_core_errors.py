@@ -7,7 +7,9 @@
       （monkeypatch 控制 resolver，保证与模块导入顺序无关的确定性）；
     - ``http_status`` 属性 + ``get_http_status_for_code``：枚举成员 /
       字符串 / 未知码默认 400；
-    - ``ErrorCode`` StrEnum 语义：``==`` 字符串比较 / ``__str__`` / 值域。
+    - ``ErrorCode`` StrEnum 语义：``==`` 字符串比较 / ``__str__`` / 值域；
+    - ``validation_error_items``：``errors()`` 列表 → ``{loc, msg, type}``
+      折叠（字段违规 / 整条目规则 / 双违规三种排布）。
 """
 
 from __future__ import annotations
@@ -15,13 +17,16 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 import packages.harness.core.errors as errors_module
+from packages.harness.config.model_entry import LlmModelEntry
 from packages.harness.core.errors import (
     BusinessException,
     ErrorCode,
     get_http_status_for_code,
     register_message_resolver,
+    validation_error_items,
 )
 
 
@@ -205,3 +210,61 @@ class TestRegisterMessageResolver:
         register_message_resolver(_sentinel)
         exc = BusinessException(ErrorCode.CONFIG_INVALID)
         assert exc.message == "sentinel"
+
+
+class TestValidationErrorItems:
+    async def test_validation_error_items_keeps_loc_msg_and_type_only(self) -> None:
+        """三种排布各验证一次：字段违规 / 整条目规则 / 双违规——每条仅 loc / msg / type 三键。"""
+        base: dict[str, object] = {
+            "name": "probe-entry",
+            "provider": "openai_compatible",
+            "base_url": "http://127.0.0.1:9000/v1",
+            "api_key_env": "",
+            "model": "probe-model",
+            "max_context_length": 16384,
+            "max_input_tokens": 4096,
+            "max_output_tokens": 8192,
+            "roles": ["chat"],
+        }
+
+        # 字段违规：loc 指名越界字段。
+        with pytest.raises(ValidationError) as field_bound:
+            LlmModelEntry.model_validate(dict(base, max_input_tokens=0))
+        assert [
+            item.model_dump() for item in validation_error_items(field_bound.value.errors())
+        ] == [
+            {
+                "loc": ["max_input_tokens"],
+                "msg": "Input should be greater than or equal to 1",
+                "type": "greater_than_equal",
+            }
+        ]
+
+        # 整条目规则：loc 为空列表，msg 保留 pydantic 原文（含「Value error, 」前缀）。
+        with pytest.raises(ValidationError) as sum_rule:
+            LlmModelEntry.model_validate(dict(base, max_input_tokens=12288))
+        assert [item.model_dump() for item in validation_error_items(sum_rule.value.errors())] == [
+            {
+                "loc": [],
+                "msg": "Value error, max_input_tokens + max_output_tokens 不得超过 max_context_length",
+                "type": "value_error",
+            }
+        ]
+
+        # 双字段违规：两个条目且声明序在前者（max_context_length）在前——模型校验器不运行。
+        with pytest.raises(ValidationError) as two_violations:
+            LlmModelEntry.model_validate(dict(base, max_context_length=0, max_input_tokens=0))
+        assert [
+            item.model_dump() for item in validation_error_items(two_violations.value.errors())
+        ] == [
+            {
+                "loc": ["max_context_length"],
+                "msg": "Input should be greater than or equal to 1",
+                "type": "greater_than_equal",
+            },
+            {
+                "loc": ["max_input_tokens"],
+                "msg": "Input should be greater than or equal to 1",
+                "type": "greater_than_equal",
+            },
+        ]

@@ -12,10 +12,11 @@ import { Input } from '@/components/ui/Input'
 import { Checkbox } from '@/components/ui/Checkbox'
 import { useToast } from '@/components/ui/useToast'
 import { toApiError } from '@/api/client'
-import { apiErrorFieldSuffix } from '@/api/errorDetails'
+import { apiErrorDetailHint } from '@/api/errorDetails'
 import { useCreateModelEntry, useUpdateModelEntry } from '@/hooks/useModelsApi'
 import type { ModelEntryMasked, ModelRole } from '@/types/model-registry'
 import {
+  CAPABILITY_LABELS,
   MODEL_ROLES,
   ROLE_LABELS,
   createEmptyEntryForm,
@@ -42,10 +43,21 @@ function fieldError(errors: ModelEntryFormErrors, key: string): string | null {
 }
 
 /**
+ * 服务端拒绝保存时的 toast：message 之外呈现其结构化校验错误（字段路径或
+ * 整体规则）；载荷没有 errors 时只有 message。创建与更新两个处理器共用。
+ */
+function toastSubmitError(toast: ReturnType<typeof useToast>, error: unknown): void {
+  const apiError = toApiError(error)
+  const hint = apiErrorDetailHint(apiError)
+  toast.error(`${apiError.message}${hint === '' ? '' : `（${hint}）`}`)
+}
+
+/**
  * 模型条目创建 / 编辑对话框：typed 表单（name 编辑期只读 / base_url
- * http(s) 校验 / 三个能力字段——创建必填、编辑留空 = 不变 / 五角色勾选 /
- * concurrency 三态——留空=不变或全局默认、勾选重置=显式 null）。
- * 密钥只接受环境变量名（api_key_env）。
+ * http(s) 校验 / 三个能力字段——创建与编辑均必填、留空即报错 / 五角色
+ * 勾选 / concurrency 三态——留空=不变或全局默认、勾选重置=显式 null）。
+ * 密钥只接受环境变量名（api_key_env）。服务端拒绝保存时，toast 在
+ * message 之外呈现其结构化校验错误（字段路径或整体规则）。
  */
 export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntryDialogProps) {
   const toast = useToast()
@@ -81,10 +93,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
           toast.success(`模型条目「${form.name.trim()}」已创建（注册表现存 ${state.entries.length} 条）`)
           onOpenChange(false)
         },
-        onError: (error) => {
-          const apiError = toApiError(error)
-          toast.error(`${apiError.message}${apiErrorFieldSuffix(apiError)}`)
-        },
+        onError: (error) => toastSubmitError(toast, error),
       })
       return
     }
@@ -95,10 +104,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
           toast.success(`模型条目「${form.name}」已更新`)
           onOpenChange(false)
         },
-        onError: (error) => {
-          const apiError = toApiError(error)
-          toast.error(`${apiError.message}${apiErrorFieldSuffix(apiError)}`)
-        },
+        onError: (error) => toastSubmitError(toast, error),
       },
     )
   }
@@ -188,7 +194,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
             </div>
             <div className="space-y-1.5">
               <label htmlFor="entry-max-context-length" className="text-sm font-medium">
-                上下文总长（token）
+                {CAPABILITY_LABELS.max_context_length}
               </label>
               <Input
                 id="entry-max-context-length"
@@ -196,7 +202,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
                 min={1}
                 value={form.max_context_length}
                 onChange={(e) => setForm((prev) => ({ ...prev, max_context_length: e.target.value }))}
-                placeholder={mode === 'create' ? '提示 + 补全的上限' : '留空 = 保持不变'}
+                placeholder="提示 + 补全的上限"
                 aria-invalid={fieldError(errors, 'max_context_length') !== null}
               />
               {fieldError(errors, 'max_context_length') !== null && (
@@ -207,7 +213,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
             </div>
             <div className="space-y-1.5">
               <label htmlFor="entry-max-input-tokens" className="text-sm font-medium">
-                最大输入（token）
+                {CAPABILITY_LABELS.max_input_tokens}
               </label>
               <Input
                 id="entry-max-input-tokens"
@@ -215,7 +221,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
                 min={1}
                 value={form.max_input_tokens}
                 onChange={(e) => setForm((prev) => ({ ...prev, max_input_tokens: e.target.value }))}
-                placeholder={mode === 'create' ? '提示侧上限' : '留空 = 保持不变'}
+                placeholder="提示侧上限"
                 aria-invalid={fieldError(errors, 'max_input_tokens') !== null}
               />
               {fieldError(errors, 'max_input_tokens') !== null && (
@@ -226,7 +232,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
             </div>
             <div className="space-y-1.5">
               <label htmlFor="entry-max-output-tokens" className="text-sm font-medium">
-                最大输出（token）
+                {CAPABILITY_LABELS.max_output_tokens}
               </label>
               <Input
                 id="entry-max-output-tokens"
@@ -234,7 +240,7 @@ export function ModelEntryDialog({ open, onOpenChange, mode, entry }: ModelEntry
                 min={0}
                 value={form.max_output_tokens}
                 onChange={(e) => setForm((prev) => ({ ...prev, max_output_tokens: e.target.value }))}
-                placeholder={mode === 'create' ? '生成侧上限（0 仅限 embed 专用）' : '留空 = 保持不变'}
+                placeholder="生成侧上限（0 仅限 embed 专用）"
                 aria-invalid={fieldError(errors, 'max_output_tokens') !== null}
               />
               {fieldError(errors, 'max_output_tokens') !== null && (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CAPABILITY_LABELS,
   createEmptyEntryForm,
   entryToFormState,
   formToCreateRequest,
@@ -48,7 +49,8 @@ describe('validateEntryForm', () => {
         [key]: '',
       }
       const errors = validateEntryForm(form, 'create')
-      expect(errors[key]).toBeTruthy()
+      expect(errors[key]).toContain(CAPABILITY_LABELS[key])
+      expect(errors[key]).toContain('不能留空')
     }
   })
 
@@ -96,16 +98,24 @@ describe('validateEntryForm', () => {
     expect(errors['max_context_length']).toContain('不得超过上下文总长')
   })
 
-  it('treats empty limits as unchanged in edit mode', () => {
-    const form = {
-      ...createEmptyEntryForm(),
-      base_url: 'http://127.0.0.1:8001/v1',
-      model: 'companion-main',
+  it('requires each capability limit in edit mode as well', () => {
+    const base = entryToFormState(mockModelEntry())
+    for (const key of ['max_context_length', 'max_input_tokens', 'max_output_tokens'] as const) {
+      const errors = validateEntryForm({ ...base, [key]: '' }, 'edit')
+      expect(errors[key]).toContain(CAPABILITY_LABELS[key])
+      expect(errors[key]).toContain('不能留空')
+      for (const other of ['max_context_length', 'max_input_tokens', 'max_output_tokens'] as const) {
+        if (other !== key) {
+          expect(errors[other]).toBeUndefined()
+        }
+      }
     }
+  })
+
+  it('checks the sum in edit mode', () => {
+    const form = { ...entryToFormState(mockModelEntry()), max_context_length: '20000' }
     const errors = validateEntryForm(form, 'edit')
-    expect(errors['max_context_length']).toBeUndefined()
-    expect(errors['max_input_tokens']).toBeUndefined()
-    expect(errors['max_output_tokens']).toBeUndefined()
+    expect(errors['max_context_length']).toContain('不得超过上下文总长')
   })
 
   it('缺 name（创建）/ 非法 base_url / 空 model → 逐字段错误', () => {
@@ -204,6 +214,16 @@ describe('formToCreateRequest / formToUpdateRequest', () => {
       max_output_tokens: '8192',
     }
     const request = formToCreateRequest(form)
+    expect(request.max_context_length).toBe(131072)
+    expect(request.max_input_tokens).toBe(122880)
+    expect(request.max_output_tokens).toBe(8192)
+    expect(typeof request.max_context_length).toBe('number')
+    expect(typeof request.max_input_tokens).toBe('number')
+    expect(typeof request.max_output_tokens).toBe('number')
+  })
+
+  it('formToUpdateRequest carries the three limits as numbers', () => {
+    const request = formToUpdateRequest(entryToFormState(mockModelEntry()))
     expect(request.max_context_length).toBe(131072)
     expect(request.max_input_tokens).toBe(122880)
     expect(request.max_output_tokens).toBe(8192)

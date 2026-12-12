@@ -657,3 +657,18 @@ tests = [
     "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_offers_the_reported_context_length_and_enter_accepts_it",
     "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_resolves_the_probe_key_like_the_runtime",
 ]
+
+[[probes]]
+name = "validation-items-removal"
+symbol = "packages.harness.core.errors:validation_error_items"
+tests = [
+    "tests/unit/test_models_api.py::test_create_entry_with_inconsistent_limits_is_rejected",
+    "tests/unit/test_models_api.py::test_update_entry_rejects_a_sum_over_the_context",
+    "tests/unit/test_models_api.py::test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_rejected",
+    "tests/unit/test_models_api.py::test_create_entry_named_by_a_dangling_binding_is_rejected",
+    "tests/unit/test_models_api.py::test_update_entry_refused_by_the_default_params_rule_lists_the_rule",
+    "tests/unit/test_models_api.py::test_entry_refusal_details_carry_exactly_name_reason_and_errors",
+    "tests/unit/test_core_errors.py::TestValidationErrorItems::test_validation_error_items_keeps_loc_msg_and_type_only",
+    "tests/unit/test_app_error_handler.py::test_validation_error_custom_rule_400_keeps_pydantic_msg_verbatim",
+    "tests/unit/test_app_error_handler.py::test_validation_error_missing_query_400",
+]
