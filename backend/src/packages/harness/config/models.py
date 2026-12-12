@@ -83,7 +83,7 @@ from packages.harness.config.env_names import (
     OptionalEnvVarName,
     find_blank_env_names,
 )
-from packages.harness.config.model_entry import LlmModelEntry, ModelRole
+from packages.harness.config.model_entry import LlmModelEntry, ModelRole, binding_target
 from packages.harness.config.validation_reason import format_validation_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging_models import LoggingConfig
@@ -1906,6 +1906,30 @@ class LlmConfig(BaseModel):
         default_factory=list,
         description="条件路由策略（原角色在条件命中时改由目标角色承接；默认空）",
     )
+
+    @field_validator("role_bindings", mode="before")
+    @classmethod
+    def _strip_binding_targets(cls, value: object) -> object:
+        """绑定目标按条目名同形取值（去除首尾空白）。
+
+        条目名由条目模型去除首尾空白，绑定目标是一个条目名——两者同形
+        比较才对得上，带首尾空白的绑定不再静默失效。只处理字符串目标：
+        非字符串目标原样交给字段校验拒绝，不做字符串化（``null`` 不得
+        变成名为 ``"None"`` 的条目）。凡以任何途径构建容器（config.yaml /
+        管理 API / 条件路由）同规则生效。
+
+        Args:
+            value: ``role_bindings`` 的原始输入。
+
+        Returns:
+            目标已去空白的 mapping；非 mapping 原样返回。
+        """
+        if not isinstance(value, dict):
+            return value
+        return {
+            role: (binding_target(target) if isinstance(target, str) else target)
+            for role, target in value.items()
+        }
 
     @model_validator(mode="after")
     def _validate_role_bindings(self) -> LlmConfig:

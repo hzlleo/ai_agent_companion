@@ -196,21 +196,22 @@ def resolve_api_key(api_key_env: str | None, fallback_env: str | None = None) ->
     return value
 
 
-def binding_target(value: object) -> str:
-    """绑定目标按条目名同形取值——去除首尾空白后的字符串。
+def binding_target(value: str) -> str:
+    """绑定目标按条目名同形取值——去除首尾空白。
 
     条目名由条目模型（:meth:`LlmModelEntry._strip_non_empty`）去除首尾
-    空白；绑定目标是一个条目名，加载器与配置向导按同一形态比较它——
-    否则仅带首尾空白的写法（如 ``" dup "``）与去空白后的条目名对不上，
-    绑定会静默失效。
+    空白；绑定目标是一个条目名，容器的字段校验器与配置向导按同一形态
+    比较它——否则仅带首尾空白的写法（如 ``" dup "``）与去空白后的条目名
+    对不上，绑定会静默失效。本函数只接受字符串：非字符串目标由
+    :class:`LlmConfig` 的字段校验拒绝，不做字符串化。
 
     Args:
-        value: 绑定目标原始值（config.yaml 解析产物）。
+        value: 绑定目标的原始字符串值。
 
     Returns:
-        去除首尾空白后的字符串形态。
+        去除首尾空白后的字符串。
     """
-    return str(value).strip()
+    return value.strip()
 
 
 def parse_model_entry(
@@ -221,13 +222,15 @@ def parse_model_entry(
     归一化规则：
 
         - 字段值按 config.yaml 原值直接交由 :class:`LlmModelEntry` 校验
-          （无加载前字符串化）：五个字符串字段（name / provider /
-          base_url / api_key_env / model）的非字符串形态（null / 数字 /
-          布尔 / 列表）、``concurrency`` 的小数与非数字文本、
-          ``multimodal`` 的非布尔形态都在字段位置 ``ValidationError``
-          被拒——与回退链两级（直接 ``model_validate``）同口径；
-          声明约束（min_length / ge 等）与数字字符串按声明类型收敛为
-          int 照常生效；
+          （无加载前字符串化）——与回退链两级（直接 ``model_validate``）
+          同口径。五个字符串字段（name / provider / base_url / api_key_env /
+          model）拒绝一切非字符串形态（null / 数字 / 布尔 / 列表）；
+          ``concurrency`` 按模型的整数读取：整数、整数形态的浮点与数字
+          字符串（如 ``2.0`` / ``"8"``）收敛为 int，带小数部分的数与非
+          数字文本被拒；``multimodal`` 按模型的布尔读取：布尔、0 与 1
+          （含 ``0.0`` / ``1.0``）以及 true / false 的常见写法（yes / no、
+          on / off、t / f、y / n、"1" / "0"，不分大小写）被接受，null、
+          其余字符串、其余数字、列表被拒；
         - ``roles`` 接受 list[str]，逐项按 :class:`ModelRole` 校验（未知
           角色名 → ``CONFIG_INVALID``，含合法值提示）；
         - 键名固定为本工程契约（name / provider / base_url / api_key_env /

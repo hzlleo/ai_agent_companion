@@ -7,8 +7,8 @@
 
 LLM 网关不按条目自建 client：每次调用在本池的共享 client 上构建
 ``LlmHttpClient``（携带全局请求超时，见 ``llm/gateway.py``）；条目级
-隔离由条目池的信号量与熔断器承担（``pools/manager.py`` 的
-``LlmEntryPool``）。
+隔离由条目池的信号量与熔断器承担（``pools/llm_pool.py`` 的
+``LlmEntryPool``，由 ``pools/manager.py`` 持有）。
 """
 
 from __future__ import annotations

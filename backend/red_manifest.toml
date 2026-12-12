@@ -680,7 +680,9 @@ tests = [
     "tests/unit/test_config_loader.py::test_a_padded_binding_target_binds_like_the_entry_name",
     "tests/unit/test_config_loader.py::test_a_padded_binding_to_a_zero_output_entry_is_refused",
     "tests/unit/test_models_api.py::test_the_delete_guard_sees_a_padded_binding",
-    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_judges_a_padded_binding_like_the_loader",
+    "tests/unit/test_config_model_entry.py::test_the_container_strips_binding_targets_itself",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_refuses_a_padded_binding_to_a_kept_zero_output_twin",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_back_fill_fills_a_gap_entry_named_by_a_padded_binding",
 ]
 
 [[probes]]
@@ -711,10 +713,25 @@ name = "back-fill-judge-text-removal"
 symbol = "packages.harness.config.wizard_limits:judge_back_fill_text"
 tests = [
     "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_text_names_the_source_of_an_unparseable_text",
-    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_the_back_fill_would_abort",
-    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_a_gap_entry_is_unfixable",
     "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_judges_the_generated_config_before_writing_it",
     "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_judges_the_generated_config_when_the_overwrite_is_approved",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_refuses_a_fallback_gap_entry_that_cannot_generate",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_refuses_an_aliased_gap_entry_that_cannot_generate_as_a_fallback_level",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_refuses_a_zero_output_gap_entry_bound_to_a_generating_role",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_refuses_a_gap_entry_whose_present_limits_break_a_rule",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_still_asks_about_present_limits_a_fill_can_satisfy",
+    "tests/unit/test_config_wizard.py::TestBackFillModelLimits::test_judge_back_fill_refuses_a_present_invalid_limit",
+]
+
+[[probes]]
+name = "back-fill-judge-file-removal"
+symbol = "packages.harness.config.wizard_limits:judge_back_fill_file"
+tests = [
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_refuses_cleanly_when_the_existing_config_is_not_utf8",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_back_fills_the_preserved_config",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_the_back_fill_would_abort",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_a_gap_entry_is_unfixable",
+    "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_writes_nothing_when_a_present_limit_makes_the_entry_unfixable",
 ]
 
 [[probes]]
@@ -722,6 +739,7 @@ name = "config-file-plan-removal"
 symbol = "packages.harness.config.wizard_generators:plan_config_files"
 tests = [
     "tests/unit/test_config_wizard.py::test_plan_config_files_decides_before_writing",
+    "tests/unit/test_config_wizard.py::test_plan_config_files_treats_an_unreadable_file_as_different",
     "tests/unit/test_config_wizard.py::test_write_config_files_writes_three_files",
     "tests/unit/test_config_wizard.py::test_write_config_files_overwrite_declined_skips",
     "tests/unit/test_config_wizard.py::test_write_config_files_identical_existing_writes_without_confirm",

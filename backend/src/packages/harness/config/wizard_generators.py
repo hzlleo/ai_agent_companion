@@ -5,7 +5,6 @@
     - ``build_setup_schema``: 基于 .env.example 构建表单 schema
     - ``generate_env_content``: 基于模板和用户值生成 .env 文件内容
     - ``mask_sensitive``: 敏感值打码（用于摘要展示）
-    - ``render_config_files``: 渲染三件套内容（纯函数——只读模板不写盘）
     - ``plan_config_files``: 渲染并决定两个管理面文件的写入放行（不写盘）
     - ``apply_config_files``: 按写入计划落盘（``.env`` 无条件写入、
       config.yaml / extensions_config.json 仅在计划放行时写入）
@@ -33,10 +32,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from pydantic import BaseModel
-
 from packages.harness.config import wizard_paths
 from packages.harness.config.wizard_dtos import (
+    ConfigFilePlan,
     SetupConfigFileEntry,
     SetupField,
     SetupSchema,
@@ -199,29 +197,25 @@ def mask_sensitive(values: dict[str, str]) -> dict[str, str]:
     return result
 
 
-class ConfigFilePlan(BaseModel):
-    """三件套写入计划（先计划后写盘——写盘动作只看本计划的放行标记）。
+def _is_absent_or_identical(output: Path, content: str) -> bool:
+    """既有文件缺失或与待写内容一致（无需覆写确认即放行的两种情形）。
 
-    :func:`plan_config_files` 渲染三个文件内容并在计划步裁决两个管理面
-    文件的覆写放行；:func:`apply_config_files` 只按本计划落盘——「是否
-    写」的决定只发生在计划步，「写」只发生在应用步。
+    存在但读不了的文件（无权限 / 非 UTF-8）无法比对，按「内容相异」走
+    覆写确认——它的去向随后由确认通道与回填裁决决定，本函数不抛异常。
 
-    Attributes:
-        env_content: ``.env`` 渲染内容（应用步无条件写入——既有合并语义
-            不受放行标记约束）。
-        config_content: ``config.yaml`` 渲染内容（模板原文）。
-        extensions_content: ``extensions_config.json`` 渲染内容（模板原文）。
-        write_config: 是否放行写入 ``config.yaml``（目标缺失、与渲染内容
-            一致、或覆写经确认通道放行时为 True）。
-        write_extensions: 是否放行写入 ``extensions_config.json``（判定
-            同 ``write_config``）。
+    Args:
+        output: 目标输出路径。
+        content: 待写入的模板渲染内容。
+
+    Returns:
+        True 表示文件不存在，或读得到且内容一致；其余均为 False。
     """
-
-    env_content: str
-    config_content: str
-    extensions_content: str
-    write_config: bool
-    write_extensions: bool
+    if not output.exists():
+        return True
+    try:
+        return output.read_text(encoding="utf-8") == content
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def _confirm_managed_overwrite(
@@ -232,11 +226,12 @@ def _confirm_managed_overwrite(
 ) -> bool:
     """决定是否放行写入 registry_admin 管理的结构化配置文件（只裁决、不写盘）。
 
-    目标文件不存在或与待写内容一致时放行；已存在且内容相异时打印中文
-    警告（文件位置 / registry_admin 管理面语义 / ``.bak-<epoch-ms>`` 备份
-    恢复路径），经 ``confirm_overwrite`` 确认通道放行——通道未提供或
-    拒绝时不放行并提示（fail-safe：不静默丢弃既有管理内容）。写盘动作
-    只发生在 :func:`apply_config_files`，本函数只产出放行标记。
+    目标文件不存在或与待写内容一致时放行；已存在且内容相异（含读不了
+    而无法比对）时打印中文警告（文件位置 / registry_admin 管理面语义 /
+    ``.bak-<epoch-ms>`` 备份恢复路径），经 ``confirm_overwrite`` 确认
+    通道放行——通道未提供或拒绝时不放行并提示（fail-safe：不静默丢弃
+    既有管理内容）。写盘动作只发生在 :func:`apply_config_files`，本函数
+    只产出放行标记。
 
     Args:
         output: 目标输出路径。
@@ -247,7 +242,7 @@ def _confirm_managed_overwrite(
     Returns:
         是否放行写入（True = 应用步应写入；False = 跳过）。
     """
-    if not output.exists() or output.read_text(encoding="utf-8") == content:
+    if _is_absent_or_identical(output, content):
         return True
 
     _print_error(f"检测到已存在的管理面配置文件，内容与模板不同: {output}")
@@ -262,7 +257,7 @@ def _confirm_managed_overwrite(
     return True
 
 
-def render_config_files(
+def _render_config_files(
     values: dict[str, str],
     *,
     env_template: Path | None = None,
@@ -332,7 +327,7 @@ def plan_config_files(
     Returns:
         :class:`ConfigFilePlan`（三个渲染内容 + 两个管理面文件的放行标记）。
     """
-    contents = render_config_files(
+    contents = _render_config_files(
         values,
         env_template=env_template,
         config_template=config_template,
@@ -426,7 +421,7 @@ def write_config_files(
         ``{filename: content}`` 字典，包含三个文件的内容（用于预览/dry-run）。
     """
     if dry_run:
-        return render_config_files(
+        return _render_config_files(
             values,
             env_template=env_template,
             config_template=config_template,

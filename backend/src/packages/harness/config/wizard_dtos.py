@@ -4,6 +4,7 @@
 - ``SetupStep``            —— 配置向导步骤（一组逻辑相关的字段）
 - ``SetupConfigFileEntry`` —— 配置文件模板/输出路径映射
 - ``SetupSchema``          —— 向导全量表单 schema（steps + config_files）
+- ``ConfigFilePlan``       —— 三件套写入计划（先计划后写盘）
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ __all__ = [
     "SetupStep",
     "SetupConfigFileEntry",
     "SetupSchema",
+    "ConfigFilePlan",
 ]
 
 
@@ -69,3 +71,28 @@ class SetupSchema(BaseModel):
 
     steps: list[SetupStep] = Field(default_factory=list)
     config_files: dict[str, SetupConfigFileEntry] = Field(default_factory=dict)
+
+
+class ConfigFilePlan(BaseModel):
+    """三件套写入计划（先计划后写盘——写盘动作只看本计划的放行标记）。
+
+    配置向导的 ``plan_config_files`` 渲染三个文件内容并在计划步裁决两个
+    管理面文件的覆写放行；``apply_config_files`` 只按本计划落盘——「是否
+    写」的决定只发生在计划步，「写」只发生在应用步。
+
+    Attributes:
+        env_content: ``.env`` 渲染内容（应用步无条件写入——既有合并语义
+            不受放行标记约束）。
+        config_content: ``config.yaml`` 渲染内容（模板原文）。
+        extensions_content: ``extensions_config.json`` 渲染内容（模板原文）。
+        write_config: 是否放行写入 ``config.yaml``（目标缺失、与渲染内容
+            一致、或覆写经确认通道放行时为 True）。
+        write_extensions: 是否放行写入 ``extensions_config.json``（判定
+            同 ``write_config``）。
+    """
+
+    env_content: str
+    config_content: str
+    extensions_content: str
+    write_config: bool
+    write_extensions: bool

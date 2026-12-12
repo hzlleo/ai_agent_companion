@@ -25,10 +25,11 @@ extensions_config.json 的 ``tools`` 加载到进程内运行时状态：
 CWD）；文件存在但解析失败为 ``CONFIG_INVALID`` fail loud（半生效配置
 不可审计）。
 
-纯函数入口：``load_config_structures``（读文件 + 顶层结构检查）与
-``parse_llm_config_section``（``llm`` 段解析）为零全局状态的公共解析面
-——非运行时消费方（配置向导的能力字段回填）复用同一套读取与解析规则，
-不触碰运行时状态。
+纯函数入口：``load_config_structures``（读文件 + 顶层结构检查）、
+``parse_config_text``（文本解析 + 顶层结构检查——前者的解析半程，供持有
+文本的调用方复用）与 ``parse_llm_config_section``（``llm`` 段解析）为零
+全局状态的公共解析面——非运行时消费方（配置向导的能力字段回填）复用
+同一套读取与解析规则，不触碰运行时状态。
 
 热重载地基：``register_reload_callback`` 注册重载后回调（轻量状态重置），
 ``load_all_config`` 每次完成即通知全部回调——重资源（引擎 / 池）重建由
@@ -48,7 +49,6 @@ from pydantic import ValidationError
 from packages.harness.config.model_entry import (
     SUPPORTED_MODEL_ROLES,
     LlmModelEntry,
-    binding_target,
     parse_model_entry,
 )
 from packages.harness.config.model_resolver import (
@@ -442,9 +442,6 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
             code=ErrorCode.CONFIG_INVALID,
             details={"reason": "llm.role_bindings 必须是 mapping"},
         )
-    bindings: dict[str, str] = {
-        str(key): binding_target(value) for key, value in raw_bindings.items()
-    }
 
     raw_fallback = llm_section.get("multimodal_fallback", {})
     if raw_fallback is None:
@@ -503,9 +500,11 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
         )
     policies = [RoutePolicyModel.model_validate(item) for item in raw_policies]
 
+    # 绑定原值直接交给容器：目标的去空白与非字符串键 / 目标的拒绝都在
+    # LlmConfig 的字段校验器——加载器不在它前面做任何字符串化。
     return LlmConfig(
         models=models,
-        role_bindings=bindings,
+        role_bindings=raw_bindings,
         multimodal_fallback=fallback,
         route_policies=policies,
     )

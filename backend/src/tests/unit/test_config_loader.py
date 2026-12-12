@@ -815,3 +815,32 @@ async def test_a_padded_binding_to_a_zero_output_entry_is_refused(tmp_path: Path
     reason = exc_info.value.details["reason"]
     assert isinstance(reason, str)
     assert "[('chat', 'dup')]" in reason
+
+
+@pytest.mark.parametrize(
+    "bad_target",
+    [
+        pytest.param(None, id="null"),
+        pytest.param(5, id="number"),
+        pytest.param(["main"], id="list"),
+    ],
+)
+async def test_the_loader_refuses_a_non_string_binding_target(
+    tmp_path: Path, bad_target: object
+) -> None:
+    """非字符串的绑定目标不被字符串化：CONFIG_INVALID，原因定位到 role_bindings。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [_model_entry_raw("probe")],
+                "role_bindings": {"chat": bad_target},
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    reason = exc_info.value.details["reason"]
+    assert isinstance(reason, str)
+    assert "role_bindings.chat" in reason
