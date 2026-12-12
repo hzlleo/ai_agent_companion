@@ -204,48 +204,49 @@ class TestCreateProvider:
         assert response.status_code == 400
 
     async def test_create_unknown_field_rejected(self, client: AsyncClient) -> None:
-        """未知字段（含密钥明文字段）：422（extra=forbid——密钥不变式）。"""
+        """未知字段（含密钥明文字段）：400（DTO extra=forbid——密钥不变式）。"""
         response = await client.post(
             "/api/v1/search/providers",
             json={"name": "x", "kind": "bocha", "api_key": "sk-leak"},
         )
         assert response.status_code == 400
 
-    @pytest.mark.parametrize(
-        ("case_id", "field", "value"),
-        [
-            ("create-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
-            ("update-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
-            ("create-kind", "kind", "ALICE-S3CRET"),
-            ("update-kind", "kind", "ALICE-S3CRET"),
-        ],
-        ids=["create-base-url", "update-base-url", "create-kind", "update-kind"],
-    )
-    async def test_a_rejected_provider_field_is_not_echoed_in_the_400_body(
-        self, client: AsyncClient, case_id: str, field: str, value: str
-    ) -> None:
-        """拒绝的 provider 字段值不回显进 400 响应体（URL 可携带凭据）。"""
-        if case_id.startswith("create"):
-            body: dict[str, str] = {"name": "x", "kind": "bocha"}
-            body[field] = value
-            response = await client.post("/api/v1/search/providers", json=body)
-        else:
-            response = await client.put(
-                "/api/v1/search/providers/bocha-main", json={field: value}
-            )
-        assert response.status_code == 400
-        payload = response.json()
-        assert payload["code"] == "VALIDATION_ERROR"
-        msg = (
-            "Value error, base_url 必须为 http(s) URL"
-            if field == "base_url"
-            else "Value error, 未知搜索 provider kind（合法值: ['bocha', 'zhipu']）"
+
+@pytest.mark.parametrize(
+    ("case_id", "field", "value"),
+    [
+        ("create-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
+        ("update-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
+        ("create-kind", "kind", "ALICE-S3CRET"),
+        ("update-kind", "kind", "ALICE-S3CRET"),
+    ],
+    ids=["create-base-url", "update-base-url", "create-kind", "update-kind"],
+)
+async def test_a_rejected_provider_field_is_not_echoed_in_the_400_body(
+    client: AsyncClient, case_id: str, field: str, value: str
+) -> None:
+    """拒绝的 provider 字段值不回显进 400 响应体（URL 可携带凭据）。"""
+    if case_id.startswith("create"):
+        body: dict[str, str] = {"name": "x", "kind": "bocha"}
+        body[field] = value
+        response = await client.post("/api/v1/search/providers", json=body)
+    else:
+        response = await client.put(
+            "/api/v1/search/providers/bocha-main", json={field: value}
         )
-        assert payload["data"]["errors"] == [
-            {"loc": ["body", field], "msg": msg, "type": "value_error"}
-        ]
-        # 提交值（含凭据）不得出现在响应全文。
-        assert value not in response.text
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["code"] == "VALIDATION_ERROR"
+    msg = (
+        "Value error, base_url 必须为 http(s) URL"
+        if field == "base_url"
+        else "Value error, 未知搜索 provider kind（合法值: ['bocha', 'zhipu']）"
+    )
+    assert payload["data"]["errors"] == [
+        {"loc": ["body", field], "msg": msg, "type": "value_error"}
+    ]
+    # 提交值（含凭据）不得出现在响应全文。
+    assert value not in response.text
 
 
 class TestUpdateProvider:
@@ -260,7 +261,7 @@ class TestUpdateProvider:
         assert _read_search_section(config_dir)["providers"][0]["max_results"] == 20
 
     async def test_update_name_field_rejected(self, client: AsyncClient) -> None:
-        """name 不可变：请求体携带 name → 422（extra=forbid）。"""
+        """name 不可变：请求体携带 name → 400（DTO extra=forbid）。"""
         response = await client.put(
             "/api/v1/search/providers/bocha-main",
             json={"name": "renamed", "max_results": 1},

@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 11776,
+    "asserts": 11781,
     "raises": 881,
     "files": 255
   },
@@ -353,9 +353,9 @@
       "digest": "67a454d67443eef84cd7f7f890120227436ff28f512ff3cb910c7624ddded0fa"
     },
     "backend/src/tests/unit/test_config_wizard.py": {
-      "asserts": 591,
+      "asserts": 596,
       "raises": 22,
-      "digest": "0afefb64d2980a711efce0c516da6fad70ad40cdeb2965ded1e1c78a00f83ab1"
+      "digest": "49ba96a7e141816a940a18386ca0e0a0864231a0237768c9d427a9bf457cb7b2"
     },
     "backend/src/tests/unit/test_conftest_env_hardening.py": {
       "asserts": 16,
@@ -980,7 +980,7 @@
     "backend/src/tests/unit/test_search_api.py": {
       "asserts": 49,
       "raises": 0,
-      "digest": "41f43e7381bcba04337d5a87a89d79f322a5a5f220580edb380fb68aef971b77"
+      "digest": "52a34344fe743e9857fd85fc2385a218f9fad5774132f9960b0ad704fedd4d6c"
     },
     "backend/src/tests/unit/test_search_clients.py": {
       "asserts": 57,
