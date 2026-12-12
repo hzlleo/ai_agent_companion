@@ -183,7 +183,7 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 | 5 | the create body carries the three numbers | `formToCreateRequest` without `max_output_tokens` | F7, D `submits the three limits on a valid create` |
 | 6 | no leave-blank placeholder | the edit-mode placeholder 「留空 = 保持不变」 is back | D2 |
 | 7 | the shared function shows the hint | `toastSubmitError` toasts `apiErrorFieldSuffix` again | D3, D6 |
-| 8 | a rule about the whole entry is shown | `apiErrorDetailHint` returns `''` for an empty path | E1, D3 |
+| 8 | a rule about the whole entry is shown | `apiErrorDetailHint` returns `''` for an empty path | E1, D3, D6 |
 | 9 | every error is shown | `apiErrorDetailHint` returns only the first item | E1 |
 | 10 | an entry refusal carries `errors` | the key dropped at the create and update sites | B1, B2, B4, B5 |
 | 11 | a container refusal carries `errors` | the key dropped at `_build_container_or_reject` | B3 (both cases) |
@@ -192,24 +192,24 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 | 14 | an item's `loc` is the error's own | the builder returns `[]` for every item | B6, B7, `test_validation_error_missing_query_400` |
 | 15 | every error becomes an item | the builder returns only the first | B6 (the two-violation arrangement) |
 | 16 | the 400 path is built by the shared function | the handler drops `type` from its items | B7, `test_validation_error_missing_query_400` |
-| 17 | the create handler reports through the shared function | the create handler toasts the bare `apiError.message` | D6 |
+| 17 | the create handler reports through the shared function | the create handler toasts the bare `apiError.message` | D4, D6 |
 | 18 | the edit handler reports through the shared function | the edit handler toasts the bare `apiError.message` | D3 |
 
-### §3.4 Observed (main agent; the sandbox executors on the committed tree `1f125a3`)
+### §3.4 Observed (main agent; the sandbox executors on the committed tree `d36f2b5`)
 
-The backend rows run through the pytest sandbox executor on the five files of §3.1 (122 cases on the unmutated tree); the frontend rows through a vitest sandbox executor on the five files of §3.1 (59 cases on the unmutated tree). All 16 rows are consistent with "must fail ∪ explained".
+The backend rows run through the pytest sandbox executor on the five files of §3.1 (122 cases on the unmutated tree); the frontend rows through a vitest sandbox executor on the five files of §3.1 (60 cases on the unmutated tree). All 18 rows are consistent with "must fail ∪ explained".
 
 | Row | Failed / passed | Red, as specified — and what else went red with it |
 |---|---|---|
-| 1 | 2 / 57 | F2, D1 |
-| 2 | 3 / 56 | F1, F2, D1 |
-| 3 | 2 / 57 | F5, F6 |
-| 4 | 2 / 57 | F8, and the existing `编辑保存：roles=[] 清空声明（解绑语义）→ 成功 toast` through its body assertion |
-| 5 | 2 / 57 | F7, and the existing `submits the three limits on a valid create` |
-| 6 | 1 / 58 | D2 |
-| 7 | 1 / 58 | D3 — D4 stays green: one field-located item renders the same through the old suffix |
-| 8 | 3 / 56 | E1 `[整体规则条目（loc 为空）→ 信息本身]`, E1 `[多条目 → 以「；」相接]` (its second item has an empty path), D3 |
-| 9 | 1 / 58 | E1 `[多条目 → 以「；」相接]` |
+| 1 | 2 / 58 | F2, D1 |
+| 2 | 3 / 57 | F1, F2, D1 |
+| 3 | 2 / 58 | F5, F6 |
+| 4 | 2 / 58 | F8, and the existing `编辑保存：roles=[] 清空声明（解绑语义）→ 成功 toast` through its body assertion |
+| 5 | 2 / 58 | F7, and the existing `submits the three limits on a valid create` |
+| 6 | 1 / 59 | D2 |
+| 7 | 2 / 58 | D3, D6 — the one function behind both handlers |
+| 8 | 4 / 56 | E1 `[整体规则条目（loc 为空）→ 信息本身]`, E1 `[多条目 → 以「；」相接]` (its second item has an empty path), D3, D6 |
+| 9 | 1 / 59 | E1 `[多条目 → 以「；」相接]` |
 | 10 | 4 / 118 | B1, B2, B4, B5 |
 | 11 | 2 / 120 | B3 (both cases) |
 | 12 | 7 / 115 | B1, B2, B3 (both cases), B4, B6, B7 |
@@ -217,10 +217,12 @@ The backend rows run through the pytest sandbox executor on the five files of §
 | 14 | 3 / 119 | B6, B7, and the existing `test_validation_error_missing_query_400` through its `loc` assertion |
 | 15 | 1 / 121 | B6 (the two-violation arrangement) |
 | 16 | 2 / 120 | B7, and `test_validation_error_missing_query_400` through its `type` assertion |
+| 17 | 2 / 58 | D6, and D4 — the create handler's field-located refusal goes through the same function |
+| 18 | 1 / 59 | D3 |
 
 **What the observation corrected.** Rows 12, 13 and 14 of the first draft named fewer cases than go red: the API cases that compare `data["errors"]` with an exact list (B1, B2, B4 — and B3 once it was strengthened, below) go red with any change to an item's message or keys, and the existing 400 case goes red when `loc` is no longer the error's own — §3.3 lists them now. Row 8 also turns E1's two-item case red, since its second item has an empty path. Row 9's first anchor did not match the committed text (`.map((item) => {`, not `.map(`); the anchor was corrected and the row is as planned. No case stayed green where it had to go red.
 
-The root gates refused the first form of B3: `「不能绑定生成角色」 in errors[0]["msg"]`, twice, is a fragment of an implementation string, and the prose-pin ratchet rose from 71 to 72. B3 now compares the whole list, as B1, B2 and B4 do — a stronger assertion, and the ratchet stays at 71. The backend rows were observed a second time on the tree that carries it (`1f125a3`): rows 12 and 13 gained B3's two cases, as every exact-list comparison does; the frontend tree is byte-identical to the first observation.
+The root gates refused the first form of B3: `「不能绑定生成角色」 in errors[0]["msg"]`, twice, is a fragment of an implementation string, and the prose-pin ratchet rose from 71 to 72. B3 now compares the whole list, as B1, B2 and B4 do — a stronger assertion, and the ratchet stays at 71. The backend rows were observed a second time on the tree that carries it (`1f125a3`): rows 12 and 13 gained B3's two cases, as every exact-list comparison does; the frontend tree was byte-identical to the first observation. A third observation (`d36f2b5`, after the first review round) covers the eleven frontend rows and the seven backend rows: row 8 gained D6, and row 17 turns D4 red as well as D6 — both the same clauses — and rows 7 and 18 are the shared function and its two wirings.
 
 ## §4 Acceptance (machine-checkable; main agent)
 
