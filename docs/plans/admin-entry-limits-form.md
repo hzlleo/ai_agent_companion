@@ -280,4 +280,8 @@ The root gates refused the first form of B3: `「不能绑定生成角色」 in 
 
 *Pre-existing, not introduced by this slice*, to be reproduced and registered when the slice closes: `_validate_http_base_url` (`registry_admin_dtos.py:53`) puts the rejected value into its 400 message, so a URL with credentials that fails validation is echoed back; the toast box (`Toast.tsx:77`) has a minimum width and no maximum, so a very long message widens it.
 
-**Next:** the second review round, on the diff since `c1694cd`.
+**Second review round — tree `e9adb40`, 2026-12-12 10:44 (oracle; the report is kept verbatim in `.omo/handoff/t48/oracle-round-2.md`).**
+
+*Verdict:* PASS — P0 0 / P1 0 / P2 0 / P3 0; the reviewer's next-round scope: none. All four findings of the first round are closed. In the reviewer's own scratch copy each of the three mutations went red for its stated reason — the create handler on the bare message turns D4 and D6 red, the edit handler on the bare message turns D3 red, and the shared function on the old suffix turns D3 and D6 red. D6's arrangement is the one the backend refuses for a dangling binding, and its mocked `errors` is byte-equal to the real refusal's. The `llm.md` example parses equal to the real response of its arrangement; the three entry rules measure 274, 283 and 295 characters, as §0.2 says. The sampled rows 7, 8, 17 and 18 are as §3.4 records, and nothing that was on `c1694cd` went unreported.
+
+Two rounds in all: FAIL (P2 1 / P3 3) → PASS (P3 0). The two pre-existing defects the first round listed are reproduced and registered when the slice closes.
