@@ -186,13 +186,13 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 | 9 | every error is shown | `apiErrorDetailHint` returns only the first item | E1 |
 | 10 | an entry refusal carries `errors` | the key dropped at the create and update sites | B1, B2, B4, B5 |
 | 11 | a container refusal carries `errors` | the key dropped at `_build_container_or_reject` | B3 (both cases) |
-| 12 | the message is pydantic's, verbatim | the builder strips the 「Value error, 」 prefix | B1, B2, B4, B6, B7 |
-| 13 | an item is `loc`, `msg`, `type` and nothing else | the builder adds `input` | B1, B2, B4, B5, B6, B7 |
+| 12 | the message is pydantic's, verbatim | the builder strips the 「Value error, 」 prefix | B1, B2, B3, B4, B6, B7 |
+| 13 | an item is `loc`, `msg`, `type` and nothing else | the builder adds `input` | B1, B2, B3, B4, B5, B6, B7 |
 | 14 | an item's `loc` is the error's own | the builder returns `[]` for every item | B6, B7, `test_validation_error_missing_query_400` |
 | 15 | every error becomes an item | the builder returns only the first | B6 (the two-violation arrangement) |
 | 16 | the 400 path is built by the shared function | the handler drops `type` from its items | B7, `test_validation_error_missing_query_400` |
 
-### §3.4 Observed (main agent; the sandbox executors on the committed tree `eef6ed0`)
+### §3.4 Observed (main agent; the sandbox executors on the committed tree `1f125a3`)
 
 The backend rows run through the pytest sandbox executor on the five files of §3.1 (122 cases on the unmutated tree); the frontend rows through a vitest sandbox executor on the five files of §3.1 (59 cases on the unmutated tree). All 16 rows are consistent with "must fail ∪ explained".
 
@@ -209,15 +209,15 @@ The backend rows run through the pytest sandbox executor on the five files of §
 | 9 | 1 / 58 | E1 `[多条目 → 以「；」相接]` |
 | 10 | 4 / 118 | B1, B2, B4, B5 |
 | 11 | 2 / 120 | B3 (both cases) |
-| 12 | 5 / 117 | B1, B2, B4, B6, B7 |
-| 13 | 6 / 116 | B1, B2, B4, B5, B6, B7 |
+| 12 | 7 / 115 | B1, B2, B3 (both cases), B4, B6, B7 |
+| 13 | 8 / 114 | B1, B2, B3 (both cases), B4, B5, B6, B7 |
 | 14 | 3 / 119 | B6, B7, and the existing `test_validation_error_missing_query_400` through its `loc` assertion |
 | 15 | 1 / 121 | B6 (the two-violation arrangement) |
 | 16 | 2 / 120 | B7, and `test_validation_error_missing_query_400` through its `type` assertion |
 
-**What the observation corrected.** Rows 12, 13 and 14 of the first draft named fewer cases than go red: the three API cases that compare `data["errors"]` with an exact list (B1, B2, B4) go red with any change to an item's message or keys, and the existing 400 case goes red when `loc` is no longer the error's own — §3.3 lists them now. Row 8 also turns E1's two-item case red, since its second item has an empty path. Row 9's first anchor did not match the committed text (`.map((item) => {`, not `.map(`); the anchor was corrected and the row is as planned. No case stayed green where it had to go red.
+**What the observation corrected.** Rows 12, 13 and 14 of the first draft named fewer cases than go red: the API cases that compare `data["errors"]` with an exact list (B1, B2, B4 — and B3 once it was strengthened, below) go red with any change to an item's message or keys, and the existing 400 case goes red when `loc` is no longer the error's own — §3.3 lists them now. Row 8 also turns E1's two-item case red, since its second item has an empty path. Row 9's first anchor did not match the committed text (`.map((item) => {`, not `.map(`); the anchor was corrected and the row is as planned. No case stayed green where it had to go red.
 
-The root gates refused the first form of B3: `「不能绑定生成角色」 in errors[0]["msg"]`, twice, is a fragment of an implementation string, and the prose-pin ratchet rose from 71 to 72. B3 now compares the whole list, as B1, B2 and B4 do — a stronger assertion, and the ratchet stays at 71.
+The root gates refused the first form of B3: `「不能绑定生成角色」 in errors[0]["msg"]`, twice, is a fragment of an implementation string, and the prose-pin ratchet rose from 71 to 72. B3 now compares the whole list, as B1, B2 and B4 do — a stronger assertion, and the ratchet stays at 71. The backend rows were observed a second time on the tree that carries it (`1f125a3`): rows 12 and 13 gained B3's two cases, as every exact-list comparison does; the frontend tree is byte-identical to the first observation.
 
 ## §4 Acceptance (machine-checkable; main agent)
 
