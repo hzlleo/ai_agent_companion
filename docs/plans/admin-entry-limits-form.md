@@ -125,7 +125,7 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 |---|---|---|
 | B1 (existing, strengthened) `test_create_entry_with_inconsistent_limits_is_rejected` | create with I + O > C | 422 as before, and `data["errors"] == [{"loc": [], "msg": "Value error, max_input_tokens + max_output_tokens 不得超过 max_context_length", "type": "value_error"}]`; `data["reason"]` is a `str` |
 | B2 (existing, strengthened) `test_update_entry_rejects_a_sum_over_the_context` | update I so that I + O > C | 422 as before, and the same equality on `data["errors"]` |
-| B3 (existing, strengthened) `test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_rejected` and `test_create_entry_named_by_a_dangling_binding_is_rejected` | the binding-conflict config of both cases | as before, and `details["errors"]` has one item with `type == "value_error"` whose `msg` contains 「不能绑定生成角色」 |
+| B3 (existing, strengthened) `test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_rejected` and `test_create_entry_named_by_a_dangling_binding_is_rejected` | the binding-conflict config of both cases | as before, and `details["errors"] == [{"loc": [], "msg": "Value error, 输出为 0 的条目不能绑定生成角色: [('chat', 'flex-embed')]", "type": "value_error"}]` — `[('dream', 'future-entry')]` in the create case |
 | B4 (new) `test_update_entry_refused_by_the_default_params_rule_lists_the_rule` | a config whose entry carries `default_params: {max_tokens: 4096}` with numbers 16384 / 4096 / 8192; `update_entry(name, {"max_output_tokens": 1024})` | `VALIDATION_ERROR`; `details["name"]`; `details["errors"] == [{"loc": [], "msg": "Value error, default_params.max_tokens 不得超过 max_output_tokens", "type": "value_error"}]`; the file byte-identical |
 | B5 (new) `test_entry_refusal_details_carry_exactly_name_reason_and_errors` | the response of B1 | `set(data) == {"name", "reason", "errors"}`; every error item has exactly the keys `loc`, `msg`, `type` |
 
@@ -186,15 +186,38 @@ The clean sentence is available — pydantic keeps it under `ctx.error` — and 
 | 9 | every error is shown | `apiErrorDetailHint` returns only the first item | E1 |
 | 10 | an entry refusal carries `errors` | the key dropped at the create and update sites | B1, B2, B4, B5 |
 | 11 | a container refusal carries `errors` | the key dropped at `_build_container_or_reject` | B3 (both cases) |
-| 12 | the message is pydantic's, verbatim | the builder strips the 「Value error, 」 prefix | B6, B7 |
-| 13 | an item is `loc`, `msg`, `type` and nothing else | the builder adds `input` | B5, B6, B7 |
-| 14 | an item's `loc` is the error's own | the builder returns `[]` for every item | B6, B7 |
+| 12 | the message is pydantic's, verbatim | the builder strips the 「Value error, 」 prefix | B1, B2, B4, B6, B7 |
+| 13 | an item is `loc`, `msg`, `type` and nothing else | the builder adds `input` | B1, B2, B4, B5, B6, B7 |
+| 14 | an item's `loc` is the error's own | the builder returns `[]` for every item | B6, B7, `test_validation_error_missing_query_400` |
 | 15 | every error becomes an item | the builder returns only the first | B6 (the two-violation arrangement) |
 | 16 | the 400 path is built by the shared function | the handler drops `type` from its items | B7, `test_validation_error_missing_query_400` |
 
-### §3.4 Observed (main agent; the sandbox executors on the committed tree)
+### §3.4 Observed (main agent; the sandbox executors on the committed tree `eef6ed0`)
 
-The record is written here once the rows are observed.
+The backend rows run through the pytest sandbox executor on the five files of §3.1 (122 cases on the unmutated tree); the frontend rows through a vitest sandbox executor on the five files of §3.1 (59 cases on the unmutated tree). All 16 rows are consistent with "must fail ∪ explained".
+
+| Row | Failed / passed | Red, as specified — and what else went red with it |
+|---|---|---|
+| 1 | 2 / 57 | F2, D1 |
+| 2 | 3 / 56 | F1, F2, D1 |
+| 3 | 2 / 57 | F5, F6 |
+| 4 | 2 / 57 | F8, and the existing `编辑保存：roles=[] 清空声明（解绑语义）→ 成功 toast` through its body assertion |
+| 5 | 2 / 57 | F7, and the existing `submits the three limits on a valid create` |
+| 6 | 1 / 58 | D2 |
+| 7 | 1 / 58 | D3 — D4 stays green: one field-located item renders the same through the old suffix |
+| 8 | 3 / 56 | E1 `[整体规则条目（loc 为空）→ 信息本身]`, E1 `[多条目 → 以「；」相接]` (its second item has an empty path), D3 |
+| 9 | 1 / 58 | E1 `[多条目 → 以「；」相接]` |
+| 10 | 4 / 118 | B1, B2, B4, B5 |
+| 11 | 2 / 120 | B3 (both cases) |
+| 12 | 5 / 117 | B1, B2, B4, B6, B7 |
+| 13 | 6 / 116 | B1, B2, B4, B5, B6, B7 |
+| 14 | 3 / 119 | B6, B7, and the existing `test_validation_error_missing_query_400` through its `loc` assertion |
+| 15 | 1 / 121 | B6 (the two-violation arrangement) |
+| 16 | 2 / 120 | B7, and `test_validation_error_missing_query_400` through its `type` assertion |
+
+**What the observation corrected.** Rows 12, 13 and 14 of the first draft named fewer cases than go red: the three API cases that compare `data["errors"]` with an exact list (B1, B2, B4) go red with any change to an item's message or keys, and the existing 400 case goes red when `loc` is no longer the error's own — §3.3 lists them now. Row 8 also turns E1's two-item case red, since its second item has an empty path. Row 9's first anchor did not match the committed text (`.map((item) => {`, not `.map(`); the anchor was corrected and the row is as planned. No case stayed green where it had to go red.
+
+The root gates refused the first form of B3: `「不能绑定生成角色」 in errors[0]["msg"]`, twice, is a fragment of an implementation string, and the prose-pin ratchet rose from 71 to 72. B3 now compares the whole list, as B1, B2 and B4 do — a stronger assertion, and the ratchet stays at 71.
 
 ## §4 Acceptance (machine-checkable; main agent)
 
@@ -233,4 +256,8 @@ The record is written here once the rows are observed.
 
 ## §7 Review record
 
-**Next:** the implementation (backend, then frontend), the main agent's gates and matrix, the first review round.
+**Delivery — two implementers in series, each inside the whitelist and without git; verified by the main agent.**
+
+- *Backend (`d1d6fde`).* One implementer wrote the model, the builder, the handler change, the helper and its three call sites, B1-B7, the manifest probe and the `llm.md` payload. It proved the 400 path byte-identical (the two existing 400 bodies, 144 and 203 characters, equal before and after) and found one fact for the record: a query-parameter model is flattened to `loc: ["query", "q"]` only when the route's parameter itself carries the model annotation.
+- *Frontend (`eef6ed0`).* One implementer wrote the form model, the dialog, the error reader and F1-F8, D1-D4, E1, and ran D1-D4 against the unchanged dialog first: D1, D2 and D3 failed for the reason each is named for; D4 passed — the 400 suffix already produced that text, so D4 pins behaviour that already held, as F6 does for the sum check on a filled edit form.
+- *What the main agent changed while verifying.* The sum rule's condition was restored: the first draft of §1.1 said it could go, and it cannot — a non-blank value that is not an integer leaves its slot unset, and strict TypeScript refuses arithmetic on it; the implementer had bridged that with `NaN` defaults, which an explicit condition says more plainly. `formToCreateRequest`'s JSDoc states the precondition too. §1.5 says exactly how `apiErrorFieldSuffix` behaves through the shared reader. B3 compares whole lists after the prose-pin ratchet refused a fragment (§3.4). Before any code was written, the builder's parameter was corrected from the exception to the `errors()` list — FastAPI's `RequestValidationError` is not a pydantic `ValidationError` (commit `d2db085`).

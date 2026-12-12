@@ -871,10 +871,13 @@ async def test_update_entry_to_zero_output_while_bound_to_a_generating_role_is_r
     assert exc_info.value.http_status == 422
     assert exc_info.value.details is not None
     assert exc_info.value.details["name"] == "flex-embed"
-    errors = exc_info.value.details["errors"]
-    assert len(errors) == 1
-    assert errors[0]["type"] == "value_error"
-    assert "不能绑定生成角色" in errors[0]["msg"]
+    assert exc_info.value.details["errors"] == [
+        {
+            "loc": [],
+            "msg": "Value error, 输出为 0 的条目不能绑定生成角色: [('chat', 'flex-embed')]",
+            "type": "value_error",
+        }
+    ]
     assert yaml_path.read_bytes() == original_bytes
 
 
@@ -904,10 +907,13 @@ async def test_create_entry_named_by_a_dangling_binding_is_rejected(tmp_path: Pa
     assert exc_info.value.http_status == 422
     assert exc_info.value.details is not None
     assert exc_info.value.details["name"] == "future-entry"
-    errors = exc_info.value.details["errors"]
-    assert len(errors) == 1
-    assert errors[0]["type"] == "value_error"
-    assert "不能绑定生成角色" in errors[0]["msg"]
+    assert exc_info.value.details["errors"] == [
+        {
+            "loc": [],
+            "msg": "Value error, 输出为 0 的条目不能绑定生成角色: [('dream', 'future-entry')]",
+            "type": "value_error",
+        }
+    ]
     assert yaml_path.read_bytes() == original_bytes
 
 
