@@ -1,6 +1,6 @@
 # T60 — a mis-typed line of config.yaml must not reach the report
 
-Slice 22. Ledger item T60 (P3), found during the research of slice 21. Branch `fix/yaml-error-line-echo-t60`, off `main` `f227073`. The trees this book was measured on: `f68abd9` before the fix, `5d9c1eb` for the first delivery. No decision of the user is needed: the fix follows the rule slice 21 set — a refusal states where and what went wrong, never the value.
+Slice 22. Ledger item T60 (P3), found during the research of slice 21. Branch `fix/yaml-error-line-echo-t60`, off `main` `f227073`. The trees this book was measured on: `f68abd9` before the fix, `5d9c1eb` for the first delivery, `26014a5` for the second. No decision of the user is needed: the fix follows the rule slice 21 set — a refusal states where and what went wrong, never the value.
 
 In this book 「 / 」 inside a quote stands for a line break and 「…」 for an elision.
 
@@ -157,23 +157,25 @@ Nothing under `packages/harness/chat/` changes; no file under `frontend/` change
 
 Slice 21's H1 and L1–L4 stay as they are and stay green.
 
-**Matrix** — each mutation must turn the named cases red, for the reason named:
+**Matrix** — run on `26014a5`: thirteen mutations, each in a sandbox copy of the committed tree; each had to turn the named cases red, and nothing else, for the reason named. A case that spans several tests names the test that went red (Y7 is two tests, Y8 three, Y9 two); the last column counts the tests and the instances that went red.
 
-| Row | Mutation | Must go red | Why |
-|---|---|---|---|
-| 1 | `yaml_failure_reason` reports a marked error with `str(exc)` | Y2, Y3, Y4, Y5, Y6, Y7, Y10 | the line is back in the text |
-| 2 | `yaml_failure_reason` reports every exception with `str(exc)` | Y8, Y10 | a foreign exception's text is back |
-| 3 | `format_yaml_error` writes no place | Y0, Y2, Y3, Y4, Y5, Y6, Y7 | the location is gone |
-| 4 | `format_yaml_error` skips the context mark | Y0 (the shapes with a context mark), Y2, Y6 | the first place is gone; Y3 has one mark and stays green |
-| 5 | a phrase is passed through with the name it carries | Y7, and Y0's `duplicate-anchor` and `unknown-tag` | the name is back in the text |
-| 6 | the loader's parse site keeps the cause | Y2, Y3, Y7, Y8 | the cause and its traceback are back |
-| 7 | `load_search_config` keeps the cause at its parse step | Y5, Y8 | the same |
-| 8 | `_read_raw_yaml_blocking` keeps the cause at its parse step | Y4, Y8 | the same |
-| 9 | `load_search_config` reads and parses in one `try` again, with `str(exc)` | Y5, Y8 | the parser's rule is gone |
-| 10 | `_read_raw_yaml_blocking` reads and parses in one `try` again, with `str(exc)` | Y4, Y8 | the same |
-| 11 | at `load_search_config` a failure to read falls under the parser's rule | Y9 | a read error is reported as the parser's |
-| 12 | at `_read_raw_yaml_blocking` a failure to read falls under the parser's rule | Y9 | the same |
-| 13 | `rejection_cause` returns `None` for every exception | slice 21's L2, `test_load_extensions_config_non_mapping_keeps_the_plain_text`, and Y9 | a regression guard |
+| Row | Mutation | Went red | Why | Red |
+|---|---|---|---|---|
+| 1 | `yaml_failure_reason` reports a marked error with `str(exc)` | Y2, Y3, Y4, Y5, Y6, Y7 (through the wrapper), Y10 | the line is back in the text | 7 |
+| 2 | `yaml_failure_reason` reports every exception with `str(exc)` | Y8 (three tests, nine instances), Y10 | a foreign exception's text is back | 10 |
+| 3 | `format_yaml_error` writes no place | Y0 (seven), Y2, Y3, Y4, Y5, Y6, Y7 (both tests) | the location is gone | 18 |
+| 4 | `format_yaml_error` skips the context mark | Y0 (its three shapes with two places), Y7 (its anchor shape), Y2, Y4, Y5, Y6 | the first place is gone; Y3 and Y7's alias shape have one place and stay green | 8 |
+| 5 | a phrase is passed through with the name it carries | Y0 (`duplicate-anchor`, `unknown-tag`), Y7 (both tests) | the name is back in the text | 8 |
+| 6 | the loader's parse site keeps the cause | Y2, Y3, Y7 (through the wrapper), Y8 (the loader's test) | the cause and its traceback are back | 6 |
+| 7 | `load_search_config` keeps the cause at its parse step | Y5, Y8 (the search test) | the same | 4 |
+| 8 | `_read_raw_yaml_blocking` keeps the cause at its parse step | Y4, Y8 (the raw reader's test) | the same | 4 |
+| 9 | `load_search_config` reads and parses in one `try` again, with `str(exc)` | Y5, Y8 (the search test) | the parser's rule is gone | 4 |
+| 10 | `_read_raw_yaml_blocking` reads and parses in one `try` again, with `str(exc)` | Y4, Y8 (the raw reader's test) | the same | 4 |
+| 11 | at `load_search_config` a failure to read falls under the parser's rule | Y9 (the search test) | a read error is reported as the parser's | 1 |
+| 12 | at `_read_raw_yaml_blocking` a failure to read falls under the parser's rule | Y9 (the raw reader's test) | the same | 1 |
+| 13 | `rejection_cause` returns `None` for every exception | slice 21's L2 (`test_load_extensions_config_non_mapping_keeps_the_plain_text`), Y1, Y9 (both tests) | a regression guard | 4 |
+
+Thirteen rows, none mismatched. Two of them say more than this book first wrote: row 4 also turns Y4, Y5 and Y7's anchor shape red, and row 13 also Y1 — the measurement corrected the book.
 
 **Gates**: the five files' tests; the full suite; `lint`; `typecheck`; `comment-gates`; `red-probe-gate`; `docs-truth`; `doc-counts`; `coverage-gates`; the root `gates` (the sync-test ratchet among them: every new test is `async def`); the prose pin (71); the assertion baseline re-counted.
 
@@ -195,4 +197,18 @@ Measured after it: of the seven shapes on the three paths, with `load_all_config
 
 **Found while verifying.** The first delivery had closed the line, not the value: five phrases of the parser still named a token of the file, and with the key behind `!!bool`, `!!int` or `!!float` the parser's own `KeyError` or `ValueError` went through the rule 「any other exception keeps its text」 (§1). Both are closed in this slice rather than left as observations: the phrases are five and fixed, a place that parses can take one rule for everything the parser raises, and a measured way by which a key reaches the report is not a limit to live with. The design of §2 was extended before the first review round.
 
-**Next:** the second delivery — the extension of §2 — its verification and the matrix.
+**Second delivery** (a second implementer — the first one's session could not be resumed; 8 minutes; verified and committed by the main agent as `26014a5`). Delivered as §2 asks: the five phrases without their names; `yaml_failure_reason`; the three parse sites under the parser's rule, the two that read a file reading first and parsing after; the wrapper's two functions without their YAML branch; a fourth red-probe entry; the sentence of `docs/backend/config.md`; cases Y7–Y10, and the two texts of Y0 changed. Where the brief and the book differed it followed the book and said so (the raw reader's message is its prefix and the path, not the reason). What the main agent changed before committing: three docstrings said more than the code guarantees — that every foreign exception's text is built from the value it read, that the reason never carries anything of the file (a character is still named), and that only four kinds of exception reach the wrapper (one of its call sites is a catch-all).
+
+Verified on `26014a5`: the five files 301 passed; the full suite 4369 (4351 after the first delivery, 4338 before the slice); coverage 24 groups, each ≥ 80%; `lint`, `typecheck`, `comment-gates`, `red-probe-gate`, `docs-truth`, `doc-counts`, the prose pin (71), the sync-test ratchet (0) and the root `gates` all exit 0; the four red probes went red on assertions (`format_yaml_error` 7, `rejection_reason` 1, `rejection_cause` 1, `yaml_failure_reason` 1 through Y10 and 3 through Y8; none an import error); the assertion baseline re-counted to 11929 / 897.
+
+Measured after it:
+
+- The parser's own exceptions — `!!bool`, `!!int`, `!!float` on the three paths, nine refusals: each reason is the class's name and nothing more, each cause is `None`, and no message, reason or traceback carries the key, upper or lower, nor `api_key` (`probe_foreign.py`, `probe_foreign_post.log`).
+- A file that is not UTF-8, on the two sites that read it: the cause is a `UnicodeDecodeError` and the reason is its text — as before the slice.
+- The five shapes that name a token: none of the five refusals carries the key in its message, its reason or its traceback (`probe_names_post2.log`).
+- The seven shapes on the three paths, with `load_all_config`: 22 refusals, none carrying the key, none keeping a cause (`probe_post2.log`; every refusal's complete traceback under `out-after2/`).
+- The real startup: the three complete outputs under `out-after2/` (`startup-1.txt`, `startup-2.txt`, `startup-3.txt`) carry the key nowhere, count 68, 66 and 66 lines after the first `ERROR:`, and the wizard's report gives the place and the problem (`probe_startup_post2.log`).
+
+**The matrix** (§4) was run after the row definitions were corrected: three test names in the main agent's first row definitions carried two letters more than the tests do, and a parametrised case has to be named with its count and its instances before the executor accepts its failures. With that right: thirteen rows, none mismatched, the real tree untouched.
+
+**Next:** the first review round, on the tree that carries this book.
