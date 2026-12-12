@@ -46,11 +46,14 @@ def _validate_http_base_url(value: str) -> str:
 
     Raises:
         ValueError: scheme 非 http/https 或缺少 host。
+
+    拒绝信息只陈述规则、永不携带提交值：URL 可携带凭据，而该信息会到达
+    响应、控制台与日志。
     """
     stripped = value.strip()
     parsed = urlparse(stripped)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"base_url 必须为 http(s) URL（实际: {value!r}）")
+        raise ValueError("base_url 必须为 http(s) URL")
     return stripped
 
 

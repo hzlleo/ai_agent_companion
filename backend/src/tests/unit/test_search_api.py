@@ -189,14 +189,14 @@ class TestCreateProvider:
         assert response.json()["code"] == "CONFLICT"
 
     async def test_create_unknown_kind_rejected(self, client: AsyncClient) -> None:
-        """未知 kind：422（DTO 值域校验）。"""
+        """未知 kind：400（DTO 值域校验）。"""
         response = await client.post(
             "/api/v1/search/providers", json={"name": "x", "kind": "bing"}
         )
         assert response.status_code == 400
 
     async def test_create_invalid_base_url_rejected(self, client: AsyncClient) -> None:
-        """非法 base_url（非 http(s)）：422。"""
+        """非法 base_url（非 http(s)）：400。"""
         response = await client.post(
             "/api/v1/search/providers",
             json={"name": "x", "kind": "bocha", "base_url": "ftp://bad.test"},
@@ -210,6 +210,42 @@ class TestCreateProvider:
             json={"name": "x", "kind": "bocha", "api_key": "sk-leak"},
         )
         assert response.status_code == 400
+
+    @pytest.mark.parametrize(
+        ("case_id", "field", "value"),
+        [
+            ("create-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
+            ("update-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
+            ("create-kind", "kind", "ALICE-S3CRET"),
+            ("update-kind", "kind", "ALICE-S3CRET"),
+        ],
+        ids=["create-base-url", "update-base-url", "create-kind", "update-kind"],
+    )
+    async def test_a_rejected_provider_field_is_not_echoed_in_the_400_body(
+        self, client: AsyncClient, case_id: str, field: str, value: str
+    ) -> None:
+        """拒绝的 provider 字段值不回显进 400 响应体（URL 可携带凭据）。"""
+        if case_id.startswith("create"):
+            body: dict[str, str] = {"name": "x", "kind": "bocha"}
+            body[field] = value
+            response = await client.post("/api/v1/search/providers", json=body)
+        else:
+            response = await client.put(
+                "/api/v1/search/providers/bocha-main", json={field: value}
+            )
+        assert response.status_code == 400
+        payload = response.json()
+        assert payload["code"] == "VALIDATION_ERROR"
+        msg = (
+            "Value error, base_url 必须为 http(s) URL"
+            if field == "base_url"
+            else "Value error, 未知搜索 provider kind（合法值: ['bocha', 'zhipu']）"
+        )
+        assert payload["data"]["errors"] == [
+            {"loc": ["body", field], "msg": msg, "type": "value_error"}
+        ]
+        # 提交值（含凭据）不得出现在响应全文。
+        assert value not in response.text
 
 
 class TestUpdateProvider:
