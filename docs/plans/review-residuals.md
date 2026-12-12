@@ -13,7 +13,7 @@
 9. By hand: the real `ToastProvider` in a headless Chrome, before and after.
 10. Out of this slice: a valid `https` URL with credentials is accepted, stored and echoed as it is (put before the owner); entity names in 409 / 404 messages; the eight existing `break-words` usages; the identity churn of `useToast()`.
 11. Frontend: one component file and its test. Backend: two DTO modules and the wizard verdict. No new dependency.
-12. Commits as landed: ledger first (`a53d8ed`, which also records slice 19's merge point and places T57 after T56 in the table), then this book, the implementation, the review records; the LEDGER slice record last.
+12. Commits as landed: ledger first (`a53d8ed`, which also records slice 19's merge point and places T57 after T56 in the table), this book (`0e74f15`), the three changes (`ba04e41`, `bd45d7e`, `b054784`), the review records; the LEDGER slice record last.
 
 ## §0 Background and measured data
 
@@ -131,7 +131,8 @@
 ### §1.4 Documents
 
 - `docs/backend/config.md`, the back-fill section (`:484-545`): the in-place judgement of the entries whose output is present becomes the fill search of every gap entry — the candidates, the order, the reason reported.
-- The docstrings of `_filled_copy`, `_judge_back_fill`, `back_fill_model_limits` and the module; `_IN_PLACE_CONTEXT_PLACEHOLDER`'s comment.
+- The docstrings of `_filled_copy`, the loop comment of `_judge_back_fill`, the rule list of `judge_back_fill`, `back_fill_model_limits` and the module; `_IN_PLACE_CONTEXT_PLACEHOLDER`'s comment was checked and stays.
+- `docs/backend/config.md`, the back-fill section: its 中止语义 list names the new class of a pre-write refusal — an entry whose present numbers rule out every answer.
 - `frontend/README.md` needs no change: it says nothing about the toast's layout. `docs/backend/llm.md:706` and `docs/backend/search.md` state the rules, not the messages.
 
 ## §2 Implementation checklist
@@ -179,13 +180,15 @@ The six consumer paths of the task-book template (`reply`, `stream_reply`, the t
 
 | Case | Arrangement | Expected |
 |---|---|---|
-| W1 (new) `test_judge_back_fill_refuses_a_gap_entry_no_fill_can_satisfy` (parametrized: `context-one-with-a-generating-role`, `input-over-context`, `fallback-level-context-one`, `embed-only-bound-with-context-one`, `default-max-tokens-over-context`) | the five shapes of the §0.2 table | `ok=False`; the gap is collected with the stated missing keys; the message names the entry |
+| W1 (new) `test_judge_back_fill_refuses_a_gap_entry_no_fill_can_satisfy` (parametrized: `context-one-with-a-generating-role`, `input-over-context`, `fallback-level-context-one`, `embed-only-bound-with-context-one`, `default-max-tokens-over-context`) | the five shapes of the §0.2 table; every entry is named `probe` | `ok=False`; the gap is collected with the stated missing keys; the message names the entry |
 | W2 (new) `test_judge_back_fill_still_asks_when_a_fill_fits` (parametrized: `embed-only-context-one`, `default-max-tokens-respected`) | the two positive controls | `ok=True`; the gap is collected with the stated missing keys |
 | W3 (new) `test_run_wizard_writes_nothing_when_no_fill_can_satisfy_a_gap_entry` | a preserved `config.yaml` with the first shape of W1; a real run | `SystemExit(1)`; the three files untouched; the probe never called |
 
 **Existing assertions that change.** None. Every existing case of the six backend files and of the Toast suite passes as it is; an implementer who finds one that does not stops and reports it.
 
 ### §3.3 Mutation matrix (written before the implementation)
+
+The six files of the backend command are 311 tests after the slice (295 before); the Toast suite is 7 (6 before).
 
 | Row | Clause | Mutation | Must fail |
 |---|---|---|---|
@@ -201,9 +204,50 @@ The six consumer paths of the task-book template (`reply`, `stream_reply`, the t
 | 10 | the default `max_tokens` is a candidate | the second candidate made a plain 1 | W2 `default-max-tokens-respected` |
 | 11 | a missing context never fails the sum rule | the placeholder no longer written for a missing context | the existing `test_judge_back_fill_still_asks_about_present_limits_a_fill_can_satisfy` — its `output-present-context-and-input-missing` and `alias-under-models-and-fallback` instances |
 
-### §3.4 Observed (main agent; the sandbox executors on the committed tree)
+### §3.4 Observed (main agent; the sandbox executors on the committed tree `b054784`)
 
-The record is written here once the rows are observed.
+The backend executor exports the committed tree, applies one mutation at a time and compares the failed set with 「must fail ∪ explained」; the frontend executor does the same on the six files under `src/components/ui`. The real tree was untouched in every row. Baseline in the sandboxes: 311 passed (backend, the six files) and 30 passed (frontend).
+
+| Row | Red | Planned cases | Connected cases that went red with them |
+|---|---|---|---|
+| 1 | 4 | A1 ×4 (`create-ftp-with-credentials`, `create-no-scheme`, `update-ftp-with-credentials`, `update-no-scheme`) | — |
+| 2 | 2 | A2 `create-base-url`, `update-base-url` | — |
+| 3 | 1 | A2 `create-kind` | — |
+| 4 | 1 | A2 `update-kind` | — |
+| 5 | 1 | F1 — the row's class no longer contains `max-w-[min(28rem,calc(100vw-2rem))]` | — |
+| 6 | 1 | F1 — the message's class no longer contains `min-w-0` | — |
+| 7 | 1 | F1 — the message's class no longer contains `wrap-break-word` | — |
+| 8 | 6 | W1 ×5, W3 | — |
+| 9 | 1 | W2 `embed-only-context-one` | — |
+| 10 | 1 | W2 `default-max-tokens-respected` | — |
+| 11 | 42 | the three instances of `test_judge_back_fill_still_asks_about_present_limits_a_fill_can_satisfy` (`zero-output-embed-only-unbound`, `output-present-context-and-input-missing`, `alias-under-models-and-fallback`) and W2 `default-max-tokens-respected` | the 38 existing cases listed below |
+
+The plan (row 11) named two of the three instances of that case; the observation shows all three, W2's instance, and the 38.
+
+**Row 11's 38 connected cases** — each has a gap entry without a context length; under the mutation the fill copy goes without one too, the loader refuses it, and the run stops before the first question:
+`test_an_alias_across_models_and_a_fallback_level_is_asked_once`, `test_back_fill_aborts_when_an_injected_answer_is_absent`, `test_back_fill_accepts_a_whitespace_only_answer_as_enter`, `test_back_fill_asks_again_when_the_prefill_breaks_the_sum`, `test_back_fill_asks_plainly_when_the_endpoint_does_not_report`, `test_back_fill_cleans_its_temp_file_when_the_final_replace_fails`, `test_back_fill_dry_run_reports_and_writes_nothing`, `test_back_fill_fills_a_fallback_level_gap_entry`, `test_back_fill_fills_a_gap_entry_named_by_a_padded_binding`, `test_back_fill_is_not_stopped_by_a_raising_probe`, `test_back_fill_judges_duplicate_names_like_the_loader`, `test_back_fill_judges_the_rest_without_the_gap_entries`, `test_back_fill_keeps_a_typed_value_over_the_prefill`, `test_back_fill_keeps_an_older_backup_when_the_temp_write_fails`, `test_back_fill_leaves_no_temporary_file`, `test_back_fill_makes_no_query_in_a_dry_run_or_in_the_non_interactive_mode[dry-run]`, `test_back_fill_non_interactive_with_gaps_fails_loud`, `test_back_fill_offers_the_reported_context_length_and_enter_accepts_it`, `test_back_fill_prints_one_probe_line_per_gap_entry_without_the_key`, `test_back_fill_probes_once_per_gap_entry_before_the_first_prompt`, `test_back_fill_probes_the_endpoint_the_runtime_uses`, `test_back_fill_reasks_a_non_integer_then_aborts`, `test_back_fill_reasks_an_empty_answer_when_nothing_is_reported`, `test_back_fill_reasks_an_inconsistent_entry_then_aborts`, `test_back_fill_reasks_only_the_bad_key`, `test_back_fill_reports_a_write_failure_and_leaves_no_temp_file`, `test_back_fill_resolves_the_probe_key_like_the_runtime[declared-variable-unset]`, `test_back_fill_resolves_the_probe_key_like_the_runtime[keyless]`, `test_back_fill_still_reasks_a_fixable_inconsistent_entry`, `test_back_fill_treats_a_probe_result_of_another_length_as_not_reported`, `test_back_fill_writes_the_limits_and_keeps_a_backup`, `test_judge_back_fill_accepts_a_file_that_may_be_asked_about`, `test_judge_back_fill_refuses_a_zero_output_gap_entry_bound_to_a_generating_role`, `test_run_wizard_back_fills_the_preserved_config`, `test_run_wizard_dry_run_lists_gaps_and_writes_nothing`, `test_run_wizard_exits_when_the_back_fill_fails`, `test_run_wizard_passes_its_probe_to_the_back_fill`, `test_the_gap_pairs_are_collected_once_per_entry_object`.
+
+**Why the 38 are known to fail for that reason.** The executor's log shows the refusal only where a case prints or introspects the report. So the row's mutation was applied once more in the sandbox and the wizard file was run with a plugin that records every refusal `_fill_refusal` returns, per case; the sandbox was restored afterwards and checked byte-identical to the committed file. Of the 42 failures, 41 recorded 「… max_context_length: Input should be a valid integer」; `test_back_fill_fills_a_fallback_level_gap_entry` recorded 「multimodal_fallback: local.max_context_length: Field required」 — the same missing context on a fallback-level entry.
+
+**What the matrix found.** No weak case: every planned case went red under its own row on the first pass. The first pass reported row 11's 38 failures as undeclared; they are declared since, with the reason above.
+
+**Gates on `b054784`.** The backend's six files: 311 passed (295 before the slice). `coverage-gates` — 4320 passed in the full suite with coverage (4304 before the slice), all 24 module groups ≥ 80 %. `lint` and `typecheck` clean; comment gates 0 violations; `red-probe-gate` passes; the document gates pass; prose pins 71; the assertion freeze 11776 / 881 (11758 / 880 before the slice); root `gates` exit 0. Frontend: the Toast suite 7 passed (6 before the slice); the whole suite 737 passed (736 before the slice) with every file ≥ 80 %; lint clean.
+
+**By hand.**
+- T55, through the real exception handlers (the probe of §0.2, run again on this tree): the four bodies carry 「Value error, base_url 必须为 http(s) URL」 and 「Value error, 未知搜索 provider kind（合法值: ['bocha', 'zhipu']）」; neither the credentials nor the submitted URL is anywhere in a body. The handler logs the same list, so its warning line carries them no more either.
+- T56, the real `ToastProvider` in the headless Chrome on the harness of §0.2, before the slice → after it:
+
+| Message | Viewport | Row width | Row left edge | Span client / scroll width | Span height |
+|---|---|---|---|---|---|
+| 3 characters | 1280 | 300 → 300 | 964 → 964 | 214 / 214 → 214 / 214 | 20 → 20 |
+| 439 characters, an unbroken URL | 1280 | 3331 → 448 | −2067 → 816 | 3245 / 3245 → 362 / 362 | 60 → 220 |
+| 373 characters, Chinese prose | 1280 | 1264 → 448 | 0 → 816 | 1178 / 1178 → 362 / 362 | 100 → 300 |
+| 3 characters | 360 | 300 → 300 | 44 → 44 | 214 / 214 → 214 / 214 | 20 → 20 |
+| 439 characters, an unbroken URL | 360 | 3331 → 328 | −2987 → 16 | 3245 / 3245 → 242 / 242 | 60 → 320 |
+| 373 characters, Chinese prose | 360 | 344 → 328 | 0 → 16 | 258 / 258 → 242 / 242 | 420 → 440 |
+
+  After the slice no row is wider than 448 px or than the viewport minus 32 px, no row starts left of 16 px, the message's scroll width equals its client width, and the close button keeps its 16 px inside the row.
+- T57, the seven shapes of §0.2 through `judge_back_fill_text` on this tree: the four shapes with no fill are `ok=False`, each naming the sum rule; the two with a fill are `ok=True` with the stated missing keys; a present output of 0 on a generating entry is refused as before.
 
 ## §4 Acceptance (machine-checkable; main agent)
 
@@ -241,4 +285,6 @@ The record is written here once the rows are observed.
 
 ## §7 Review record
 
-**Next:** the implementation, the main agent's gates, matrix and by-hand run, then the first review round.
+**Implementation — three implementers in parallel (`ba04e41`, `bd45d7e`, `b054784`).** Each delivery was read against the book diff by diff and every gate was re-run by the main agent. The T57 report was retrieved; the T55 and T56 reports could not be — the background channel and the session reader both returned an error — so for those two the evidence is the diff and the gates, not a report. T57's report named three judgment calls, all accepted: the rule list that §1.4 first attributed to `_judge_back_fill` lives in `judge_back_fill`'s docstring (§1.4 is corrected); the fallback-level entry of W1 is named `probe`; the 中止语义 list of the back-fill section gained the new refusal class (§1.4).
+
+**Next:** the first review round, on the tree that carries the implementation, this record and the by-hand record.
