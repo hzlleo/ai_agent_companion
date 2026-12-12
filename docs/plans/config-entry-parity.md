@@ -127,7 +127,7 @@ The three places say what the gateway does: it builds an `LlmHttpClient` per cal
 
 ### §3.1 Targeted command
 
-Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry.py src/tests/unit/test_config_loader.py src/tests/unit/test_config_wizard.py src/tests/unit/test_models_api.py src/tests/unit/test_config_model_resolver.py src/tests/unit/test_pools_manager.py -q --asyncio-mode=auto -p no:cacheprovider` — 264 passed before the slice. Static: `pixi run lint && pixi run typecheck`.
+Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry.py src/tests/unit/test_config_loader.py src/tests/unit/test_config_wizard.py src/tests/unit/test_models_api.py src/tests/unit/test_config_model_resolver.py src/tests/unit/test_pools_manager.py -q --asyncio-mode=auto -p no:cacheprovider` — 264 passed before the slice, 303 after it. Static: `pixi run lint && pixi run typecheck`.
 
 ### §3.2 Cases
 
@@ -166,7 +166,7 @@ Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry
 | W4 (new) `test_judge_back_fill_refuses_a_fault_outside_the_gap_entries` | `models: [gap, over]` (`over` breaks the sum rule) | `ok=False`, `gaps` has the one gap, the message carries `("over", "#1")` |
 | W5 (new) `test_judge_back_fill_refuses_an_unfixable_entry` | a gap entry without a name | `ok=False`; the message carries `<未命名条目>` |
 | W6 (new) `test_judge_back_fill_accepts_a_file_that_may_be_asked_about` | one fixable gap | `ok=True`, `gaps` has it, `written=False` |
-| W7 (new) `test_dry_run_and_non_interactive_refuse_an_unfixable_entry` (parametrized: `dry-run`, `non-interactive`) | a nameless gap entry; a counting probe and a recording reader | `ok=False`; the message carries `<未命名条目>`; the probe and the reader never called |
+| W7 (new) `test_dry_run_and_non_interactive_refuse_an_unfixable_entry` (parametrized: `dry-run`, `non-interactive`) | a nameless gap entry; a counting probe and a recording reader; the interactive refusal of the same file taken as the reference | `ok=False`; the message equals the reference's, and the reference names its gap; the probe and the reader never called; the bytes unchanged |
 | W8 (new) `test_run_wizard_writes_nothing_when_the_back_fill_would_abort` | a preserved `config.yaml` with a gap entry and a non-mapping member; the overwrite declined; a real run with injected answers | `SystemExit(1)`; no `.env`; `config.yaml` byte-identical; no `extensions_config.json` |
 | W9 (new) `test_run_wizard_writes_nothing_when_a_gap_entry_is_unfixable` | a preserved file with a nameless gap entry; a real run | `SystemExit(1)`; nothing written |
 | W10 (new) `test_run_wizard_judges_the_generated_config_before_writing_it` | no existing `config.yaml`; the `config.yaml` template carries a non-mapping member | `SystemExit(1)`; nothing written |
@@ -201,9 +201,40 @@ Backend (in `backend/`): `pixi run pytest src/tests/unit/test_config_model_entry
 | 15 | the plan decides what is written | `apply_config_files` writes `config.yaml` regardless | W13 |
 | 16 | an unparseable text is a refusal that names its source | the label dropped from the message | W14 |
 
-### §3.4 Observed (main agent; the sandbox executor on the committed tree)
+### §3.4 Observed (main agent; the sandbox executor on the committed tree `4536ad9`)
 
-The record is written here once the rows are observed.
+The executor exports the committed tree, applies one mutation at a time and compares the failed set with 「must fail ∪ explained」; the real tree was untouched in every row. Baseline in the sandbox: 303 passed (264 before the slice, 39 new instances).
+
+| Row | Red | Of them, the planned cases | Connected existing cases that went red with them |
+|---|---|---|---|
+| 1 | 6 | E1 ×5, E6 | — |
+| 2 | 5 | E2 ×4, E7 | — |
+| 3 | 4 | E4 ×2 (`concurrency-fraction`, `concurrency-non-numeric`) | the two instances of `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed` (the bare exception is back) |
+| 4 | 3 | E4 ×3 (`multimodal-false-string`, `multimodal-no-string`, `multimodal-null`) | — |
+| 5 | 1 | E3 | — |
+| 6 | 4 | E8, E9, E10 | W15 `[gap-first]` — the padded binding to the kept zero-output entry is no longer refused before the questions |
+| 7 | 1 | W15 `[complete-zero-first]` | — |
+| 8 | 3 | W1, W2, W3 | — |
+| 9 | 17 | W4, W8 | fifteen that have pinned the outside judgement since T47: W15 `[gap-first]`; the nine instances of `test_back_fill_aborts_before_any_question_on_a_fault_outside_the_gap_entries`; `test_back_fill_dry_run_reports_a_fault_outside_the_gap_entries`; `test_back_fill_non_interactive_reports_a_fault_outside_the_gap_entries`; `test_back_fill_sees_a_fault_in_a_complete_entry_beside_a_gap_entry`; the two of `test_back_fill_reports_file_positions_in_the_outside_fault` — a run that should stop before the first question started asking and probing, the gap list came in place of the refusal, or a file was written |
+| 10 | 17 | W5, W7 ×2, W9 | the two of `test_back_fill_aborts_at_once_on_a_gap_entry_that_cannot_be_parsed`; eleven that have pinned the pre-check since T47: `test_back_fill_aborts_at_once_on_an_unfixable_entry` ×2, `test_back_fill_makes_no_query_for_an_unfixable_entry` ×3, `test_back_fill_aborts_at_once_on_a_gap_entry_with_a_non_limit_fault` ×3, `test_back_fill_refuses_a_fallback_entry_with_an_unknown_role`, `test_back_fill_message_names_the_offending_entry_and_role[pre-check-unknown-role]`, `test_back_fill_refuses_the_whole_file_before_any_question` — the unfixable entry reached the probe or the questions and failed there on its own validation error |
+| 11 | 4 | W5, W7 ×2, W9 | — |
+| 12 | 4 | W8, W9, W10, W11 | — |
+| 13 | 16 | W10, W11 | the fourteen first-run cases (no `config.yaml` on disk: `test_run_wizard_non_interactive_writes_defaults`, `test_run_wizard_injected_answers_flow_to_output`, `test_run_wizard_injected_bool_answer_normalized`, `test_run_wizard_injected_invalid_bool_falls_back_with_warning`, `test_run_wizard_existing_env_used_as_defaults`, `test_wizard_keeps_the_current_name_when_a_comment_is_typed`, `test_wizard_writes_an_optional_env_name_as_the_service_reads_it`, `test_wizard_says_so_when_a_typed_name_is_discarded`, `test_wizard_says_so_when_a_typed_optional_name_is_discarded`, `test_wizard_writes_an_optional_env_name_from_the_template_as_the_service_reads_it`, `test_wizard_writes_a_decoded_env_name`, `test_wizard_accepts_a_typed_env_name`, `test_wizard_decodes_a_typed_quoted_env_name`, `test_the_wizard_output_constructs_settings`) — every block carries `FileNotFoundError`, checked by the executor against each failure's text |
+| 14 | 11 | W12 | ten cases of a declined overwrite: W8, W9 (the judged content became the template's, so nothing was refused), `test_write_config_files_overwrite_declined_skips`, `test_write_config_files_overwrite_default_declines_without_channel`, `test_run_wizard_injected_overwrite_default_declines_skips_config`, `test_run_wizard_injected_overwrite_invalid_bool_declines`, `test_run_wizard_non_interactive_never_overwrites_diverged_config`, `test_run_wizard_back_fills_the_preserved_config`, `test_run_wizard_exits_when_the_back_fill_fails`, `test_run_wizard_passes_its_probe_to_the_back_fill` — the preserved file was replaced by the template text |
+| 15 | 9 | W13 | the same eight declined-overwrite cases without W8 and W9 — the same reason |
+| 16 | 1 | W14 | — |
+
+**What the matrix found.** On the first pass the `non-interactive` instance of W7 stayed green under rows 10 and 11: a non-interactive refusal with the gap list carries the same marks as the unfixable refusal (`ok=False`, the gap named, no probe, no prompt). The case now takes the interactive refusal of the same file as its reference and asserts that the message of both modes equals it; both instances have been red under rows 10 and 11 since (`4536ad9`).
+
+**Gates on `4536ad9`.** The targeted command 303 passed; `lint` and `typecheck` clean; `coverage-gates` — all 24 module groups ≥ 80 %; `red-probe-gate` passes (six probes for the new public functions, red through assertion failures); root `gates` exit 0 (comment gates 0 violations, assertion freeze 11716 / 873, prose pins 71, the ratchets unchanged).
+
+**By hand** (a scratch copy of `4536ad9` exported with `git archive`, its own environment, the real templates; a script outside the repository).
+- `--non-interactive` over a preserved `config.yaml` with a gap entry and a non-mapping member: 「已跳过覆写（未确认）」, then exit 1 with 「config.yaml 存在能力字段之外的缺陷（回填无法修复），已中止（未提问、未写盘）」 and the loader's reason (`index=1`); the three files untouched.
+- `--dry-run --non-interactive` over a preserved file with a nameless gap entry: exit 1 with the pre-check's own reason, not the gap list; the three files untouched.
+- The interactive path over a preserved file whose gap entry is one object in two positions (a YAML anchor), driven with injected answers and the real endpoint probe against a closed loopback port: one probe target (「端点未报告 max_model_len（ConnectError）」), both positions filled with 8192 / 7168 / 1024, the `.bak` left, the other two files written, stdin never touched.
+- `--non-interactive` as a first run: exit 0, the three files written, `config.yaml` equal to the template; a dry run over that state: exit 0, no gap reported.
+- `--non-interactive` over a preserved file with a fixable gap: exit 1 with the gap list, the other two files written, `config.yaml` preserved.
+- The section parser on the real tree: `api_key_env: null` refused with the field in the reason; `chat: " gen "` read as `{"chat": "gen"}`.
 
 ## §4 Acceptance (machine-checkable; main agent)
 
@@ -241,4 +272,4 @@ The record is written here once the rows are observed.
 
 ## §7 Review record
 
-**Next:** the implementation (parsing, then the wizard), the main agent's gates and matrix, the first review round.
+**Next:** the first review round, on the tree that carries the implementation, this record and the by-hand record.
