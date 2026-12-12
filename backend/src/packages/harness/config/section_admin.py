@@ -75,7 +75,11 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel
 
-from packages.harness.config.validation_reason import rejection_cause, rejection_reason
+from packages.harness.config.validation_reason import (
+    rejection_cause,
+    rejection_reason,
+    yaml_failure_reason,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.thread_pool import run_blocking_ops
 from packages.harness.core.time_utils import now_ms
@@ -101,6 +105,28 @@ _DEFAULT_BACKUP_SUFFIX: Final[str] = ".bak"
 # ---------------------------------------------------------------------------
 
 
+def _existing_yaml_invalid(yaml_path: Path, reason: str) -> BusinessException:
+    """构造既有 config.yaml 不可解析的 ``CONFIG_INVALID`` 拒绝异常（前缀与 details 键单一真源）。
+
+    读取失败与解析失败共用同一拒绝形态：消息点名路径（只报「哪个文件不可
+    覆写」，原因在 ``details``）、``details`` = ``path`` + ``reason``——
+    前缀与键名只在此写一次。
+
+    Args:
+        yaml_path: 正在覆写前读取的 config.yaml 路径。
+        reason: 已收敛的原因文本（读失败 = ``rejection_reason``；解析失败 =
+            ``yaml_failure_reason``）。
+
+    Returns:
+        待 ``raise … from`` 的业务异常。
+    """
+    return BusinessException(
+        code=ErrorCode.CONFIG_INVALID,
+        message=f"既有 config.yaml 不可解析，拒绝覆写: {yaml_path}",
+        details={"path": str(yaml_path), "reason": reason},
+    )
+
+
 def _read_raw_yaml_blocking(yaml_path: Path) -> dict[str, Any] | None:
     """读取既有 config.yaml 顶层 dict（阻塞形态——经线程池下沉）。
 
@@ -112,19 +138,23 @@ def _read_raw_yaml_blocking(yaml_path: Path) -> dict[str, Any] | None:
 
     Raises:
         BusinessException: 文件存在但不可解析 / 顶层非 mapping
-            （``CONFIG_INVALID``——fail loud，绝不覆盖不可审计的既有文件）。
+            （``CONFIG_INVALID``——fail loud，绝不覆盖不可审计的既有文件；
+            读失败保留自身文本与 cause，解析失败按解析点规则收敛且无 cause）。
     """
     if not yaml_path.is_file():
         return None
     try:
-        data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+        text = yaml_path.read_text(encoding="utf-8")
     except Exception as exc:
-        reason = rejection_reason(exc)
-        raise BusinessException(
-            code=ErrorCode.CONFIG_INVALID,
-            message=f"既有 config.yaml 不可解析，拒绝覆写: {yaml_path}",
-            details={"path": str(yaml_path), "reason": reason},
+        raise _existing_yaml_invalid(
+            yaml_path, rejection_reason(exc)
         ) from rejection_cause(exc)
+    try:
+        data = yaml.safe_load(text)
+    except Exception as exc:
+        raise _existing_yaml_invalid(
+            yaml_path, yaml_failure_reason(exc)
+        ) from None
     if data is None:
         return {}
     if not isinstance(data, dict):

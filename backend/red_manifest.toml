@@ -622,6 +622,14 @@ tests = [
 ]
 
 [[probes]]
+name = "yaml-failure-reason-removal"
+symbol = "packages.harness.config.validation_reason:yaml_failure_reason"
+tests = [
+    "tests/unit/test_config_validation_reason.py::test_yaml_failure_reason_lets_only_a_yaml_error_speak",
+    "tests/unit/test_config_loader.py::test_parser_internal_exception_is_named_by_its_class_only",
+]
+
+[[probes]]
 name = "model-catalog-probe-removal"
 symbol = "packages.harness.llm.model_catalog:probe_context_length"
 tests = [

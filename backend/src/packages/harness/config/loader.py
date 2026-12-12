@@ -67,6 +67,7 @@ from packages.harness.config.validation_reason import (
     format_validation_reason,
     rejection_cause,
     rejection_reason,
+    yaml_failure_reason,
 )
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging import setup_logging
@@ -158,20 +159,21 @@ def _notify_reload_callbacks() -> None:
 
 
 def _raise_config_invalid(source: str, exc: Exception) -> NoReturn:
-    """把解析/校验异常包装为 ``CONFIG_INVALID`` 业务异常并抛出。
+    """把非解析点的解析/校验异常包装为 ``CONFIG_INVALID`` 业务异常并抛出。
 
     pydantic 的 ``ValidationError`` 经 :func:`format_validation_reason` 收敛
     为「位置: 规则」清单（上限 2000 字符）：pydantic 自身文本会在错误旁重复
     校验器的输入——被校验值的头尾都在——校验器内部的拒绝文案再干净，也无法
-    单独把值挡在启动期报错之外；规则以「在哪里失败、说了什么」上报。
+    单独把值挡在启动期报错之外；规则以「在哪里失败、说了什么」上报，且以
+    ``from None`` 截断异常链（其文本经 Starlette / uvicorn 的启动失败
+    traceback 整条打到终端，留 cause 等于把同一内容再送一遍）。
 
-    异常链按原因分治：``ValidationError`` 与 YAML 解析异常以 ``from None``
-    截断链——前者的文本在错误旁重复校验器的输入，后者的文案由
-    :func:`format_yaml_error` 以解析器原话与出错位置渲染（从不携带出错行
-    的内容）；两者的异常链都会被 Starlette / uvicorn 在启动失败时整条打到
-    终端，留 cause 等于把同一内容再送一遍。其余异常保留 cause 以便定位，
-    文案为其 ``str(exc)``——文本来自解析器或系统且不携带行内容（Settings
-    的启动期拒绝与 ``llm`` 段违规清单已作同一选择）。
+    YAML 解析器的失败不再经过本包装——:func:`parse_config_text` 的解析半程
+    经 :func:`_raise_yaml_invalid` 由解析点上报：按出错位置与解析器的问题
+    渲染，不带出错行、不带解析器从文件中读出的名字，异常链一律截断。今天
+    到达本包装的是：pydantic ``ValidationError``（收敛文案、无 cause）；及
+    其余调用点的读文件失败、JSON 解析错误与本模块构造的 ``ValueError``
+    （顶层结构非 mapping 等——自身文本，cause 保留以便定位）。
 
     Args:
         source: 配置来源描述（文件路径等）。
@@ -179,7 +181,7 @@ def _raise_config_invalid(source: str, exc: Exception) -> NoReturn:
 
     Raises:
         BusinessException: 携带来源与原因的 ``CONFIG_INVALID`` 业务异常
-            （校验异常与 YAML 解析异常的异常链被截断，其余异常保留原链）。
+            （校验异常的异常链被截断，其余异常保留原链）。
     """
     reason = rejection_reason(exc)
     raise BusinessException(
@@ -189,12 +191,39 @@ def _raise_config_invalid(source: str, exc: Exception) -> NoReturn:
     ) from rejection_cause(exc)
 
 
+def _raise_yaml_invalid(source: str, exc: Exception) -> NoReturn:
+    """把 ``yaml.safe_load`` 抛出的一切包装为 ``CONFIG_INVALID`` 并抛出（解析点专用）。
+
+    原因经 :func:`yaml_failure_reason` 收敛：带标记的解析错误按出错位置与
+    解析器的问题渲染（不带出错行、不带解析器读出的名字），其余
+    ``YAMLError`` 保留全文，异类异常只以类名点名；拒绝一律 ``from None``
+    ——安全加载并不总以 ``YAMLError`` 失败，凡 ``safe_load`` 抛出的都算
+    解析器的失败，其文本或原文都不随异常链复读。
+
+    Args:
+        source: 配置来源描述（文件路径——进入 ``details`` 与包装文案）。
+        exc: ``yaml.safe_load`` 抛出的任意异常。
+
+    Raises:
+        BusinessException: 携带来源与原因的 ``CONFIG_INVALID`` 业务异常
+            （异常链一律截断）。
+    """
+    reason = yaml_failure_reason(exc)
+    raise BusinessException(
+        code=ErrorCode.CONFIG_INVALID,
+        details={"source": source, "reason": reason},
+        message=f"配置解析失败（{source}）: {reason}",
+    ) from None
+
+
 def parse_config_text(text: str, *, source: str) -> dict[str, object]:
     """将 config.yaml 文本解析为顶层 mapping（纯函数——零全局状态、零日志）。
 
     :func:`load_config_structures` 的解析半程：YAML 解析与顶层结构检查
     在此，供持有文本的调用方（配置向导裁决「将要写盘的文本」）复用同一
-    解析与异常包装行为。
+    解析与异常包装行为。YAML 解析失败由解析点经 :func:`_raise_yaml_invalid`
+    上报——按出错位置与解析器的问题，绝不出错行、绝不带解析器从文件中
+    读出的名字，且不保留 cause。
 
     Args:
         text: config.yaml 文本（UTF-8 解码后的内容）。
@@ -204,13 +233,14 @@ def parse_config_text(text: str, *, source: str) -> dict[str, object]:
         顶层 mapping（空文本 → 空 dict）。
 
     Raises:
-        BusinessException: YAML 解析失败或顶层结构非 mapping
-            （``CONFIG_INVALID``——携带来源与原因）。
+        BusinessException: YAML 解析失败（解析点规则——位置 + 解析器问题，
+            无 cause）或顶层结构非 mapping（``CONFIG_INVALID``——携带来源
+            与原因）。
     """
     try:
         data = yaml.safe_load(text)
     except Exception as exc:
-        _raise_config_invalid(source, exc)
+        _raise_yaml_invalid(source, exc)
 
     if data is None:
         return {}

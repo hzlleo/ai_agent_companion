@@ -167,6 +167,34 @@ _T60_SHAPE_B_REASON = (
 )
 #: loader 包装文案的前缀（与实现字面同源——只经常量引用，不在断言内重写）。
 _T60_PARSE_PREFIX = "配置解析失败（"
+#: 形态——未定义别名（Y7）：别名即密钥的文件文本与应给文本（原话丢掉名字）。
+_T60_ALIAS_TEXT = _T60_HEAD + "      api_key: *sk-live-SECRET1234567890\n"
+_T60_ALIAS_REASON = (
+    "found undefined alias\n"
+    '  in "<unicode string>", line 5, column 16:'
+)
+#: 形态——三个内建 tag（Y8）：解析器自身 KeyError / ValueError 的文件文本与类名。
+_T60_TAGGED_SHAPES = [
+    pytest.param(
+        _T60_HEAD + "      api_key: !!bool sk-live-SECRET1234567890\n",
+        "KeyError",
+        id="bool",
+    ),
+    pytest.param(
+        _T60_HEAD + "      api_key: !!int sk-live-SECRET1234567890\n",
+        "ValueError",
+        id="int",
+    ),
+    pytest.param(
+        _T60_HEAD + "      api_key: !!float sk-live-SECRET1234567890\n",
+        "ValueError",
+        id="float",
+    ),
+]
+#: 解析器异类异常的 reason 前缀（与实现字面同源——只经常量引用，不在断言内重写）。
+_T60_PARSER_RAISED_PREFIX = "YAML 解析器抛出 "
+#: 密钥的小写形态（pyyaml 对 !!bool 的报错文本使用小写——大小写各验一遍）。
+_T60_SECRET_LOWER = "sk-live-secret1234567890"
 
 
 def _extensions_payload_with_header(header_value: str) -> dict[str, object]:
@@ -583,6 +611,50 @@ async def test_parse_config_text_yaml_error_reported_by_place_not_by_the_line() 
     assert exc.message.endswith(_T60_SHAPE_B_REASON)
     assert exc.message.startswith(_T60_PARSE_PREFIX)
     for leaked in (_T60_SHAPE_B_TEXT, "sk-live-SECRET1234567890", "api_key"):
+        assert leaked not in exc.message
+        assert leaked not in reason
+    assert exc.__cause__ is None
+    traceback_text = "".join(traceback.format_exception(exc))
+    assert "sk-live-SECRET1234567890" not in traceback_text
+    assert "api_key" not in traceback_text
+
+
+@pytest.mark.parametrize(("text", "exc_class_name"), _T60_TAGGED_SHAPES)
+async def test_parser_internal_exception_is_named_by_its_class_only(
+    text: str, exc_class_name: str
+) -> None:
+    """Y8：解析器自身的 KeyError / ValueError（!!bool / !!int / !!float）——只以类名上报，密钥不入消息、原因与 traceback。"""
+    expected_reason = _T60_PARSER_RAISED_PREFIX + exc_class_name
+    with pytest.raises(BusinessException) as exc_info:
+        parse_config_text(text, source="config.yaml")
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == expected_reason
+    assert exc.message == _T60_PARSE_PREFIX + "config.yaml）: " + expected_reason
+    for leaked in (text, _T60_SECRET_LOWER, "sk-live-SECRET1234567890", "api_key"):
+        assert leaked not in exc.message
+        assert leaked not in reason
+    assert exc.__cause__ is None
+    traceback_text = "".join(traceback.format_exception(exc))
+    for leaked in ("sk-live-SECRET1234567890", _T60_SECRET_LOWER, "api_key"):
+        assert leaked not in traceback_text
+
+
+async def test_yaml_error_naming_a_key_reports_the_rule_without_the_key() -> None:
+    """Y7：未定义别名（parse_config_text）——原话不带名字，密钥不入消息、原因与 traceback，无 cause。"""
+    with pytest.raises(BusinessException) as exc_info:
+        parse_config_text(_T60_ALIAS_TEXT, source="config.yaml")
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.details["source"] == "config.yaml"
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == _T60_ALIAS_REASON
+    assert exc.message.startswith(_T60_PARSE_PREFIX)
+    assert exc.message.endswith(_T60_ALIAS_REASON)
+    for leaked in (_T60_ALIAS_TEXT, "sk-live-SECRET1234567890", "api_key"):
         assert leaked not in exc.message
         assert leaked not in reason
     assert exc.__cause__ is None

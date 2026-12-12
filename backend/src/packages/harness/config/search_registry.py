@@ -65,7 +65,11 @@ from packages.harness.config.section_admin import (
     DEFAULT_BACKUP_KEEP,
     ConfigSectionAdmin,
 )
-from packages.harness.config.validation_reason import rejection_cause, rejection_reason
+from packages.harness.config.validation_reason import (
+    rejection_cause,
+    rejection_reason,
+    yaml_failure_reason,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = [
@@ -114,6 +118,27 @@ def get_loaded_search_yaml_path() -> Path:
     return config_loader.get_loaded_config_yaml_path()
 
 
+def _search_config_invalid(yaml_path: Path, reason: str) -> BusinessException:
+    """构造搜索段加载的 ``CONFIG_INVALID`` 拒绝异常（前缀与 details 键单一真源）。
+
+    读取失败与解析失败共用同一拒绝形态：消息 = 固定前缀 + 原因，
+    ``details`` = ``source``（路径）+ ``reason``——前缀与键名只在此写一次。
+
+    Args:
+        yaml_path: 正在加载的 config.yaml 路径。
+        reason: 已收敛的原因文本（读失败 = ``rejection_reason``；解析失败 =
+            ``yaml_failure_reason``）。
+
+    Returns:
+        待 ``raise … from`` 的业务异常。
+    """
+    return BusinessException(
+        code=ErrorCode.CONFIG_INVALID,
+        message=f"config.yaml 解析失败（搜索段加载）: {reason}",
+        details={"source": str(yaml_path), "reason": reason},
+    )
+
+
 def load_search_config(
     path: Path | None = None, *, config_dir: Path | None = None
 ) -> SearchConfig:
@@ -148,14 +173,17 @@ def load_search_config(
         return runtime_search_config
 
     try:
-        data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+        text = yaml_path.read_text(encoding="utf-8")
     except Exception as exc:
-        reason = rejection_reason(exc)
-        raise BusinessException(
-            code=ErrorCode.CONFIG_INVALID,
-            message=f"config.yaml 解析失败（搜索段加载）: {reason}",
-            details={"source": str(yaml_path), "reason": reason},
+        raise _search_config_invalid(
+            yaml_path, rejection_reason(exc)
         ) from rejection_cause(exc)
+    try:
+        data = yaml.safe_load(text)
+    except Exception as exc:
+        raise _search_config_invalid(
+            yaml_path, yaml_failure_reason(exc)
+        ) from None
     if data is None:
         data = {}
     if not isinstance(data, dict):

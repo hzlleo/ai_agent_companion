@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 11875,
-    "raises": 891,
+    "asserts": 11929,
+    "raises": 897,
     "files": 255
   },
   "files": {
@@ -318,9 +318,9 @@
       "digest": "613fbb0755cc9043a843c6d7769cbca3f9eaf47541a4f432c6f3f1d35e81533f"
     },
     "backend/src/tests/unit/test_config_loader.py": {
-      "asserts": 175,
-      "raises": 26,
-      "digest": "69c968ebb0ed5be5503b20f44aeb01f44bf12c35314ea1be205de992da88369c"
+      "asserts": 194,
+      "raises": 28,
+      "digest": "890795cff5705366d87e8c7d6e0432a72bc4d8c737013ed107b1ba3dec1348d1"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
       "asserts": 82,
@@ -338,9 +338,9 @@
       "digest": "3cd50668abbbeef9c29c400a465cd62644e74bbb36f5b57fefedb33eb17e2194"
     },
     "backend/src/tests/unit/test_config_section_admin.py": {
-      "asserts": 46,
-      "raises": 7,
-      "digest": "064eda10c509e9892c72e7851cdb4ff6316be543c923837cdb6ecd1381565fac"
+      "asserts": 61,
+      "raises": 9,
+      "digest": "7f4544c6f369afa983816cd131ac69397c2ffc9e1326b97a8bfa3bd9c89c782d"
     },
     "backend/src/tests/unit/test_config_settings.py": {
       "asserts": 93,
@@ -348,9 +348,9 @@
       "digest": "778fd0b5a94893b846c13bf2b5d57569a02a3adae4c8da784172ce87d1f7bcfa"
     },
     "backend/src/tests/unit/test_config_validation_reason.py": {
-      "asserts": 17,
+      "asserts": 22,
       "raises": 1,
-      "digest": "26ebf4140d3e72bce294740cc5ebc9550b18e97f7a8d91885b029622c39bd067"
+      "digest": "3df118902cd23b8cc313b96ec66b2d8a47107fd71e9f9f082e6c95157b298752"
     },
     "backend/src/tests/unit/test_config_wizard.py": {
       "asserts": 603,
@@ -988,9 +988,9 @@
       "digest": "8602b27a8670f8a6eeb7552f66f8fce2b1c210e73c1957984e65ec7e1c9775a3"
     },
     "backend/src/tests/unit/test_search_registry_admin.py": {
-      "asserts": 72,
-      "raises": 10,
-      "digest": "f199dca4a95dd68cfa15ff1b3ecd6a4d2f351ae4ea0cbd74ab15407a8e1ea2e4"
+      "asserts": 87,
+      "raises": 12,
+      "digest": "cd2ecf31d95b783780c754d50f725930ba1df430a231b8ce468cc20287142e57"
     },
     "backend/src/tests/unit/test_search_service.py": {
       "asserts": 58,

@@ -3,13 +3,18 @@
 ``format_validation_reason`` 把 pydantic 校验异常收敛为「定位: 原因」分号清单
 （有界截断）；``format_yaml_error`` 把 YAML 解析异常（``MarkedYAMLError``）收敛
 为「解析器原话 + 标记位置」多行文本——文本只由异常自身字段构造，从不读标记
-持有的缓冲区（``get_snippet`` / ``str(mark)`` 会带出错行的内容）；
-``rejection_reason`` / ``rejection_cause`` 按异常类别给出拒绝文案与其 cause——
-pydantic 校验异常与 YAML 解析异常的文本即全部信息（文案不复读出错行、
-异常链不再复读原文），其余异常保留 ``str(exc)`` 与原 cause。消费方：loader
-自身的 ``details`` 渲染、配置聚合器构造期的启动拒绝（``models`` 的单例守卫）
-与配置向导的能力字段回填（中止 / 重询原因面）——models 不能反向导入 loader
-（loader 导入 models），故物理定义落在本模块，loader 经导入转出保持既有
+持有的缓冲区（``get_snippet`` / ``str(mark)`` 会带出错行的内容），且五个点名
+文件内 token 的短语只写固定原话、丢掉解析器从文件中读出的名字；
+``yaml_failure_reason`` 对 ``yaml.safe_load`` 抛出的一切给出收敛原因——带标记
+的解析错误按位置渲染、其余 ``YAMLError`` 保留全文、异类异常只以类名点名
+（绝不携带其文本）；``rejection_reason`` / ``rejection_cause`` 按异常类别给出
+loader 包装面的拒绝文案与其 cause——pydantic 校验异常的文本即全部信息（文案
+不复读校验器的输入、异常链不再复读原文），其余异常保留 ``str(exc)`` 与原
+cause（YAML 解析异常不再经过此二者——各解析点经 ``yaml_failure_reason``
+以上报并截断 cause）。消费方：loader 自身的 ``details`` 渲染、配置聚合器
+构造期的启动拒绝（``models`` 的单例守卫）与配置向导的能力字段回填
+（中止 / 重询原因面）——models 不能反向导入 loader（loader 导入 models），
+故物理定义落在本模块，loader 经导入转出保持既有
 ``loader.format_validation_reason`` 解析路径。
 """
 
@@ -25,10 +30,26 @@ __all__ = [
     "format_yaml_error",
     "rejection_cause",
     "rejection_reason",
+    "yaml_failure_reason",
 ]
 
 #: pydantic 校验异常原因文本的字符上限（loader 包装既有口径——保持不变）。
 _VALIDATION_REASON_LIMIT: Final[int] = 2000
+
+#: 五个以「固定原话 + 空格 + 引号内 token」构造的 pyyaml 短语 → 原话收尾的
+#: 固定尾巴（无尾为 ``None``）。pyyaml 以 ``repr`` 拼接 token（单引号或双引号
+#: 皆有可能），故开头按「原话 + 空格」（不含引号字符）判定；尾巴（如重复
+#: 锚点的 ``; first occurrence``）位于引号之后，按行尾判定。
+_TOKEN_PHRASES: Final[tuple[tuple[str, str | None], ...]] = (
+    ("found undefined alias ", None),
+    ("found duplicate anchor ", "; first occurrence"),
+    ("could not determine a constructor for the tag ", None),
+    ("duplicate tag handle ", None),
+    ("found undefined tag handle ", None),
+)
+
+#: 解析器异类异常 reason 的前缀（后接异常类名——文本绝不入 reason）。
+_PARSER_RAISED_PREFIX: Final[str] = "YAML 解析器抛出 "
 
 
 def format_validation_reason(exc: ValidationError, limit: int) -> str:
@@ -69,15 +90,42 @@ def _mark_place(mark: yaml.error.Mark) -> str:
     return f'  in "{mark.name}", line {mark.line + 1}, column {mark.column + 1}:'
 
 
+def _phrase_without_token(line: str) -> str:
+    """把点名文件内 token 的解析器短语写作不带该名字的固定原话。
+
+    行首命中 :data:`_TOKEN_PHRASES` 的某个原话（含尾随空格、不含引号字符
+    ——pyyaml 的 ``repr`` 可能取单引号或双引号）时，只写原话（去尾随空格），
+    行尾命中该短语的固定尾巴时再接上尾巴；其余行原样返回。解析器读出的
+    token（别名 / 锚点 / tag / tag handle——操作员写在文件里的值）因此
+    从不入渲染文本。
+
+    Args:
+        line: pyyaml 的一行原话（context 或 problem）。
+
+    Returns:
+        去 token 后的原话，或原行本身（未命中任何短语时）。
+    """
+    for opener, tail in _TOKEN_PHRASES:
+        if line.startswith(opener):
+            stripped = opener.rstrip()
+            if tail is not None and line.endswith(tail):
+                return stripped + tail
+            return stripped
+    return line
+
+
 def format_yaml_error(exc: yaml.error.MarkedYAMLError) -> str:
     """把 YAML 解析异常收敛为「解析器原话 + 标记位置」多行文本。
 
     行序与取舍与 pyyaml ``MarkedYAMLError.__str__`` 一致：context；context
     标记的位置（problem 缺失、problem 标记缺失，或两标记的 name / line /
     column 任一不同时才写——与 pyyaml 同规则）；problem；problem 标记的
-    位置；note。与 ``str(exc)`` 的唯一差别是标记只写位置、不追加
+    位置；note。与 ``str(exc)`` 的两处差别：标记只写位置、不追加
     ``get_snippet()`` 的缓冲区摘录——出错行的内容因此从不进入文本，密钥
-    即使写在出错行上也不会随拒绝外泄。
+    即使写在出错行上也不会随拒绝外泄；context 与 problem 经
+    :func:`_phrase_without_token` 去 token——五个点名文件内 token 的短语
+    （未定义别名 / 重复锚点 / 未知 tag / 重复与未定义 tag handle）只写固定
+    原话，解析器读出的名字不入文本。
 
     Args:
         exc: pyyaml 标记型解析异常（ScannerError / ParserError /
@@ -88,7 +136,7 @@ def format_yaml_error(exc: yaml.error.MarkedYAMLError) -> str:
     """
     lines: list[str] = []
     if exc.context is not None:
-        lines.append(exc.context)
+        lines.append(_phrase_without_token(exc.context))
     if exc.context_mark is not None and (
         exc.problem is None
         or exc.problem_mark is None
@@ -98,7 +146,7 @@ def format_yaml_error(exc: yaml.error.MarkedYAMLError) -> str:
     ):
         lines.append(_mark_place(exc.context_mark))
     if exc.problem is not None:
-        lines.append(exc.problem)
+        lines.append(_phrase_without_token(exc.problem))
     if exc.problem_mark is not None:
         lines.append(_mark_place(exc.problem_mark))
     if exc.note is not None:
@@ -106,14 +154,39 @@ def format_yaml_error(exc: yaml.error.MarkedYAMLError) -> str:
     return "\n".join(lines)
 
 
+def yaml_failure_reason(exc: Exception) -> str:
+    """对 ``yaml.safe_load`` 抛出的一切给出收敛原因（解析点专用规则）。
+
+    带标记的解析错误经 :func:`format_yaml_error` 渲染（解析器原话去 token
+    + 位置，不带出错行的内容）；其余 ``YAMLError``（如 ``ReaderError``——
+    写编解码器或字符码与位置，无行）保留 ``str(exc)``；异类异常（解析器
+    内部放出的 ``KeyError`` / ``ValueError`` / ``AttributeError`` 等）只写
+    「前缀 + 类名」——其文本可能由解析器以读出的值构造（``!!bool`` /
+    ``!!int`` / ``!!float`` 之后的值即如此），故一律不入 reason。安全加载
+    并不总以 ``YAMLError`` 失败，故解析点不得按异常类别分治，一律经本
+    函数取文案，且拒绝一律 ``from None``（cause 不保留）。
+
+    Args:
+        exc: ``yaml.safe_load`` 抛出的任意异常。
+
+    Returns:
+        收敛后的原因文本（不带出错行、不带解析器读出的名字；pyyaml 原话
+        点名的单个字符照旧）。
+    """
+    if isinstance(exc, yaml.error.MarkedYAMLError):
+        return format_yaml_error(exc)
+    if isinstance(exc, yaml.YAMLError):
+        return str(exc)
+    return f"{_PARSER_RAISED_PREFIX}{type(exc).__name__}"
+
+
 def rejection_reason(exc: Exception) -> str:
-    """按异常类别给出拒绝文案（消息与 ``details`` 的 reason 同源不漂移）。
+    """按异常类别给出 loader 包装面的拒绝文案（消息与 ``details`` 同源不漂移）。
 
     pydantic ``ValidationError`` 经 :func:`format_validation_reason` 收敛
     （上限 :data:`_VALIDATION_REASON_LIMIT`——其文本会在错误旁重复校验器的
-    输入）；``MarkedYAMLError`` 经 :func:`format_yaml_error` 渲染（解析器
-    原话 + 位置，不带出错行的内容）；其余异常取 ``str(exc)``（文本来自
-    解析器或系统且不携带行内容）。
+    输入）；其余异常取 ``str(exc)``。YAML 解析异常不再经过本函数——各
+    解析点经 :func:`yaml_failure_reason` 收敛并截断 cause。
 
     Args:
         exc: 待收敛的原始异常。
@@ -123,26 +196,24 @@ def rejection_reason(exc: Exception) -> str:
     """
     if isinstance(exc, ValidationError):
         return format_validation_reason(exc, _VALIDATION_REASON_LIMIT)
-    if isinstance(exc, yaml.error.MarkedYAMLError):
-        return format_yaml_error(exc)
     return str(exc)
 
 
 def rejection_cause(exc: Exception) -> Exception | None:
-    """按异常类别给出拒绝异常的 cause（``raise … from`` 的实参）。
+    """按异常类别给出 loader 包装面拒绝异常的 cause（``raise … from`` 实参）。
 
-    pydantic ``ValidationError`` 与 ``MarkedYAMLError`` 返 ``None``——两者
-    的自身文本已复述其所读的内容，启动失败时异常链会整条打到终端
-    （Starlette 把它格式化进 ``lifespan.startup.failed``，uvicorn 原样记
-    日志），留 cause 等于把同一内容再送一遍；其余异常返回原异常本身——
-    保留定位链。
+    pydantic ``ValidationError`` 返 ``None``——其文本在错误旁重复校验器的
+    输入，启动失败时异常链会整条打到终端（Starlette 把它格式化进
+    ``lifespan.startup.failed``，uvicorn 原样记日志），留 cause 等于把同一
+    内容再送一遍；其余异常返回原异常本身——保留定位链。YAML 解析异常不再
+    经过本函数——各解析点的拒绝一律 ``from None``。
 
     Args:
         exc: 待判定的原始异常。
 
     Returns:
-        ``None``（校验异常与 YAML 解析异常）或原异常本身。
+        ``None``（校验异常）或原异常本身。
     """
-    if isinstance(exc, (ValidationError, yaml.error.MarkedYAMLError)):
+    if isinstance(exc, ValidationError):
         return None
     return exc

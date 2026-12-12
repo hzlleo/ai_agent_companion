@@ -499,3 +499,72 @@ async def test_unparseable_yaml_reported_by_place_not_the_line(tmp_path: Path) -
     traceback_text = "".join(traceback.format_exception(exc))
     assert "sk-live-SECRET1234567890" not in traceback_text
     assert "api_key" not in traceback_text
+
+
+#: 任务书 §1 形态——三个内建 tag（Y8）：解析器自身 KeyError / ValueError 的文件文本与类名。
+_T60_TAGGED_SHAPES = [
+    pytest.param(
+        "llm:\n  models:\n    - name: main\n      base_url: https://h/v1\n"
+        "      api_key: !!bool sk-live-SECRET1234567890\n",
+        "KeyError",
+        id="bool",
+    ),
+    pytest.param(
+        "llm:\n  models:\n    - name: main\n      base_url: https://h/v1\n"
+        "      api_key: !!int sk-live-SECRET1234567890\n",
+        "ValueError",
+        id="int",
+    ),
+    pytest.param(
+        "llm:\n  models:\n    - name: main\n      base_url: https://h/v1\n"
+        "      api_key: !!float sk-live-SECRET1234567890\n",
+        "ValueError",
+        id="float",
+    ),
+]
+#: 解析器异类异常的 reason 前缀（与实现字面同源——只经常量引用，不在断言内重写）。
+_T60_PARSER_RAISED_PREFIX = "YAML 解析器抛出 "
+#: 密钥的小写形态（pyyaml 对 !!bool 的报错文本使用小写——大小写各验一遍）。
+_T60_SECRET_LOWER = "sk-live-secret1234567890"
+
+
+@pytest.mark.parametrize(("text", "exc_class_name"), _T60_TAGGED_SHAPES)
+async def test_parser_internal_exception_is_named_by_its_class_only(
+    tmp_path: Path, text: str, exc_class_name: str
+) -> None:
+    """Y8：解析器自身的 KeyError / ValueError（既有文件读取）——只以类名上报，密钥不入消息、原因与 traceback。"""
+    expected_reason = _T60_PARSER_RAISED_PREFIX + exc_class_name
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text(text, encoding="utf-8")
+    with pytest.raises(BusinessException) as excinfo:
+        _read_raw_yaml_blocking(yaml_path)
+    exc = excinfo.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.details["path"] == str(yaml_path)
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == expected_reason
+    assert exc.message == _T60_UNPARSEABLE_PREFIX + str(yaml_path)
+    for leaked in (text, "sk-live-SECRET1234567890", _T60_SECRET_LOWER, "api_key"):
+        assert leaked not in exc.message
+        assert leaked not in reason
+    assert exc.__cause__ is None
+    traceback_text = "".join(traceback.format_exception(exc))
+    for leaked in ("sk-live-SECRET1234567890", _T60_SECRET_LOWER, "api_key"):
+        assert leaked not in traceback_text
+
+
+async def test_unreadable_file_keeps_its_text_and_cause(tmp_path: Path) -> None:
+    """Y9：读取失败（非 UTF-8 字节）——读步骤保留自身文本与 cause（不落入解析器的规则）。"""
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_bytes(b"\xff\xfeconfig")
+    with pytest.raises(BusinessException) as excinfo:
+        _read_raw_yaml_blocking(yaml_path)
+    exc = excinfo.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert isinstance(exc.__cause__, UnicodeDecodeError)
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason == str(exc.__cause__)
+    assert exc.message == _T60_UNPARSEABLE_PREFIX + str(yaml_path)
+    assert exc.details["path"] == str(yaml_path)
