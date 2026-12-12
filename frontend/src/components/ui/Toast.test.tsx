@@ -79,16 +79,17 @@ describe('ToastProvider', () => {
     }
   })
 
-  it('长消息：提示条有最大宽度、消息可换行', () => {
-    // jsdom 不做布局，宽度契约以类名字符串断言（house idiom）。
+  it('长消息：提示条宽度有上下限、消息可换行', () => {
+    // jsdom 不做布局，宽度契约以类名字符串断言（house idiom）；上下限在堆叠容器上。
     render(
       <ToastProvider>
         <ToastProbe />
       </ToastProvider>,
     )
     fireEvent.click(screen.getByRole('button', { name: '触发长消息' }))
-    const row = screen.getByRole('status')
-    expect(row.className).toContain('max-w-[min(28rem,calc(100vw-2rem))]')
+    const stack = screen.getByRole('status').parentElement
+    expect(stack?.className).toContain('max-w-[min(28rem,calc(100%-2rem))]')
+    expect(stack?.className).toContain('min-w-[min(300px,calc(100%-2rem))]')
     const message = screen.getByText(LONG_MESSAGE)
     expect(message.className).toContain('min-w-0')
     expect(message.className).toContain('wrap-break-word')
