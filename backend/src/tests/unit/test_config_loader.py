@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import traceback
 from pathlib import Path
 
 import pytest
@@ -479,6 +480,11 @@ async def test_load_extensions_config_refusal_names_the_place_and_the_rule_not_t
     assert "SECRET1234567890" not in exc.message
     assert "sk-live-SECRET1234567890" not in reason
     assert "SECRET1234567890" not in reason
+    assert "input_value" not in exc.message
+    traceback_text = "".join(traceback.format_exception(exc))
+    assert "sk-live-SECRET1234567890" not in traceback_text
+    assert "SECRET1234567890" not in traceback_text
+    assert "input_value" not in traceback_text
 
 
 async def test_load_extensions_config_non_mapping_keeps_the_plain_text(
@@ -492,6 +498,33 @@ async def test_load_extensions_config_non_mapping_keeps_the_plain_text(
     reason = exc_info.value.details["reason"]
     assert isinstance(reason, str)
     assert reason == "顶层结构非 mapping（实际 list）"
+    assert isinstance(exc_info.value.__cause__, ValueError)
+    assert str(exc_info.value.__cause__) == "顶层结构非 mapping（实际 list）"
+
+
+async def test_load_extensions_config_refusal_is_bounded(tmp_path: Path) -> None:
+    """四十个工具全部违规的拒绝原因有界（2000 字符）且完整并入消息。"""
+    tools = []
+    for index in range(40):
+        tool = ExtensionsConfig.default_tools()[0]
+        tool["name"] = f"t{index}"
+        http = tool["http"]
+        assert isinstance(http, dict)
+        http["headers"] = {"Authorization": "Bearer {env:}"}
+        tools.append(tool)
+    _write_config(
+        tmp_path,
+        include_yaml=False,
+        extensions_payload={"enabled": True, "tools": tools},
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_extensions_config(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert len(reason) == 2000
+    assert exc.message.endswith(reason)
 
 
 async def test_load_all_config_notifies_reload_callbacks(tmp_path: Path) -> None:
@@ -951,3 +984,4 @@ async def test_llm_section_container_failure_names_the_place_and_the_rule() -> N
     reason = exc_info.value.details["reason"]
     assert isinstance(reason, str)
     assert reason == "role_bindings.chat: Input should be a valid string"
+    assert "input_value" not in "".join(traceback.format_exception(exc_info.value))

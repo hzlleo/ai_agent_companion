@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import NoReturn
 
 import yaml
 from loguru import logger
@@ -152,30 +153,36 @@ def _notify_reload_callbacks() -> None:
             )
 
 
-def _wrap_config_invalid(source: str, exc: Exception) -> BusinessException:
-    """把解析/校验异常包装为 ``CONFIG_INVALID`` 业务异常。
+def _raise_config_invalid(source: str, exc: Exception) -> NoReturn:
+    """把解析/校验异常包装为 ``CONFIG_INVALID`` 业务异常并抛出。
 
     pydantic 的 ``ValidationError`` 经 :func:`format_validation_reason` 收敛
     为「位置: 规则」清单（上限 2000 字符）：pydantic 自身文本会在错误旁重复
     校验器的输入——被校验值的头尾都在——校验器内部的拒绝文案再干净，也无法
-    单独把值挡在启动期报错之外；规则以「在哪里失败、说了什么」上报。其余
-    异常保持 ``str(exc)``。
+    单独把值挡在启动期报错之外；规则以「在哪里失败、说了什么」上报。
+
+    异常链按原因分治：``ValidationError`` 以 ``from None`` 截断链——启动失败时
+    异常链会整条打到终端（Starlette 把它格式化进 ``lifespan.startup.failed``，
+    uvicorn 原样记日志），留着它作 cause 等于把那份输入再送一遍；其余异常保留
+    cause 以便定位——它们的文本来自解析器或系统，其中 YAML 语法错误会带出错
+    行的上下文（Settings 的启动期拒绝与 ``llm`` 段违规清单已作同一选择）。
 
     Args:
         source: 配置来源描述（文件路径等）。
         exc: 原始异常。
 
-    Returns:
-        携带来源与原因的 :class:`BusinessException`。
+    Raises:
+        BusinessException: 携带来源与原因的 ``CONFIG_INVALID`` 业务异常
+            （``ValidationError`` 的异常链被截断，其余异常保留原链）。
     """
     reason = (
         format_validation_reason(exc, 2000) if isinstance(exc, ValidationError) else str(exc)
     )
-    return BusinessException(
+    raise BusinessException(
         code=ErrorCode.CONFIG_INVALID,
         details={"source": source, "reason": reason},
         message=f"配置解析失败（{source}）: {reason}",
-    )
+    ) from (None if isinstance(exc, ValidationError) else exc)
 
 
 def parse_config_text(text: str, *, source: str) -> dict[str, object]:
@@ -199,12 +206,12 @@ def parse_config_text(text: str, *, source: str) -> dict[str, object]:
     try:
         data = yaml.safe_load(text)
     except Exception as exc:
-        raise _wrap_config_invalid(source, exc) from exc
+        _raise_config_invalid(source, exc)
 
     if data is None:
         return {}
     if not isinstance(data, dict):
-        raise _wrap_config_invalid(
+        _raise_config_invalid(
             source, ValueError(f"顶层结构非 mapping（实际 {type(data).__name__}）")
         )
     return data
@@ -229,7 +236,7 @@ def load_config_structures(config_path: Path) -> dict[str, object]:
     try:
         raw_text = config_path.read_text(encoding="utf-8")
     except Exception as exc:
-        raise _wrap_config_invalid(str(config_path), exc) from exc
+        _raise_config_invalid(str(config_path), exc)
     return parse_config_text(raw_text, source=str(config_path))
 
 
@@ -256,14 +263,14 @@ def parse_llm_config_section(data: Mapping[str, object], *, source: str) -> LlmC
     if llm_section is None:
         llm_section = {}
     if not isinstance(llm_section, dict):
-        raise _wrap_config_invalid(source, ValueError("llm 段结构非 mapping"))
+        _raise_config_invalid(source, ValueError("llm 段结构非 mapping"))
 
     try:
         return _parse_llm_section(llm_section, source=source)
     except BusinessException:
         raise
     except Exception as exc:
-        raise _wrap_config_invalid(source, exc) from exc
+        _raise_config_invalid(source, exc)
 
 
 def load_config_yaml(
@@ -549,17 +556,17 @@ def load_extensions_config(
         raw_text = json_path.read_text(encoding="utf-8")
         data = json.loads(raw_text)
     except Exception as exc:
-        raise _wrap_config_invalid(str(json_path), exc) from exc
+        _raise_config_invalid(str(json_path), exc)
 
     if not isinstance(data, dict):
-        raise _wrap_config_invalid(
+        _raise_config_invalid(
             str(json_path), ValueError(f"顶层结构非 mapping（实际 {type(data).__name__}）")
         )
 
     try:
         config = ExtensionsConfig.model_validate(data)
     except ValidationError as exc:
-        raise _wrap_config_invalid(str(json_path), exc) from exc
+        _raise_config_invalid(str(json_path), exc)
 
     extensions_config = config
     if config.enabled and config.tools:
