@@ -211,7 +211,7 @@ Rows 1–16 were written before the implementation; where the observation disagr
 | 5 | a non-string `provider` is refused | `str()` back on that field | E3 |
 | 6 | a binding target is stripped where the container reads it | the strip removed from the `LlmConfig` validator | E8, E9, E10, E12, W15A, W18 |
 | 7 | the wizard compares a target like the container | `str(target)` instead of `binding_target(target)` in `_fault_outside_gaps` | W15B — under the mutation its copy keeps the binding and is refused, where the case expects a successful fill |
-| 8 | an entry object is collected once | the identity set removed | W1, W2, W3 |
+| 8 | an entry object is collected once | the skip by identity disabled | W1, W2, W3 |
 | 9 | the verdict refuses a fault outside the gap entries | the outside check removed from the verdict | W4, W8 |
 | 10 | the verdict refuses an unfixable entry | the pre-check removed from the verdict | W5, W7, W9 |
 | 11 | the three modes share the verdict | the two mode returns moved back before the pre-check | W5, W7, W9 |
@@ -365,6 +365,6 @@ The executor exports the committed tree, applies one mutation at a time and comp
 **Round 8 — FAIL (P2 2 / P3 1), on `1b3c6c7`.** The report: `.omo/handoff/t49/oracle-round-8.md`. The two dispositions of round 7 held; the reviewer compared every failure reason the book states and every row's failed set with the logs and found them true. Three statements were wrong, two of them written by the record of round 7 itself.
 29. (P2) The audit line named nine rows as 「every row that carries a reason」, leaving out rows 7 and 11 and naming row 6, which carries none in the table. — It now names, by place, every reason that was compared; rows 7 and 11 were compared after this round.
 30. (P2) Item 27 said 「every connected case」 where the report of round 7 and the log speak of the thirteen cases beside W21. — It says thirteen.
-31. (P3) Row 14 of the plan described its mutation as 「`write_config` set to `True` without the channel」; the executor's mutation asks the channel, prints the skip notice, and returns `True` after a decline. — The cell says that.
+31. (P3) Row 14 of the plan described its mutation as 「`write_config` set to `True` without the channel」; the executor's mutation asks the channel, prints the skip notice, and returns `True` after a decline. — The cell says that. The other twenty-one cells of the plan were then read against the executor's row definitions as well: one more was imprecise in the same way (row 8 said 「the identity set removed」; the executor disables the skip and keeps the set) and is corrected; the rest describe what the executor does.
 
 **Next:** the ninth review round, on this record.
