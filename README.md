@@ -74,7 +74,8 @@ WhatsApp 一节；出站仅自由格式文本，受 24 小时客户服务窗约�
 升级后的首次 `pixi run setup` 仅在覆写提示处**保留既有** `config.yaml` 时检测其中缺这些字段的条目并逐项询问写回
 （原文件留 `config.yaml.bak` 备份，注释经重写丢失由备份保留）；`pixi run setup -- --dry-run` 只列出将被询问的条目、不写任何文件。
 真实运行的回填会向各缺口条目的端点查询 `GET /v1/models` 的 `max_model_len`，端点报告时作为上下文长度预填、回车即采用（键入整数可覆盖），端点未报告时照常人工输入（`--dry-run` 与非交互模式不发起查询）。
-另一处升级注意：携带 null 或数字形态 `api_key_env` / `base_url` / `model` 的 `config.yaml`（此前靠隐式字符串化偶然可用）升级后启动即被拒绝，拒绝信息点名该字段——把值改写为正确类型（本意作为文本的数字加引号）即可。
+真实运行在写任何文件之前先裁决「将要留在盘上的 `config.yaml`」（覆写提示处保留既有文件时即既有文件）：存在回填无法修复的缺陷（缺口条目之外的问题、任何数值都无法修复的条目）即退出 1，一个文件都不写；`--dry-run` 与非交互模式对这类条目同样直接拒绝。
+另一处升级注意：模型条目现在按 `config.yaml` 原值校验——携带 null 或数字形态 `provider` / `base_url` / `api_key_env` / `model`、非布尔的 `multimodal`（含 null）、小数或非数字文本的 `concurrency` 的条目（此前靠隐式字符串化偶然可用）升级后启动即被拒绝，拒绝信息点名该字段——把值改写为正确类型（本意作为文本的数字加引号）即可；`role_bindings` 的目标现在按条目名同样的规则去除首尾空白，带空白却指向零输出条目的绑定从静默不绑定变为启动即拒绝。
 
 性能基线：`docs/backend/performance.md`（`cd backend && pixi run bench-core` / `pixi run api-smoke`；`--gate` / `--update` / `--self-check` 模式同页）；前端构建体积门禁见同页「前端构建产物体积基线」（`cd frontend && pixi run build && pixi run bundle-check`）。
 
