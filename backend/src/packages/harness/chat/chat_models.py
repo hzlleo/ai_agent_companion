@@ -150,6 +150,8 @@ class MessageCompositionResult(BaseModel):
         current_message_wrapped: 当轮入站 user 回合是否被不可信内容定界帧
             包裹（False = 未包裹——直调 / 防御停用形态）。
         injection_hint: 本次追加的注入提示块文本（None = 未触发提示）。
+        history_turns_dropped: 按上下文预算从请求里省略的历史回合数
+            （组装携带预算时保留历史尾部、丢弃最老超出部分；无预算恒 0）。
     """
 
     messages: list[ChatMessageModel] = Field(description="完整请求消息序列")
@@ -171,6 +173,11 @@ class MessageCompositionResult(BaseModel):
     )
     injection_hint: str | None = Field(
         default=None, description="本次追加的注入提示块（None = 未触发）"
+    )
+    history_turns_dropped: int = Field(
+        default=0,
+        ge=0,
+        description="按上下文预算从请求里省略的历史回合数",
     )
 
 

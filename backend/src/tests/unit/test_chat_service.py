@@ -13,11 +13,13 @@ test_chat_world_book.py）。
 from __future__ import annotations
 
 import ast
+import json
 import random
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,18 +28,27 @@ from packages.harness.chat.chat_models import (
     ChatTurnModel,
     MessageCompositionResult,
 )
+from packages.harness.chat.prompts import UNTRUSTED_LABEL_OWNER
 from packages.harness.chat.service import (
     ChatService,
     compose_messages,
 )
 from packages.harness.config.model_entry import ModelRole
+from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.core.errors import BusinessException
 from packages.harness.core.text_tokens import estimate_text_tokens
+from packages.harness.llm.limits import (
+    TOOL_RESULT_BUDGET_MARKER,
+    ContextBudgetModel,
+    limits_for_request,
+    prompt_text_tokens,
+)
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
     ChatMessageRole,
     ChatResponseModel,
     ChatStreamChunkModel,
+    ToolParametersSchema,
 )
 from packages.harness.persona.chara_card import (
     CharaBookEntryModel,
@@ -46,6 +57,18 @@ from packages.harness.persona.chara_card import (
 )
 from packages.harness.persona.dtos import PersonaCreateDTO, PersonaRecordDTO
 from packages.harness.persona.service import PersonaService
+from packages.harness.tools.tool_models import (
+    ToolCallRequestModel,
+    ToolResultModel,
+    ToolSpecModel,
+)
+from tests.unit.test_llm_gateway import (
+    RecordingUsageRecorder,
+    _entry,
+    _gateway,
+    _make_pool_manager,
+    _ok_response,
+)
 
 
 def _compose_message_call_sites(source: str) -> list[str]:
@@ -112,6 +135,17 @@ class FakeGateway:
         self.error = error
         self.chat_calls: list[dict[str, Any]] = []
         self.stream_calls: list[dict[str, Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self,
@@ -815,3 +849,252 @@ async def test_direct_call_matcher_catches_attribute_and_module_level() -> None:
     )
     assert _compose_message_call_sites(attribute_source) == ["generate"]
     assert _compose_message_call_sites(module_source) == ["<module>"]
+
+
+_CJK_DIGITS = "〇一二三四五六七八九"
+
+
+def _distinct_turn(prefix: str, index: int) -> str:
+    """构造以 ``prefix`` 与两位中文数字开头、恰 2000 个 CJK 字符的回合文本（各不相同，估算恰 2000 token）。"""
+    head = prefix + _CJK_DIGITS[index // 10] + _CJK_DIGITS[index % 10]
+    return head + "字" * (2000 - len(head))
+
+
+def _budget_state() -> ChatSessionStateModel:
+    """构造 65 回合预算状态（32 对各不相同的 2000 字回合 + 当轮「在吗」；默认 64 窗口）。"""
+    state = ChatSessionStateModel(
+        persona_id=7,
+        persona_name="test-persona",
+        display_name="测试人格",
+        card=CharaCardModel(name="test-persona"),
+    )
+    for index in range(32):
+        state.append_turn(ChatMessageRole.USER, _distinct_turn("问", index))
+        state.append_turn(ChatMessageRole.ASSISTANT, _distinct_turn("答", index))
+    state.append_turn(ChatMessageRole.USER, "在吗")
+    return state
+
+
+def _probe_state() -> ChatSessionStateModel:
+    """构造探针状态（50 对「问N：」前缀回合——默认 64 窗口自然裁到 64）。"""
+    state = ChatSessionStateModel(
+        persona_id=7,
+        persona_name="test-persona",
+        display_name="测试人格",
+        card=CharaCardModel(name="test-persona"),
+    )
+    for index in range(50):
+        state.append_turn(ChatMessageRole.USER, f"问{index}：" + "字" * 2000)
+        state.append_turn(ChatMessageRole.ASSISTANT, f"答{index}：" + "字" * 2000)
+    return state
+
+
+def _budget_for(input_budget: int) -> ContextBudgetModel:
+    """构造输入预算等于给定值的预算模型（A-1 取输出帽 4096）。"""
+    return limits_for_request(input_budget + 4096, input_budget, 4096, None)[0]
+
+
+@pytest.mark.parametrize(
+    ("input_budget", "reserved", "expected_messages", "expected_dropped"),
+    [
+        pytest.param(12288, 0, 7, 58, id="row-1"),
+        pytest.param(12288, 2000, 6, 59, id="row-2"),
+        pytest.param(12900, 0, 7, 58, id="row-3"),
+        pytest.param(13470, 0, 7, 58, id="row-4"),
+    ],
+)
+async def test_compose_keeps_the_newest_history_tail_that_fits_the_room(
+    input_budget: int, reserved: int, expected_messages: int, expected_dropped: int
+) -> None:
+    """预算行：保留装得下的最新历史尾部——消息数与丢弃数成对落定，尾部逐条是会话最新的回合。"""
+    state = _budget_state()
+    assert len(state.turns) == 64
+    result = compose_messages(
+        state,
+        wrap_current_message=True,
+        current_message_label=UNTRUSTED_LABEL_OWNER,
+        budget=_budget_for(input_budget),
+        reserved_tokens=reserved,
+    )
+    assert len(result.messages) == expected_messages
+    assert result.history_turns_dropped == expected_dropped
+    assert result.history_turns_dropped + (len(result.messages) - 1) == 64
+    assert result.messages[0].role == ChatMessageRole.SYSTEM
+    kept = result.messages[1:]
+    first_kept = 64 - len(kept)
+    assert all(
+        turn.content in message.content
+        for message, turn in zip(kept, state.turns[first_kept:], strict=True)
+    )
+    assert state.turns[first_kept - 1].content not in kept[0].content
+    assert "在吗" in kept[-1].content
+
+
+async def test_compose_keeps_the_current_turn_over_the_whole_budget() -> None:
+    """当轮本身大于整个输入预算：仍保留当轮——其余回合全部丢弃。"""
+    state = _budget_state()
+    state.append_turn(ChatMessageRole.USER, "字" * 2000)
+    assert len(state.turns) == 64
+    result = compose_messages(
+        state,
+        wrap_current_message=True,
+        current_message_label=UNTRUSTED_LABEL_OWNER,
+        budget=_budget_for(700),
+    )
+    assert [message.role for message in result.messages] == [
+        ChatMessageRole.SYSTEM,
+        ChatMessageRole.USER,
+    ]
+    assert result.history_turns_dropped == 63
+    assert "字" * 2000 in result.messages[-1].content
+
+
+async def test_compose_without_budget_trims_nothing() -> None:
+    """无预算：窗口原样全出——129,318 token 的整窗 + 丢弃 0。"""
+    result = compose_messages(_probe_state(), wrap_current_message=True)
+    assert len(result.messages) == 65
+    assert result.history_turns_dropped == 0
+    assert prompt_text_tokens(result.messages) == 129318
+
+
+async def test_compose_reports_zero_dropped_when_everything_fits() -> None:
+    """预算充裕：全历史保留——丢弃计数为 0。"""
+    result = compose_messages(
+        _budget_state(),
+        wrap_current_message=True,
+        current_message_label=UNTRUSTED_LABEL_OWNER,
+        budget=_budget_for(900000),
+    )
+    assert result.history_turns_dropped == 0
+    assert len(result.messages) == 65
+
+
+async def test_reply_through_real_gateway_trims_to_the_entry_budget() -> None:
+    """64 回合状态在 16384 条目上成功回复——单请求且条数即组装结果。"""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return _ok_response()
+
+    manager = await _make_pool_manager(handler)
+    try:
+        entry = _entry("main-chat", limits=(16384, 12288, 1024))
+        gateway = _gateway(
+            manager,
+            resolver=ModelResolver([entry]),
+            usage_recorder=RecordingUsageRecorder(),
+        )
+        service = ChatService(gateway=gateway)
+        state = _probe_state()
+        clone = state.model_copy(deep=True)
+        clone.append_turn(ChatMessageRole.USER, "在吗")
+        budget = gateway.resolve_limits(ModelRole.CHAT, purpose="chat")
+        expected = compose_messages(
+            clone,
+            wrap_current_message=True,
+            current_message_label=UNTRUSTED_LABEL_OWNER,
+            budget=budget,
+            reserved_tokens=0,
+        )
+        content = await service.reply(state, "在吗")
+        assert content == "回复内容"
+        assert len(captured) == 1
+        sent = json.loads(captured[0].content)["messages"]
+        assert len(sent) == len(expected.messages)
+    finally:
+        await manager.stop()
+
+
+class _BigToolExecutor:
+    """每次调用回 5000 字工具结果的执行面。"""
+
+    def __init__(self) -> None:
+        """初始化执行计数。"""
+        self.calls = 0
+
+    async def execute_call(self, call: ToolCallRequestModel) -> ToolResultModel:
+        """记录调用并返回 5000 字预格式化结果（ToolExecutorFace 同形）。"""
+        self.calls += 1
+        return ToolResultModel(tool=call.name, ok=True, result={"text": "搜" * 5000})
+
+
+def _tool_call_response(index: int) -> httpx.Response:
+    """构造第 index 次的 web_search 工具调用响应。"""
+    return httpx.Response(
+        200,
+        json={
+            "id": f"resp-{index}",
+            "model": "test-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": f"call-{index}",
+                                "type": "function",
+                                "function": {
+                                    "name": "web_search",
+                                    "arguments": "{\"q\":\"x\"}",
+                                },
+                            }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        },
+    )
+
+
+def _web_search_spec() -> ToolSpecModel:
+    """构造 web_search 规格模型（ChatService 工具注入面）。"""
+    return ToolSpecModel(
+        name="web_search",
+        description="联网搜索",
+        args_schema=ToolParametersSchema.model_validate(
+            {"type": "object", "properties": {}, "required": []}
+        ),
+    )
+
+
+async def test_compliance_retry_request_carries_the_budget_marker() -> None:
+    """工具证据过大时，合规重试的请求携带预算标记并被应答。"""
+    captured: list[httpx.Request] = []
+    clean = _ok_response("今天天气不错。")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        index = len(captured)
+        if index <= 3:
+            return _tool_call_response(index)
+        if index == 4:
+            return _ok_response("作为一个AI，我建议你早点休息。")
+        return clean
+
+    manager = await _make_pool_manager(handler)
+    try:
+        entry = _entry("main-chat", limits=(16384, 12288, 1024))
+        gateway = _gateway(
+            manager,
+            resolver=ModelResolver([entry]),
+            usage_recorder=RecordingUsageRecorder(),
+        )
+        executor = _BigToolExecutor()
+        service = ChatService(
+            gateway=gateway, tools=[_web_search_spec()], tool_executor=executor
+        )
+        content = await service.reply(_probe_state(), "在吗")
+        assert content == "今天天气不错。"
+        assert executor.calls == 3
+        assert len(captured) == 5
+        retry_messages = json.loads(captured[4].content)["messages"]
+        assert any(
+            message["content"] == TOOL_RESULT_BUDGET_MARKER for message in retry_messages
+        )
+    finally:
+        await manager.stop()

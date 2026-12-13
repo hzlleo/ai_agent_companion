@@ -27,8 +27,10 @@ import packages.harness.memory.dreaming_orm as dreaming_orm  # noqa: F401  模�
 import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入（共享建表）
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.errors import BusinessException
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import ChatResponseModel
 from packages.harness.memory.dreaming import (
+    DREAM_BUDGET_SKIP_REASON,
     FACTS_PROPOSAL_CAP,
     MS_PER_DAY,
     DreamService,
@@ -103,10 +105,33 @@ class FakeDreamGateway:
         calls: 逐次调用捕获（role / messages / persona_id / purpose）。
     """
 
-    def __init__(self, responses: Sequence[str]) -> None:
-        """初始化（响应按序弹出；队列耗尽即测试装配错误）。"""
+    def __init__(
+        self,
+        responses: Sequence[str],
+        *,
+        limits: tuple[int, int, int] = (131072, 122880, 8192),
+    ) -> None:
+        """初始化（响应按序弹出；队列耗尽即测试装配错误）。
+
+        Args:
+            responses: 排队响应序列。
+            limits: 条目三能力字段（上下文 / 最大输入 / 最大输出）——
+                ``resolve_limits`` 的预算来源。
+        """
         self._responses = list(responses)
+        self._budget = limits_for_request(*limits, None)[0]
         self.calls: list[dict[str, Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回构造时给定条目的预算快照（真实网关纯查询的同形替身）。"""
+        return self._budget
 
     async def chat_by_role(
         self,
@@ -1649,3 +1674,42 @@ async def test_run_dream_peer_excluded_and_counted(db_session: AsyncSession) -> 
     decision_ids = {decision.episode_id for decision in run.decisions}
     assert peer.id not in decision_ids
     assert trusted.id in decision_ids
+
+
+@pytest.mark.parametrize(
+    ("limits", "expected_gated", "expected_budget_decisions"),
+    [
+        pytest.param((16384, 12288, 2048), 22, 28, id="small-entry"),
+        pytest.param((131072, 122880, 8192), 50, 0, id="large-entry"),
+    ],
+)
+async def test_run_dream_caps_candidates_to_the_dream_entry_budget(
+    db_session: AsyncSession, limits: tuple[int, int, int], expected_gated: int, expected_budget_decisions: int
+) -> None:
+    """小梦境条目把 50 个达标候选截到预算帽（跳过决策带预算理由、
+    facts prompt 单发且恰含帽数候选）；大条目不截断。"""
+    async with bind_persona_context(PERSONA_A):
+        for index in range(50):
+            await memory_service.append_episode(
+                db_session,
+                _chat_dto(
+                    user=f"事件正文{index}" + "事" * 600,
+                    ts_ms=NOW - (index + 1) * 1_000,
+                    importance=5,
+                ),
+            )
+        gateway = FakeDreamGateway([_FACTS_EMPTY, "[]", "[]", "今天很平静。"], limits=limits)
+        run = await dream_service.run_dream(
+            db_session, gateway=gateway, persona_name="大肥鱼", clock_ms=lambda: NOW
+        )
+    assert run.status == "success"
+    assert run.stats.gated == expected_gated
+    budget_decisions = [
+        decision
+        for decision in run.decisions
+        if decision.reason == DREAM_BUDGET_SKIP_REASON
+    ]
+    assert len(budget_decisions) == expected_budget_decisions
+    assert len(gateway.calls) == 4
+    facts_prompt = gateway.calls[0]["messages"][0].content
+    assert facts_prompt.count("事件 #") == expected_gated

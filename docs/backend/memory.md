@@ -687,6 +687,7 @@ dream_score(episode, now, cfg, topic_hits)
 | 2 | `episode_id ∈ 既往成功运行晋升集` | skipped 决策（理由「既往梦境运行已晋升」）——既往集 = 回溯窗（`promoted_lookback_ms`）内 success 运行 decisions 中 promoted/merged 的 episode_id 并集 |
 | 3 | `dream_score < cfg.min_score` | skipped 决策（理由含分数值） |
 | 4 | 过门事件按分数降序（同分按 id 升序）截断至 `cfg.max_candidates` | 溢出 skipped 决策（理由「超出单次候选上限」） |
+| 5 | 门控后再按梦境条目预算截断：`resolve_limits(DREAM)` → `budget_candidate_cap`（固定段 = facts / skills 两空模板估算的较大者，单事件 = `DREAM_EVENT_TEXT_MAX_CHARS` 个 CJK 字的估算） | 溢出（最低分尾部）skipped 决策（理由「分数达标但超出梦境模型的上下文预算」）；`stats.gated` 计截断后余量 |
 
 决策覆盖口径：**全部可信候选事件每人一条决策**（无论过门与否）；untrusted 不可见、不产生决策。窗口 `[now - window_hours, now)` **左闭右开**（与情景事件查询约定一致）。
 
@@ -703,7 +704,7 @@ dream_score(episode, now, cfg, topic_hits)
 | `window_hours` | 24 | 候选窗口宽度（小时） |
 | `recency_half_life_days` | 30.0 | 时间衰减半衰期（天） |
 | `min_score` | 1.0 | 梦境分晋级阈值 |
-| `max_candidates` | 50 | 单次候选上限（分数降序截断） |
+| `max_candidates` | 50 | 单次候选上限（分数降序截断；门控后再按梦境条目输入预算经 `budget_candidate_cap` 进一步截断——大预算条目不受影响） |
 | `topic_relevance_limit` | 3 | 主题相关度检索 top-N |
 | `boost` | 0.5 | 主题相关度加成系数 |
 | `diary_enabled` | true | 日记生成开关 |

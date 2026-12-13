@@ -25,6 +25,7 @@ from packages.harness.config.models import DatabaseConfig
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.database.base import Base
 from packages.harness.database.engine import db_engine_holder
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import ChatResponseModel, ChatStreamChunkModel
 from packages.harness.persona.dtos import PersonaCreateDTO
 from packages.harness.persona.service import PersonaService
@@ -46,6 +47,17 @@ class FakeGateway:
         self.stream_parts = list(stream_parts)
         self.error = error
         self.calls: list[dict[str, Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any

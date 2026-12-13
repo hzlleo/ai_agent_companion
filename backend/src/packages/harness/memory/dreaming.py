@@ -22,6 +22,9 @@
           失败 / 未注入降级 boost=0）
         ↓ ⑤ 规则门 select_dream_candidates（零模型调用——纯函数）：
           untrusted 硬排除 → 既往已晋升跳过 → 分数门 → 分数降序截断
+        ↓ ⑤.5 预算截候选（resolve_limits(DREAM) → budget_candidate_cap）：
+          超出梦境条目输入预算的最低分候选落 skipped 决策（理由
+          DREAM_BUDGET_SKIP_REASON），stats.gated 计截断后余量
         ↓ ⑥ LLM 人物事实提取（ModelRole.DREAM，purpose="dream"——人格中立
           prompt）：严格 JSON 数组提案 → 解析（剥代码围栏 + 逐条 Model Class
           校验）→ 证据编号 ⊆ 候选 / 置信度下限 / 单次上限复核 → 归一化
@@ -144,7 +147,9 @@ from packages.harness.core import time_utils
 from packages.harness.core.context import persona_id_var
 from packages.harness.core.dtos import PageResponse, decode_cursor, encode_cursor
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.llm.gateway import LlmGateway
+from packages.harness.llm.limits import budget_candidate_cap, prompt_text_tokens
 from packages.harness.llm.llm_models import ChatMessageModel, ChatMessageRole
 from packages.harness.memory.dreaming_models import (
     DREAM_EVENT_TEXT_MAX_CHARS,
@@ -210,6 +215,7 @@ __all__ = [
     "MS_PER_HOUR",
     "DREAM_PURPOSE",
     "DIARY_SOURCE",
+    "DREAM_BUDGET_SKIP_REASON",
     "FACTS_PROPOSAL_CAP",
     "recency_decay",
     "dream_score",
@@ -243,6 +249,9 @@ ARCHIVE_REASON_STRENGTH: str = "strength_below_threshold"
 SKIP_REASON_FROZEN: str = "目标主题已冻结（frozen），提案丢弃"
 #: 人物事实单次提取的条数上限（提案超出部分丢弃并计入 facts_dropped）。
 FACTS_PROPOSAL_CAP: int = 10
+#: 超出梦境模型上下文预算的候选跳过理由（门控后的预算截断决策——与
+#: 单次候选上限的理由措辞区分，可审计）。
+DREAM_BUDGET_SKIP_REASON: str = "分数达标但超出梦境模型的上下文预算，本次未送模型"
 #: 事实提取阶段中断的决策补齐理由（过门未决策候选的 skipped 理由）。
 _FACTS_INTERRUPT_REASON: str = "事实提取中断，本次未完成该事件的决策"
 #: 技能挖矿阶段中断的决策补齐理由（与事实 / 合并阶段措辞区分——可审计）。
@@ -439,6 +448,34 @@ def select_dream_candidates(
         )
     stats.gated = len(selected)
     return selected, stats, decisions
+
+
+def _cut_candidates_to_budget_cap(
+    selected: list[EpisodeRecordDTO], cap: int
+) -> tuple[list[EpisodeRecordDTO], list[DreamDecisionModel]]:
+    """按预算帽截断过门候选（保分数最高的前 ``cap`` 个——列表已降序）。
+
+    Args:
+        selected: 过门候选（分数降序——门控输出）。
+        cap: 预算派生的事件数上限（:func:`budget_candidate_cap` 的读数；
+            不小于既有 ``cfg.max_candidates`` 截断的结果时原样返回）。
+
+    Returns:
+        ``(截断后的候选, 被截候选的跳过决策)`` 二元组——每个被截候选一条
+        :class:`DreamDecisionModel`（action=skipped、理由为预算跳过理由；
+        列表已按分数降序，被截的是最低分尾部）。
+    """
+    if len(selected) <= cap:
+        return selected, []
+    decisions = [
+        DreamDecisionModel(
+            episode_id=record.id,
+            action=DreamDecisionAction.SKIPPED,
+            reason=DREAM_BUDGET_SKIP_REASON,
+        )
+        for record in selected[cap:]
+    ]
+    return selected[:cap], decisions
 
 
 def _strip_code_fences(text: str) -> str:
@@ -1069,8 +1106,32 @@ class DreamService:
         stats.candidates = gate_stats.candidates
         stats.skipped_untrusted = gate_stats.skipped_untrusted
         stats.skipped_peer = gate_stats.skipped_peer
+        budget = gateway.resolve_limits(ModelRole.DREAM, purpose=DREAM_PURPOSE)
+        fixed_tokens = max(
+            prompt_text_tokens(
+                [ChatMessageModel(role=ChatMessageRole.SYSTEM, content=render_facts_prompt([]))]
+            ),
+            prompt_text_tokens(
+                [
+                    ChatMessageModel(
+                        role=ChatMessageRole.SYSTEM, content=render_skills_prompt([], [])
+                    )
+                ]
+            ),
+        )
+        per_event_tokens = estimate_text_tokens("字" * DREAM_EVENT_TEXT_MAX_CHARS)
+        cap = budget_candidate_cap(budget.input_budget_tokens, fixed_tokens, per_event_tokens)
+        selected, budget_decisions = _cut_candidates_to_budget_cap(selected, cap)
+        gate_stats.gated = len(selected)
+        if budget_decisions:
+            logger.info(
+                "梦境候选超出预算上限，按分数降序截断: cap={}, cut={}",
+                cap,
+                len(budget_decisions),
+            )
         stats.gated = gate_stats.gated
         decisions.extend(gate_decisions)
+        decisions.extend(budget_decisions)
         decided_ids = {decision.episode_id for decision in decisions}
 
         if selected:

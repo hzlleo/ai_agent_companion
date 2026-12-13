@@ -257,7 +257,12 @@ clear_history(state) / history(state)   /clear 与 /history 命令面
 gateway `chat_by_role(..., tools=specs)` → assistant 工具调用轮回放 →
 `tool_call_id` 配对执行 → tool 反馈轮；步数上限
 `CHAT_TOOL_STEP_CAP=5`，超限追加收尾指令并无工具面终调；工具中间态不进入
-会话回合 / 持久化，只有最终可见文本落回合）。**工具列表逐轮按
+会话回合 / 持久化，只有最终可见文本落回合）。**预算守卫**：预算以循环
+自身的路由输入解析一次，每次发送（每步与无工具面收尾）前经
+`llm.limits.blank_oldest_tool_results` 清空最老工具结果直到整列估算成本
+落「输入预算 − 5% 保留」（步骤按本轮实际携带的工具面计入预留、收尾调用
+预留为 0）；合规强化重试的「组装 + 工具尾部」列表同式守卫——
+`tool_tail` 保留未清空的原始轮次。**工具列表逐轮按
 `sender_provenance` 裁剪**：非 `owner` 回合（群聊 `peer` / 平台
 `untrusted`）从列表里移除 `edit_core_memory`——自我模型只能由主人交互触发
 改写；剔除后为空时网关请求不携带工具面。工具执行期把会话主键绑定到
@@ -301,7 +306,7 @@ CLI 不注入工具面，行为零变化。
 - 空白用户输入 → `VALIDATION_ERROR`；模型空回复 / 空流 → `LLM_CALL_FAILED`；
 - 网关异常透传（用户回合保留在历史——重试语义由调用方决定）；
 - 流式被消费方提前终止（`GeneratorExit`）→ **不追加助手回合**（半截回复不入历史）；
-- 结构性上限：`max_history_turns`（默认 64，滑动窗口丢最老）+ `max_turn_chars`（默认 2000，单回合截断保护）。
+- 结构性上限：`max_history_turns`（默认 64，滑动窗口丢最老）+ `max_turn_chars`（默认 2000，单回合截断保护）；组装时再按条目预算裁历史——`reply` / `stream_reply` / swipe 组装前经网关 `resolve_limits(chat)` 取本轮预算，从输入预算扣除 5% 保留、工具面估算与非历史消息成本后保留装得下的最新历史尾部（当轮恒保留），丢弃的最老回合数记入组装结果 `history_turns_dropped`（只裁请求、不动会话历史与持久化；长会话由此不再整轮失败——外层两帽不变）。
 
 **会话持久化（记忆层——可选绑定，缺省关闭）**：`ChatService` 构造注入 `session_service`（memory 域 `ChatSessionService`）后：
 

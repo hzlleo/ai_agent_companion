@@ -25,6 +25,7 @@ from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.service import ChatService
 from packages.harness.config.models import VoiceSettings
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import ChatResponseModel, ChatStreamChunkModel
 from packages.harness.persona.dtos import PersonaRecordDTO
 from packages.harness.voice.realtime_models import (
@@ -822,6 +823,17 @@ class _ScriptedGateway:
     def __init__(self, deltas: list[str]) -> None:
         self._deltas = deltas
         self.requests: list[list[Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def stream_by_role(
         self, _role: Any, messages: Any, params: Any = None, **kwargs: Any

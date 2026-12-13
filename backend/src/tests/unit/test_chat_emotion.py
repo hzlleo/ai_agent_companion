@@ -20,6 +20,7 @@ from packages.harness.chat.service import ChatService
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.emotion.emotion_models import EMOTION_DOCUMENT_KEY, EmotionSettings
 from packages.harness.emotion.service import EmotionService
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import (
     ChatMessageRole,
     ChatResponseModel,
@@ -51,6 +52,17 @@ class ScriptedGateway:
         self.response_content = response_content
         self.stream_parts = list(stream_parts)
         self.chat_calls: list[dict[str, Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self, role: ModelRole | str, messages: Any, params: Any = None, **kwargs: Any
