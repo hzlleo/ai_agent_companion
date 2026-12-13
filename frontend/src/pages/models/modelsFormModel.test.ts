@@ -20,6 +20,12 @@ describe('isValidHttpBaseUrl', () => {
     expect(isValidHttpBaseUrl('http://')).toBe(false)
     expect(isValidHttpBaseUrl('')).toBe(false)
   })
+
+  it('携带凭据的 URL 非法；路径携带 @ 合法', () => {
+    expect(isValidHttpBaseUrl('https://alice:s3cret@example.com/v1')).toBe(false)
+    expect(isValidHttpBaseUrl('https://:s3cret@example.com/v1')).toBe(false)
+    expect(isValidHttpBaseUrl('https://example.com/users/@me')).toBe(true)
+  })
 })
 
 describe('validateEntryForm', () => {
@@ -124,6 +130,26 @@ describe('validateEntryForm', () => {
     expect(errors['name']).toContain('必填')
     expect(errors['base_url']).toContain('http(s)')
     expect(errors['model']).toContain('必填')
+  })
+
+  it('凭据 base_url 报凭据错误；无 scheme 报 http(s) 错误', () => {
+    const credentialsForm = {
+      ...createEmptyEntryForm(),
+      name: 'main',
+      base_url: 'https://alice:s3cret@example.com/v1',
+      model: 'companion-main',
+      max_context_length: '131072',
+      max_input_tokens: '122880',
+      max_output_tokens: '8192',
+    }
+    const credentialsErrors = validateEntryForm(credentialsForm, 'create')
+    expect(credentialsErrors['base_url']).toContain('不能携带凭据')
+    expect(credentialsErrors['base_url']).not.toContain('http(s)')
+
+    const schemeForm = { ...credentialsForm, base_url: 'ftp://example.com' }
+    const schemeErrors = validateEntryForm(schemeForm, 'create')
+    expect(schemeErrors['base_url']).toContain('http(s)')
+    expect(schemeErrors['base_url']).not.toContain('不能携带凭据')
   })
 
   it('编辑模式不校验 name（不可变）', () => {

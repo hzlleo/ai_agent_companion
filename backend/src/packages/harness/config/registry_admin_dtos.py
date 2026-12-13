@@ -3,9 +3,10 @@
 契约分层：
 
     - :class:`ModelEntryCreateDTO` —— 创建请求（校验面：name 非空唯一 /
-      base_url http(s) / model 非空 / api_key_env 可选 / 三个能力字段必填
-      （max_context_length / max_input_tokens / max_output_tokens，规则
-      一致性由条目模型裁决）/ roles 可选 / concurrency 可选）；
+      base_url http(s) 且无 userinfo / model 非空 / api_key_env 可选 /
+      三个能力字段必填（max_context_length / max_input_tokens /
+      max_output_tokens，规则一致性由条目模型裁决）/ roles 可选 /
+      concurrency 可选）；
     - :class:`ModelEntryUpdateDTO` —— 部分更新请求（name 不可变——字段
       不存在，请求体携带即 400；``concurrency`` 显式 null = 重置为全局
       默认，缺席 = 不变；三个能力字段缺席 = 不变）；
@@ -24,7 +25,11 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from packages.harness.config.model_entry import ModelRole
+from packages.harness.config.model_entry import (
+    BASE_URL_USERINFO_MESSAGE,
+    ModelRole,
+    url_has_userinfo,
+)
 
 __all__ = [
     "ModelEntryCreateDTO",
@@ -36,7 +41,7 @@ __all__ = [
 
 
 def _validate_http_base_url(value: str) -> str:
-    """校验 base_url 为 http(s) URL（管理面写路径的唯一 scheme 值域）。
+    """校验 base_url 为 http(s) 且无 userinfo（管理面写路径的唯一 URL 值域）。
 
     Args:
         value: 原始字段值。
@@ -45,15 +50,20 @@ def _validate_http_base_url(value: str) -> str:
         去除首尾空白后的 URL。
 
     Raises:
-        ValueError: scheme 非 http/https 或缺少 host。
+        ValueError: scheme 非 http/https、缺少 host，或 URL 携带 userinfo
+            （用户名或密码任一存在——密钥请经 ``api_key_env`` 指向的环境
+            变量提供）。
 
     拒绝信息只陈述规则、永不携带提交值：URL 可携带凭据，而该信息会到达
-    响应、控制台与日志。
+    响应、控制台与日志。userinfo 判定与条目模型（``url_has_userinfo``）
+    同一口径——提交的 URL 在 DTO 层即被拒，不再进入后续写路径。
     """
     stripped = value.strip()
     parsed = urlparse(stripped)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("base_url 必须为 http(s) URL")
+    if url_has_userinfo(stripped):
+        raise ValueError(BASE_URL_USERINFO_MESSAGE)
     return stripped
 
 
@@ -75,7 +85,8 @@ class ModelEntryCreateDTO(BaseModel):
     Attributes:
         name: 条目唯一标识（非空；全局唯一校验在服务层——冲突 409）。
         provider: provider 类型（默认 ``openai_compatible``）。
-        base_url: API 基础 URL（http(s)；OpenAI 兼容端点根路径含 ``/v1``）。
+        base_url: API 基础 URL（http(s) 且无 userinfo；OpenAI 兼容端点根路径含
+            ``/v1``）。
         api_key_env: API Key 环境变量名（空 = 本地免鉴权端点；**只接受
             变量名，永不接受密钥明文**）。
         model: 模型名（非空；传给 provider 的 model 参数）。
@@ -129,7 +140,7 @@ class ModelEntryCreateDTO(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _validate_base_url(cls, value: str) -> str:
-        """base_url 去 whitespace + http(s) scheme 校验。
+        """base_url 去 whitespace + http(s) scheme + userinfo 校验。
 
         Args:
             value: 原始字段值。
@@ -138,7 +149,7 @@ class ModelEntryCreateDTO(BaseModel):
             校验通过的 URL。
 
         Raises:
-            ValueError: scheme 非法 / 缺少 host / 纯空白。
+            ValueError: scheme 非法 / 缺少 host / 携带 userinfo / 纯空白。
         """
         return _validate_http_base_url(value)
 
@@ -173,7 +184,7 @@ class ModelEntryUpdateDTO(BaseModel):
 
     Attributes:
         provider: 新 provider 类型（None = 不变）。
-        base_url: 新 API 基础 URL（None = 不变；提供时须 http(s)）。
+        base_url: 新 API 基础 URL（None = 不变；提供时须 http(s) 且无 userinfo）。
         api_key_env: 新 API Key 环境变量名（None = 不变；"" = 免鉴权）。
         model: 新模型名（None = 不变）。
         max_context_length: 新上下文总长（None = 不变）。
@@ -214,7 +225,7 @@ class ModelEntryUpdateDTO(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _validate_base_url(cls, value: str | None) -> str | None:
-        """base_url 提供时校验 http(s)（None 透传——不变语义）。
+        """base_url 提供时校验 http(s) + userinfo（None 透传——不变语义）。
 
         Args:
             value: 原始字段值。
@@ -223,7 +234,7 @@ class ModelEntryUpdateDTO(BaseModel):
             校验通过的 URL 或 None。
 
         Raises:
-            ValueError: 提供了非 http(s) URL。
+            ValueError: 提供了非 http(s) URL 或携带 userinfo 的 URL。
         """
         if value is None:
             return None

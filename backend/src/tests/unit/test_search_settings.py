@@ -121,6 +121,35 @@ class TestSearchProviderEntry:
             default_search_model_for_kind("bing")
         assert set(SEARCH_PROVIDER_KINDS) == {"bocha", "zhipu"}
 
+    @pytest.mark.parametrize(
+        ("base_url", "kind", "refused"),
+        [
+            pytest.param("", "bocha", False, id="empty-passes-to-kind-default"),
+            pytest.param("https://alice:s3cret@example.com/v1", "zhipu", True, id="credentials-refused"),
+            pytest.param("https://example.com/users/@me", "bocha", False, id="at-in-path-passes"),
+        ],
+    )
+    async def test_base_url_userinfo_rule(self, base_url: str, kind: str, refused: bool) -> None:
+        """空 base_url 放行并物化 kind 缺省；携带凭据拒绝；路径 @ 放行。"""
+        from pydantic import ValidationError
+
+        if refused:
+            with pytest.raises(ValidationError) as exc_info:
+                SearchProviderEntry(name="p", kind=kind, base_url=base_url)
+            errors = exc_info.value.errors()
+            assert len(errors) == 1
+            assert errors[0]["loc"] == ("base_url",)
+            assert errors[0]["type"] == "value_error"
+            assert "userinfo" in errors[0]["msg"]
+            assert "alice" not in errors[0]["msg"]
+            assert "s3cret" not in errors[0]["msg"]
+        else:
+            entry = SearchProviderEntry(name="p", kind=kind, base_url=base_url)
+            if base_url == "":
+                assert entry.base_url == "https://api.bochaai.com"
+            else:
+                assert entry.base_url == base_url
+
 
 class TestSearchConfigSection:
     async def test_yaml_subblock_overrides_env(

@@ -205,6 +205,8 @@ reply(state, user_text)
 
 受保护路由集（owner-token 鉴权——与 models 路由同挂载）。
 
+请求体 `base_url` 规则（创建与更新同规则，DTO 层裁决）：须 http(s) URL 且不得携带 userinfo（用户名 / 密码，如 `https://user:password@host`）——携带即 400 拒绝，凭据请经 `api_key_env` 指向的环境变量提供；拒绝信息只陈述规则、不回显提交值。条目模型在 config.yaml 加载期同规则裁决（既有文件的携带者升级后启动即被拒，拒绝消息点名 `providers.<下标>.base_url` 与规则）。
+
 | 端点 | 方法 | 说明 |
 |---|---|---|
 | `/api/v1/search/providers` | GET | 注册表状态（脱敏条目 + 链位次 + 运营子块） |

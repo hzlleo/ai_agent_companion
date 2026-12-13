@@ -542,3 +542,74 @@ async def test_unreadable_file_keeps_its_text_and_cause(tmp_path: Path) -> None:
     assert reason == str(exc.__cause__)
     assert exc.message == _T60_SEARCH_PARSE_PREFIX + reason
     assert exc.details["source"] == str(yaml_path)
+
+
+#: provider 的 base_url 携带凭据的 config.yaml 文本。
+_CREDENTIALS_PROVIDER_YAML = (
+    "search:\n"
+    "  providers:\n"
+    "    - name: cred-provider\n"
+    "      kind: bocha\n"
+    "      base_url: https://alice:s3cret@example.com/v1\n"
+)
+
+
+async def test_load_search_config_refuses_a_credentials_base_url(tmp_path: Path) -> None:
+    """provider 携带凭据 base_url → CONFIG_INVALID，原因点名定位与规则且不回显。"""
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text(_CREDENTIALS_PROVIDER_YAML, encoding="utf-8")
+    with pytest.raises(BusinessException) as exc_info:
+        load_search_config(yaml_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.__cause__ is None
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason.startswith("providers.0.base_url: ")
+    assert "userinfo" in reason
+    for token in ("alice", "s3cret"):
+        assert token not in exc.message
+        assert token not in reason
+
+
+async def test_load_search_config_names_the_field_without_the_input_dump(tmp_path: Path) -> None:
+    """max_results 越界的拒绝只带定位与规则文本，不带输入转储与文档链接。"""
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text(
+        "search:\n"
+        "  providers:\n"
+        "    - name: range-provider\n"
+        "      kind: bocha\n"
+        "      max_results: 99\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_search_config(yaml_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.__cause__ is None
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason.startswith("providers.0.max_results: ")
+    for text in (exc.message, reason):
+        assert "providers.0.max_results" in text
+        assert "input_value" not in text
+        assert "errors.pydantic.dev" not in text
+
+
+async def test_rebuild_hook_refuses_like_the_loader(tmp_path: Path) -> None:
+    """热重建钩子对凭据文件抛出与加载器同形的 CONFIG_INVALID 而非裸 ValidationError。"""
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text(_CREDENTIALS_PROVIDER_YAML, encoding="utf-8")
+    with pytest.raises(BusinessException) as exc_info:
+        search_registry._rebuild_runtime_from_yaml(yaml_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.__cause__ is None
+    reason = exc.details["reason"]
+    assert isinstance(reason, str)
+    assert reason.startswith("providers.0.base_url: ")
+    assert "userinfo" in reason
+    for token in ("alice", "s3cret"):
+        assert token not in exc.message
+        assert token not in reason

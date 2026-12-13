@@ -276,6 +276,43 @@ async def test_load_config_yaml_invalid_entry_raises(tmp_path: Path) -> None:
     assert exc_info.value.code == ErrorCode.CONFIG_INVALID
 
 
+async def test_load_all_config_refuses_a_credentials_base_url(tmp_path: Path) -> None:
+    """config.yaml 条目携带凭据 base_url → CONFIG_INVALID，点名条目且不回显。"""
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    {
+                        "name": "cred-entry",
+                        "base_url": "https://alice:s3cret@example.com/v1",
+                        "model": "m",
+                        "max_context_length": 131072,
+                        "max_input_tokens": 122880,
+                        "max_output_tokens": 8192,
+                    }
+                ]
+            }
+        },
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_all_config(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.__cause__ is None
+    entries = exc.details["entries"]
+    assert isinstance(entries, list)
+    assert entries[0]["index"] == 0
+    assert entries[0]["name"] == "cred-entry"
+    reason = entries[0]["reason"]
+    assert isinstance(reason, str)
+    assert "base_url" in reason
+    assert "userinfo" in reason
+    rendered = exc.message + str(exc.details)
+    for token in ("alice", "s3cret"):
+        assert token not in rendered
+
+
 async def test_load_config_yaml_invalid_role_binding_raises(tmp_path: Path) -> None:
     """role_bindings 含未知角色 → ValidationError 包装为 CONFIG_INVALID。"""
     _write_config(

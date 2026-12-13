@@ -11,6 +11,7 @@ from packages.harness.config.model_entry import (
     ModelRole,
     parse_model_entry,
     resolve_api_key,
+    url_has_userinfo,
 )
 from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import LlmConfig, MultimodalFallbackConfig
@@ -747,3 +748,107 @@ async def test_the_container_refuses_a_non_string_binding_target(bad_target: obj
     errors = exc_info.value.errors()
     assert [error["loc"] for error in errors] == [("role_bindings", "chat")]
     assert errors[0]["type"] == "string_type"
+
+
+_USERINFO_TRUE_URLS: list[tuple[str, str]] = [
+    ("https://alice:s3cret@example.com/v1", "user-and-password"),
+    ("https://alice@example.com/v1", "user-only"),
+    ("https://:s3cret@example.com/v1", "password-only"),
+    ("https://@example.com/v1", "empty-userinfo"),
+    ("HTTPS://alice:s3cret@example.com/v1", "upper-case-scheme"),
+    ("https://al%40ice:p%40ss@example.com/v1", "percent-encoded"),
+    ("https://alice:s3cret@192.168.1.10:8000/v1", "literal-ip-with-port"),
+    ("https://alice:s3cret@example.com@evil.example/v1", "two-at-signs"),
+    ("https://alice:s3cret@/v1", "no-host"),
+    ("//alice:s3cret@example.com/v1", "no-scheme"),
+    ("ftp://alice:s3cret@example.com/v1", "another-scheme"),
+    (" https://alice:s3cret@example.com/v1", "leading-space"),
+    ("https://alice:s3c\tret@example.com/v1", "tab-inside-the-password"),
+    ("https://alice:s3c\nret@example.com/v1", "line-feed-inside-the-password"),
+    ("https://\x00alice:s3cret@example.com/v1", "nul-inside-the-user-name"),
+]
+
+_USERINFO_FALSE_URLS: list[tuple[str, str]] = [
+    ("https://example.com/v1?a=b@c.com", "at-in-the-query"),
+    ("https://example.com/users/@me", "at-in-the-path"),
+    ("https://example.com/v1@x", "at-in-the-last-path-segment"),
+    ("https://example.com/@alice", "at-first-in-the-path"),
+    ("https://example.com/v1#alice:s3cret@x", "at-in-the-fragment"),
+    ("https://example.com/v1?next=https://alice:s3cret@x/v1", "nested-url-in-the-query"),
+    ("https://example.com/v1?u=alice%3As3cret%40x", "encoded-in-the-query"),
+    ("https://example.com/v1/", "plain-https"),
+    ("http://localhost:8000/v1", "plain-http"),
+    ("https://[::1]:8000/v1", "ipv6-literal-host"),
+    ("https:///v1", "no-authority"),
+    ("https:x//alice:s3cret@example.com/v1", "oblique-form"),
+    ("https://[::1]:8000@evil.example/v1", "bracketed-host-urlparse-refuses"),
+    ("", "empty"),
+    ("example.com/v1", "no-scheme"),
+    ("not-a-url", "not-a-url"),
+]
+
+_USERINFO_MATRIX: list[tuple[str, str, bool]] = [
+    (value, case_id, True) for value, case_id in _USERINFO_TRUE_URLS
+] + [(value, case_id, False) for value, case_id in _USERINFO_FALSE_URLS]
+
+
+@pytest.mark.parametrize(
+    ("value", "case_id", "carries"),
+    [pytest.param(value, case_id, carries, id=case_id) for value, case_id, carries in _USERINFO_MATRIX],
+)
+async def test_url_has_userinfo_matches_the_measured_forms(
+    value: str, case_id: str, carries: bool
+) -> None:
+    """url_has_userinfo 按实测的三十一种形态逐项裁决。"""
+    assert url_has_userinfo(value) is carries
+
+
+def _entry_kwargs(base_url: str) -> dict[str, object]:
+    """构造携带指定 base_url 的最小合法条目参数（三个能力字段齐备）。"""
+    return {"name": "n", "base_url": base_url, "model": "m", **_limits()}
+
+
+async def test_llm_model_entry_refuses_base_url_userinfo() -> None:
+    """携带凭据的 base_url 恰被一处 value_error 拒绝且不回显凭据。"""
+    with pytest.raises(ValidationError) as exc_info:
+        LlmModelEntry.model_validate(_entry_kwargs("https://alice:s3cret@example.com/v1"))
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["loc"] == ("base_url",)
+    assert errors[0]["type"] == "value_error"
+    assert "userinfo" in errors[0]["msg"]
+    assert "alice" not in errors[0]["msg"]
+    assert "s3cret" not in errors[0]["msg"]
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        pytest.param("https://example.com/users/@me", id="at-in-path"),
+        pytest.param("https://example.com/v1?a=b@c.com", id="at-in-query"),
+    ],
+)
+async def test_llm_model_entry_accepts_an_at_sign_outside_the_authority(base_url: str) -> None:
+    """路径 / 查询串携带 @ 的 base_url 照常通过条目校验。"""
+    entry = LlmModelEntry.model_validate(_entry_kwargs(base_url))
+    assert entry.base_url == base_url
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        pytest.param("//alice:s3cret@example.com/v1", id="no-scheme"),
+        pytest.param("ftp://alice:s3cret@example.com/v1", id="ftp-scheme"),
+        pytest.param(" https://alice:s3cret@example.com/v1 ", id="surrounding-space"),
+    ],
+)
+async def test_llm_model_entry_refuses_credentials_in_any_shape(base_url: str) -> None:
+    """任意 scheme 与首尾空白形态的凭据 base_url 同被拒绝且不回显凭据。"""
+    with pytest.raises(ValidationError) as exc_info:
+        LlmModelEntry.model_validate(_entry_kwargs(base_url))
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert errors[0]["loc"] == ("base_url",)
+    assert errors[0]["type"] == "value_error"
+    assert "alice" not in errors[0]["msg"]
+    assert "s3cret" not in errors[0]["msg"]

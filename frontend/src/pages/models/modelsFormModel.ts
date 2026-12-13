@@ -3,7 +3,7 @@
  *
  * 本工程约定：
  * - 创建与编辑共用一套字段态（编辑期 name 只读——后端不可变标识）；
- * - 校验与后端 DTO 契约对齐（name 1-128 / base_url http(s) / model
+ * - 校验与后端 DTO 契约对齐（name 1-128 / base_url http(s) 且无凭据 / model
  *   1-256 / api_key_env ≤128 / concurrency ≥1 整数或留空 / 三个能力
  *   字段创建与编辑均必填且满足 I + O ≤ C 与 embed 专用 O=0 规则），
  *   前端先拦一道，后端 400/409/422 形态仍可能到达（服务端校验兜底）；
@@ -111,14 +111,31 @@ export function entryToFormState(entry: ModelEntryMasked): ModelEntryFormState {
   }
 }
 
-/** base_url 校验（http(s) scheme + 非空 host——与后端 _validate_http_base_url 对齐）。 */
-export function isValidHttpBaseUrl(value: string): boolean {
+/** base_url 解析（http(s) scheme + 非空 host；不通过返回 null）。 */
+function parseHttpBaseUrl(value: string): URL | null {
   try {
     const parsed = new URL(value.trim())
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host !== ''
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null
+    }
+    if (parsed.host === '') {
+      return null
+    }
+    return parsed
   } catch {
-    return false
+    return null
   }
+}
+
+/**
+ * base_url 校验（http(s) scheme + 非空 host + 无凭据——与后端 _validate_http_base_url 对齐）。
+ * userinfo 判定的例外：`https://@host/v1` 的空 userinfo 在此读作无凭据而放行，由服务端拒绝。
+ * 另有既有的解析器差异：`https:///v1`、`https:x//host/v1` 这类没有授权部分的形态，WHATWG 解析器
+ * 读得出主机而放行，python 的 `urlparse` 读不出——服务端以「必须为 http(s) URL」拒绝。
+ */
+export function isValidHttpBaseUrl(value: string): boolean {
+  const parsed = parseHttpBaseUrl(value)
+  return parsed !== null && parsed.username === '' && parsed.password === ''
 }
 
 /** 能力字段表单定义（键 → 边界下限；embed 专用 0 规则单独裁决）。 */
@@ -132,7 +149,7 @@ const CAPABILITY_LIMITS: readonly { key: CapabilityLimitKey; min: number }[] = [
  * 表单整体校验：
  * - name（仅创建必校验）：1-128 字符；
  * - provider：必填；
- * - base_url：必填且为 http(s) URL；
+ * - base_url：必填且为 http(s) URL，且不携带凭据（user:pass@）；
  * - model：1-256 字符；
  * - api_key_env：≤128 字符；
  * - concurrency：留空合法；填了须为 ≥1 整数；
@@ -154,8 +171,11 @@ export function validateEntryForm(form: ModelEntryFormState, mode: 'create' | 'e
   if (form.provider.trim() === '') {
     errors['provider'] = 'provider 类型必填'
   }
-  if (!isValidHttpBaseUrl(form.base_url)) {
+  const base = parseHttpBaseUrl(form.base_url)
+  if (base === null) {
     errors['base_url'] = 'API 基础 URL 必须为 http(s) URL（如 http://127.0.0.1:8001/v1）'
+  } else if (base.username !== '' || base.password !== '') {
+    errors['base_url'] = 'API 基础 URL 不能携带凭据（user:pass@）——密钥请经 API Key 环境变量名提供'
   }
   const model = form.model.trim()
   if (model.length < 1 || model.length > 256) {

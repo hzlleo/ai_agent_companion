@@ -2121,6 +2121,25 @@ class TestBackFillModelLimits:
         assert [gap.missing for gap in report.gaps] == [("max_input_tokens", "max_output_tokens")]
         assert "max_context_length" in report.message
 
+    async def test_judge_back_fill_refuses_a_credentials_base_url(self, tmp_path: Path) -> None:
+        """条目携带凭据 base_url 的文本裁决为拒绝，消息点名条目且不回显凭据。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+
+        report = judge_back_fill_text(
+            "llm:\n  models:\n    - name: cred-entry\n"
+            "      base_url: https://alice:s3cret@example.com/v1\n"
+            "      model: mp\n      roles: [chat]\n"
+            "      max_context_length: 131072\n      max_input_tokens: 122880\n"
+            "      max_output_tokens: 8192\n",
+            config_path=tmp_path / "config.yaml",
+            label="probe",
+        )
+        assert report.ok is False
+        assert "cred-entry" in report.message
+        assert "userinfo" in report.message
+        assert "alice" not in report.message
+        assert "s3cret" not in report.message
+
     @pytest.mark.parametrize(
         ("dry_run", "non_interactive"),
         [

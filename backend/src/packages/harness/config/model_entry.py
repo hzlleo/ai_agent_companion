@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import os
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any, Final, cast
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -47,6 +48,8 @@ __all__ = [
     "binding_target",
     "resolve_api_key",
     "SUPPORTED_MODEL_ROLES",
+    "BASE_URL_USERINFO_MESSAGE",
+    "url_has_userinfo",
 ]
 
 
@@ -140,6 +143,29 @@ class LlmModelEntry(BaseModel):
             raise ValueError("条目关键字段（name/base_url/model）不能为空")
         return stripped
 
+    @field_validator("base_url")
+    @classmethod
+    def _refuse_base_url_userinfo(cls, value: str) -> str:
+        """base_url 携带 userinfo 即拒绝（密钥只经 ``api_key_env`` 指向的环境变量提供）。
+
+        在 :meth:`_strip_non_empty` 之后运行——读到的是已去空白、非空的值。
+        凡以任何途径构建条目（config.yaml / 回退链 / 管理 API / 亲密通道）
+        同规则裁决；拒绝信息只陈述规则、永不携带提交值（URL 可携带凭据，
+        而该信息会到达响应、控制台与日志）。
+
+        Args:
+            value: 去除空白后的字段值。
+
+        Returns:
+            校验通过的原值。
+
+        Raises:
+            ValueError: URL 携带用户名或密码（userinfo）。
+        """
+        if url_has_userinfo(value):
+            raise ValueError(BASE_URL_USERINFO_MESSAGE)
+        return value
+
     @model_validator(mode="after")
     def _validate_capability_limits(self) -> LlmModelEntry:
         """按固定顺序校验三个能力字段的一致性规则。
@@ -194,6 +220,35 @@ def resolve_api_key(api_key_env: str | None, fallback_env: str | None = None) ->
     if not value and fallback_env:
         value = os.environ.get(fallback_env, "")
     return value
+
+
+#: base_url 携带 userinfo 的统一拒绝信息（两个条目模型与四个管理面校验器
+#: 共用——消息点名字段与规则、指明密钥去处，永不携带提交值）。
+BASE_URL_USERINFO_MESSAGE: Final = (
+    "base_url 不支持 userinfo（密钥请经 api_key_env 指向的环境变量提供）"
+)
+
+
+def url_has_userinfo(value: str) -> bool:
+    """判断 URL 是否携带 userinfo（用户名或密码任一存在即携带）。
+
+    与扩展工具 url 校验同一口径（:meth:`HttpToolTargetModel._validate_url_scheme`
+    的判定行收口于此）。``urlparse`` 读不了的形态（如 ``https://[::1]:8000@
+    evil.example/v1`` 的括号 host）按不携带回答——各调用层保持自身对该形态
+    的既有行为，本判定不引入新的拒绝面。
+
+    Args:
+        value: 待判定的 URL 字符串（可含首尾空白——``urlparse`` 自行剥离）。
+
+    Returns:
+        携带 userinfo 时 ``True``；不携带或 ``urlparse`` 抛 ``ValueError`` 时
+        ``False``。
+    """
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return False
+    return parsed.username is not None or parsed.password is not None
 
 
 def binding_target(value: str) -> str:
