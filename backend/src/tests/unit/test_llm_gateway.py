@@ -1200,7 +1200,7 @@ async def test_max_tokens_rule_in_client_bodies() -> None:
 
 
 async def test_overflow_refused_before_gate_without_breaker_or_client() -> None:
-    """G3：装不下的提示词在门控前 VALIDATION_ERROR；零传输、熔断零失败、条目仍承接下一请求。"""
+    """G3：装不下的提示词在门控前 VALIDATION_ERROR；零传输、熔断零失败、用量账本零记录、条目仍承接下一请求。"""
     captured: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1232,11 +1232,14 @@ async def test_overflow_refused_before_gate_without_breaker_or_client() -> None:
                 pass
         assert stream_exc.value.code == ErrorCode.VALIDATION_ERROR
         assert breaker.consecutive_failures == 0
+        assert recorder.events == []
 
         response = await gateway.chat_by_role("chat", _messages())
         assert response.content == "回复内容"
         assert breaker.consecutive_failures == 0
         assert len(captured) == 1
+        assert len(recorder.events) == 1
+        assert recorder.events[0].status == "success"
     finally:
         await manager.stop()
 
