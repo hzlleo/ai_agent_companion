@@ -7,7 +7,7 @@
 | 模块 | 职责 | 关键导出 |
 |---|---|---|
 | `llm_models.py` | 消息 / 参数 / 响应 / embeddings / wire DTO / 用量事件 Model Classes（含原生工具调用与多模态内容分块契约） | `ChatMessageModel` / `ChatRequestParams` / `ChatResponseModel` / `ChatStreamChunkModel` / `EmbeddingsResponseModel` / `LlmUsageEvent` / `ToolDefinitionModel` / `ToolCallModel` / `TextContentPart` / `ImageContentPart` / `ContentPartModel` / `build_chat_request_body` / `messages_have_content_parts` |
-| `limits.py` | 上限派生纯函数（能力字段 → 请求预算——审计 A-1 / A-2、提示词估算折叠、base64 长度帽公式、R4 组装地板常量；只依赖 core.text_tokens / llm_models / pydantic，不依赖 config 与 chat） | `ContextBudgetModel` / `request_max_tokens` / `input_budget_tokens` / `limits_for_request` / `prompt_text_tokens` / `base64_length_cap` / `CHAT_INJECTION_BLOCK_TOKENS` / `CHAT_FIXED_TEMPLATE_TOKENS` / `chat_compose_floor` / `affords_chat_compose` |
+| `limits.py` | 上限派生纯函数（能力字段 → 请求预算——审计 A-1 / A-2、提示词估算折叠、base64 长度帽公式、R4 组装地板常量、按预算裁剪面（5% 保留 / 工具面估算 / 最老工具结果清空 / 候选数上限）；只依赖 core.text_tokens / llm_models / pydantic，不依赖 config 与 chat） | `ContextBudgetModel` / `request_max_tokens` / `input_budget_tokens` / `limits_for_request` / `prompt_text_tokens` / `base64_length_cap` / `CHAT_INJECTION_BLOCK_TOKENS` / `CHAT_FIXED_TEMPLATE_TOKENS` / `chat_compose_floor` / `affords_chat_compose` / `MESSAGE_OVERHEAD_TOKENS` / `TOOL_RESULT_BUDGET_MARKER` / `input_reserve_tokens` / `tools_schema_tokens` / `blank_oldest_tool_results` / `budget_candidate_cap` |
 | `client.py` | OpenAI 兼容客户端（非流式 + SSE 流式 + embeddings + tenacity 重试 + 错误映射） | `LlmHttpClient` / `LlmRetryableError` / `parse_retry_after_seconds` |
 | `gateway.py` | 角色路由门面（wire 构建 → entry_gate → client → 用量发射；chat 与 embed 双面；条件路由 + 内置亲密策略装配；预算派生与发送前终检 + 纯预算查询 `resolve_limits`） | `LlmGateway` / `UsageRecorder` / `wire_default_usage_recorder` |
 | `route_policy_models.py` | 条件路由 Model Classes：策略 / 条件 / 时段 / 裁决契约（Unit 文件） | `RoutePolicyModel` / `RouteConditionModel` / `TimeWindowModel` / `RouteDecisionModel` / `RouteDecisionReason` |
@@ -47,7 +47,11 @@
   intimacy_level=None, params=None) -> ContextBudgetModel`：条目裁决与
   `chat_by_role` 完全同路（条件路由命中 / 回落 / 未绑定语义一致——未绑定
   角色抛同一个 `MODEL_NOT_FOUND`），返回该条目的预算五数；不发送请求、
-  不建 client、不触熔断与日预算闸。
+  不建 client、不触熔断与日预算闸。消费面（S1-b 起）：chat / duty / dream
+  三域在组装与每次发送前取预算——组装按它裁历史尾部
+  （`chat/compose_messages` 的 `budget` 关键字），两个工具循环与合规重试
+  按「输入预算 − `input_reserve_tokens`」守卫（`blank_oldest_tool_results`
+  清空最老工具结果），梦境按 `budget_candidate_cap` 截候选。
 
 条目输入帽的地板（R4）与两处配置面拒绝见
 [config.md](config.md)（`LlmConfig` 容器校验与 `build_intimate_entry`）。

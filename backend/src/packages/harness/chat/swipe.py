@@ -230,6 +230,11 @@ class SwipeService:
                     now_ms=now_ms, thresholds=self._relationship_thresholds
                 )
         intimacy_level = relationship.intimacy_level if relationship is not None else None
+        # 上下文预算：与发送链同一裁决输入（chat 角色 / chat 用途 / 亲密
+        # 等级）在组装前解析；变体路径不装载工具面，预留为 0。
+        budget = self._gateway.resolve_limits(
+            ModelRole.CHAT, purpose=CHAT_PURPOSE, intimacy_level=intimacy_level
+        )
         composition = compose_for_generation(
             state,
             injection=self._injection_settings,
@@ -237,6 +242,8 @@ class SwipeService:
             provenance=None,
             emotion_summary=emotion_summary,
             relationship=relationship,
+            budget=budget,
+            reserved_tokens=0,
         )
         candidates: list[tuple[str, dict[str, Any]]] = []
         for _ in range(count):

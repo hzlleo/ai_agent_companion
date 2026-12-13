@@ -16,8 +16,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -26,12 +28,19 @@ from packages.harness.chat import prompts
 from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.service import CHAT_TOOL_STEP_CAP, ChatService
 from packages.harness.config.model_entry import ModelRole
+from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.database.engine import db_engine_holder
+from packages.harness.llm.limits import (
+    TOOL_RESULT_BUDGET_MARKER,
+    ContextBudgetModel,
+    limits_for_request,
+)
 from packages.harness.llm.llm_models import (
     ChatMessageRole,
     ChatResponseModel,
     ToolCallModel,
+    ToolParametersSchema,
 )
 from packages.harness.memory.orm import ChatMessageRow
 from packages.harness.memory.service import ChatSessionService
@@ -43,6 +52,13 @@ from packages.harness.tools.tool_models import (
     ToolResultModel,
     ToolSpecModel,
 )
+from tests.unit.test_llm_gateway import (
+    RecordingUsageRecorder,
+    _entry,
+    _gateway,
+    _make_pool_manager,
+    _ok_response,
+)
 
 
 class FakeGateway:
@@ -52,6 +68,17 @@ class FakeGateway:
         """初始化（响应队列——chat_by_role 逐调用弹出一个）。"""
         self._responses = list(responses)
         self.requests: list[dict[str, Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self,
@@ -112,7 +139,6 @@ def _state() -> ChatSessionStateModel:
 
 def _web_search_spec() -> ToolSpecModel:
     """构造 web_search 规格形态（ToolSpecModel——ChatService 入参面）。"""
-    from packages.harness.llm.llm_models import ToolParametersSchema
 
     return ToolSpecModel(
         name="web_search",
@@ -379,3 +405,83 @@ class TestZeroToolRegression:
         with pytest.raises(BusinessException) as exc_info:
             await service.reply(_state(), "问")
         assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
+
+
+class TestBudgetGuard:
+    async def test_tool_loop_blanks_oldest_results_to_fit_the_entry_budget(self) -> None:
+        """四个 5000 字工具结果在 16384 条目上收敛——回复返回，
+        靠后请求在最早结果处携带预算标记。"""
+        captured: list[httpx.Request] = []
+        plain = _ok_response("回复内容")
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(request)
+            index = len(captured)
+            if index <= 4:
+                return _tool_call_wire_response(index)
+            return plain
+
+        manager = await _make_pool_manager(handler)
+        try:
+            gateway = _gateway(
+                manager,
+                resolver=ModelResolver([_entry("main-chat", limits=(16384, 12288, 1024))]),
+                usage_recorder=RecordingUsageRecorder(),
+            )
+            executor = FakeToolExecutor(results={"web_search": {"text": "搜" * 5000}})
+            service = ChatService(
+                gateway=gateway, tools=[_web_search_spec()], tool_executor=executor
+            )
+            content = await service.reply(_state(), "问")
+            assert content == "回复内容"
+            assert len(executor.calls) == 4
+            assert len(captured) == 5
+            early = json.loads(captured[1].content)["messages"]
+            assert not any(
+                message["content"] == TOOL_RESULT_BUDGET_MARKER for message in early
+            )
+            late = json.loads(captured[3].content)["messages"]
+            assert any(
+                message["content"] == TOOL_RESULT_BUDGET_MARKER for message in late
+            )
+            kept_full = [
+                message
+                for message in json.loads(captured[4].content)["messages"]
+                if message.get("role") == "tool"
+                and message["content"] != TOOL_RESULT_BUDGET_MARKER
+            ]
+            assert kept_full
+        finally:
+            await manager.stop()
+
+
+def _tool_call_wire_response(index: int) -> httpx.Response:
+    """构造第 index 次的 web_search 工具调用 wire 响应（真实传输面）。"""
+    return httpx.Response(
+        200,
+        json={
+            "id": f"resp-{index}",
+            "model": "test-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": f"call-{index}",
+                                "type": "function",
+                                "function": {
+                                    "name": "web_search",
+                                    "arguments": "{\"q\":\"x\"}",
+                                },
+                            }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        },
+    )

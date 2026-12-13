@@ -142,7 +142,10 @@ purpose="chat"、persona_id 显式参数直传（网关用量面直接携带；�
       与会话主键绑定是本域独有接线（见 ``_tool_loop`` 方法文档）；
     - 步数上限 :data:`CHAT_TOOL_STEP_CAP`（锁定 5——chat 单轮收敛快于
       duty 巡检）；超限追加收尾指令（system）+ **无工具面**最终调用
-      （final-report forcing）；
+      （final-report forcing）；每次发送（每步 + 收尾）前经
+      ``llm.limits.blank_oldest_tool_results`` 清空最老工具结果直到估算
+      成本落本轮预算（组装的预算来自网关 ``resolve_limits`` 同一路由
+      输入；合规重试的「组装 + 工具尾部」列表同式守卫）；
     - **持久化不变**：会话回合只落用户回合 + 最终 assistant 文本
       （工具步是循环内部消息——不进入 ``state.turns`` / 不落
       ``ff_chat_messages``；resume / 后续组装不可见工具中间态，
@@ -376,6 +379,14 @@ from packages.harness.database.session import session_scope
 from packages.harness.emotion.service import EmotionService
 from packages.harness.intent.intent_models import IntentMatchModel, PersonaNaming
 from packages.harness.llm.gateway import LlmGateway
+from packages.harness.llm.limits import (
+    MESSAGE_OVERHEAD_TOKENS,
+    ContextBudgetModel,
+    blank_oldest_tool_results,
+    input_reserve_tokens,
+    prompt_text_tokens,
+    tools_schema_tokens,
+)
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
     ChatMessageRole,
@@ -530,6 +541,8 @@ def compose_messages(
     wrap_current_message: bool,
     current_message_label: str = "",
     injection_hint: str | None = None,
+    budget: ContextBudgetModel | None = None,
+    reserved_tokens: int = 0,
 ) -> MessageCompositionResult:
     """组装完整请求消息序列（纯函数——无 I/O / 无网关调用 / 无会话回写）。
 
@@ -612,9 +625,16 @@ def compose_messages(
             ／……；空白回落 ``UNTRUSTED_LABEL_DEFAULT``）。
         injection_hint: 注入提示块文本（检测命中时由调用方渲染；None = 不
             追加提示——仅在发生包裹时生效）。
+        budget: 本轮上下文预算（None = 不裁剪——既有形态零变更；给定且
+            消息列表建成后，从输入预算扣除 5% 保留、``reserved_tokens``
+            与非历史消息成本后保留历史尾部，丢弃最老超出部分——当轮
+            （末条历史消息）恒保留）。
+        reserved_tokens: 组装外追加的固定预留（工具面 JSON 估算——由
+            调用方按本轮携带的工具面传入；无工具面为 0）。
 
     Returns:
-        组装结果（消息序列 + 观测元数据 + 推进后的世界书回合状态）。
+        组装结果（消息序列 + 观测元数据 + 推进后的世界书回合状态 +
+        历史裁剪计数）。
     """
     selection = select_world_book_entries(
         state.card,
@@ -703,6 +723,15 @@ def compose_messages(
     if state.card.post_history_instructions:
         post_history_message = render_post_history_message(state.card)
         messages.append(ChatMessageModel(role=ChatMessageRole.SYSTEM, content=post_history_message))
+    history_turns_dropped = 0
+    if budget is not None:
+        messages, history_turns_dropped = _trim_history_to_budget(
+            messages,
+            budget=budget,
+            reserved_tokens=reserved_tokens,
+            hint_present=applied_hint is not None,
+            post_history_present=post_history_message is not None,
+        )
     return MessageCompositionResult(
         messages=messages,
         system_prompt=system_prompt,
@@ -713,7 +742,58 @@ def compose_messages(
         emotion_summary=emotion_summary if emotion_block else None,
         current_message_wrapped=current_message_wrapped,
         injection_hint=applied_hint,
+        history_turns_dropped=history_turns_dropped,
     )
+
+
+def _trim_history_to_budget(
+    messages: list[ChatMessageModel],
+    *,
+    budget: ContextBudgetModel,
+    reserved_tokens: int,
+    hint_present: bool,
+    post_history_present: bool,
+) -> tuple[list[ChatMessageModel], int]:
+    """按预算保留历史尾部（最老超出部分自队首丢弃；末条历史消息恒保留）。
+
+    消息列表形态（组装已建成）：``[system] + 历史 + [注入提示?] +
+    [历史后再注入?]``。非历史消息（首块 system、注入提示、历史后再注入）
+    的成本连同 5% 预留与 ``reserved_tokens`` 一并从 ``input_budget_tokens``
+    扣除，余量内自最新历史消息起逐条计入——装不下的最老部分丢弃；
+    末条历史消息（当轮）无论如何保留（单回合也装不下时由网关发送前
+    终检拒绝）。计费口径与工具循环守卫同式：估算器对 ``content`` 的
+    读数 + :data:`MESSAGE_OVERHEAD_TOKENS` 一条。
+
+    Args:
+        messages: 完整消息列表（system 首块 + 历史 + 可选尾块）。
+        budget: 本轮上下文预算。
+        reserved_tokens: 组装外追加的固定预留（工具面估算等）。
+        hint_present: 列表尾部是否携带注入提示块。
+        post_history_present: 列表尾部是否携带历史后再注入块。
+
+    Returns:
+        ``(裁剪后的消息列表, 丢弃的历史回合数)`` 二元组。
+    """
+    tail_count = (1 if hint_present else 0) + (1 if post_history_present else 0)
+    history_end = len(messages) - tail_count
+    fixed_messages = [messages[0], *messages[history_end:]]
+    room = (
+        budget.input_budget_tokens
+        - input_reserve_tokens(budget.input_budget_tokens)
+        - reserved_tokens
+        - sum(prompt_text_tokens([message]) + MESSAGE_OVERHEAD_TOKENS for message in fixed_messages)
+    )
+    history = messages[1:history_end]
+    kept_count = 0
+    running = 0
+    for message in reversed(history):
+        cost = prompt_text_tokens([message]) + MESSAGE_OVERHEAD_TOKENS
+        if kept_count and running + cost > room:
+            break
+        running += cost
+        kept_count += 1
+    kept = history[len(history) - kept_count :] if kept_count else []
+    return [messages[0], *kept, *messages[history_end:]], len(history) - kept_count
 
 
 def _current_user_text(state: ChatSessionStateModel) -> str:
@@ -743,6 +823,8 @@ def compose_for_generation(
     core_memory: Sequence[CoreMemoryBlockDTO] | None = None,
     relationship: RelationshipSummaryModel | None = None,
     skills: Sequence[SkillRecordDTO] | None = None,
+    budget: ContextBudgetModel | None = None,
+    reserved_tokens: int = 0,
 ) -> MessageCompositionResult:
     """生成路径的**唯一组装入口**：注入防御配置裁决收敛于此。
 
@@ -771,6 +853,8 @@ def compose_for_generation(
         core_memory: 核心记忆块记录列表（透传组装面）。
         relationship: 关系进展摘要（透传组装面）。
         skills: 命中当轮文本的技能记录列表（透传组装面）。
+        budget: 本轮上下文预算（None = 不裁剪；透传组装面）。
+        reserved_tokens: 组装外追加的固定预留（透传组装面）。
 
     Returns:
         组装结果（消息序列 + 观测元数据 + 推进后的世界书回合状态）。
@@ -822,6 +906,8 @@ def compose_for_generation(
         wrap_current_message=wrap_current_message,
         current_message_label=current_message_label,
         injection_hint=injection_hint,
+        budget=budget,
+        reserved_tokens=reserved_tokens,
     )
 
 
@@ -1396,6 +1482,12 @@ class ChatService:
         core_memory = await self._current_core_memory(state)
         relationship = await self._current_relationship(state)
         skills = await self._current_skills(state, user_text)
+        # 亲密通道路由输入：只声明本轮关系摘要的等级；端点选择与阈值裁决
+        # 在 llm 网关完成（摘要缺失 / 降级为空摘要 → None / 0 → 默认通道）。
+        intimacy_level = relationship.intimacy_level if relationship is not None else None
+        # 上下文预算 + 工具面预留：网关纯查询在组装前完成（发送链同一
+        # 路由输入），预算驱动的历史尾部裁剪在组装内收口。
+        budget, reserved_tokens = self._resolve_budget(intimacy_level=intimacy_level)
         result = compose_for_generation(
             state,
             injection=self._injection_settings,
@@ -1407,14 +1499,13 @@ class ChatService:
             core_memory=core_memory,
             relationship=relationship,
             skills=skills,
+            budget=budget,
+            reserved_tokens=reserved_tokens,
         )
         # 功能式回合状态回存：组装纯函数不回写会话态，冷却时钟推进由
         # 本服务消费后落回（快径路径不组装、不推进——时钟只度量真实
         # 组装回合）。
         state.world_book_state = result.world_book_state
-        # 亲密通道路由输入：只声明本轮关系摘要的等级；端点选择与阈值裁决
-        # 在 llm 网关完成（摘要缺失 / 降级为空摘要 → None / 0 → 默认通道）。
-        intimacy_level = relationship.intimacy_level if relationship is not None else None
         tool_tail: list[ChatMessageModel] = []
         # 首次尝试的请求消息（消费一次性待发角色提醒——强化重试的基底
         # 仍取未拼接的组装消息，双重提醒不会出现）。
@@ -1515,6 +1606,8 @@ class ChatService:
         core_memory = await self._current_core_memory(state)
         relationship = await self._current_relationship(state)
         skills = await self._current_skills(state, user_text)
+        intimacy_level = relationship.intimacy_level if relationship is not None else None
+        budget, reserved_tokens = self._resolve_budget(intimacy_level=intimacy_level)
         result = compose_for_generation(
             state,
             injection=self._injection_settings,
@@ -1526,10 +1619,11 @@ class ChatService:
             core_memory=core_memory,
             relationship=relationship,
             skills=skills,
+            budget=budget,
+            reserved_tokens=reserved_tokens,
         )
         # 功能式回合状态回存（与 reply 同构——冷却时钟只度量真实组装回合）。
         state.world_book_state = result.world_book_state
-        intimacy_level = relationship.intimacy_level if relationship is not None else None
         gate_outcome = StreamGateOutcomeModel()
         parts: list[str] = []
         async for piece in self._stream_with_gate(
@@ -1637,9 +1731,17 @@ class ChatService:
             最终采用的原始回复文本（未命中 / 守卫关闭 / 重试禁用时为入参
             原样；命中且重试时为重试请求的回复文本）。
         """
+        budget = self._gateway.resolve_limits(
+            ModelRole.CHAT, purpose=CHAT_PURPOSE, intimacy_level=intimacy_level
+        )
+        guarded = blank_oldest_tool_results(
+            [*messages, *tool_tail],
+            budget.input_budget_tokens - input_reserve_tokens(budget.input_budget_tokens),
+            tools_tokens=0,
+        )[0]
         return await chat_with_compliance_retry(
             self._gateway,
-            [*messages, *tool_tail],
+            guarded,
             raw_content,
             settings=self._compliance_settings,
             persona_name=state.card.name,
@@ -1647,6 +1749,26 @@ class ChatService:
             purpose=CHAT_PURPOSE,
             intimacy_level=intimacy_level,
         )
+
+    def _resolve_budget(self, *, intimacy_level: int | None) -> tuple[ContextBudgetModel, int]:
+        """解析本轮上下文预算与工具面预留（网关纯查询 + 工具面 JSON 估算）。
+
+        预算查询与发送链同一裁决输入（chat 角色 / chat 用途 / 本轮亲密
+        等级）；预留按**整个绑定工具面**估算（裁剪只减不增——按整面预留
+        是保守口径）。
+
+        Args:
+            intimacy_level: 本轮关系摘要的亲密等级（None = 摘要不可用）。
+
+        Returns:
+            ``(预算模型, 工具面预留 token 数)`` 二元组（未绑定工具面时
+            预留为 0）。
+        """
+        budget = self._gateway.resolve_limits(
+            ModelRole.CHAT, purpose=CHAT_PURPOSE, intimacy_level=intimacy_level
+        )
+        definitions = self._tools_binding[0] if self._tools_binding is not None else []
+        return budget, tools_schema_tokens(definitions)
 
     def _first_attempt_messages(
         self, state: ChatSessionStateModel, messages: Sequence[ChatMessageModel]
@@ -1865,7 +1987,10 @@ class ChatService:
 
         循环消息为本地副本（组装结果 + assistant 工具调用轮回放 + tool
         反馈轮）——**不进入 ``state.turns`` / 持久化**（仅最终 assistant
-        文本由 ``reply`` 落回合）。
+        文本由 ``reply`` 落回合）。预算守卫（S1-b）：预算以循环自身路由
+        输入解析一次，逐次发送（每步与无工具面收尾）前经
+        ``blank_oldest_tool_results`` 清空最老工具结果直到估算成本落
+        预算——``tool_tail`` 保留未清空的原始轮次（合规重试的证据面）。
 
         工具列表按本轮发送者来源分级（**结构性写入闸**）：仅 ``owner``
         回合携带完整工具面；``peer`` / ``untrusted`` 回合从列表里剔除
@@ -1911,12 +2036,23 @@ class ChatService:
             if sender_provenance == MemoryProvenance.OWNER
             else frozenset(definition.name for definition in active_definitions)
         )
+        # 预算循环内解析一次（与逐次发送同一路由输入）；守卫上限 = 输入
+        # 预算 − 5% 保留，工具面预留按本轮实际携带的（裁剪后）定义面估算
+        # ——收尾调用不带工具面，预留为 0。
+        budget = self._gateway.resolve_limits(
+            ModelRole.CHAT, purpose=CHAT_PURPOSE, intimacy_level=intimacy_level
+        )
+        guard_budget = budget.input_budget_tokens - input_reserve_tokens(budget.input_budget_tokens)
+        tools_tokens = tools_schema_tokens(active_definitions)
         loop_messages: list[ChatMessageModel] = list(messages)
         tool_tail: list[ChatMessageModel] = []
         persona_id = str(state.persona_id)
         session_token = core_memory_session_id_var.set(state.session_id)
         try:
             for _ in range(CHAT_TOOL_STEP_CAP):
+                loop_messages, _ = blank_oldest_tool_results(
+                    loop_messages, guard_budget, tools_tokens=tools_tokens
+                )
                 response = await self._gateway.chat_by_role(
                     ModelRole.CHAT,
                     loop_messages,
@@ -1964,6 +2100,9 @@ class ChatService:
             # 步数上限触发：收尾指令 + 无工具面最终调用（final-report forcing）。
             loop_messages.append(
                 ChatMessageModel(role=ChatMessageRole.SYSTEM, content=TOOL_LOOP_FINAL_INSTRUCTION_TEMPLATE)
+            )
+            loop_messages, _ = blank_oldest_tool_results(
+                loop_messages, guard_budget, tools_tokens=0
             )
             final_response = await self._gateway.chat_by_role(
                 ModelRole.CHAT,

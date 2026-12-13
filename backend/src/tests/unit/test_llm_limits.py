@@ -3,10 +3,15 @@
 覆盖：请求 ``max_tokens`` 的派生规则（A-1：调用方值优先、缺省回落输出帽、
 截到帽、下限 1）；输入预算（A-2：``min(I, C − m)``）；提示词文本估算
 （字符串内容整体 / 文本分块累计 / 图片分块不计）；base64 长度帽公式；
-R4 两个常量与聊天组装的真值对账（五个封顶块 + 四个固定模板）。
+R4 两个常量与聊天组装的真值对账（五个封顶块 + 四个固定模板）；按预算裁剪面
+（5% 保留 / 工具面估算 / 最老工具结果清空 / 候选数上限）。
 """
 
 from __future__ import annotations
+
+import json
+
+import pytest
 
 from packages.harness.chat.prompts import (
     DIRECTIVES_MAX_CHARS,
@@ -19,13 +24,19 @@ from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.llm.limits import (
     CHAT_FIXED_TEMPLATE_TOKENS,
     CHAT_INJECTION_BLOCK_TOKENS,
+    MESSAGE_OVERHEAD_TOKENS,
+    TOOL_RESULT_BUDGET_MARKER,
     affords_chat_compose,
     base64_length_cap,
+    blank_oldest_tool_results,
+    budget_candidate_cap,
     chat_compose_floor,
     input_budget_tokens,
+    input_reserve_tokens,
     limits_for_request,
     prompt_text_tokens,
     request_max_tokens,
+    tools_schema_tokens,
 )
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
@@ -33,6 +44,8 @@ from packages.harness.llm.llm_models import (
     ChatRequestParams,
     ImageContentPart,
     TextContentPart,
+    ToolDefinitionModel,
+    ToolParametersSchema,
 )
 from packages.harness.persona.core_memory_models import CORE_MEMORY_COMPOSE_MAX_CHARS
 from packages.harness.persona.facts_models import FACT_COMPOSE_MAX_CHARS
@@ -135,3 +148,180 @@ async def test_chat_compose_constants_match_the_chat_composition() -> None:
     assert chat_compose_floor() == CHAT_INJECTION_BLOCK_TOKENS + CHAT_FIXED_TEMPLATE_TOKENS
     assert affords_chat_compose(chat_compose_floor()) is False
     assert affords_chat_compose(chat_compose_floor() + 1) is True
+
+
+def _tool_definition(name: str, description: str) -> ToolDefinitionModel:
+    """构造工具定义（空 properties 的 object 形参面）。"""
+    return ToolDefinitionModel(
+        name=name,
+        description=description,
+        parameters=ToolParametersSchema.model_validate(
+            {"type": "object", "properties": {}, "required": []}
+        ),
+    )
+
+
+def _body_shape_payloads(tools: list[ToolDefinitionModel]) -> list[dict]:
+    """工具定义 → 请求体载形态的数组（build_chat_request_body 同形）。"""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters.model_dump(exclude_none=True),
+            },
+        }
+        for tool in tools
+    ]
+
+
+def _guard_fixture(tool_texts: list[str]) -> list[ChatMessageModel]:
+    """构造守卫消息列表（system + user + assistant + 逐条 tool 反馈轮）。"""
+    messages = [
+        ChatMessageModel(role=ChatMessageRole.SYSTEM, content="字" * 600),
+        ChatMessageModel(role=ChatMessageRole.USER, content="在吗"),
+        ChatMessageModel(role=ChatMessageRole.ASSISTANT, content=""),
+    ]
+    for index, text in enumerate(tool_texts):
+        messages.append(
+            ChatMessageModel(
+                role=ChatMessageRole.TOOL, content=text, tool_call_id=f"call-{index}"
+            )
+        )
+    return messages
+
+
+def _guard_cost(messages: list[ChatMessageModel], tools_tokens: int = 0) -> int:
+    """整列估算成本（估算器 + 每消息固定开销 + 工具面）。"""
+    return (
+        prompt_text_tokens(messages)
+        + MESSAGE_OVERHEAD_TOKENS * len(messages)
+        + tools_tokens
+    )
+
+
+async def test_tools_schema_tokens_estimates_the_wire_shape() -> None:
+    """工具面估算：无工具面为 0；单定义 = 体载 JSON 的估算；两定义可加。"""
+    assert tools_schema_tokens(None) == 0
+    assert tools_schema_tokens([]) == 0
+
+    first = _tool_definition("web_search", "联网搜索")
+    expected_first = estimate_text_tokens(
+        json.dumps(
+            _body_shape_payloads([first]), ensure_ascii=False, separators=(",", ":")
+        )
+    )
+    assert tools_schema_tokens([first]) == expected_first
+
+    second = _tool_definition("read_text", "读取网页正文")
+    assert tools_schema_tokens([first, second]) == expected_first + tools_schema_tokens(
+        [second]
+    )
+
+
+@pytest.mark.parametrize(
+    ("input_budget", "expected"),
+    [
+        pytest.param(12288, 615, id="12288"),
+        pytest.param(32768, 1639, id="32768"),
+        pytest.param(122880, 6144, id="122880"),
+        pytest.param(100, 5, id="100"),
+        pytest.param(101, 6, id="101"),
+        pytest.param(0, 0, id="0"),
+    ],
+)
+async def test_input_reserve_tokens(input_budget: int, expected: int) -> None:
+    """5% 保留：向上取整——12288→615 / 32768→1639 / 122880→6144 / 100→5 / 101→6 / 0→0。"""
+    assert input_reserve_tokens(input_budget) == expected
+
+
+@pytest.mark.parametrize(
+    ("input_budget", "fixed", "per_event", "expected"),
+    [
+        pytest.param(12288, 537, 500, 22, id="small-entry-defaults"),
+        pytest.param(12288, 1278, 500, 20, id="small-entry-probe-fixed"),
+        pytest.param(32768, 537, 500, 61, id="mid-entry"),
+        pytest.param(122880, 537, 500, 232, id="large-entry-caps-nothing"),
+        pytest.param(5000, 537, 500, 8, id="tight-entry"),
+        pytest.param(1000, 537, 500, 1, id="floor-at-one"),
+    ],
+)
+async def test_budget_candidate_cap_table(
+    input_budget: int, fixed: int, per_event: int, expected: int
+) -> None:
+    """候选数上限：``max(1, (输入预算 − 5% 保留 − 固定段) // 单事件)``。"""
+    assert budget_candidate_cap(input_budget, fixed, per_event) == expected
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param("under-budget", id="under-budget"),
+        pytest.param("oldest-blanked-input-unmutated", id="oldest-blanked-input-unmutated"),
+        pytest.param("until-it-fits", id="until-it-fits"),
+        pytest.param("only-tool-messages", id="only-tool-messages"),
+        pytest.param("newest-last", id="newest-last"),
+        pytest.param("tools-tokens-counted", id="tools-tokens-counted"),
+        pytest.param("all-blanked-still-over", id="all-blanked-still-over"),
+    ],
+)
+async def test_blank_oldest_tool_results(case: str) -> None:
+    """发送前守卫：预算内不动 / 超预算清最老（输入不突变）/ 逐条清到落预算 /
+    只动 tool 轮 / 最新最后清 / 工具面计入成本 / 清空仍超即全清并返回计数。"""
+    marker = TOOL_RESULT_BUDGET_MARKER
+    big = ["果" * 5000, "实" * 5000, "据" * 5000]
+    messages = _guard_fixture(big)
+    full_cost = _guard_cost(messages)
+    if case == "under-budget":
+        guarded, count = blank_oldest_tool_results(messages, full_cost)
+        assert count == 0
+        assert guarded == messages
+    elif case == "oldest-blanked-input-unmutated":
+        guarded, count = blank_oldest_tool_results(messages, full_cost - 1)
+        assert count == 1
+        assert guarded[3].content == marker
+        assert guarded[4].content == big[1]
+        assert guarded[5].content == big[2]
+        assert messages[3].content == big[0]
+    elif case == "until-it-fits":
+        guarded, count = blank_oldest_tool_results(messages, full_cost // 2)
+        assert count == 2
+        assert _guard_cost(guarded) <= full_cost // 2
+        assert guarded[3].content == marker
+        assert guarded[4].content == marker
+        assert guarded[5].content == big[2]
+    elif case == "only-tool-messages":
+        guarded, count = blank_oldest_tool_results(messages, 200)
+        assert count == 3
+        assert guarded[0].role == ChatMessageRole.SYSTEM
+        assert guarded[0].content == "字" * 600
+        assert guarded[1].content == "在吗"
+        assert guarded[2].role == ChatMessageRole.ASSISTANT
+        assert guarded[2].content == ""
+        assert all(message.role == ChatMessageRole.TOOL for message in guarded[3:])
+    elif case == "newest-last":
+        guarded, count = blank_oldest_tool_results(messages, 6000)
+        assert count == 2
+        assert guarded[3].content == marker
+        assert guarded[4].content == marker
+        assert guarded[5].content == big[2]
+    elif case == "tools-tokens-counted":
+        single = _guard_fixture(big[:1])
+        tools_tokens = 37
+        cost_with_tools = _guard_cost(single, tools_tokens)
+        guarded, count = blank_oldest_tool_results(
+            single, cost_with_tools - 1, tools_tokens=tools_tokens
+        )
+        assert count == 1
+        untouched, count_untouched = blank_oldest_tool_results(
+            single, cost_with_tools - 1, tools_tokens=0
+        )
+        assert count_untouched == 0
+        assert untouched == single
+    else:
+        guarded, count = blank_oldest_tool_results(messages, 10)
+        assert count == 3
+        assert all(message.content == marker for message in guarded[3:])
+        assert guarded[3].tool_call_id == "call-0"
+        assert guarded[5].tool_call_id == "call-2"

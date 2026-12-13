@@ -13,23 +13,29 @@ variant_index 续编 / meta 协议数据 / 快照恒 None）/ 上下文只回放
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 import pytest
 from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入
+from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.injection_models import InjectionGuardSettings
 from packages.harness.chat.prompts import UNTRUSTED_LABEL_DEFAULT, render_compliance_nudge
+from packages.harness.chat.service import compose_messages
 from packages.harness.chat.swipe import SwipeService
 from packages.harness.config.model_entry import ModelRole
+from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import ChatMessageRole, ChatResponseModel
 from packages.harness.memory.dtos import (
     ChatVariantRegenerateRequestDTO,
@@ -41,6 +47,13 @@ from packages.harness.persona.dtos import PersonaCreateDTO, PersonaRecordDTO
 from packages.harness.persona.facts import FactsService
 from packages.harness.persona.facts_models import FactCreateDTO, PersonaFactCategory
 from packages.harness.persona.service import PersonaService, bind_persona_context
+from tests.unit.test_llm_gateway import (
+    RecordingUsageRecorder,
+    _entry,
+    _gateway,
+    _make_pool_manager,
+    _ok_response,
+)
 
 
 @dataclass
@@ -96,6 +109,17 @@ class ScriptedGateway:
         """
         self._contents = list(contents) if contents else ["假回复"]
         self.chat_calls: list[dict[str, Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
@@ -1034,3 +1058,83 @@ async def test_next_variant_index_sequence(swipe_env: SwipeEnv) -> None:
         .where(ChatMessageRow.variant_of_id == swipe_env.parent_id)
     )
     assert int(total.scalar_one()) == 1
+
+
+async def test_swipe_composition_carries_the_entry_budget(
+    swipe_env: SwipeEnv,
+) -> None:
+    """小条目上变体的请求即按预算裁剪后的组装列表。"""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return _ok_response("候选一")
+
+    manager = await _make_pool_manager(handler)
+    try:
+        async with bind_persona_context(swipe_env.persona.id):
+            summary = await swipe_env.session_service.create_session(
+                swipe_env.db_session, title="预算会话"
+            )
+            for _index in range(30):
+                await swipe_env.session_service.append_message(
+                    swipe_env.db_session,
+                    summary.id,
+                    role=ChatMessageRole.USER,
+                    content="字" * 2000,
+                )
+                await swipe_env.session_service.append_message(
+                    swipe_env.db_session,
+                    summary.id,
+                    role=ChatMessageRole.ASSISTANT,
+                    content="字" * 2000,
+                )
+            parent = await swipe_env.session_service.append_message(
+                swipe_env.db_session,
+                summary.id,
+                role=ChatMessageRole.ASSISTANT,
+                content="父回合",
+            )
+        gateway = _gateway(
+            manager,
+            resolver=ModelResolver([_entry("main-chat", limits=(16384, 12288, 1024))]),
+            usage_recorder=RecordingUsageRecorder(),
+        )
+        service = SwipeService(
+            gateway=gateway,
+            session_service=swipe_env.session_service,
+            emotion_service=FakeEmotionService(enabled=False),
+        )
+        await service.regenerate_variants(
+            swipe_env.db_session,
+            session_id=summary.id,
+            parent_message_id=parent.id,
+            persona=swipe_env.persona,
+            count=1,
+        )
+        assert len(captured) == 1
+        sent = json.loads(captured[0].content)["messages"]
+        budget = gateway.resolve_limits(ModelRole.CHAT, purpose="chat")
+        expected_state = ChatSessionStateModel(
+            persona_id=swipe_env.persona.id,
+            persona_name=swipe_env.persona.name,
+            display_name=swipe_env.persona.display_name,
+            card=swipe_env.persona.card,
+        )
+        for _index in range(30):
+            expected_state.append_turn(ChatMessageRole.USER, "字" * 2000)
+            expected_state.append_turn(ChatMessageRole.ASSISTANT, "字" * 2000)
+        expected = compose_messages(
+            expected_state,
+            wrap_current_message=True,
+            current_message_label=UNTRUSTED_LABEL_DEFAULT,
+            budget=budget,
+            reserved_tokens=0,
+        )
+        assert len(sent) == len(expected.messages)
+        assert sent[0]["role"] == "system"
+        assert sent[-1]["role"] == "assistant"
+        assert len(sent) < 61
+        assert expected.history_turns_dropped == 55
+    finally:
+        await manager.stop()

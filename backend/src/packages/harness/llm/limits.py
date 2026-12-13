@@ -18,7 +18,12 @@
     - **对话组装地板** —— :data:`CHAT_INJECTION_BLOCK_TOKENS` /
       :data:`CHAT_FIXED_TEMPLATE_TOKENS` / :func:`chat_compose_floor` /
       :func:`affords_chat_compose`：承接 chat 的条目其 ``max_input_tokens``
-      必须高于组装地板。
+      必须高于组装地板；
+    - **按预算裁剪**（S1-b）—— :data:`MESSAGE_OVERHEAD_TOKENS` /
+      :func:`input_reserve_tokens` / :func:`tools_schema_tokens` /
+      :func:`blank_oldest_tool_results` / :func:`budget_candidate_cap`：
+      组装保留历史尾部、两个工具循环逐次发送前清空最老工具结果、梦境
+      按预算截候选的消费面共用的纯函数与两个常数。
 
 依赖边界（锁定）：本模块只导入 ``core.text_tokens``、``llm.llm_models``
 与 pydantic——不导入 config、不导入 chat（llm 不依赖 chat；地板的两个
@@ -29,6 +34,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Final
 
@@ -37,21 +43,29 @@ from pydantic import BaseModel, ConfigDict, Field
 from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
+    ChatMessageRole,
     ChatRequestParams,
     TextContentPart,
+    ToolDefinitionModel,
 )
 
 __all__ = [
     "CHAT_FIXED_TEMPLATE_TOKENS",
     "CHAT_INJECTION_BLOCK_TOKENS",
     "ContextBudgetModel",
+    "MESSAGE_OVERHEAD_TOKENS",
+    "TOOL_RESULT_BUDGET_MARKER",
     "affords_chat_compose",
     "base64_length_cap",
+    "blank_oldest_tool_results",
+    "budget_candidate_cap",
     "chat_compose_floor",
     "input_budget_tokens",
+    "input_reserve_tokens",
     "limits_for_request",
     "prompt_text_tokens",
     "request_max_tokens",
+    "tools_schema_tokens",
 ]
 
 #: 对话组装五个带字符帽的注入块（长期指令 2000 / 人物事实 1500 / 核心记忆
@@ -230,3 +244,124 @@ def affords_chat_compose(max_input_tokens: int) -> bool:
         True = 高于组装地板（可承接 chat）。
     """
     return max_input_tokens > chat_compose_floor()
+
+
+#: 逐消息固定开销（估算器对 ``content`` 之外的序列化与角色结构的每条
+#: 补助——审计的每消息口径；组装历史裁剪与工具循环守卫同式计费）。
+MESSAGE_OVERHEAD_TOKENS: Final[int] = 8
+
+#: 工具结果超预算后的占位正文（:func:`blank_oldest_tool_results` 的替换
+#: 标记——chat / duty 两个工具循环与合规重试共用；标记落在两域共有的
+#: 本模块，duty 只导 chat 的 prompts、从不导 chat 的 service）。
+TOOL_RESULT_BUDGET_MARKER: Final[str] = "〔工具结果超出上下文预算，已省略〕"
+
+
+def input_reserve_tokens(input_budget: int) -> int:
+    """输入预算的 5% 保留（向上取整——审计的预留口径）。
+
+    Args:
+        input_budget: 输入预算（A-2 派生值；0 给 0）。
+
+    Returns:
+        ``ceil(5% × input_budget)``（预算 0 时为 0）。
+    """
+    return (input_budget * 5 + 99) // 100
+
+
+def tools_schema_tokens(tools: Sequence[ToolDefinitionModel] | None) -> int:
+    """估算工具定义数组在请求体里的 token 数（体载形态的唯一读法）。
+
+    序列化口径锁定：与 ``llm_models.build_chat_request_body`` 的
+    ``tools`` 数组逐键同形（``{"type": "function", "function":
+    {name, description, parameters}}``，``parameters`` 经
+    ``model_dump(exclude_none=True)``），紧凑分隔符 + ``ensure_ascii=False``
+    后整体过估算器。
+
+    Args:
+        tools: 工具定义列表（None / 空 = 请求不携带工具面）。
+
+    Returns:
+        工具数组 JSON 的近似 token 数（无工具面时为 0）。
+    """
+    if not tools:
+        return 0
+    payload = [
+        {
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters.model_dump(exclude_none=True),
+            },
+        }
+        for tool in tools
+    ]
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return estimate_text_tokens(text)
+
+
+def blank_oldest_tool_results(
+    messages: Sequence[ChatMessageModel],
+    budget_tokens: int,
+    *,
+    tools_tokens: int = 0,
+    marker: str = TOOL_RESULT_BUDGET_MARKER,
+) -> tuple[list[ChatMessageModel], int]:
+    """发送前守卫：清空最老的工具结果直到估算成本落入预算（纯函数）。
+
+    计费口径：一条消息的成本是估算器对 ``content`` 的读数 +
+    :data:`MESSAGE_OVERHEAD_TOKENS`，整列成本再叠加 ``tools_tokens``
+    （工具面 JSON 的估算——末次无工具面调用传 0）。成本超预算且尚有未
+    清空的消息时，最老一条未被清空的消息（role=``tool``）正文被替换为
+    ``marker``，重复直到成本落预算或再无未清空项——清空全部仍超预算时
+    原样返回全清空形态与计数。其余字段（角色 / ``tool_call_id`` /
+    ``tool_calls``）逐条保持，输入序列从不被改写（新列表返回）；最新的
+    工具结果最后才被清空。
+
+    Args:
+        messages: 待发送的消息序列（组装结果 + 工具循环尾部轮次）。
+        budget_tokens: 本列允许的估算成本上限（输入预算 − 5% 保留）。
+        tools_tokens: 随请求携带的工具面估算 token 数（无工具面为 0）。
+        marker: 清空占位正文（缺省 :data:`TOOL_RESULT_BUDGET_MARKER`）。
+
+    Returns:
+        ``(守卫后的消息列表, 被清空的消息数)`` 二元组（输入不被修改）。
+    """
+    guarded = list(messages)
+
+    def _cost_of(items: list[ChatMessageModel]) -> int:
+        """整列估算成本（逐消息正文 + 每消息固定开销 + 工具面）。"""
+        return prompt_text_tokens(items) + MESSAGE_OVERHEAD_TOKENS * len(items) + tools_tokens
+
+    blanked = 0
+    while _cost_of(guarded) > budget_tokens:
+        target = next(
+            (
+                index
+                for index, message in enumerate(guarded)
+                if message.role == ChatMessageRole.TOOL and message.content != marker
+            ),
+            None,
+        )
+        if target is None:
+            break
+        guarded[target] = guarded[target].model_copy(update={"content": marker})
+        blanked += 1
+    return guarded, blanked
+
+
+def budget_candidate_cap(input_budget_tokens: int, fixed_tokens: int, per_event_tokens: int) -> int:
+    """按预算派生单次可容纳的事件数上限（``max(1, ⌊(预算−保留−固定)/单事件⌋)``）。
+
+    Args:
+        input_budget_tokens: 输入预算（A-2 派生值）。
+        fixed_tokens: 固定段成本（模板渲染空壳的估算——不随事件数变化）。
+        per_event_tokens: 单事件的估算 token 数（由调用方传入——本模块
+            不导入事件常量，与地板常量同模式）。
+
+    Returns:
+        事件数上限（下限 1——预算再小也至少送一个候选；装不下由发送面
+        的终检兜底）。
+    """
+    room = input_budget_tokens - input_reserve_tokens(input_budget_tokens) - fixed_tokens
+    return max(1, room // per_event_tokens)

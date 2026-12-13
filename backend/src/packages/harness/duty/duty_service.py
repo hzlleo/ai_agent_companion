@@ -66,6 +66,11 @@ from packages.harness.duty.duty_prompts import (
     render_tool_result,
 )
 from packages.harness.llm.gateway import LlmGateway
+from packages.harness.llm.limits import (
+    blank_oldest_tool_results,
+    input_reserve_tokens,
+    tools_schema_tokens,
+)
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
     ChatMessageRole,
@@ -296,10 +301,19 @@ class DutyService:
                 render_tool_list(self._registry.list_specs()),
             ]
         )
+        # 预算守卫（与 chat 工具循环同式）：预算以循环自身路由输入解析一次，
+        # 逐次发送（每步 + 无工具面收尾）前清空最老工具结果——持久化的
+        # steps 保留完整结果（只动循环消息列表）。
+        budget = self._gateway.resolve_limits(ModelRole.DUTY, purpose=DUTY_PURPOSE)
+        guard_budget = budget.input_budget_tokens - input_reserve_tokens(budget.input_budget_tokens)
+        tools_tokens = tools_schema_tokens(self._registry.list_specs())
         messages: list[ChatMessageModel] = [
             ChatMessageModel(role=ChatMessageRole.SYSTEM, content=system_prompt)
         ]
         for _ in range(cfg.max_tool_steps):
+            messages, _ = blank_oldest_tool_results(
+                messages, guard_budget, tools_tokens=tools_tokens
+            )
             response = await self._gateway.chat_by_role(
                 ModelRole.DUTY,
                 messages,
@@ -338,6 +352,7 @@ class DutyService:
                 content=render_final_report_instruction(persona_name),
             )
         )
+        messages, _ = blank_oldest_tool_results(messages, guard_budget, tools_tokens=0)
         response = await self._gateway.chat_by_role(
             ModelRole.DUTY,
             messages,

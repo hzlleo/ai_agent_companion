@@ -13,7 +13,10 @@ status=error + error 事件落库 + 恒不抛；空最终报告 → failed；无
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+import httpx
 
 from packages.harness.channels.channel_models import (
     ChannelDeliveryResultModel,
@@ -21,6 +24,7 @@ from packages.harness.channels.channel_models import (
     OutboundMessageModel,
 )
 from packages.harness.channels.channel_service import ChannelRouter
+from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.duty.duty_models import (
     DutyOwnerDelivery,
@@ -28,11 +32,22 @@ from packages.harness.duty.duty_models import (
     DutyStatus,
 )
 from packages.harness.duty.duty_service import DUTY_PURPOSE, DUTY_SOURCE, DutyService
+from packages.harness.llm.limits import (
+    TOOL_RESULT_BUDGET_MARKER,
+    ContextBudgetModel,
+    limits_for_request,
+)
 from packages.harness.llm.llm_models import ChatMessageRole, ChatResponseModel, ToolCallModel
 from packages.harness.memory.dtos import EpisodeCreateDTO
 from packages.harness.memory.models import DutyReportPayloadModel, EpisodeKind
 from packages.harness.tools.registry import ToolRegistry
 from packages.harness.tools.tool_models import ToolErrorCode, ToolSpecModel
+from tests.unit.test_llm_gateway import (
+    RecordingUsageRecorder,
+    _entry,
+    _gateway,
+    _make_pool_manager,
+)
 
 #: 注入时钟（epoch 毫秒）。
 NOW = 1_760_000_000_000
@@ -79,6 +94,17 @@ class ScriptedGateway:
         """初始化（响应按序弹出；队列耗尽即测试装配错误）。"""
         self._responses = list(responses)
         self.calls: list[dict[str, Any]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self,
@@ -521,3 +547,120 @@ async def test_persist_failure_does_not_block_return() -> None:
     report = await service.run_duty_round(_Session(), now_ms=NOW)
     assert report.status is DutyStatus.SUCCESS
     assert report.owner_delivery is DutyOwnerDelivery.SENT
+
+
+def _duty_tool_call_wire_response(index: int) -> httpx.Response:
+    """构造第 index 次的 search_memory 工具调用 wire 响应。"""
+    return httpx.Response(
+        200,
+        json={
+            "id": f"resp-{index}",
+            "model": "test-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": f"call-{index}",
+                                "type": "function",
+                                "function": {
+                                    "name": "search_memory",
+                                    "arguments": "{\"query\":\"近况\"}",
+                                },
+                            }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        },
+    )
+
+
+def _duty_final_wire_response(text: str) -> httpx.Response:
+    """构造值班最终报告的纯文本 wire 响应。"""
+    return httpx.Response(
+        200,
+        json={
+            "id": "resp-final",
+            "model": "test-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": text},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        },
+    )
+
+
+def _registry_with_big_echo() -> ToolRegistry:
+    """构造回 5000 字结果的 registry。"""
+
+    async def _execute(args: dict[str, Any]) -> dict[str, Any]:
+        """回 5000 字预格式化结果。"""
+        return {"text": "搜" * 5000}
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpecModel(name="search_memory", description="检索记忆"),
+        _execute,
+    )
+    return registry
+
+
+async def test_duty_loop_blanks_oldest_results_and_keeps_full_steps() -> None:
+    """16384 值班条目上循环收敛——请求携带标记且 steps 保留完整结果。"""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        index = len(captured)
+        if index <= 3:
+            return _duty_tool_call_wire_response(index)
+        return _duty_final_wire_response("今天完成了三件事。")
+
+    manager = await _make_pool_manager(handler)
+    try:
+        gateway = _gateway(
+            manager,
+            resolver=ModelResolver(
+                [_entry("duty-worker", roles=("duty",), limits=(16384, 12288, 2048))]
+            ),
+            usage_recorder=RecordingUsageRecorder(),
+        )
+        service = _service(
+            gateway=gateway,
+            registry=_registry_with_big_echo(),
+            router=None,
+            owner_chat_id=None,
+        )
+        report = await service.run_duty_round(_Session(), now_ms=NOW)
+        assert report.status is DutyStatus.SUCCESS
+        assert report.final_report == "今天完成了三件事。"
+        assert len(report.steps) == 3
+        assert all(
+            step.result.ok and step.result.result == {"text": "搜" * 5000}
+            for step in report.steps
+        )
+        assert len(captured) == 4
+        early = json.loads(captured[1].content)["messages"]
+        assert not any(
+            message.get("role") == "tool"
+            and message["content"] == TOOL_RESULT_BUDGET_MARKER
+            for message in early
+        )
+        late = json.loads(captured[3].content)["messages"]
+        assert any(
+            message.get("role") == "tool"
+            and message["content"] == TOOL_RESULT_BUDGET_MARKER
+            for message in late
+        )
+    finally:
+        await manager.stop()

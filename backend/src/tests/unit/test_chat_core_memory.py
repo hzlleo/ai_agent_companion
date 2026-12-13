@@ -22,6 +22,7 @@ from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.prompts import render_core_memory_block
 from packages.harness.chat.service import ChatService, compose_messages
 from packages.harness.database.engine import db_engine_holder
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import (
     ChatMessageRole,
     ChatResponseModel,
@@ -63,6 +64,17 @@ class FakeGateway:
         """初始化假网关（空脚本 = 恒 content-only 单次响应）。"""
         self.chat_calls: list[dict[str, Any]] = []
         self._responses = list(responses or [])
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any

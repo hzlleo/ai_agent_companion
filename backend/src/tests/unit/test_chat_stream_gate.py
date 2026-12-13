@@ -38,6 +38,7 @@ from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.dtos import PageResponse
 from packages.harness.core.time_utils import now_ms
 from packages.harness.database.engine import db_engine_holder
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import (
     ChatMessageRole,
     ChatResponseModel,
@@ -83,6 +84,17 @@ class GateScriptedGateway:
         self.calls: list[dict[str, Any]] = []
         self.chat_calls: list[dict[str, Any]] = []
         self.events: list[tuple[str, int]] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def stream_by_role(
         self,

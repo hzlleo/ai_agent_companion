@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import packages.harness.memory.dreaming_orm as dreaming_orm  # noqa: F401  模型注册副作用导入（共享建表）
 import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入（共享建表）
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import ChatResponseModel
 from packages.harness.memory.dreaming import (
     ARCHIVE_REASON_STRENGTH,
@@ -66,6 +67,17 @@ class FakeDreamGateway:
         """初始化（响应队列）。"""
         self._responses = list(responses)
         self.calls: list[str] = []
+
+    def resolve_limits(
+        self,
+        role: Any,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: Any = None,
+    ) -> ContextBudgetModel:
+        """返回默认大条目的预算快照（真实网关纯查询的同形替身——既有断言零变更）。"""
+        return limits_for_request(131072, 122880, 8192, None)[0]
 
     async def chat_by_role(
         self,
