@@ -6,7 +6,7 @@
 - **Measured before the fix** (§1): nothing is trimmed by the budget anywhere. The conversation window is by turn count — 64 turns of up to 2000 characters, about 129,000 tokens for CJK-heavy turns — and a full window does not fit even the example configuration's large entry; a 16,384-token entry holds 6 turns of it. Through the real gateway a long conversation's reply fails whole (`VALIDATION_ERROR`, no request sent); a tool loop fails whole after three large tool results; the dream's fifty candidates are one 26,278-token prompt that a 16,384-token dream entry refuses.
 - **The design** (§2): the audit's four formulas become three pure functions in `llm/limits.py` and their wiring. The composition, once its messages are built, keeps the longest tail of the history that fits the entry's budget — the current turn always. The two tool loops and the compliance retry blank the oldest tool results before every send until the request fits. The dream cuts its candidates to what the dream entry's budget holds, with the same skipped decision the existing cap already writes. The services obtain the budget from the gateway's pure query `resolve_limits`, which slice 23 built for this and which has had no caller.
 - **A consequence, for the user to know.** A conversation longer than the entry's context no longer fails: it loses its oldest turns from the request (never from the stored history). The 64-turn window and the 2000-character cap stay as the outer limits.
-- **Cases** (§4): four of the derivation module, four of the composition, five of the services and one of the dream; fourteen mutation rows.
+- **Cases** (§4): four of the derivation module, four of the composition, five of the services and one of the dream; fifteen mutation rows.
 
 ## 1. Measured before the fix (main agent; tree `3928f92`)
 
@@ -89,24 +89,27 @@ The first version of this table printed 8 with 58 and 8 with 57 for its last two
 
 The fakes gain `resolve_limits` and no case: the existing suites must pass unchanged in meaning.
 
-**4.3 Matrix.** Fourteen rows; the counts are entered in §6.
+**4.3 Matrix.** Fifteen rows; each names the cases that must turn red when the mutation is applied; the counts are in §6.
 
 | Row | Mutation | Must turn red |
 |---|---|---|
-| 1 | `compose_messages` ignores the budget | C1, C2, C4, S1, S2 |
-| 2 | `input_reserve_tokens` returns 0 | L4, C1 (the 12900 row) |
+| 1 | `compose_messages` ignores the budget | C1, C2, S1, S2, S4 — the retry's scenario needs the composition to fit before the loop can run |
+| 2 | `input_reserve_tokens` returns 0 | L4 (five instances), C1 (the 12900 and 13470 rows), L3 (four instances), D1 (the small entry) |
 | 3 | `MESSAGE_OVERHEAD_TOKENS` is 0 | C1 (the 13470 row) |
 | 4 | the current turn can be dropped | C2 |
-| 5 | `blank_oldest_tool_results` blanks nothing | L2, S3, S5 |
-| 6 | it blanks the newest first | L2 (the newest-last instance), S3 |
+| 5 | `blank_oldest_tool_results` blanks nothing | L2 (six instances), S3, S4, S5 |
+| 6 | it blanks the newest first | L2 (three instances: the oldest blanked, until it fits, the newest last) |
 | 7 | it ignores `tools_tokens` | L2 (the tools instance) |
-| 8 | chat's `_tool_loop` does not call the guard | S3 |
+| 8 | chat's `_tool_loop` does not call the guard | S3, S4 — the retry needs the loop to reach its end |
 | 9 | duty's `_tool_loop` does not call the guard | S5 |
 | 10 | the compliance retry is not guarded | S4 |
-| 11 | `budget_candidate_cap` answers a huge number | L3, D1 |
-| 12 | it can answer 0 | L3 (the 1000 instance) |
-| 13 | `run_dream` does not apply the cap | D1 |
+| 11 | `budget_candidate_cap` answers a huge number | L3 (six instances), D1 (the small entry) |
+| 12 | it can answer 0 | L3 (the floor instance) |
+| 13 | `run_dream` does not apply the cap | D1 (the small entry) |
 | 14 | the swipe service composes without the budget | S2 |
+| 15 | `_trim_history_to_budget` reports the kept count instead of the dropped | C1, C2, C4, S2 — the swipe's case pins the dropped count |
+
+No mutation of the first fourteen rows fells C4: a composition that ignores the budget still drops nothing when everything fits. What fells it is the count reported the wrong way round — the fifteenth row.
 
 **4.4 Gates.** Backend: `pixi run lint`, `typecheck`, `comment-gates`, `coverage-gates` (the whole suite), `docs-truth`, `doc-counts`, the prose pin (71), the sync-test ratchet (every new case `async def`), the root `gates`. The assertion baseline is refreshed by the main agent with the backend's python. No DTO changes, so the contract fixture's test must stay green without regeneration.
 
@@ -120,4 +123,25 @@ The fakes gain `resolve_limits` and no case: the existing suites must pass uncha
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is committed with the tree that carries it; implementation has not begun. The tree it was measured on: `3928f92`.
+**Status.** Implemented on the tree that carries this record; the review has not begun. Measured before the fix on `3928f92`; the book's own correction is `6ac1a5e`.
+
+**The delivery** (one implementer, deep-low — 27 minutes to its first report, two continuation rounds after it; thirty-eight files: six of source, twenty-seven of tests, four of documents, the assertion baseline). Its reports are kept verbatim in `.omo/handoff/s25/impl-report.md`, `impl-report-2.md` and `impl-report-3.md`. It named three points where the tree contradicted the book, and it was right on all three:
+
+1. **§4.1's fixture was not the probe's.** The probe's turns carried a prefix and were 1999 tokens; the book's arithmetic assumed 2000. *Corrected:* the fixture's turns are exactly 2000 CJK characters.
+2. **§4.1 counted the dropped from 65 history messages.** The default window keeps the newest 64 of the 65 turns. *Corrected:* the dropped counts what the composition removes from the 64 it receives.
+3. **§4.1's last two rows printed the values the mutations produce** — 8 with 58 and 8 with 57 — where the rule gives 7 with 58. *Corrected.*
+
+**The main agent's corrections after the delivery.** The first C1 fixture raised the window to 65 to match the book's wrong count; it now uses the default window, and the two cases that share the fixture take the default window's truth (C2 drops 63; C4 holds 65 messages). L2 and L4, one test with segments each, are now parametrized — seven and six instances — so that the matrix can name an instance. A section banner carrying the slice's id, and the book's case codes in the tests' docstrings, are gone. One instruction of the main agent's contradicted itself — the codes left in the tests were to count zero, and nothing else was to be touched — and the implementer, meeting a series of parameter ids older than the slice (`D1-minimum` … `D6-bool-int` in `tests/unit/test_extension_tools.py`), renamed them; the main agent put the six back.
+
+**Where the delivered code stands**, on `4c87127`: `llm/limits.py` — `MESSAGE_OVERHEAD_TOKENS` at `:251`, `TOOL_RESULT_BUDGET_MARKER` at `:256`, `input_reserve_tokens` at `:259`, `tools_schema_tokens` at `:271`, `blank_oldest_tool_results` at `:303`, `budget_candidate_cap` at `:353`; `chat/chat_models.py:177` — `history_turns_dropped`; `chat/service.py` — the trimming called at `:728`, `_trim_history_to_budget` at `:749` with its return at `:796`, the budget resolved in `reply` at `:1490` and in `stream_reply` at `:1610` by `_resolve_budget` (`:1753`), the retry guarded at `:1737`, the loop's step guard at `:2053` and its final guard at `:2104`; `chat/swipe.py:245`; `duty/duty_service.py:314` and `:355`; `memory/dreaming.py` — `DREAM_BUDGET_SKIP_REASON` at `:254`, `_cut_candidates_to_budget_cap` at `:453`, the cut at `:1124`.
+
+**Verified** on `4c87127`: before the text cleanup, the twenty-seven test files the delivery touched and the contract fixture's test — 653 passed (`gatesB/targeted.log`); after it, the six case files, the extension tools' file and the fixture's test — 311 passed (`gatesC/eight.log`); `lint`, `typecheck` (238 files), `comment-gates` (0 violations), the prose pin (71), the sync ratchet, `docs-truth`, `doc-counts` and the root `gates` exit 0. The assertion baseline, refreshed with the backend's python: 257 files, 「asserts=12254」, 「raises=923」 — 12172 and 923 before.
+
+**Measured after the fix** (`probe_post.py`, `probe_post.log` — the four scenarios of §1, on the probe's own fixture):
+
+- **The composition.** 「[input 12288] messages=7 | dropped=58」 and 「[input 12288, reserved 2000] messages=6 | dropped=59」; with no budget, 「[no budget] messages=65 | dropped=0」. The probe's prefixed turns and two-character label put its last input one message away from §4.1's row: 「[input 13470] messages=8 | dropped=57」.
+- **The conversation.** 「[a 64-turn history] reply='回复内容'」, on 「requests=1 | message counts=[7] | turns in the state after=64」; the entry's breaker stays at 0.
+- **The tool loop.** 「[four big tool results] reply='回复内容'」 after five requests, whose shapes are 「[(2, 859, 0, 0), (4, 5914, 1, 0), (6, 10969, 2, 0), (8, 10986, 3, 1), (10, 11003, 4, 2)]」 — the fourth request carries one blanked result and the fifth two; 「tool calls executed=4 | turns in the state after=2」.
+- **The dream.** 「[the cap for a 12288-token dream entry] 22」; 「[the prompt for 22 candidates, a 16384-token dream entry] sent, reply='回复内容' | requests=1」.
+
+**The matrix** (§4.3), on `4c87127`, with the sandbox executor of `.omo/handoff/s25/` (`rows_s25.py`, `build_s25.py`; the real tree untouched throughout): 「baseline: rc=0 failed=0 passed=179 unmapped=[]」, then fifteen rows, none mismatched (`matrix-run3.log`) — 8, 12, 1, 1, 9, 3, 1, 2, 1, 1, 7, 1, 1, 1 and 7 red. The first run (`matrix-run1.log`) had five rows written wrong by the main agent, each corrected before the run above: rows 1 and 8 felled S4 as well — the retry's scenario needs the composition to fit and the loop to run; row 15 felled S2 as well, which pins the dropped count; C1's first row has the same answer with and without the reserve — both keep six — and so cannot tell the reserve; a huge cap changes every one of L3's six answers, not five. And fourteen rows became fifteen when the main agent saw that none of the first fourteen could fell C4.
