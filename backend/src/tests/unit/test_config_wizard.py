@@ -1844,6 +1844,81 @@ class TestBackFillModelLimits:
         assert [gap.missing for gap in report.gaps] == [("max_output_tokens",)]
         assert "at-floor" in report.message
 
+    async def test_w1_a_shadowed_earlier_duplicate_of_a_bound_name_keeps_one(
+        self, tmp_path: Path
+    ) -> None:
+        """W1：绑定名的更早同名条目被遮蔽——拷贝占位输入保持 1（裁决放行该缺口、不按绑定面给地板 + 1）。"""
+        from packages.harness.config.wizard_limits import (
+            EntryLimitsGap,
+            _filled_copy,
+            judge_back_fill,
+        )
+
+        shadowed: dict[str, object] = {
+            "name": "dup",
+            "base_url": "http://d0/v1",
+            "model": "m0",
+            "roles": ["duty"],
+            "max_context_length": 8192,
+            "max_output_tokens": 1024,
+        }
+        last: dict[str, object] = {
+            "name": "dup",
+            "base_url": "http://d1/v1",
+            "model": "m1",
+            "roles": ["duty"],
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
+        }
+        data = {"llm": {"models": [shadowed, last], "role_bindings": {"chat": "dup"}}}
+        report = judge_back_fill(data, config_path=tmp_path / "config.yaml")
+        assert report.ok is True
+        assert [gap.missing for gap in report.gaps] == [("max_input_tokens",)]
+        assert report.written is False
+
+        gap = EntryLimitsGap(section="models", name="dup", missing=("max_input_tokens",))
+        copy = _filled_copy(gap, shadowed, 1024, serves_chat=False)
+        assert copy["max_input_tokens"] == 1
+
+    async def test_w1_the_last_of_a_bound_name_gets_the_floor_plus_one(
+        self, tmp_path: Path
+    ) -> None:
+        """W1：绑定名的最后一个条目由绑定兑现——拷贝占位输入取地板 + 1（裁决照常问询该缺口）。"""
+        from packages.harness.config.wizard_limits import (
+            EntryLimitsGap,
+            _filled_copy,
+            judge_back_fill,
+        )
+        from packages.harness.llm.limits import chat_compose_floor
+
+        first: dict[str, object] = {
+            "name": "dup",
+            "base_url": "http://d0/v1",
+            "model": "m0",
+            "roles": ["duty"],
+            "max_context_length": 131072,
+            "max_input_tokens": 122880,
+            "max_output_tokens": 8192,
+        }
+        bound_last: dict[str, object] = {
+            "name": "dup",
+            "base_url": "http://d1/v1",
+            "model": "m1",
+            "roles": ["duty"],
+            "max_context_length": 32768,
+            "max_output_tokens": 8192,
+        }
+        data = {"llm": {"models": [first, bound_last], "role_bindings": {"chat": "dup"}}}
+        report = judge_back_fill(data, config_path=tmp_path / "config.yaml")
+        assert report.ok is True
+        assert [gap.missing for gap in report.gaps] == [("max_input_tokens",)]
+        assert report.written is False
+
+        gap = EntryLimitsGap(section="models", name="dup", missing=("max_input_tokens",))
+        copy = _filled_copy(gap, bound_last, 8192, serves_chat=True)
+        assert copy["max_input_tokens"] == chat_compose_floor() + 1
+
     @pytest.mark.parametrize(
         ("text", "missing"),
         [

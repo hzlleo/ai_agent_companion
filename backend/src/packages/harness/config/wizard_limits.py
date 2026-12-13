@@ -830,8 +830,23 @@ def _fill_refusal(
     roles: list[object] = list(raw_roles) if isinstance(raw_roles, list) else []
     bound_names = chat_bound_entry_names(bindings, chat_targets)
     raw_name = raw_entry.get("name")
+    # 绑定面由名字表的最后一个条目兑现（resolver 的 by_name 同一口径——
+    # 后者覆盖前者）：models 逐成员记录每个名字的最后承载者身份，非
+    # mapping 成员与非字符串名字不参与；models 非 list 时没有名字表，
+    # 绑定面不点名任何条目。
+    last_of_name: dict[str, int] = {}
+    raw_models = llm_section.get("models")
+    if isinstance(raw_models, list):
+        for member in raw_models:
+            if not isinstance(member, dict):
+                continue
+            member_name = member.get("name")
+            if isinstance(member_name, str):
+                last_of_name[binding_target(member_name)] = id(member)
     serves_chat = any(getattr(role, "value", role) == "chat" for role in roles) or (
-        isinstance(raw_name, str) and binding_target(raw_name) in bound_names
+        isinstance(raw_name, str)
+        and last_of_name.get(binding_target(raw_name)) == id(raw_entry)
+        and binding_target(raw_name) in bound_names
     )
     refusal: str | None = None
     for candidate in _output_candidates(raw_entry):
