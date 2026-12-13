@@ -277,7 +277,7 @@ async def test_load_config_yaml_invalid_entry_raises(tmp_path: Path) -> None:
 
 
 async def test_load_all_config_refuses_a_credentials_base_url(tmp_path: Path) -> None:
-    """U10：config.yaml 条目携带凭据 base_url → CONFIG_INVALID，点名条目且不回显。"""
+    """config.yaml 条目携带凭据 base_url → CONFIG_INVALID，点名条目且不回显。"""
     _write_config(
         tmp_path,
         yaml_payload={

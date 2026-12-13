@@ -298,7 +298,7 @@ async def test_a_rejected_provider_field_is_not_echoed_in_the_400_body(
 
 
 async def test_search_dtos_refuse_base_url_userinfo() -> None:
-    """U6：两个搜索 DTO 拒绝携带凭据的 base_url（None 透传更新面）。"""
+    """两个搜索 DTO 拒绝携带凭据的 base_url（None 透传更新面）。"""
     with pytest.raises(ValidationError) as create_exc:
         SearchProviderCreateDTO(
             name="p", kind="bocha", base_url="https://alice:s3cret@example.com/v1"
@@ -332,7 +332,7 @@ async def test_search_dtos_refuse_base_url_userinfo() -> None:
     ],
 )
 async def test_search_create_dto_accepts_an_at_sign_outside_the_authority(base_url: str) -> None:
-    """U6：路径 / 查询串携带 @ 的 base_url 通过搜索创建面 DTO。"""
+    """路径 / 查询串携带 @ 的 base_url 通过搜索创建面 DTO。"""
     create = SearchProviderCreateDTO(name="p", kind="bocha", base_url=base_url)
     assert create.base_url == base_url
 
@@ -340,7 +340,7 @@ async def test_search_create_dto_accepts_an_at_sign_outside_the_authority(base_u
 async def test_a_credentials_url_never_reaches_the_registry_or_the_disk(
     client: AsyncClient, config_dir: Path
 ) -> None:
-    """U9：搜索创建与更新携带凭据 URL 均 400；文件字节不变、目录零新文件、列表不回显。"""
+    """搜索创建与更新携带凭据 URL 均 400；文件字节不变、目录零新文件、列表不回显。"""
     yaml_path = config_dir / "config.yaml"
     original_bytes = yaml_path.read_bytes()
 

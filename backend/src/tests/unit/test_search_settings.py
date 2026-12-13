@@ -130,7 +130,7 @@ class TestSearchProviderEntry:
         ],
     )
     async def test_base_url_userinfo_rule(self, base_url: str, kind: str, refused: bool) -> None:
-        """U5：空 base_url 放行并物化 kind 缺省；携带凭据拒绝；路径 @ 放行。"""
+        """空 base_url 放行并物化 kind 缺省；携带凭据拒绝；路径 @ 放行。"""
         from pydantic import ValidationError
 
         if refused:

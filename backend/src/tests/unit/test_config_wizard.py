@@ -2122,7 +2122,7 @@ class TestBackFillModelLimits:
         assert "max_context_length" in report.message
 
     async def test_judge_back_fill_refuses_a_credentials_base_url(self, tmp_path: Path) -> None:
-        """U15：条目携带凭据 base_url 的文本裁决为拒绝，消息点名条目且不回显凭据。"""
+        """条目携带凭据 base_url 的文本裁决为拒绝，消息点名条目且不回显凭据。"""
         from packages.harness.config.wizard_limits import judge_back_fill_text
 
         report = judge_back_fill_text(

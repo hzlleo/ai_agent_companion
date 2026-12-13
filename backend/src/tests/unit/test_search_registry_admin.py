@@ -558,7 +558,7 @@ _T59_ENTRY_PARSE_PREFIX = "search 段解析失败: "
 
 
 async def test_load_search_config_refuses_a_credentials_base_url(tmp_path: Path) -> None:
-    """U11：provider 携带凭据 base_url → CONFIG_INVALID，原因点名定位与规则且不回显。"""
+    """provider 携带凭据 base_url → CONFIG_INVALID，原因点名定位与规则且不回显。"""
     yaml_path = tmp_path / "config.yaml"
     yaml_path.write_text(_CREDENTIALS_PROVIDER_YAML, encoding="utf-8")
     with pytest.raises(BusinessException) as exc_info:
@@ -577,7 +577,7 @@ async def test_load_search_config_refuses_a_credentials_base_url(tmp_path: Path)
 
 
 async def test_load_search_config_names_the_field_without_the_input_dump(tmp_path: Path) -> None:
-    """U12：max_results 越界的拒绝只带定位与规则文本，不带输入转储与文档链接。"""
+    """max_results 越界的拒绝只带定位与规则文本，不带输入转储与文档链接。"""
     yaml_path = tmp_path / "config.yaml"
     yaml_path.write_text(
         "search:\n"
@@ -602,7 +602,7 @@ async def test_load_search_config_names_the_field_without_the_input_dump(tmp_pat
 
 
 async def test_rebuild_hook_refuses_like_the_loader(tmp_path: Path) -> None:
-    """U13：热重建钩子对凭据文件抛出与加载器同形的 CONFIG_INVALID 而非裸 ValidationError。"""
+    """热重建钩子对凭据文件抛出与加载器同形的 CONFIG_INVALID 而非裸 ValidationError。"""
     yaml_path = tmp_path / "config.yaml"
     yaml_path.write_text(_CREDENTIALS_PROVIDER_YAML, encoding="utf-8")
     with pytest.raises(BusinessException) as exc_info:

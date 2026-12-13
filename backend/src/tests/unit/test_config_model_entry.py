@@ -799,7 +799,7 @@ _USERINFO_MATRIX: list[tuple[str, str, bool]] = [
 async def test_url_has_userinfo_matches_the_measured_forms(
     value: str, case_id: str, carries: bool
 ) -> None:
-    """U1：url_has_userinfo 按 §1.3 实测清单逐形态裁决。"""
+    """url_has_userinfo 按实测的三十一种形态逐项裁决。"""
     assert url_has_userinfo(value) is carries
 
 
@@ -809,7 +809,7 @@ def _entry_kwargs(base_url: str) -> dict[str, object]:
 
 
 async def test_llm_model_entry_refuses_base_url_userinfo() -> None:
-    """U2：携带凭据的 base_url 恰被一处 value_error 拒绝且不回显凭据。"""
+    """携带凭据的 base_url 恰被一处 value_error 拒绝且不回显凭据。"""
     with pytest.raises(ValidationError) as exc_info:
         LlmModelEntry.model_validate(_entry_kwargs("https://alice:s3cret@example.com/v1"))
     errors = exc_info.value.errors()
@@ -829,7 +829,7 @@ async def test_llm_model_entry_refuses_base_url_userinfo() -> None:
     ],
 )
 async def test_llm_model_entry_accepts_an_at_sign_outside_the_authority(base_url: str) -> None:
-    """U3：路径 / 查询串携带 @ 的 base_url 照常通过条目校验。"""
+    """路径 / 查询串携带 @ 的 base_url 照常通过条目校验。"""
     entry = LlmModelEntry.model_validate(_entry_kwargs(base_url))
     assert entry.base_url == base_url
 
@@ -843,7 +843,7 @@ async def test_llm_model_entry_accepts_an_at_sign_outside_the_authority(base_url
     ],
 )
 async def test_llm_model_entry_refuses_credentials_in_any_shape(base_url: str) -> None:
-    """U4：任意 scheme 与首尾空白形态的凭据 base_url 同被拒绝且不回显凭据。"""
+    """任意 scheme 与首尾空白形态的凭据 base_url 同被拒绝且不回显凭据。"""
     with pytest.raises(ValidationError) as exc_info:
         LlmModelEntry.model_validate(_entry_kwargs(base_url))
     errors = exc_info.value.errors()

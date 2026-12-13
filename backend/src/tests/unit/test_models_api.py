@@ -425,7 +425,7 @@ async def test_a_rejected_base_url_is_not_echoed_in_the_400_body(
 
 
 async def test_model_dtos_refuse_base_url_userinfo() -> None:
-    """U6：两个模型 DTO 拒绝携带凭据的 base_url（None 透传更新面）。"""
+    """两个模型 DTO 拒绝携带凭据的 base_url（None 透传更新面）。"""
     with pytest.raises(ValidationError) as create_exc:
         ModelEntryCreateDTO.model_validate(
             _create_payload(base_url="https://alice:s3cret@example.com/v1")
@@ -459,7 +459,7 @@ async def test_model_dtos_refuse_base_url_userinfo() -> None:
     ],
 )
 async def test_model_create_dto_accepts_an_at_sign_outside_the_authority(base_url: str) -> None:
-    """U6：路径 / 查询串携带 @ 的 base_url 通过模型创建面 DTO。"""
+    """路径 / 查询串携带 @ 的 base_url 通过模型创建面 DTO。"""
     create = ModelEntryCreateDTO.model_validate(_create_payload(base_url=base_url))
     assert create.base_url == base_url
 
@@ -467,7 +467,7 @@ async def test_model_create_dto_accepts_an_at_sign_outside_the_authority(base_ur
 async def test_a_credentials_url_never_reaches_the_registry_or_the_disk(
     client: AsyncClient, config_dir: Path
 ) -> None:
-    """U9：创建与更新携带凭据 URL 均 400；文件字节不变、目录零新文件、列表不回显。"""
+    """创建与更新携带凭据 URL 均 400；文件字节不变、目录零新文件、列表不回显。"""
     yaml_path = config_dir / "config.yaml"
     original_bytes = yaml_path.read_bytes()
 
@@ -510,7 +510,7 @@ _CREDENTIALS_ENTRY_YAML = """llm:
 
 
 async def test_rebuild_from_disk_refuses_a_credentials_base_url(tmp_path: Path) -> None:
-    """U14：热重建钩子对凭据条目文件拒绝为 CONFIG_INVALID 且消息与 details 不回显。"""
+    """热重建钩子对凭据条目文件拒绝为 CONFIG_INVALID 且消息与 details 不回显。"""
     directory = tmp_path / "rebuild-credentials-config"
     directory.mkdir()
     yaml_path = directory / "config.yaml"
