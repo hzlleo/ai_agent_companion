@@ -295,7 +295,7 @@ class LlmGateway:
         Args:
             role: 模型角色（chat / duty / dream / look_at / embed）。
             messages: 聊天消息序列（含 assistant 工具调用轮 / tool 结果轮）。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文；无人格上下文则
                 用量记录 persona_id 为空——系统调用）。
             purpose: 用量用途覆盖（None = 角色名）。
@@ -357,7 +357,7 @@ class LlmGateway:
         Args:
             role: 模型角色。
             messages: 聊天消息序列。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途覆盖（None = 角色名）。
             request_id: 请求追踪 ID（None = 读请求上下文）。
@@ -545,7 +545,7 @@ class LlmGateway:
         Args:
             entry: 模型条目（注册表条目或回退链条目）。
             messages: 聊天消息序列（含 assistant 工具调用轮 / tool 结果轮）。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途（chat / duty / dream / look_at / embed /
                 tts / asr / tool；usage 域枚举校验）。
@@ -601,7 +601,7 @@ class LlmGateway:
         Args:
             entry: 模型条目（池键 / 用量归属面）。
             messages: 聊天消息序列。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途。
             request_id: 请求追踪 ID（None = 读请求上下文）。
@@ -965,7 +965,7 @@ class LlmGateway:
         Args:
             entry: 模型条目（池键 / 用量归属面）。
             messages: 聊天消息序列。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途。
             request_id: 请求追踪 ID（None = 读请求上下文）。

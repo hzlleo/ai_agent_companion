@@ -237,18 +237,21 @@ resolve(role)
 非字符串的绑定目标（null / 数字 / 列表）不做字符串化，由字段校验以
 `string_type` 拒绝；解析器索引与注册表管理面的删除守卫消费同一形态。
 
-**承接 chat 的条目须承载得了对话组装（R4）**：条目在声明 `chat` 角色、被
-`role_bindings` 绑定到 `chat`、或被 chat 源条件路由策略的目标角色绑定到它
-三者任一成立时视为「承接 chat」，其 `max_input_tokens` 必须严格高于对话
-组装地板（`llm/limits.py` 的 `chat_compose_floor()`——五个封顶注入块 +
-四个固定模板的估算总和，与 chat 组装的真值对账由测试持有）。违反在加载期
-即 `CONFIG_INVALID`（`ValueError` 点名条目、其 `max_input_tokens` 与地板
-值），同名条目与零输出规则同口径取最后一个；经创建 / 更新端点触达时为
-422 `VALIDATION_ERROR`。亲密通道条目（`LLM_INTIMATE_*` 构建路径，不在
-`LlmConfig` 容器内）由 `build_intimate_entry` 以同一地板拒绝为
-`CONFIG_INVALID`（「亲密通道能力字段非法」）。配置向导的能力字段回填经
-加载器同一裁决：承接 chat 的缺口条目其占位复判过不了地板时，回填在首问
-前拒绝（消息点名条目、地板值与被拒原因，一个文件都不写）。
+**承接 chat 的条目须承载得了对话组装（R4）**：chat 提示到达条目有两条
+路径，各按条目自己的 `max_input_tokens` 受检——声明 `chat` 角色的条目
+逐条受检（解析器把角色给首个声明者，声明即可能承接）；`role_bindings`
+绑到 `chat` 或 chat 源条件路由策略目标角色的名字，按名字表的最后一个
+条目受检（与解析器的后注册者覆盖一致）。受检条目的 `max_input_tokens`
+必须严格高于对话组装地板（`llm/limits.py` 的 `chat_compose_floor()`——
+五个封顶注入块 + 四个固定模板的估算总和，与 chat 组装的真值对账由测试
+持有）。同名条目逐条裁决，一方的 roles 从不与另一方的数字混算。违反在
+加载期即 `CONFIG_INVALID`（`ValueError` 点名条目、其 `max_input_tokens`
+与地板值）；经创建 / 更新端点触达时为 422 `VALIDATION_ERROR`。亲密通道
+条目（`LLM_INTIMATE_*` 构建路径，不在 `LlmConfig` 容器内）由
+`build_intimate_entry` 以同一地板拒绝为 `CONFIG_INVALID`（「亲密通道
+能力字段非法」）。配置向导的能力字段回填经加载器同一裁决：承接 chat
+的缺口条目其占位复判过不了地板时，回填在首问前拒绝（消息点名条目、
+地板值与被拒原因，一个文件都不写）。
 
 热重建语义：`ModelResolver.rebuild` 原子替换内部索引（条目表 + 角色→条目索引 + 条件路由策略 + 内置通道条目）；在途已解析条目引用不受影响（不可变 Pydantic 模型）。loader 每次加载 config.yaml 后经 `rebuild_model_resolver` 重建全局索引与路由状态。`route_policies` 与内置亲密策略随解析器热重建生效，网关不持装配期快照；config.yaml 的加载点只有进程启动与注册表写（落盘后重读）两处，无文件 watcher 与 reload 端点。**手改 `route_policies` 后须重启生效**：策略增删改没有管理 API，而注册表写以内存中的 `llm` 段整体回写（含 `route_policies` 与 `role_bindings`）再重读，尚未加载的手改内容会在重读前被覆盖、只留于 `config.yaml.bak-<epoch-ms>`——手改后、重启前不要做注册表写。内置通道启停走 `.env` 文件形态时下次加载即生效，走进程环境变量形态时仍需重启。关闭 / 半配置时热重建即清空（半配置 warning 每进程一次）。
 

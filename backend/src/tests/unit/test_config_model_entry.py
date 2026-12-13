@@ -12,6 +12,7 @@ from packages.harness.config.model_entry import (
     parse_model_entry,
     resolve_api_key,
 )
+from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import LlmConfig, MultimodalFallbackConfig
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.limits import chat_compose_floor
@@ -132,6 +133,59 @@ async def test_the_default_example_entries_pass_the_compose_floor() -> None:
         ],
     )
     assert parsed.models
+
+
+def _duplicate_entry(model: str, roles: list[str], max_input_tokens: int) -> LlmModelEntry:
+    """同名对的成员条目（``model`` 字段区分成员——断言据此指认受检的是哪一个）。"""
+    return parse_model_entry(
+        {
+            "name": "dup",
+            "base_url": "http://h/v1",
+            "model": model,
+            "max_context_length": 131072,
+            "max_input_tokens": max_input_tokens,
+            "max_output_tokens": 8192,
+            "roles": roles,
+        }
+    )
+
+
+async def test_duplicate_name_declaring_chat_is_judged_on_its_own_numbers() -> None:
+    """R4：同名条目逐条裁决——声明 chat 的条目按自己的输入帽受检，后者的数字不代其受检。"""
+    declaring = _duplicate_entry("m-declaring", ["chat"], chat_compose_floor() + 1)
+    follower = _duplicate_entry("m-follower", ["duty"], chat_compose_floor())
+    parsed = LlmConfig(models=[declaring, follower], role_bindings={})
+    assert parsed.models[0].max_input_tokens == chat_compose_floor() + 1
+    assert ModelResolver([declaring, follower]).resolve("chat") is declaring
+
+
+async def test_duplicate_name_refusal_names_the_declaring_entry_numbers() -> None:
+    """R4：声明 chat 的条目低于地板即拒——即便同名的后一条目高于地板；拒绝消息点名受检条目的两个数字。"""
+    declaring = _duplicate_entry("m-declaring", ["chat"], chat_compose_floor() - 1)
+    follower = _duplicate_entry("m-follower", ["duty"], chat_compose_floor() + 1)
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(models=[declaring, follower], role_bindings={})
+    message = str(exc_info.value)
+    assert "dup" in message
+    assert str(chat_compose_floor() - 1) in message
+    assert str(chat_compose_floor()) in message
+    assert ModelResolver([declaring, follower]).resolve("chat") is declaring
+
+
+async def test_a_bound_duplicate_name_is_judged_on_the_last_entry_only() -> None:
+    """R4：被绑到 chat 的名字按名字表取最后一个条目受检——前面条目的输入帽不参与。"""
+    below = _duplicate_entry("m-below", ["duty"], chat_compose_floor())
+    above = _duplicate_entry("m-above", ["duty"], chat_compose_floor() + 1)
+    parsed = LlmConfig(models=[below, above], role_bindings={"chat": "dup"})
+    assert parsed.role_bindings == {"chat": "dup"}
+    assert ModelResolver([below, above], {"chat": "dup"}).resolve("chat") is above
+
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(models=[above, below], role_bindings={"chat": "dup"})
+    message = str(exc_info.value)
+    assert "dup" in message
+    assert str(chat_compose_floor()) in message
+    assert ModelResolver([above, below], {"chat": "dup"}).resolve("chat") is below
 
 
 def _limits(**overrides: object) -> dict[str, object]:

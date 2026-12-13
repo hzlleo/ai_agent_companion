@@ -78,7 +78,9 @@ class ContextBudgetModel(BaseModel):
         request_max_tokens: 本次请求携带的 ``max_tokens``（A-1 派生——
             调用方值 / 条目缺省回落后的值，永不越过输出帽）。
         input_budget_tokens: 输入预算（A-2 派生——
-            ``min(max_input, max_context − request_max_tokens)``）。
+            ``min(max_input, max_context − request_max_tokens)``；永不为
+            负，0 仅当条目不可生成（``max_output_tokens = 0``）且上下文
+            仅 1 token——调用面无需保证正值）。
     """
 
     model_config = ConfigDict(frozen=True)
@@ -87,7 +89,7 @@ class ContextBudgetModel(BaseModel):
     max_input_tokens: int = Field(ge=1, description="最大输入 token 数（提示侧上限）")
     max_output_tokens: int = Field(ge=0, description="最大输出 token 数（生成侧上限）")
     request_max_tokens: int = Field(ge=1, description="本次请求携带的 max_tokens（A-1）")
-    input_budget_tokens: int = Field(ge=1, description="输入预算（A-2）")
+    input_budget_tokens: int = Field(ge=0, description="输入预算（A-2，永不为负）")
 
 
 def request_max_tokens(requested: int | None, output_cap: int) -> int:
@@ -124,7 +126,9 @@ def input_budget_tokens(max_input: int, max_context: int, request_max_tokens: in
         request_max_tokens: 本次请求携带的 ``max_tokens``（A-1 派生值）。
 
     Returns:
-        输入预算（不小于 1——调用面保证 max_context > request_max_tokens）。
+        输入预算（永不为负——条目不可生成且上下文仅 1 token 时为 0，
+        即 ``min(max_input, max_context − request_max_tokens)`` 的下界；
+        调用面无需保证正值）。
     """
     return min(max_input, max_context - request_max_tokens)
 

@@ -93,7 +93,7 @@ from packages.harness.config.model_entry import (
 )
 from packages.harness.config.models import (
     LlmEndpointConfig,
-    chat_serving_entry_names,
+    chat_bound_entry_names,
 )
 from packages.harness.config.wizard_ui import _print_info
 from packages.harness.core.errors import BusinessException
@@ -760,7 +760,8 @@ def _filled_copy(
         output_tokens: 缺的最大输出取的候选值（候选值——见
             :func:`_output_candidates`）。
         serves_chat: 该条目是否承接 chat（缺的最大输入据此取地板 + 1 或 1
-            ——裁决面见 :func:`chat_serving_entry_names`）。
+            ——判定口径见 :func:`_fill_refusal`：自身 roles 声明，或名字
+            被 :func:`chat_bound_entry_names` 点名）。
 
     Returns:
         补齐后的拷贝。
@@ -788,19 +789,22 @@ def _fill_refusal(
 ) -> str | None:
     """单个缺口条目的候选补齐裁决（首个被加载器接受的候选即放行）。
 
-    先按 :func:`chat_serving_entry_names` 从原始数据裁决该条目是否承接
-    chat（缺 ``name`` / ``roles`` 或形态非法按宽容口径处理——非字符串
-    名字与不可迭代的 roles 不参与点名；``role_bindings`` / ``route_policies``
-    缺席或非 mapping / 非 list 时不经绑定面点名，条目只有自身 roles 声明
-    chat 才算承接），再逐候选构建补齐拷贝（:func:`_filled_copy`——承接
-    chat 的条目缺的最大输入取地板 + 1，其余取 1：占位 1 会被地板规则拒绝，
-    把问询可以补上的 chat 缺口条目误判成不可修复）并以
-    :func:`_fault_outside_gaps` 原位裁决：首个候选被接受（返回 None）即
-    该条目存在问询可能补上的数值，搜索以 None 结束；全部候选被拒即条目
-    已有的数值排除了任何应答，返回**最后一个**候选的原因——输出缺项时
-    候选依次为 0 与最小可生成值，最后一个候选能生成，它被拒只会是求和
-    规则（输入 + 输出超过上下文）；输出已有时候选唯一，原因就是它被拒的
-    那条规则。
+    先从原始数据裁决该条目是否承接 chat：它自身的 ``roles`` 声明 chat
+    （经 ``getattr(role, "value", role)`` 同形比较），或其名字（经
+    :func:`binding_target` 去空白）在 :func:`chat_bound_entry_names` 的
+    点名集合里——同名条目逐条裁决，声明面读自己的 ``roles``，绑定面由
+    名字表的最后一个条目兑现。缺 ``name`` / ``roles`` 或形态非法按宽容
+    口径处理——非字符串名字与不可迭代的 roles 不参与判定；
+    ``role_bindings`` / ``route_policies`` 缺席或非 mapping / 非 list 时
+    不经绑定面点名，条目只有自身 roles 声明 chat 才算承接。再逐候选构建
+    补齐拷贝（:func:`_filled_copy`——承接 chat 的条目缺的最大输入取地板
+    + 1，其余取 1：占位 1 会被地板规则拒绝，把问询可以补上的 chat 缺口
+    条目误判成不可修复）并以 :func:`_fault_outside_gaps` 原位裁决：首个
+    候选被接受（返回 None）即该条目存在问询可能补上的数值，搜索以 None
+    结束；全部候选被拒即条目已有的数值排除了任何应答，返回**最后一个**
+    候选的原因——输出缺项时候选依次为 0 与最小可生成值，最后一个候选能
+    生成，它被拒只会是求和规则（输入 + 输出超过上下文）；输出已有时候选
+    唯一，原因就是它被拒的那条规则。
 
     Args:
         data: config.yaml 顶层 mapping（``llm`` 段必须已是 mapping）。
@@ -824,8 +828,10 @@ def _fill_refusal(
                 chat_targets.append(policy.get("target_role"))
     raw_roles = raw_entry.get("roles")
     roles: list[object] = list(raw_roles) if isinstance(raw_roles, list) else []
-    serves_chat = bool(
-        chat_serving_entry_names([(raw_entry.get("name"), roles)], bindings, chat_targets)
+    bound_names = chat_bound_entry_names(bindings, chat_targets)
+    raw_name = raw_entry.get("name")
+    serves_chat = any(getattr(role, "value", role) == "chat" for role in roles) or (
+        isinstance(raw_name, str) and binding_target(raw_name) in bound_names
     )
     refusal: str | None = None
     for candidate in _output_candidates(raw_entry):

@@ -51,7 +51,12 @@ async def test_request_max_tokens_derives_from_the_output_cap() -> None:
 
 
 async def test_limits_for_request_carries_the_caller_params_and_budget() -> None:
-    """A-1 + A-2：携带的参数只改 ``max_tokens``，其余字段原样；预算 = min(I, C − m)。"""
+    """A-1 + A-2：携带的参数只改 ``max_tokens``，其余字段原样；预算 = min(I, C − m)。
+
+    只嵌入条目（O = 0）是例外：请求 ``max_tokens`` 落到下限 1，A-2 给
+    ``C − 1``——C = I 时预算比输入帽低 1；上下文仅 1 token 时预算为 0，
+    不报错（A-2 无正值前提）。
+    """
     caller = ChatRequestParams(max_tokens=64, temperature=0.7, top_p=0.9)
     budget, carried = limits_for_request(200, 150, 100, caller)
     assert budget.max_context_length == 200
@@ -71,6 +76,16 @@ async def test_limits_for_request_carries_the_caller_params_and_budget() -> None
     assert carried_over.max_tokens == 100
 
     assert input_budget_tokens(122880, 131072, 8192) == 122880
+
+    embed_only, carried_embed = limits_for_request(8192, 8192, 0, None)
+    assert embed_only.request_max_tokens == 1
+    assert embed_only.input_budget_tokens == 8191
+    assert carried_embed.max_tokens == 1
+
+    minimal, carried_minimal = limits_for_request(1, 1, 0, None)
+    assert minimal.request_max_tokens == 1
+    assert minimal.input_budget_tokens == 0
+    assert carried_minimal.max_tokens == 1
 
 
 async def test_prompt_text_tokens_counts_text_parts_and_skips_images() -> None:

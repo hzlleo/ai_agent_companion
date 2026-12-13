@@ -210,7 +210,7 @@ async def test_request_body_validation(
     assert bad_version.status_code == 422
 
 
-async def test_audio_base64_over_dto_cap_422(client: AsyncClient) -> None:
+async def test_audio_base64_over_dto_cap_400(client: AsyncClient) -> None:
     """声纹 base64 超 DTO 长度帽：请求体校验层拒绝（共享处理器归一 400，不进服务层）。"""
     dto_cap = base64_length_cap(VoiceprintSettings().max_upload_bytes)
     payload = {
