@@ -67,7 +67,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qsl, quote_plus, urlparse
@@ -88,6 +88,7 @@ from packages.harness.config.validation_reason import format_validation_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging_models import LoggingConfig
 from packages.harness.intent.intent_models import IntentSettings
+from packages.harness.llm.limits import affords_chat_compose, chat_compose_floor
 from packages.harness.llm.route_policy_models import RoutePolicyModel
 from packages.harness.multimodal.sticker_models import StickerSettings
 from packages.harness.rhythm.rhythm_models import RhythmSettings
@@ -1834,6 +1835,40 @@ class MultimodalFallbackConfig(BaseModel):
         return self
 
 
+def chat_bound_entry_names(
+    role_bindings: Mapping[Any, Any],
+    chat_targets: Iterable[object],
+) -> frozenset[str]:
+    """点名被绑到 chat 的条目名（容器地板校验与向导占位复判的同一裁决面）。
+
+    ``role_bindings`` 把 ``chat`` 本身、或某个 chat 源策略的目标角色
+    （``chat_targets``）绑到某条目名时，该名字在此点名——按解析器的名字
+    表（后注册者覆盖），绑定由该名字的**最后一个**条目兑现。名字统一经
+    :func:`binding_target` 去首尾空白——与容器字段校验器的比较口径一致，
+    故调用方持原始 YAML 数据时结论与加载后相同。条目自身的 ``roles``
+    声明不在此点名：声明面由调用方逐条读各自的 ``roles``（同名条目逐条
+    裁决，一方的 roles 从不与另一方的数字混算）。对形态宽容（向导的
+    原始数据可能缺 ``role_bindings`` 或形态非法）：键或值非字符串的绑定
+    项不参与点名。
+
+    Args:
+        role_bindings: 角色 → 条目名的映射（键或值非字符串的项不参与）。
+        chat_targets: chat 源策略声明的目标角色集合。
+
+    Returns:
+        被绑到 chat 的条目名集合（经 ``binding_target`` 归一——容器按
+        条目名查回条目，向导只判成员资格）。
+    """
+    normalized_targets = {str(target) for target in chat_targets}
+    bound: set[str] = set()
+    for role, target in role_bindings.items():
+        if not isinstance(role, str) or not isinstance(target, str):
+            continue
+        if role == "chat" or role in normalized_targets:
+            bound.add(binding_target(target))
+    return frozenset(bound)
+
+
 class LlmConfig(BaseModel):
     """config.yaml ``llm`` 段——模型注册表 + 角色绑定 + 回退链 + 条件路由策略。
 
@@ -1935,16 +1970,24 @@ class LlmConfig(BaseModel):
     def _validate_role_bindings(self) -> LlmConfig:
         """校验角色绑定键为注册表角色或策略声明的源 / 目标角色。
 
-        另一约束：显式绑定不得把「最大输出为 0」的条目指派给生成角色
+        另两约束：显式绑定不得把「最大输出为 0」的条目指派给生成角色
         （embed 除外）——条目模型对输出为 0 的豁免以「只承接 embed」为
         前提，容器在此补上绑定路径的绕行口（绑定指向不存在条目名仍按
-        未绑定处理，不在本面裁决）。
+        未绑定处理，不在本面裁决）；承接 chat 有两条路径，各按条目自己
+        的 ``max_input_tokens`` 受检（组装地板规则）——声明 chat 角色的
+        条目逐条受检（解析器把角色给首个声明者，声明即可能承接），
+        ``role_bindings`` 绑到 chat 或 chat 源策略目标角色的名字按名字表
+        的最后一个条目受检；同名条目逐条裁决，一方的 roles 从不与另一
+        方的数字混算。输入帽不高于对话组装地板
+        （:func:`packages.harness.llm.limits.affords_chat_compose`）即
+        拒绝——否则组装注入面装不下，配置即拒绝。
 
         Returns:
             自身（校验通过）。
 
         Raises:
-            ValueError: 含未知角色名，或输出为 0 的条目被绑定到生成角色。
+            ValueError: 含未知角色名；输出为 0 的条目被绑定到生成角色；
+                承接 chat 的条目输入帽不高于组装地板。
         """
         valid_roles = {member.value for member in ModelRole}
         for policy in self.route_policies:
@@ -1965,6 +2008,37 @@ class LlmConfig(BaseModel):
         )
         if generating_bindings:
             raise ValueError(f"输出为 0 的条目不能绑定生成角色: {generating_bindings}")
+        # 承接 chat 的两条路径各按条目自己的数字受检（组装地板规则）——
+        # 声明 chat 的条目逐条自检；被绑的名字按名字表取最后一个条目
+        # （解析器把绑定兑现给该条目）。点名面经 chat_bound_entry_names，
+        # 与向导的占位复判共享同一裁决。
+        chat_policy_targets = {
+            policy.target_role
+            for policy in self.route_policies
+            if policy.source_role == "chat"
+        }
+        bound_names = chat_bound_entry_names(self.role_bindings, chat_policy_targets)
+        last_by_name: dict[str, LlmModelEntry] = {}
+        for entry in self.models:
+            last_by_name[entry.name] = entry
+        to_judge: list[LlmModelEntry] = [
+            entry for entry in self.models if ModelRole.CHAT in entry.roles
+        ]
+        for name in sorted(bound_names):
+            bound_entry = last_by_name.get(name)
+            if bound_entry is not None:
+                to_judge.append(bound_entry)
+        judged: set[int] = set()
+        for entry in to_judge:
+            if id(entry) in judged:
+                continue
+            judged.add(id(entry))
+            if not affords_chat_compose(entry.max_input_tokens):
+                raise ValueError(
+                    f"条目 {entry.name} 承接 chat 但 max_input_tokens="
+                    f"{entry.max_input_tokens} 不高于对话组装地板 "
+                    f"{chat_compose_floor()}（组装注入面装不下）"
+                )
         return self
 
     @classmethod

@@ -245,7 +245,7 @@ VoiceService.synthesize_stream → CosyVoice 流式（PCM16 分片→整句 WAV 
 |---|---|
 | 音频入队 | 有界队列 `REALTIME_VOICE_AUDIO_QUEUE_MAX_CHUNKS`；满时**丢最旧块**并计数（实时音频宁丢旧帧不阻塞收帧循环）；丢弃数每 32 块落一条 warning，关闭时落指标日志 |
 | 逐句 TTS 队列 | 有界队列 `REALTIME_VOICE_TTS_QUEUE_MAX`（默认 32 句）；生成快于合成时满则**丢最旧句**并计入 `tts_chunks_dropped`（与音频队列同策略——保留最新播报内容），丢弃数落关闭指标日志 |
-| 音频块上限 | 单块 base64 解码后 **≤ 64 KiB**（`REALTIME_AUDIO_CHUNK_MAX_BYTES`；对应编码长度上限同步校验）；超限块在解析期拒绝——可恢复 `error(VALIDATION_ERROR)`，计入 `audio_chunks_rejected`，不进入队列、不影响后续帧 |
+| 音频块上限 | 单块 base64 解码后 **≤ 64 KiB**（`REALTIME_AUDIO_CHUNK_MAX_BYTES`；对应编码长度上限经同一公共公式 `base64_length_cap`（`4 × ceil(n / 3)`，`llm/limits.py`）写出并同步校验）；超限块在解析期拒绝——可恢复 `error(VALIDATION_ERROR)`，计入 `audio_chunks_rejected`，不进入队列、不影响后续帧 |
 | 批量出队 | 单次最多 `REALTIME_VOICE_AUDIO_BATCH_MAX_CHUNKS` 块喂 VAD（降低逐帧调度开销） |
 | 转写并发 | 切段后转写以独立任务执行并登记进统一任务集合——音频工人只投递，VAD / 起说判定 / 打断在转写窗口内持续工作；多段转写可并行，结果按语段序号进入生成请求通道（前序语段在途时有界等待，见「链路顺序」） |
 | 轮次串行 | 单会话同一时刻只有一个活跃轮次；打断开关关闭时新语段排队（播完当前轮再生成） |

@@ -32,8 +32,12 @@ from packages.harness.llm.gateway import (
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
     ChatMessageRole,
+    ChatRequestParams,
+    ImageContentPart,
     LlmUsageEvent,
+    TextContentPart,
 )
+from packages.harness.llm.route_policy_models import RouteConditionModel, RoutePolicyModel
 from packages.harness.pools.manager import PoolManager
 from packages.harness.usage.budget_limits import DAILY_BUDGET_MAX
 from packages.harness.usage.dtos import UsageQueryDTO
@@ -85,17 +89,18 @@ def _entry(
     roles: tuple[str, ...] = ("chat",),
     api_key_env: str = "",
     base_url: str = "http://llm.test/v1",
+    limits: tuple[int, int, int] = (131072, 122880, 8192),
 ) -> Any:
-    """构造测试模型条目（parse_model_entry 归一）。"""
+    """构造测试模型条目（parse_model_entry 归一；``limits`` 为上下文总长 / 最大输入 / 最大输出）。"""
     return parse_model_entry(
         {
             "name": name,
             "base_url": base_url,
             "api_key_env": api_key_env,
             "model": "test-model",
-            "max_context_length": 131072,
-            "max_input_tokens": 122880,
-            "max_output_tokens": 8192,
+            "max_context_length": limits[0],
+            "max_input_tokens": limits[1],
+            "max_output_tokens": limits[2],
             "roles": list(roles),
         }
     )
@@ -1050,3 +1055,247 @@ async def test_slow_call_warn_threshold_triggers_and_stays_silent_below() -> Non
         logger.remove(handler_id)
         await manager.stop()
     assert not any("LLM 慢调用" in message for message in captured_logs)
+
+
+# ---------------------------------------------------------------------------
+# 上限派生与发送前终检（resolve_limits / max_tokens 规则 / 溢出拒绝）
+# ---------------------------------------------------------------------------
+
+
+def _tight_entry(name: str = "tight-chat") -> Any:
+    """构造小上下文测试条目（C=16 / I=8 / O=8——溢出终检的确定性载体）。"""
+    return parse_model_entry(
+        {
+            "name": name,
+            "base_url": "http://llm.test/v1",
+            "api_key_env": "",
+            "model": "test-model",
+            "max_context_length": 16,
+            "max_input_tokens": 8,
+            "max_output_tokens": 8,
+            "roles": ["chat"],
+        }
+    )
+
+
+def _night_policy() -> RoutePolicyModel:
+    """构造源角色 chat 的亲密度命中策略（目标角色 chat_night，等级 0 即命中）。"""
+    return RoutePolicyModel(
+        name="night-policy",
+        source_role="chat",
+        target_role="chat_night",
+        priority=10,
+        condition=RouteConditionModel(min_intimacy_level=0, requires_summary=True),
+    )
+
+
+def _routed_gateway(
+    manager: PoolManager, recorder: RecordingUsageRecorder | None = None
+) -> LlmGateway:
+    """构造带命中策略与三角色条目的网关（chat 声明 / duty 声明 / chat_night 绑定）。
+
+    chat_night 条目的三个能力数字与其余条目不同——策略命中与否在预算五数上可见。
+    """
+    night_entry = _entry("chat-night", roles=(), limits=(65536, 32768, 4096))
+    resolver = ModelResolver(
+        [
+            _entry("main-chat", roles=("chat",)),
+            _entry("duty-worker", roles=("duty",)),
+            night_entry,
+        ]
+    )
+    resolver.register_route_target("chat_night", night_entry)
+    return LlmGateway(
+        resolver=resolver,
+        pool_manager=manager,
+        settings=build_isolated_settings(pools=PoolsConfig(cb_fail_max=2)),
+        usage_recorder=recorder,
+        retry_attempts=1,
+        retry_wait_seconds=0.0,
+        route_policies=[_night_policy()],
+    )
+
+
+async def test_resolve_limits_resolves_like_chat_by_role() -> None:
+    """G1：resolve_limits 与 chat_by_role 同条目同五数；声明 / 绑定 / 策略命中与未命中逐面核对；零发送零建 client。"""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return _ok_response()
+
+    manager = await _make_pool_manager(handler)
+    try:
+        gateway = _routed_gateway(manager)
+        hit = gateway.resolve_limits("chat", intimacy_level=3)
+        resolver = gateway._resolver
+        assert resolver is not None
+        entry_night = resolver.resolve("chat_night")
+        assert hit.max_context_length == entry_night.max_context_length
+        assert hit.max_input_tokens == entry_night.max_input_tokens
+        assert hit.max_output_tokens == entry_night.max_output_tokens
+        assert hit.request_max_tokens == entry_night.max_output_tokens
+        assert hit.input_budget_tokens == min(
+            entry_night.max_input_tokens,
+            entry_night.max_context_length - entry_night.max_output_tokens,
+        )
+
+        miss = gateway.resolve_limits("chat", intimacy_level=None)
+        entry_main = resolver.resolve("chat")
+        assert entry_night.max_context_length != entry_main.max_context_length
+        assert miss.max_context_length == entry_main.max_context_length
+        assert miss.max_input_tokens == entry_main.max_input_tokens
+        assert miss.max_output_tokens == entry_main.max_output_tokens
+
+        declared = gateway.resolve_limits("duty")
+        assert declared.max_input_tokens == resolver.resolve("duty").max_input_tokens
+
+        with pytest.raises(BusinessException) as limits_exc:
+            gateway.resolve_limits("embed")
+        with pytest.raises(BusinessException) as chat_exc:
+            await gateway.chat_by_role("embed", _messages())
+        assert limits_exc.value.code == chat_exc.value.code == ErrorCode.MODEL_NOT_FOUND
+
+        assert captured == []
+    finally:
+        await manager.stop()
+
+
+async def test_max_tokens_rule_in_client_bodies() -> None:
+    """G2：三条路径的请求体恒携带 max_tokens——调用方值 > 条目缺省 > 输出帽，超帽截断。"""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return _ok_response()
+
+    manager = await _make_pool_manager(handler)
+    try:
+        defaulted = parse_model_entry(
+            {
+                "name": "main-chat",
+                "base_url": "http://llm.test/v1",
+                "api_key_env": "",
+                "model": "test-model",
+                "max_context_length": 131072,
+                "max_input_tokens": 122880,
+                "max_output_tokens": 8192,
+                "roles": ["chat"],
+                "default_params": {"temperature": 1.1, "max_tokens": 100},
+            }
+        )
+        plain = _entry("main-chat")
+        with_defaults = _gateway(manager, resolver=ModelResolver([defaulted]))
+        bare = _gateway(manager, resolver=ModelResolver([plain]))
+
+        await with_defaults.chat_by_role("chat", _messages())
+        await with_defaults.chat_by_role("chat", _messages(), ChatRequestParams(max_tokens=64))
+        await with_defaults.chat_by_role(
+            "chat", _messages(), ChatRequestParams(max_tokens=99999)
+        )
+        await bare.chat_by_role("chat", _messages())
+        _ = [chunk async for chunk in bare.stream_by_role("chat", _messages())]
+        await bare.chat_for_entry(plain, _messages(), purpose="look_at")
+    finally:
+        await manager.stop()
+
+    bodies = [json.loads(request.content) for request in captured]
+    assert [body["max_tokens"] for body in bodies] == [100, 64, 8192, 8192, 8192, 8192]
+    assert bodies[0]["temperature"] == 1.1
+    assert bodies[1]["temperature"] == 1.1  # 调用方只带 max_tokens——缺省温度照常补齐
+
+
+async def test_overflow_refused_before_gate_without_breaker_or_client() -> None:
+    """G3：装不下的提示词在门控前 VALIDATION_ERROR；零传输、熔断零失败、用量账本零记录、条目仍承接下一请求。"""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return _ok_response()
+
+    manager = await _make_pool_manager(handler)
+    try:
+        recorder = RecordingUsageRecorder()
+        entry = _tight_entry()
+        gateway = _gateway(manager, resolver=ModelResolver([entry]), usage_recorder=recorder)
+        breaker = manager.get_llm_entry_pool().get_entry_breaker(entry)
+        overflow = [ChatMessageModel(role=ChatMessageRole.USER, content="你" * 9)]
+
+        for _ in range(10):
+            with pytest.raises(BusinessException) as exc_info:
+                await gateway.chat_by_role("chat", overflow)
+            assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+            assert exc_info.value.details == {
+                "prompt_tokens": 9,
+                "max_tokens": 8,
+                "max_context_length": 16,
+                "model": "test-model",
+            }
+        assert breaker.consecutive_failures == 0
+
+        with pytest.raises(BusinessException) as stream_exc:
+            async for _chunk in gateway.stream_by_role("chat", overflow):
+                pass
+        assert stream_exc.value.code == ErrorCode.VALIDATION_ERROR
+        assert breaker.consecutive_failures == 0
+        assert recorder.events == []
+
+        response = await gateway.chat_by_role("chat", _messages())
+        assert response.content == "回复内容"
+        assert breaker.consecutive_failures == 0
+        assert len(captured) == 1
+        assert len(recorder.events) == 1
+        assert recorder.events[0].status == "success"
+    finally:
+        await manager.stop()
+
+
+async def test_content_parts_counted_images_not() -> None:
+    """G4：文本分块计入估算、图片分块不计——两段文本贴线上限放行、多 1 token 拒绝。"""
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return _ok_response()
+
+    manager = await _make_pool_manager(handler)
+    try:
+        entry = _tight_entry()
+        gateway = _gateway(manager, resolver=ModelResolver([entry]))
+        fit = [
+            ChatMessageModel(
+                role=ChatMessageRole.USER,
+                content=[TextContentPart(text="你" * 4), TextContentPart(text="你" * 4)],
+            )
+        ]
+        with_image = [
+            ChatMessageModel(
+                role=ChatMessageRole.USER,
+                content=[
+                    ImageContentPart(image_url={"url": "https://h.test/i.png"}),
+                    TextContentPart(text="你" * 4),
+                    TextContentPart(text="你" * 4),
+                ],
+            )
+        ]
+        one_over = [
+            ChatMessageModel(
+                role=ChatMessageRole.USER,
+                content=[TextContentPart(text="你" * 4), TextContentPart(text="你" * 5)],
+            )
+        ]
+
+        assert (await gateway.chat_by_role("chat", fit)).content == "回复内容"
+        assert (await gateway.chat_by_role("chat", with_image)).content == "回复内容"
+        with pytest.raises(BusinessException) as exc_info:
+            await gateway.chat_by_role("chat", one_over)
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert exc_info.value.details == {
+            "prompt_tokens": 9,
+            "max_tokens": 8,
+            "max_context_length": 16,
+            "model": "test-model",
+        }
+        assert len(captured) == 2
+    finally:
+        await manager.stop()

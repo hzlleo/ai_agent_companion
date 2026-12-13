@@ -33,8 +33,10 @@
                              第 C 回合时，1 <= C - F <= cooldown_turns
                              即拒绝（注入后 N 个组装回合内不可再注入，
                              第 N+1 回合解禁；=0 恒过门）
-    ⑦ token 预算装箱         候选按渲染序累计 estimate_text_tokens；
-                             首条超预算即截止（其后非 constant 候选不再
+    ⑦ token 预算装箱         候选按渲染序累计 core.text_tokens 的
+                             estimate_text_tokens 估算（估算器之家在
+                             core——chat / llm 两域同向消费）；首条超
+                             预算即截止（其后非 constant 候选不再
                              评估——既有预算耗尽语义）；constant 不占预算
 
 渲染序（DECIDE 的精确裁定，文档化锁定）：条目恒渲染在 position 决定的
@@ -68,6 +70,7 @@ from typing import Final
 
 from pydantic import BaseModel, Field
 
+from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.persona.chara_card import (
     CharaBookEntryModel,
     CharaBookPosition,
@@ -80,55 +83,11 @@ __all__ = [
     "WorldBookTurnStateModel",
     "WorldBookSelectionResult",
     "select_world_book_entries",
-    "estimate_text_tokens",
 ]
+
 
 #: 递归扩展跳数上限（全局：跳 1 + 跳 2；跳 2 入选条目正文不再入面）。
 RECURSION_HOP_CAP: Final[int] = 2
-
-
-# ---------------------------------------------------------------------------
-# token 近似估算（无 tokenizer——结构性预算的确定性估算）
-# ---------------------------------------------------------------------------
-
-
-def _is_cjk_char(ch: str) -> bool:
-    """判断字符是否属于 CJK 表意 / 注音 / 全角区段（1 字 ≈ 1 token）。
-
-    Args:
-        ch: 单字符。
-
-    Returns:
-        属于 CJK 相关区段返回 True。
-    """
-    code = ord(ch)
-    return (
-        0x3000 <= code <= 0x30FF  # CJK 标点 + 假名
-        or 0x3400 <= code <= 0x4DBF  # CJK 扩展 A
-        or 0x4E00 <= code <= 0x9FFF  # CJK 统一表意
-        or 0xF900 <= code <= 0xFAFF  # CJK 兼容表意
-        or 0xFF00 <= code <= 0xFFEF  # 全角形式
-    )
-
-
-def estimate_text_tokens(text: str) -> int:
-    """粗估文本 token 数（无 tokenizer 的确定性近似）。
-
-    估算规则（本工程约定）：CJK 区段字符按 1 token/字计；其余字符按
-    4 字符 ≈ 1 token 计（拉丁 BPE 经验值）。世界书 ``token_budget``
-    与组装结果观测均消费本估算——同一文本恒同值（无随机性）。
-
-    Args:
-        text: 待估文本。
-
-    Returns:
-        近似 token 数（非空文本至少 1）。
-    """
-    if not text:
-        return 0
-    cjk = sum(1 for ch in text if _is_cjk_char(ch))
-    other = len(text) - cjk
-    return cjk + (other + 3) // 4
 
 
 # ---------------------------------------------------------------------------

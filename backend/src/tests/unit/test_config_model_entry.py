@@ -12,8 +12,180 @@ from packages.harness.config.model_entry import (
     parse_model_entry,
     resolve_api_key,
 )
+from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import LlmConfig, MultimodalFallbackConfig
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.llm.limits import chat_compose_floor
+from packages.harness.llm.route_policy_models import RouteConditionModel, RoutePolicyModel
+
+#: R4 拒绝消息点名的条目名（模块常量——断言只引用名字，不重写实现文案）。
+_FLOOR_GUARD_ENTRY: str = "floor-guard"
+
+
+def _chat_entry_named(name: str, max_input_tokens: int) -> LlmModelEntry:
+    """声明 chat 角色的条目（输入帽可指定——R4 地板判定的载体）。"""
+    return parse_model_entry(
+        {
+            "name": name,
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": 131072,
+            "max_input_tokens": max_input_tokens,
+            "max_output_tokens": 8192,
+            "roles": ["chat"],
+        }
+    )
+
+
+async def test_a_chat_entry_at_the_compose_floor_is_refused_by_its_name() -> None:
+    """R4：声明 chat 且输入帽恰在组装地板的条目被容器拒绝，消息点名条目与地板。"""
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(
+            models=[_chat_entry_named(_FLOOR_GUARD_ENTRY, chat_compose_floor())],
+            role_bindings={},
+        )
+    message = str(exc_info.value)
+    assert _FLOOR_GUARD_ENTRY in message
+    assert str(chat_compose_floor()) in message
+
+
+async def test_a_chat_entry_above_the_compose_floor_passes() -> None:
+    """R4：声明 chat 且输入帽高于地板的条目照常通过（地板只拒等于与低于）。"""
+    parsed = LlmConfig(
+        models=[_chat_entry_named("above-floor", chat_compose_floor() + 1)],
+        role_bindings={},
+    )
+    assert parsed.models[0].max_input_tokens == chat_compose_floor() + 1
+
+
+async def test_a_non_chat_entry_below_the_floor_passes() -> None:
+    """R4：非 chat 条目不受地板约束（embed 条目小输入帽照常注册）。"""
+    entry = parse_model_entry(
+        {
+            "name": "small-embed",
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": 8192,
+            "max_input_tokens": 8192,
+            "max_output_tokens": 0,
+            "roles": ["embed"],
+        }
+    )
+    parsed = LlmConfig(models=[entry], role_bindings={"embed": "small-embed"})
+    assert parsed.models[0].max_input_tokens == 8192
+
+
+async def test_an_entry_bound_to_chat_without_declaring_it_is_refused() -> None:
+    """R4：未声明 chat 但被 role_bindings 绑定到 chat 的条目同受地板约束。"""
+    entry = parse_model_entry(
+        {
+            "name": "bound-only",
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": 131072,
+            "max_input_tokens": chat_compose_floor(),
+            "max_output_tokens": 8192,
+            "roles": [],
+        }
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(models=[entry], role_bindings={"chat": "bound-only"})
+    assert "bound-only" in str(exc_info.value)
+
+
+async def test_an_entry_targeted_by_a_chat_policy_is_refused() -> None:
+    """R4：chat 源策略的目标角色绑定到的条目同受地板约束。"""
+    entry = parse_model_entry(
+        {
+            "name": "policy-target",
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": 131072,
+            "max_input_tokens": chat_compose_floor(),
+            "max_output_tokens": 8192,
+            "roles": [],
+        }
+    )
+    policy = RoutePolicyModel(
+        name="night",
+        source_role="chat",
+        target_role="chat_night",
+        priority=10,
+        condition=RouteConditionModel(),
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(
+            models=[entry],
+            role_bindings={"chat_night": "policy-target"},
+            route_policies=[policy],
+        )
+    assert "policy-target" in str(exc_info.value)
+
+
+async def test_the_default_example_entries_pass_the_compose_floor() -> None:
+    """R4：default_models 的示例条目（含示例绑定与策略）全部通过地板规则。"""
+    parsed = LlmConfig(
+        models=[parse_model_entry(raw) for raw in LlmConfig.default_models()],
+        role_bindings=LlmConfig.default_role_bindings(),
+        route_policies=[
+            RoutePolicyModel.model_validate(raw)
+            for raw in LlmConfig.default_route_policies()
+        ],
+    )
+    assert parsed.models
+
+
+def _duplicate_entry(model: str, roles: list[str], max_input_tokens: int) -> LlmModelEntry:
+    """同名对的成员条目（``model`` 字段区分成员——断言据此指认受检的是哪一个）。"""
+    return parse_model_entry(
+        {
+            "name": "dup",
+            "base_url": "http://h/v1",
+            "model": model,
+            "max_context_length": 131072,
+            "max_input_tokens": max_input_tokens,
+            "max_output_tokens": 8192,
+            "roles": roles,
+        }
+    )
+
+
+async def test_duplicate_name_declaring_chat_is_judged_on_its_own_numbers() -> None:
+    """R4：同名条目逐条裁决——声明 chat 的条目按自己的输入帽受检，后者的数字不代其受检。"""
+    declaring = _duplicate_entry("m-declaring", ["chat"], chat_compose_floor() + 1)
+    follower = _duplicate_entry("m-follower", ["duty"], chat_compose_floor())
+    parsed = LlmConfig(models=[declaring, follower], role_bindings={})
+    assert parsed.models[0].max_input_tokens == chat_compose_floor() + 1
+    assert ModelResolver([declaring, follower]).resolve("chat") is declaring
+
+
+async def test_duplicate_name_refusal_names_the_declaring_entry_numbers() -> None:
+    """R4：声明 chat 的条目低于地板即拒——即便同名的后一条目高于地板；拒绝消息点名受检条目的两个数字。"""
+    declaring = _duplicate_entry("m-declaring", ["chat"], chat_compose_floor() - 1)
+    follower = _duplicate_entry("m-follower", ["duty"], chat_compose_floor() + 1)
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(models=[declaring, follower], role_bindings={})
+    message = str(exc_info.value)
+    assert "dup" in message
+    assert str(chat_compose_floor() - 1) in message
+    assert str(chat_compose_floor()) in message
+    assert ModelResolver([declaring, follower]).resolve("chat") is declaring
+
+
+async def test_a_bound_duplicate_name_is_judged_on_the_last_entry_only() -> None:
+    """R4：被绑到 chat 的名字按名字表取最后一个条目受检——前面条目的输入帽不参与。"""
+    below = _duplicate_entry("m-below", ["duty"], chat_compose_floor())
+    above = _duplicate_entry("m-above", ["duty"], chat_compose_floor() + 1)
+    parsed = LlmConfig(models=[below, above], role_bindings={"chat": "dup"})
+    assert parsed.role_bindings == {"chat": "dup"}
+    assert ModelResolver([below, above], {"chat": "dup"}).resolve("chat") is above
+
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(models=[above, below], role_bindings={"chat": "dup"})
+    message = str(exc_info.value)
+    assert "dup" in message
+    assert str(chat_compose_floor()) in message
+    assert ModelResolver([above, below], {"chat": "dup"}).resolve("chat") is below
 
 
 def _limits(**overrides: object) -> dict[str, object]:
@@ -512,9 +684,9 @@ async def test_binding_check_follows_the_last_of_duplicate_names() -> None:
             name="dup",
             base_url="http://h/v1",
             model="m-gen",
-            max_context_length=16384,
-            max_input_tokens=8192,
-            max_output_tokens=1024,
+            max_context_length=131072,
+            max_input_tokens=122880,
+            max_output_tokens=8192,
         ),
     ]
     parsed = LlmConfig(models=zero_then_generative, role_bindings={"chat": "dup"})
@@ -525,13 +697,13 @@ async def test_binding_check_follows_the_last_of_duplicate_names() -> None:
 
 
 def _generative_entry(name: str) -> LlmModelEntry:
-    """可生成的条目（最大输出大于 0）。"""
+    """可生成的条目（最大输出大于 0；能力字段满足 R4 组装地板——绑定 chat 合法）。"""
     return parse_model_entry(
         {
             "name": name,
             "base_url": "http://h/v1",
             "model": "m",
-            **_limits(max_context_length=8192, max_input_tokens=4096, max_output_tokens=1024),
+            **_limits(max_context_length=131072, max_input_tokens=122880, max_output_tokens=8192),
         }
     )
 

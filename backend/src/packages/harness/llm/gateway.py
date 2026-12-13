@@ -21,6 +21,19 @@
       例外：``VALIDATION_ERROR``（本地编程错误——空向量化输入 / 流式
       携带多模态内容分块等，未触达端点）在 ``entry_gate`` 之前拒绝且
       不计熔断失败——端点健康信号只反映真实传输结果；
+    - **每次请求携带 max_tokens（审计 A-1）**：chat / stream 请求经
+      :mod:`packages.harness.llm.limits` 的 ``limits_for_request`` 派生
+      ``max_tokens``——调用方显式值优先，缺省回落条目缺省参数，再回落
+      ``max_output_tokens``，永不越过输出帽；请求体因此恒携带该字段；
+    - **装不下的提示词在发送前拒绝**：预算派生后即做终检——
+      ``prompt_text_tokens(messages) + request_max_tokens`` 超过条目
+      ``max_context_length`` 时抛 ``VALIDATION_ERROR``（details 携带
+      prompt_tokens / max_tokens / max_context_length / model），发生
+      在日预算闸、client 构建与 entry_gate 之前，不计条目熔断失败——
+      此前 oversized 提示词被原样发出、以端点 400 的
+      ``LLM_CALL_FAILED`` 回到调用方；
+    - **纯预算查询**：:meth:`LlmGateway.resolve_limits` 按角色解析条目
+      并返回预算五数（不发送、不建 client——调用方装配前的能力查询面）；
     - **用量发射恒不阻断主调用**：记录器异常仅告警（用量是观测面，
       不是业务面）；
     - **上下文轴**：persona_id / request_id 显式参数优先，缺省读
@@ -69,6 +82,11 @@ from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.llm.client import LlmHttpClient
 from packages.harness.llm.intimate_models import IntimateChannelConfig
+from packages.harness.llm.limits import (
+    ContextBudgetModel,
+    limits_for_request,
+    prompt_text_tokens,
+)
 from packages.harness.llm.llm_models import (
     DEFAULT_PROMPT_LOGPROBS,
     DEFAULT_TOP_LOGPROBS,
@@ -269,10 +287,15 @@ class LlmGateway:
         全 / 摘要缺失 / 等级不足）走原角色通道，请求字节不变。用量归属的
         ``purpose`` 恒为原角色用途。
 
+        请求恒携带 ``max_tokens``（审计 A-1：调用方值优先、条目缺省参数
+        补位、输出帽兜底、永不越过输出帽）；装不下的提示词（估算文本 +
+        ``max_tokens`` 超过条目上下文总长）在日预算闸与 entry_gate 之前
+        以 ``VALIDATION_ERROR`` 拒绝——不计条目熔断失败。
+
         Args:
             role: 模型角色（chat / duty / dream / look_at / embed）。
             messages: 聊天消息序列（含 assistant 工具调用轮 / tool 结果轮）。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文；无人格上下文则
                 用量记录 persona_id 为空——系统调用）。
             purpose: 用量用途覆盖（None = 角色名）。
@@ -291,13 +314,15 @@ class LlmGateway:
 
         Raises:
             BusinessException: 角色未绑定（``MODEL_NOT_FOUND``——仅在默认
-                通道路径可能发生）；条目熔断中（``LLM_REQUEST_FAILED``）；
-                传输失败（见 client 映射表——含 tool_calls arguments 非法
-                JSON）；亲密通道调用失败同语义上抛，不静默改走默认通道。
+                通道路径可能发生）；提示词装不下（``VALIDATION_ERROR``
+                ——发送前终检，details 含 prompt_tokens / max_tokens /
+                max_context_length / model，不计熔断失败）；条目熔断中
+                （``LLM_REQUEST_FAILED``）；传输失败（见 client 映射表
+                ——含 tool_calls arguments 非法 JSON）；亲密通道调用失败
+                同语义上抛，不静默改走默认通道。
         """
         resolved_purpose = purpose if purpose is not None else _role_value(role)
-        decision = self._evaluate_route(role, intimacy_level, resolved_purpose)
-        entry = self._resolve_role(decision.effective_role)
+        entry = self._resolve_entry(role, resolved_purpose, intimacy_level)
         return await self._chat_for_entry(
             entry,
             messages,
@@ -324,12 +349,15 @@ class LlmGateway:
         """按角色流式调用（异步生成器——角色解析在首个迭代步发生）。
 
         条件路由与非流式同判据（``intimacy_level`` 输入、通道选择在本网关
-        完成）；命中时流式端点换用目标角色条目，增量块形态不变。
+        完成）；命中时流式端点换用目标角色条目，增量块形态不变。请求恒
+        携带 ``max_tokens``（审计 A-1，与非流式同规则）；装不下的提示词
+        在日预算闸与 entry_gate 之前以 ``VALIDATION_ERROR`` 拒绝（首个
+        迭代步抛出——异步生成器语义），不计条目熔断失败。
 
         Args:
             role: 模型角色。
             messages: 聊天消息序列。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途覆盖（None = 角色名）。
             request_id: 请求追踪 ID（None = 读请求上下文）。
@@ -343,13 +371,14 @@ class LlmGateway:
             BusinessException: 角色未绑定（``MODEL_NOT_FOUND``——仅默认
                 通道路径）；消息携带多模态内容分块（``VALIDATION_ERROR``
                 ——流式恒 content-only，门控前拒绝且不计条目熔断失败）；
-                条目熔断中（``LLM_REQUEST_FAILED``）；传输失败（首个迭代步
-                抛出——异步生成器语义；含流中段传输中断映射）；亲密通道
-                调用失败同语义上抛，不静默改走默认通道。
+                提示词装不下（``VALIDATION_ERROR``——发送前终检，details
+                含 prompt_tokens / max_tokens / max_context_length /
+                model，不计熔断失败）；条目熔断中（``LLM_REQUEST_FAILED``）；
+                传输失败（首个迭代步抛出——异步生成器语义；含流中段传输
+                中断映射）；亲密通道调用失败同语义上抛，不静默改走默认通道。
         """
         resolved_purpose = purpose if purpose is not None else _role_value(role)
-        decision = self._evaluate_route(role, intimacy_level, resolved_purpose)
-        entry = self._resolve_role(decision.effective_role)
+        entry = self._resolve_entry(role, resolved_purpose, intimacy_level)
         async for chunk in self._stream_for_entry(
             entry,
             messages,
@@ -362,8 +391,51 @@ class LlmGateway:
             yield chunk
 
     # ------------------------------------------------------------------
-    # 角色门面（embeddings）
+    # 角色门面（预算查询）
     # ------------------------------------------------------------------
+
+    def resolve_limits(
+        self,
+        role: ModelRole | str,
+        *,
+        purpose: str | None = None,
+        intimacy_level: int | None = None,
+        params: ChatRequestParams | None = None,
+    ) -> ContextBudgetModel:
+        """按角色解析条目并返回单次请求的预算五数（纯查询——不发送不建 client）。
+
+        条目裁决与 ``chat_by_role`` 完全同路（条件路由求值 → 生效角色解析
+        ——含策略命中 / 回落 / 未绑定语义）；预算按 :mod:`packages.harness.
+        llm.limits` 的 A-1 / A-2 派生——``request_max_tokens`` 为调用方
+        ``params``（与条目缺省参数合并后）的 ``max_tokens`` 截到输出帽，
+        ``input_budget_tokens`` 为 ``min(max_input, max_context − request_
+        max_tokens)``。纯查询面：装配前能力核对、调用方预算预估——不发
+        请求、不建传输 client、不触条目熔断与日预算闸。
+
+        Args:
+            role: 模型角色。
+            purpose: 用量用途覆盖（None = 角色名——与发送链同一裁决输入，
+                影响用途条件的路由命中）。
+            intimacy_level: 本轮关系摘要的亲密等级（0-3；None = 摘要不可用
+                ——与发送链同一判据）。
+            params: 调用方采样参数（None = 只看条目缺省与输出帽）。
+
+        Returns:
+            预算五数（条目三能力字段 + A-1 / A-2 派生两数）。
+
+        Raises:
+            BusinessException: 角色未绑定（``MODEL_NOT_FOUND``——与
+                ``chat_by_role`` 同语义同错误）。
+        """
+        resolved_purpose = purpose if purpose is not None else _role_value(role)
+        entry = self._resolve_entry(role, resolved_purpose, intimacy_level)
+        budget, _carried = limits_for_request(
+            entry.max_context_length,
+            entry.max_input_tokens,
+            entry.max_output_tokens,
+            self._merge_entry_default_params(entry, params),
+        )
+        return budget
 
     async def embed_by_role(
         self,
@@ -465,12 +537,15 @@ class LlmGateway:
         """按显式条目非流式调用（跳过角色解析；回退链消费面；含工具面）。
 
         全链：wire 构建 → entry_gate（熔断 + 信号量）→ client.chat →
-        用量发射（成功 / 失败均落账）。
+        用量发射（成功 / 失败均落账）。请求恒携带 ``max_tokens``（审计
+        A-1：调用方值优先、条目缺省参数补位、输出帽兜底、永不越过输出
+        帽）；装不下的提示词在 entry_gate 之前以 ``VALIDATION_ERROR``
+        拒绝（不计条目熔断失败——与非流式角色链同一终检）。
 
         Args:
             entry: 模型条目（注册表条目或回退链条目）。
             messages: 聊天消息序列（含 assistant 工具调用轮 / tool 结果轮）。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途（chat / duty / dream / look_at / embed /
                 tts / asr / tool；usage 域枚举校验）。
@@ -482,9 +557,11 @@ class LlmGateway:
             归一响应（content 与 tool_calls 可并存）。
 
         Raises:
-            BusinessException: 条目熔断中（``LLM_REQUEST_FAILED``，details
-                含冷却剩余毫秒）；传输失败（见 client 映射表——含
-                tool_calls arguments 非法 JSON）。
+            BusinessException: 提示词装不下（``VALIDATION_ERROR``——发送前
+                终检，details 含 prompt_tokens / max_tokens /
+                max_context_length / model，不计熔断失败）；条目熔断中
+                （``LLM_REQUEST_FAILED``，details 含冷却剩余毫秒）；传输
+                失败（见 client 映射表——含 tool_calls arguments 非法 JSON）。
         """
         return await self._chat_for_entry(
             entry,
@@ -516,12 +593,15 @@ class LlmGateway:
         条目直连与条件路由目标共用同一条传输链：wire 构建（密钥覆盖时直接
         用路由目标凭据，不回落全局密钥）→ entry_gate（熔断 + 信号量）→
         client.chat → 用量发射；条目 ``default_params`` 只补齐调用方未设置
-        的采样字段。
+        的采样字段。合并后经 :mod:`packages.harness.llm.limits` 派生请求
+        预算：请求恒携带 ``max_tokens``（审计 A-1），装不下的提示词在日
+        预算闸、client 构建与 entry_gate 之前以 ``VALIDATION_ERROR`` 拒绝
+        （不计条目熔断失败）。
 
         Args:
             entry: 模型条目（池键 / 用量归属面）。
             messages: 聊天消息序列。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途。
             request_id: 请求追踪 ID（None = 读请求上下文）。
@@ -534,12 +614,21 @@ class LlmGateway:
             归一响应（content 与 tool_calls 可并存）。
 
         Raises:
-            BusinessException: 条目熔断中（``LLM_REQUEST_FAILED``）；传输
-                失败（见 client 映射表）。
+            BusinessException: 提示词装不下（``VALIDATION_ERROR``——发送前
+                终检，details 含 prompt_tokens / max_tokens /
+                max_context_length / model，不计熔断失败）；条目熔断中
+                （``LLM_REQUEST_FAILED``）；传输失败（见 client 映射表）。
         """
         resolved_persona = persona_id if persona_id is not None else persona_id_var.get()
         resolved_request_id = request_id if request_id is not None else request_id_var.get()
         effective_params = self._merge_entry_default_params(entry, params)
+        limits, effective_params = limits_for_request(
+            entry.max_context_length,
+            entry.max_input_tokens,
+            entry.max_output_tokens,
+            effective_params,
+        )
+        self._refuse_overflow(entry, messages, limits)
         await self._enforce_daily_budget(resolved_persona)
         client = self._build_client(entry, wire_api_key=wire_api_key)
         entry_pool = self._require_entry_pool()
@@ -604,6 +693,76 @@ class LlmGateway:
         if entry is not None:
             return entry
         return resolver.resolve(role)
+
+    def _resolve_entry(
+        self,
+        role: ModelRole | str,
+        resolved_purpose: str,
+        intimacy_level: int | None,
+    ) -> LlmModelEntry:
+        """裁决本轮生效条目（条件路由求值 → 生效角色解析——角色链单一入口）。
+
+        ``chat_by_role`` / ``stream_by_role`` / :meth:`resolve_limits` 共用：
+        先按策略与内置亲密通道求值生效角色，再解析为条目。``purpose`` 由
+        调用方先归一（显式覆盖或角色名）后传入——求值与日志使用同一值。
+
+        Args:
+            role: 本轮原角色。
+            resolved_purpose: 已归一的调用用途（对话类型维度输入）。
+            intimacy_level: 本轮关系摘要的亲密等级（0-3；None = 摘要不可用）。
+
+        Returns:
+            本轮承接请求的模型条目。
+
+        Raises:
+            BusinessException: 生效角色未绑定（``MODEL_NOT_FOUND``——含
+                禁止回落的策略路径）。
+        """
+        decision = self._evaluate_route(role, intimacy_level, resolved_purpose)
+        return self._resolve_role(decision.effective_role)
+
+    @staticmethod
+    def _refuse_overflow(
+        entry: LlmModelEntry,
+        messages: Sequence[ChatMessageModel],
+        limits: ContextBudgetModel,
+    ) -> None:
+        """发送前终检：估算文本 + ``max_tokens`` 超过上下文总长即拒绝。
+
+        判据（锁定）：``prompt_text_tokens(messages) + request_max_tokens
+        > max_context_length``——估算文本（字符串内容整体 / 文本分块累计，
+        图片不计）加本次生成预留仍装不下即拒。发生在日预算闸、client 构建
+        与 entry_gate 之前：不触达端点、不计条目熔断失败（提示词装不下是
+        调用方输入的形状问题，不是端点健康信号）。
+
+        Args:
+            entry: 承接请求的模型条目（details 的 model 来源）。
+            messages: 聊天消息序列。
+            limits: 本轮请求的预算五数（A-1 / A-2 派生产物）。
+
+        Raises:
+            BusinessException: ``VALIDATION_ERROR``——details 携带
+                ``prompt_tokens`` / ``max_tokens`` / ``max_context_length``
+                / ``model``。
+        """
+        prompt_tokens = prompt_text_tokens(messages)
+        if prompt_tokens + limits.request_max_tokens <= limits.max_context_length:
+            return
+        raise BusinessException(
+            code=ErrorCode.VALIDATION_ERROR,
+            message=(
+                "提示词超出模型上下文：prompt_tokens="
+                f"{prompt_tokens} + max_tokens={limits.request_max_tokens}"
+                f" > max_context_length={limits.max_context_length}"
+                f"（model={entry.model}）"
+            ),
+            details={
+                "prompt_tokens": prompt_tokens,
+                "max_tokens": limits.request_max_tokens,
+                "max_context_length": limits.max_context_length,
+                "model": entry.model,
+            },
+        )
 
     def _require_pool_manager(self) -> PoolManager:
         """取池管理器（注入优先；缺省全局单例；未装配 fail loud）。"""
@@ -798,12 +957,15 @@ class LlmGateway:
 
         用量聚合：末块携带 usage（include_usage 声明）时以其为准；
         其余以零用量落账（调用计数 + 时延仍有观测价值）。消费方提前
-        终止（GeneratorExit）不落账——无终态结果（文档化决策）。
+        终止（GeneratorExit）不落账——无终态结果（文档化决策）。请求恒
+        携带 ``max_tokens``（审计 A-1，与非流式同规则）；装不下的提示词
+        在日预算闸、client 构建与 entry_gate 之前以 ``VALIDATION_ERROR``
+        拒绝（首个迭代步抛出——异步生成器语义，不计条目熔断失败）。
 
         Args:
             entry: 模型条目（池键 / 用量归属面）。
             messages: 聊天消息序列。
-            params: 采样参数（None = 端点默认）。
+            params: 采样参数（None = 条目缺省参数；``max_tokens`` 恒被补齐——调用方值优先、条目缺省补位、``max_output_tokens`` 兜底；端点默认只作用于仍未设置的字段）。
             persona_id: 人格 ID（None = 读请求上下文）。
             purpose: 用量用途。
             request_id: 请求追踪 ID（None = 读请求上下文）。
@@ -813,6 +975,13 @@ class LlmGateway:
         resolved_persona = persona_id if persona_id is not None else persona_id_var.get()
         resolved_request_id = request_id if request_id is not None else request_id_var.get()
         effective_params = self._merge_entry_default_params(entry, params)
+        limits, effective_params = limits_for_request(
+            entry.max_context_length,
+            entry.max_input_tokens,
+            entry.max_output_tokens,
+            effective_params,
+        )
+        self._refuse_overflow(entry, messages, limits)
         await self._enforce_daily_budget(resolved_persona)
         client = self._build_client(entry, wire_api_key=wire_api_key)
         entry_pool = self._require_entry_pool()

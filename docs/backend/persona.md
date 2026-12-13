@@ -250,8 +250,9 @@ PUT /{id}/states/{layer}（layer ∈ {M, S}；PersonaStateUpsertDTO：state JSON
                         消耗一次 rng.random() < p 判定；消耗序 = 渲染序
 ⑥ 冷却门（回合状态）     上次注入第 F 回合、当前第 C 回合时
                         1 <= C - F <= cooldown_turns 即拒（第 N+1 回合解禁）
-⑦ token 预算装箱        渲染序累计 estimate_text_tokens；首条超预算即
-                        截止（其后非 constant 候选不再评估）
+⑦ token 预算装箱        渲染序累计 core.text_tokens 估算器
+                        （estimate_text_tokens——估算器之家在 core）；
+                        首条超预算即截止（其后非 constant 候选不再评估）
 ```
 
 渲染序（精确裁定）：条目恒渲染在 `position` 决定的段内（`before_char` 段在人格正典前 / `after_char` 段在后——段位语义不变，prompt 模板字节零改动）；段内按 **`(depth 降序, insertion_order 升序, 条目索引升序)`**。`depth` 语义是「距对话末尾的近因深度」（0 = 最贴近末条消息）：世界书条目渲染于角色定义段，故 depth 落位为段内深度槽——0 为段尾槽（紧邻其后渲染的对话历史一侧），值越大越靠段首。**兼容保证**：既有卡片全部条目缺省 `depth=4`（同槽）→ 段内退化为纯 `insertion_order` 升序 = 既有行为逐字节一致。

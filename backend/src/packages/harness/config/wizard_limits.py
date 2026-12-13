@@ -23,12 +23,14 @@ CLI 交互输出（``print`` / ``input`` 例外与 ``wizard.py`` 同口径）；
 预检，models 与回退链两级同规则——无名条目 / 角色面被拒 / 校验失败落在
 问询够不着的位置均不进入问询；占位值自身引发的规则违反按可修复放行）
 → 每个缺口条目按补齐后的形态原位复判（回填只问缺项、改不了已有数值：
-缺的最大输出依次以 0 与最小可生成值（条目缺省 ``max_tokens``，未设置时
-1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位数与补齐后
-输入 + 输出之和中的较大者——首个被加载器接受的候选即放行，全部候选被
-拒即以最后一个候选的原因拒绝——最后一个候选能生成，它被拒只会是求和
-规则（输入 + 输出超过上下文）；输出已有时候选唯一，原因就是它被拒的那
-条规则）。裁决不打印、不查端点、不问询、不写
+缺的最大输出依次以 0 与最小可生成值（条目缺省 ``max_tokens``，未设置
+时 1）为候选拷贝、缺的最大输入取 1（承接 chat 的条目取组装地板 + 1）、缺
+的最大上下文取足够大占位数与补齐后输入 + 输出之和中的较大者——首个被加
+载器接受的候选即放行，全部候选被拒即以最后一个候选的原因拒绝——最后
+一个候选能生成，它被拒或是求和规则（输入 + 输出超过上下文），或是组装
+地板规则（承接 chat 的条目在册的最大输入不高于地板——回填改不了在册
+的数值）；输出已有时候选唯一，原因就是它被拒的那条规则）。裁决不打印、
+不查端点、不问询、不写
 任何文件、不区分模式；另两个入口：:func:`judge_back_fill_text`（向导裁决
 「将要写盘的渲染文本」）与 :func:`judge_back_fill_file`（裁决盘上文件——
 读不了 / 解析不了一律拒绝）。
@@ -91,10 +93,14 @@ from packages.harness.config.model_entry import (
     binding_target,
     parse_model_entry,
 )
-from packages.harness.config.models import LlmEndpointConfig
+from packages.harness.config.models import (
+    LlmEndpointConfig,
+    chat_bound_entry_names,
+)
 from packages.harness.config.wizard_ui import _print_info
 from packages.harness.core.errors import BusinessException
 from packages.harness.core.time_utils import now_ms
+from packages.harness.llm.limits import chat_compose_floor
 from packages.harness.llm.llm_models import ChatRequestParams
 from packages.harness.llm.model_catalog import (
     CatalogOutcome,
@@ -728,30 +734,44 @@ def _output_candidates(raw_entry: dict[str, object]) -> list[object]:
 
 
 def _filled_copy(
-    gap: EntryLimitsGap, raw_entry: dict[str, object], output_tokens: object
+    gap: EntryLimitsGap,
+    raw_entry: dict[str, object],
+    output_tokens: object,
+    *,
+    serves_chat: bool,
 ) -> dict[str, object]:
     """缺口条目的补齐拷贝（原位复判用——候选拷贝按补齐后的形态受检）。
 
-    已有数值原样保留；缺的最大输入取 1，缺的最大输出取 ``output_tokens``
-    （候选值——见 :func:`_output_candidates`），缺的最大上下文取
-    :data:`_IN_PLACE_CONTEXT_PLACEHOLDER` 与补齐后输入 + 输出之和中的
-    较大者（和按条目模型同一方式整型化——预检已过，不会失败）——只补
-    缺项。于是只读已有数值的规则（输出为 0 的三条：仅限 embed 专用 /
+    已有数值原样保留；缺的最大输入取 1，但承接 chat 的条目取
+    ``chat_compose_floor() + 1``——地板规则禁止承接 chat 的条目拿不高于
+    地板的输入帽，占位 1 会让原位复判把每一个缺输入的 chat 缺口条目都判
+    成「补不上」而拒绝问询，而那恰是回填存在的流程；地板 + 1 是运维本可
+    给出的值，拷贝据此受检，不改变问询只补缺项的语义。缺的最大输出取
+    ``output_tokens``（候选值——见 :func:`_output_candidates`），缺的最大
+    上下文取 :data:`_IN_PLACE_CONTEXT_PLACEHOLDER` 与补齐后输入 + 输出之
+    和中的较大者（和按条目模型同一方式整型化——预检已过，不会失败）——
+    只补缺项。于是只读已有数值的规则（输出为 0 的三条：仅限 embed 专用 /
     不得绑定生成角色 / 回退链条目必须能够生成；条目级缺省 ``max_tokens``
-    不得超过最大输出）与补齐数值之间的求和规则，按补齐后的形态受检；
-    上下文缺项时取较大者恒 ≥ 输入 + 输出，求和规则恒有解，不会误判。
+    不得超过最大输出）、组装地板规则与补齐数值之间的求和规则，按补齐后
+    的形态受检；上下文缺项时取较大者恒 ≥ 输入 + 输出，求和规则恒有解，
+    不会误判。
 
     Args:
         gap: 缺项记录。
         raw_entry: 缺口条目原始 dict。
-        output_tokens: 缺的最大输出取的候选值（输出已有时不读该参数）。
+        output_tokens: 缺的最大输出取的候选值（候选值——见
+            :func:`_output_candidates`）。
+        serves_chat: 该条目是否承接 chat（缺的最大输入据此取地板 + 1 或 1
+            ——判定口径见 :func:`_fill_refusal`：自身 roles 声明 chat，或
+            它是 ``llm.models`` 中其名字的最后一个条目且该名字被
+            :func:`chat_bound_entry_names` 点名）。
 
     Returns:
         补齐后的拷贝。
     """
     filled = dict(raw_entry)
     if "max_input_tokens" in gap.missing:
-        filled["max_input_tokens"] = 1
+        filled["max_input_tokens"] = chat_compose_floor() + 1 if serves_chat else 1
     if "max_output_tokens" in gap.missing:
         filled["max_output_tokens"] = output_tokens
     if "max_context_length" in gap.missing:
@@ -772,13 +792,23 @@ def _fill_refusal(
 ) -> str | None:
     """单个缺口条目的候选补齐裁决（首个被加载器接受的候选即放行）。
 
-    逐候选构建补齐拷贝（:func:`_filled_copy`）并以
-    :func:`_fault_outside_gaps` 原位裁决：首个候选被接受（返回 None）即
-    该条目存在问询可能补上的数值，搜索以 None 结束；全部候选被拒即条目
-    已有的数值排除了任何应答，返回**最后一个**候选的原因——输出缺项时
-    候选依次为 0 与最小可生成值，最后一个候选能生成，它被拒只会是求和
-    规则（输入 + 输出超过上下文）；输出已有时候选唯一，原因就是它被拒的
-    那条规则。
+    先从原始数据裁决该条目是否承接 chat：它自身的 ``roles`` 声明 chat
+    （经 ``getattr(role, "value", role)`` 同形比较），或其名字（经
+    :func:`binding_target` 去空白）在 :func:`chat_bound_entry_names` 的
+    点名集合里——同名条目逐条裁决，声明面读自己的 ``roles``，绑定面由
+    名字表的最后一个条目兑现。缺 ``name`` / ``roles`` 或形态非法按宽容
+    口径处理——非字符串名字与不可迭代的 roles 不参与判定；
+    ``role_bindings`` / ``route_policies`` 缺席或非 mapping / 非 list 时
+    不经绑定面点名，条目只有自身 roles 声明 chat 才算承接。再逐候选构建
+    补齐拷贝（:func:`_filled_copy`——承接 chat 的条目缺的最大输入取地板
+    + 1，其余取 1：占位 1 会被地板规则拒绝，把问询可以补上的 chat 缺口
+    条目误判成不可修复）并以 :func:`_fault_outside_gaps` 原位裁决：首个
+    候选被接受（返回 None）即该条目存在问询可能补上的数值，搜索以 None
+    结束；全部候选被拒即条目已有的数值排除了任何应答，返回**最后一个**
+    候选的原因——输出缺项时候选依次为 0 与最小可生成值，最后一个候选能
+    生成，它被拒或是求和规则（输入 + 输出超过上下文），或是组装地板规则
+    （承接 chat 的条目在册的最大输入不高于地板——回填改不了在册的数
+    值）；输出已有时候选唯一，原因就是它被拒的那条规则。
 
     Args:
         data: config.yaml 顶层 mapping（``llm`` 段必须已是 mapping）。
@@ -790,13 +820,49 @@ def _fill_refusal(
     Returns:
         全部候选被拒时的原因文本（None = 存在被接受的候选——问询可继续）。
     """
+    raw_llm_section = data.get(LLM_SECTION_KEY)
+    llm_section = raw_llm_section if isinstance(raw_llm_section, dict) else {}
+    raw_bindings = llm_section.get("role_bindings")
+    bindings = raw_bindings if isinstance(raw_bindings, Mapping) else {}
+    raw_policies = llm_section.get("route_policies")
+    chat_targets: list[object] = []
+    if isinstance(raw_policies, list):
+        for policy in raw_policies:
+            if isinstance(policy, dict) and policy.get("source_role") == "chat":
+                chat_targets.append(policy.get("target_role"))
+    raw_roles = raw_entry.get("roles")
+    roles: list[object] = list(raw_roles) if isinstance(raw_roles, list) else []
+    bound_names = chat_bound_entry_names(bindings, chat_targets)
+    raw_name = raw_entry.get("name")
+    # 绑定面由名字表的最后一个条目兑现（resolver 的 by_name 同一口径——
+    # 后者覆盖前者）：models 逐成员记录每个名字的最后承载者身份，非
+    # mapping 成员与非字符串名字不参与；models 非 list 时没有名字表，
+    # 绑定面不点名任何条目。
+    last_of_name: dict[str, int] = {}
+    raw_models = llm_section.get("models")
+    if isinstance(raw_models, list):
+        for member in raw_models:
+            if not isinstance(member, dict):
+                continue
+            member_name = member.get("name")
+            if isinstance(member_name, str):
+                last_of_name[binding_target(member_name)] = id(member)
+    serves_chat = any(getattr(role, "value", role) == "chat" for role in roles) or (
+        isinstance(raw_name, str)
+        and last_of_name.get(binding_target(raw_name)) == id(raw_entry)
+        and binding_target(raw_name) in bound_names
+    )
     refusal: str | None = None
     for candidate in _output_candidates(raw_entry):
         refusal = _fault_outside_gaps(
             data,
             gap_pairs,
             config_path,
-            {id(raw_entry): _filled_copy(gap, raw_entry, candidate)},
+            {
+                id(raw_entry): _filled_copy(
+                    gap, raw_entry, candidate, serves_chat=serves_chat
+                )
+            },
         )
         if refusal is None:
             return None
@@ -908,11 +974,12 @@ def judge_back_fill(
     :func:`_pre_check_unfixable_reason`——任一条目不可修复即拒绝）；每个
     缺口条目再按补齐后的形态原位复判——回填只问缺项、改不了已有数值：
     缺的最大输出依次以 0 与最小可生成值（条目缺省 ``max_tokens``，未设置
-    时 1）为候选拷贝、缺的最大输入取 1、缺的最大上下文取足够大占位数与
-    补齐后输入 + 输出之和中的较大者，首个被加载器接受的候选即放行；全部
-    候选被拒即以最后一个候选的原因拒绝——最后一个候选能生成，它被拒只会
-    是求和规则（输入 + 输出超过上下文）；输出已有时候选唯一，原因就是它
-    被拒的那条规则。
+    时 1）为候选拷贝、缺的最大输入取 1（承接 chat 的条目取组装地板 + 1）、
+    缺的最大上下文取足够大占位数与补齐后输入 + 输出之和中的较大者，首个
+    被加载器接受的候选即放行；全部候选被拒即以最后一个候选的原因拒绝——
+    最后一个候选能生成，它被拒或是求和规则（输入 + 输出超过上下文），或
+    是组装地板规则（承接 chat 的条目在册的最大输入不高于地板——回填改不
+    了在册的数值）；输出已有时候选唯一，原因就是它被拒的那条规则。
     全部通过即返回 ``ok=True``
     携带缺口清单：有缺口
     时 ``message`` 为空（问询可以开始），无缺口时 ``message`` 为「全部条目

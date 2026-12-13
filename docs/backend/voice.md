@@ -441,7 +441,7 @@ Content-Type: multipart/form-data
 | `VOICEPRINT_MIN_SAMPLE_DURATION_MS` | `1500` | 注册样本最短时长 |
 | `VOICEPRINT_MIN_VERIFY_DURATION_MS` | `1000` | 校验音频最短时长（短音频拒识） |
 | `VOICEPRINT_MIN_SAMPLE_RATE_HZ` | `8000` | 注册样本最低采样率 |
-| `VOICEPRINT_MAX_UPLOAD_BYTES` | `10485760` | 单样本字节上限（10MB 量级） |
+| `VOICEPRINT_MAX_UPLOAD_BYTES` | `10485760` | 单样本字节上限（10MB 量级）；上传 DTO 的 base64 **长度**帽按**生效**字节帽经 `llm/limits.py` 的 `base64_length_cap`（`4 × ceil(n / 3)`）在每次校验时派生——跟随本 env 键的部署覆盖，不再是代码默认在导入期的冻结值（解码与精确字节校验仍在服务层） |
 | `VOICEPRINT_MAX_BATCH_SAMPLES` | `20` | 单次注册请求样本条数上限 |
 | `VOICEPRINT_RETENTION_DAYS` | `365` | 样本与向量最长保存天数 |
 | `VOICEPRINT_STORAGE_DIR` | `data/voiceprints` | 样本文件落盘根目录 |

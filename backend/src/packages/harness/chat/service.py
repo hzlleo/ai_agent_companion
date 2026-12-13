@@ -365,13 +365,13 @@ from packages.harness.chat.prompts import (
 from packages.harness.chat.sentence_boundary import find_sentence_boundary
 from packages.harness.chat.world_book import (
     WorldBookSelectionResult,
-    estimate_text_tokens,
     select_world_book_entries,
 )
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.core import time_utils
 from packages.harness.core.dtos import PageResponse
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.database.session import session_scope
 from packages.harness.emotion.service import EmotionService
 from packages.harness.intent.intent_models import IntentMatchModel, PersonaNaming
@@ -427,7 +427,6 @@ __all__ = [
     "CHAT_TOOL_STEP_CAP",
     "compose_messages",
     "compose_for_generation",
-    "estimate_text_tokens",
     "derive_relationship_summary",
 ]
 

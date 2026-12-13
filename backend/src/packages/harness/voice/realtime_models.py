@@ -37,6 +37,8 @@ from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_valid
 from pydantic_core import PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from packages.harness.llm.limits import base64_length_cap
+
 __all__ = [
     "REALTIME_PROTOCOL_VERSION",
     "REALTIME_AUDIO_CHUNK_MAX_BYTES",
@@ -91,11 +93,12 @@ _MIN_AUDIO_BYTES: int = 2
 #: 在「单块上传延迟」与「协议层内存上界」之间取整：默认 100ms 帧仅 3.2 KiB，
 #: 即使客户端按秒批量上传（32 KiB）也留有一倍余量。
 REALTIME_AUDIO_CHUNK_MAX_BYTES: int = 64 * 1024
-#: 上述字节上限对应的 base64 字符长度上限（``4 * ceil(n / 3)``）——字段级
-#: 前置拒绝，避免对明显超大的字符串做完整解码。该长度只是必要条件：长度
-#: 达标但解码后越界（例如 87384 字符无填充时解码为 65538 字节）仍由字段
-#: 校验器精确拒绝。
-REALTIME_AUDIO_CHUNK_MAX_BASE64_CHARS: int = 4 * ((REALTIME_AUDIO_CHUNK_MAX_BYTES + 2) // 3)
+#: 上述字节上限对应的 base64 字符长度上限（经 ``base64_length_cap``——
+#: ``4 * ceil(n / 3)``，与声纹 / 表情包 DTO 同一公共公式，见
+#: ``llm/limits.py``）——字段级前置拒绝，避免对明显超大的字符串做完整
+#: 解码。该长度只是必要条件：长度达标但解码后越界（例如 87384 字符无
+#: 填充时解码为 65538 字节）仍由字段校验器精确拒绝。
+REALTIME_AUDIO_CHUNK_MAX_BASE64_CHARS: int = base64_length_cap(REALTIME_AUDIO_CHUNK_MAX_BYTES)
 #: 音频块超限的校验错误类型标识（字段校验器抛出；上行分派据此把超限与
 #: 其它协议错误区分开——独立指标计数与针对性提示文案）。
 AUDIO_CHUNK_TOO_LARGE_ERROR_TYPE: str = "audio_chunk_too_large"

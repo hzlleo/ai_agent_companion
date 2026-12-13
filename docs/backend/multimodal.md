@@ -295,7 +295,7 @@ GET /api/v1/stickers/12/file
 |---|---|---|
 | `STICKER_ENABLED` | `false` | 表情包库总闸（关闭时 API 409、通道桥不装配） |
 | `STICKER_STORAGE_DIR` | `data/stickers` | 文件落盘根目录 |
-| `STICKER_MAX_UPLOAD_BYTES` | `5242880` | 单文件字节上限（5MB 量级） |
+| `STICKER_MAX_UPLOAD_BYTES` | `5242880` | 单文件字节上限（5MB 量级）；上传 DTO 的 base64 **长度**帽按**生效**字节帽经 `llm/limits.py` 的 `base64_length_cap`（`4 × ceil(n / 3)`）在每次校验时派生——跟随本 env 键的部署覆盖，不再是代码默认在导入期的冻结值（解码与精确字节校验仍在服务层） |
 | `STICKER_MAX_TAGS` | `8` | 单条标签数上限 |
 | `STICKER_TAG_MAX_LENGTH` | `24` | 单个标签最长字符数 |
 | `STICKER_DESCRIPTION_MAX_LENGTH` | `500` | 描述最长字符数 |

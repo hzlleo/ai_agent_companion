@@ -1121,3 +1121,25 @@ async def test_llm_section_container_failure_names_the_place_and_the_rule() -> N
     assert isinstance(reason, str)
     assert reason == "role_bindings.chat: Input should be a valid string"
     assert "input_value" not in "".join(traceback.format_exception(exc_info.value))
+
+
+async def test_a_chat_entry_at_the_compose_floor_is_config_invalid(tmp_path: Path) -> None:
+    """R4 经加载器：chat 条目输入帽恰在组装地板 → CONFIG_INVALID，原因点名该条目。"""
+    from packages.harness.llm.limits import chat_compose_floor
+
+    payload = _sample_llm_payload()
+    llm_section = payload["llm"]
+    assert isinstance(llm_section, dict)
+    models = llm_section["models"]
+    assert isinstance(models, list)
+    assert isinstance(models[0], dict)
+    assert models[0]["name"] == "main"
+    models[0]["max_input_tokens"] = chat_compose_floor()
+    _write_config(tmp_path, yaml_payload=payload)
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    reason = exc_info.value.details["reason"]
+    assert isinstance(reason, str)
+    assert "main" in reason
+    assert str(chat_compose_floor()) in reason
