@@ -41,17 +41,18 @@
   终检不计条目熔断失败（提示词装不下是调用方输入的形状问题，不是端点
   健康信号）。估算口径：`core.text_tokens` 估算器——字符串内容整体计、
   文本分块累计 `TextContentPart.text`、图片分块不计（重图片请求仍可能被
-  端点拒绝，估算面如实不覆盖；chat 模板与工具包裹开销亦不计——按预算
-  裁剪属后续切片）；
+  端点拒绝，估算面如实不覆盖；chat 模板与工具包裹开销亦不计——由组装
+  的预算裁剪与工具循环的守卫另行预留）；
 - **纯预算查询** `gateway.resolve_limits(role, *, purpose=None,
   intimacy_level=None, params=None) -> ContextBudgetModel`：条目裁决与
   `chat_by_role` 完全同路（条件路由命中 / 回落 / 未绑定语义一致——未绑定
   角色抛同一个 `MODEL_NOT_FOUND`），返回该条目的预算五数；不发送请求、
-  不建 client、不触熔断与日预算闸。消费面（S1-b 起）：chat / duty / dream
-  三域在组装与每次发送前取预算——组装按它裁历史尾部
-  （`chat/compose_messages` 的 `budget` 关键字），两个工具循环与合规重试
-  按「输入预算 − `input_reserve_tokens`」守卫（`blank_oldest_tool_results`
-  清空最老工具结果），梦境按 `budget_candidate_cap` 截候选。
+  不建 client、不触熔断与日预算闸。消费面：chat 在每次组装前取预算（reply
+  按整个绑定工具面预留，流式回复不带工具面、预留为 0；`chat/service.py` 的
+  `compose_messages` 以 `budget` 关键字裁历史尾部），工具循环每次运行取一次、
+  合规重试前取一次——两个工具循环与合规重试在**每次发送前**按「输入预算 −
+  `input_reserve_tokens`」守卫（`blank_oldest_tool_results` 清空最老工具结果），
+  梦境在门控后取一次、按 `budget_candidate_cap` 截候选。
 
 条目输入帽的地板（R4）与两处配置面拒绝见
 [config.md](config.md)（`LlmConfig` 容器校验与 `build_intimate_entry`）。

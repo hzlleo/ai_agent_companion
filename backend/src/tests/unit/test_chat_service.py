@@ -851,17 +851,26 @@ async def test_direct_call_matcher_catches_attribute_and_module_level() -> None:
     assert _compose_message_call_sites(module_source) == ["<module>"]
 
 
+_CJK_DIGITS = "〇一二三四五六七八九"
+
+
+def _distinct_turn(prefix: str, index: int) -> str:
+    """构造以 ``prefix`` 与两位中文数字开头、恰 2000 个 CJK 字符的回合文本（各不相同，估算恰 2000 token）。"""
+    head = prefix + _CJK_DIGITS[index // 10] + _CJK_DIGITS[index % 10]
+    return head + "字" * (2000 - len(head))
+
+
 def _budget_state() -> ChatSessionStateModel:
-    """构造 65 回合预算状态（32 对 2000 字回合 + 当轮「在吗」；默认 64 窗口）。"""
+    """构造 65 回合预算状态（32 对各不相同的 2000 字回合 + 当轮「在吗」；默认 64 窗口）。"""
     state = ChatSessionStateModel(
         persona_id=7,
         persona_name="test-persona",
         display_name="测试人格",
         card=CharaCardModel(name="test-persona"),
     )
-    for _index in range(32):
-        state.append_turn(ChatMessageRole.USER, "字" * 2000)
-        state.append_turn(ChatMessageRole.ASSISTANT, "字" * 2000)
+    for index in range(32):
+        state.append_turn(ChatMessageRole.USER, _distinct_turn("问", index))
+        state.append_turn(ChatMessageRole.ASSISTANT, _distinct_turn("答", index))
     state.append_turn(ChatMessageRole.USER, "在吗")
     return state
 
@@ -897,7 +906,7 @@ def _budget_for(input_budget: int) -> ContextBudgetModel:
 async def test_compose_keeps_the_newest_history_tail_that_fits_the_room(
     input_budget: int, reserved: int, expected_messages: int, expected_dropped: int
 ) -> None:
-    """预算行：保留装得下的最新历史尾部——消息数与丢弃数成对落定。"""
+    """预算行：保留装得下的最新历史尾部——消息数与丢弃数成对落定，尾部逐条是会话最新的回合。"""
     state = _budget_state()
     assert len(state.turns) == 64
     result = compose_messages(
@@ -911,14 +920,23 @@ async def test_compose_keeps_the_newest_history_tail_that_fits_the_room(
     assert result.history_turns_dropped == expected_dropped
     assert result.history_turns_dropped + (len(result.messages) - 1) == 64
     assert result.messages[0].role == ChatMessageRole.SYSTEM
-    assert "在吗" in result.messages[-1].content
-    assert result.messages[-2].content == "字" * 2000
+    kept = result.messages[1:]
+    first_kept = 64 - len(kept)
+    assert all(
+        turn.content in message.content
+        for message, turn in zip(kept, state.turns[first_kept:], strict=True)
+    )
+    assert state.turns[first_kept - 1].content not in kept[0].content
+    assert "在吗" in kept[-1].content
 
 
 async def test_compose_keeps_the_current_turn_over_the_whole_budget() -> None:
-    """当轮超出整预算：仍保留当轮——其余回合全部丢弃。"""
+    """当轮本身大于整个输入预算：仍保留当轮——其余回合全部丢弃。"""
+    state = _budget_state()
+    state.append_turn(ChatMessageRole.USER, "字" * 2000)
+    assert len(state.turns) == 64
     result = compose_messages(
-        _budget_state(),
+        state,
         wrap_current_message=True,
         current_message_label=UNTRUSTED_LABEL_OWNER,
         budget=_budget_for(700),
@@ -928,7 +946,7 @@ async def test_compose_keeps_the_current_turn_over_the_whole_budget() -> None:
         ChatMessageRole.USER,
     ]
     assert result.history_turns_dropped == 63
-    assert "在吗" in result.messages[-1].content
+    assert "字" * 2000 in result.messages[-1].content
 
 
 async def test_compose_without_budget_trims_nothing() -> None:

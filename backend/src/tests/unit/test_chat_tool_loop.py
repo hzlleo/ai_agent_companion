@@ -441,9 +441,13 @@ class TestBudgetGuard:
                 message["content"] == TOOL_RESULT_BUDGET_MARKER for message in early
             )
             late = json.loads(captured[3].content)["messages"]
-            assert any(
-                message["content"] == TOOL_RESULT_BUDGET_MARKER for message in late
-            )
+            tool_contents = {
+                message["tool_call_id"]: message["content"]
+                for message in late
+                if message.get("role") == "tool"
+            }
+            assert tool_contents["call-1"] == TOOL_RESULT_BUDGET_MARKER
+            assert "搜" * 5000 in tool_contents["call-3"]
             kept_full = [
                 message
                 for message in json.loads(captured[4].content)["messages"]

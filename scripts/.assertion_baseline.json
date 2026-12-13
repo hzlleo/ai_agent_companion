@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12254,
+    "asserts": 12257,
     "raises": 923,
     "files": 257
   },
@@ -238,9 +238,9 @@
       "digest": "606b32685f2bd7578a20f08493e9018bfd97dde796d167e36381d7b2f61ae19f"
     },
     "backend/src/tests/unit/test_chat_service.py": {
-      "asserts": 125,
+      "asserts": 127,
       "raises": 7,
-      "digest": "2347996e84b8f1b673e42ef9c180be075ae136a3834679b5a63e7f221804dbb5"
+      "digest": "af7474e7770dcf457c430c12279db882345074dc3172cd0945c6ddddf1e4cb6e"
     },
     "backend/src/tests/unit/test_chat_skills.py": {
       "asserts": 20,
@@ -268,9 +268,9 @@
       "digest": "e344fa30ae0f86d66a3c1f1a9c7e93d4d55d130a41bb6c0d850acb9a720b98e1"
     },
     "backend/src/tests/unit/test_chat_tool_loop.py": {
-      "asserts": 49,
+      "asserts": 50,
       "raises": 4,
-      "digest": "474530d2962638faf645fc512e63ce8d5d89f367c613d37bdbcbf9a88d34e8de"
+      "digest": "ba388e3346fbf3d623ecbb9345b4f9fd6dedcf8df1a61aa0fd1be557d956e26e"
     },
     "backend/src/tests/unit/test_chat_world_book.py": {
       "asserts": 42,

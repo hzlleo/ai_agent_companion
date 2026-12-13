@@ -1607,7 +1607,9 @@ class ChatService:
         relationship = await self._current_relationship(state)
         skills = await self._current_skills(state, user_text)
         intimacy_level = relationship.intimacy_level if relationship is not None else None
-        budget, reserved_tokens = self._resolve_budget(intimacy_level=intimacy_level)
+        budget = self._gateway.resolve_limits(
+            ModelRole.CHAT, purpose=CHAT_PURPOSE, intimacy_level=intimacy_level
+        )
         result = compose_for_generation(
             state,
             injection=self._injection_settings,
@@ -1620,7 +1622,7 @@ class ChatService:
             relationship=relationship,
             skills=skills,
             budget=budget,
-            reserved_tokens=reserved_tokens,
+            reserved_tokens=0,
         )
         # 功能式回合状态回存（与 reply 同构——冷却时钟只度量真实组装回合）。
         state.world_book_state = result.world_book_state
@@ -1755,7 +1757,7 @@ class ChatService:
 
         预算查询与发送链同一裁决输入（chat 角色 / chat 用途 / 本轮亲密
         等级）；预留按**整个绑定工具面**估算（裁剪只减不增——按整面预留
-        是保守口径）。
+        是保守口径）。流式回复不经此处——流式请求不带工具面，预留为 0。
 
         Args:
             intimacy_level: 本轮关系摘要的亲密等级（None = 摘要不可用）。
@@ -1987,7 +1989,7 @@ class ChatService:
 
         循环消息为本地副本（组装结果 + assistant 工具调用轮回放 + tool
         反馈轮）——**不进入 ``state.turns`` / 持久化**（仅最终 assistant
-        文本由 ``reply`` 落回合）。预算守卫（S1-b）：预算以循环自身路由
+        文本由 ``reply`` 落回合）。预算守卫：预算以循环自身路由
         输入解析一次，逐次发送（每步与无工具面收尾）前经
         ``blank_oldest_tool_results`` 清空最老工具结果直到估算成本落
         预算——``tool_tail`` 保留未清空的原始轮次（合规重试的证据面）。

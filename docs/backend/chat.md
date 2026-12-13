@@ -262,7 +262,7 @@ gateway `chat_by_role(..., tools=specs)` → assistant 工具调用轮回放 →
 `llm.limits.blank_oldest_tool_results` 清空最老工具结果直到整列估算成本
 落「输入预算 − 5% 保留」（步骤按本轮实际携带的工具面计入预留、收尾调用
 预留为 0）；合规强化重试的「组装 + 工具尾部」列表同式守卫——
-`tool_tail` 与持久化证据保留未清空的原始轮次。**工具列表逐轮按
+`tool_tail` 保留未清空的原始轮次。**工具列表逐轮按
 `sender_provenance` 裁剪**：非 `owner` 回合（群聊 `peer` / 平台
 `untrusted`）从列表里移除 `edit_core_memory`——自我模型只能由主人交互触发
 改写；剔除后为空时网关请求不携带工具面。工具执行期把会话主键绑定到

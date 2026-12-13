@@ -19,7 +19,7 @@
       :data:`CHAT_FIXED_TEMPLATE_TOKENS` / :func:`chat_compose_floor` /
       :func:`affords_chat_compose`：承接 chat 的条目其 ``max_input_tokens``
       必须高于组装地板；
-    - **按预算裁剪**（S1-b）—— :data:`MESSAGE_OVERHEAD_TOKENS` /
+    - **按预算裁剪**—— :data:`MESSAGE_OVERHEAD_TOKENS` /
       :func:`input_reserve_tokens` / :func:`tools_schema_tokens` /
       :func:`blank_oldest_tool_results` / :func:`budget_candidate_cap`：
       组装保留历史尾部、两个工具循环逐次发送前清空最老工具结果、梦境
@@ -252,7 +252,7 @@ MESSAGE_OVERHEAD_TOKENS: Final[int] = 8
 
 #: 工具结果超预算后的占位正文（:func:`blank_oldest_tool_results` 的替换
 #: 标记——chat / duty 两个工具循环与合规重试共用；标记落在两域共有的
-#: 本模块，duty 只导 chat 的 prompts、从不导 chat 的 service）。
+#: 本模块——duty 导入 chat 的 prompts 与 injection_guard、从不导 chat 的 service）。
 TOOL_RESULT_BUDGET_MARKER: Final[str] = "〔工具结果超出上下文预算，已省略〕"
 
 
