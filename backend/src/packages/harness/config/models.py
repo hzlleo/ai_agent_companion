@@ -83,7 +83,13 @@ from packages.harness.config.env_names import (
     OptionalEnvVarName,
     find_blank_env_names,
 )
-from packages.harness.config.model_entry import LlmModelEntry, ModelRole, binding_target
+from packages.harness.config.model_entry import (
+    BASE_URL_USERINFO_MESSAGE,
+    LlmModelEntry,
+    ModelRole,
+    binding_target,
+    url_has_userinfo,
+)
 from packages.harness.config.validation_reason import format_validation_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging_models import LoggingConfig
@@ -2246,6 +2252,29 @@ class SearchProviderEntry(BaseModel):
     )
     timeout_seconds: float = Field(default=15.0, gt=0, le=120, description="单次请求超时（秒）")
 
+    @field_validator("base_url")
+    @classmethod
+    def _refuse_base_url_userinfo(cls, value: str) -> str:
+        """base_url 携带 userinfo 即拒绝（空值放行——kind 缺省由后置钩子物化）。
+
+        与 llm 条目 :meth:`LlmModelEntry._refuse_base_url_userinfo` 同消息同
+        口径；拒绝信息只陈述规则、永不携带提交值。
+
+        Args:
+            value: 原始字段值（空串 = 按 kind 缺省端点）。
+
+        Returns:
+            校验通过的原值。
+
+        Raises:
+            ValueError: URL 携带用户名或密码（userinfo）。
+        """
+        if not value.strip():
+            return value
+        if url_has_userinfo(value):
+            raise ValueError(BASE_URL_USERINFO_MESSAGE)
+        return value
+
     @model_validator(mode="after")
     def _fill_kind_defaults(self) -> SearchProviderEntry:
         """按 kind 物化缺省值（base_url / api_key_env / model 三个空值缝）。
@@ -2410,7 +2439,7 @@ class HttpToolTargetModel(BaseModel):
         parsed = urlparse(value)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError("扩展工具 url 必须是 http/https 协议且包含主机名")
-        if parsed.username is not None or parsed.password is not None:
+        if url_has_userinfo(value):
             raise ValueError(
                 "扩展工具 url 不支持 userinfo（密钥请改用 header 的 {env:} 占位）"
             )

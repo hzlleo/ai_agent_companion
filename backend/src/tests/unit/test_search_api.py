@@ -21,6 +21,7 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.api.search import (
@@ -29,7 +30,12 @@ from app.api.search import (
 )
 from app.api.search import router as search_router
 from app.middleware.error_handler import register_exception_handlers
-from packages.harness.config.search_registry import load_search_config
+from packages.harness.config.model_entry import BASE_URL_USERINFO_MESSAGE
+from packages.harness.config.search_registry import (
+    SearchProviderCreateDTO,
+    SearchProviderUpdateDTO,
+    load_search_config,
+)
 from packages.harness.core.dtos import ResultDTO
 from packages.harness.database.engine import db_engine_holder
 from packages.harness.usage.dtos import UsageCreateDTO
@@ -213,17 +219,62 @@ class TestCreateProvider:
 
 
 @pytest.mark.parametrize(
-    ("case_id", "field", "value"),
+    ("case_id", "field", "value", "msg"),
     [
-        ("create-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
-        ("update-base-url", "base_url", "ftp://bob:hunter2@example.com/v1"),
-        ("create-kind", "kind", "ALICE-S3CRET"),
-        ("update-kind", "kind", "ALICE-S3CRET"),
+        pytest.param(
+            "create-base-url",
+            "base_url",
+            "ftp://bob:hunter2@example.com/v1",
+            "Value error, base_url 必须为 http(s) URL",
+            id="create-base-url",
+        ),
+        pytest.param(
+            "update-base-url",
+            "base_url",
+            "ftp://bob:hunter2@example.com/v1",
+            "Value error, base_url 必须为 http(s) URL",
+            id="update-base-url",
+        ),
+        pytest.param(
+            "create-kind",
+            "kind",
+            "ALICE-S3CRET",
+            "Value error, 未知搜索 provider kind（合法值: ['bocha', 'zhipu']）",
+            id="create-kind",
+        ),
+        pytest.param(
+            "update-kind",
+            "kind",
+            "ALICE-S3CRET",
+            "Value error, 未知搜索 provider kind（合法值: ['bocha', 'zhipu']）",
+            id="update-kind",
+        ),
+        pytest.param(
+            "create-https-with-credentials",
+            "base_url",
+            "https://alice:s3cret@example.com/v1",
+            f"Value error, {BASE_URL_USERINFO_MESSAGE}",
+            id="create-https-with-credentials",
+        ),
+        pytest.param(
+            "update-https-with-credentials",
+            "base_url",
+            "https://bob:hunter2@example.com/v1",
+            f"Value error, {BASE_URL_USERINFO_MESSAGE}",
+            id="update-https-with-credentials",
+        ),
     ],
-    ids=["create-base-url", "update-base-url", "create-kind", "update-kind"],
+    ids=[
+        "create-base-url",
+        "update-base-url",
+        "create-kind",
+        "update-kind",
+        "create-https-with-credentials",
+        "update-https-with-credentials",
+    ],
 )
 async def test_a_rejected_provider_field_is_not_echoed_in_the_400_body(
-    client: AsyncClient, case_id: str, field: str, value: str
+    client: AsyncClient, case_id: str, field: str, value: str, msg: str
 ) -> None:
     """拒绝的 provider 字段值不回显进 400 响应体（URL 可携带凭据）。"""
     if case_id.startswith("create"):
@@ -237,16 +288,87 @@ async def test_a_rejected_provider_field_is_not_echoed_in_the_400_body(
     assert response.status_code == 400
     payload = response.json()
     assert payload["code"] == "VALIDATION_ERROR"
-    msg = (
-        "Value error, base_url 必须为 http(s) URL"
-        if field == "base_url"
-        else "Value error, 未知搜索 provider kind（合法值: ['bocha', 'zhipu']）"
-    )
     assert payload["data"]["errors"] == [
         {"loc": ["body", field], "msg": msg, "type": "value_error"}
     ]
     # 提交值（含凭据）不得出现在响应全文。
     assert value not in response.text
+    for token in ("alice", "s3cret", "bob", "hunter2"):
+        assert token not in response.text
+
+
+async def test_search_dtos_refuse_base_url_userinfo() -> None:
+    """U6：两个搜索 DTO 拒绝携带凭据的 base_url（None 透传更新面）。"""
+    with pytest.raises(ValidationError) as create_exc:
+        SearchProviderCreateDTO(
+            name="p", kind="bocha", base_url="https://alice:s3cret@example.com/v1"
+        )
+    create_errors = create_exc.value.errors()
+    assert len(create_errors) == 1
+    assert create_errors[0]["loc"] == ("base_url",)
+    assert create_errors[0]["type"] == "value_error"
+    assert "userinfo" in create_errors[0]["msg"]
+    assert "s3cret" not in create_errors[0]["msg"]
+
+    with pytest.raises(ValidationError) as update_exc:
+        SearchProviderUpdateDTO.model_validate(
+            {"base_url": "https://alice:s3cret@example.com/v1"}
+        )
+    update_errors = update_exc.value.errors()
+    assert len(update_errors) == 1
+    assert update_errors[0]["loc"] == ("base_url",)
+    assert update_errors[0]["type"] == "value_error"
+    assert "userinfo" in update_errors[0]["msg"]
+    assert "s3cret" not in update_errors[0]["msg"]
+
+    assert SearchProviderUpdateDTO.model_validate({}).base_url is None
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        pytest.param("https://example.com/users/@me", id="at-in-path"),
+        pytest.param("https://example.com/v1?a=b@c.com", id="at-in-query"),
+    ],
+)
+async def test_search_create_dto_accepts_an_at_sign_outside_the_authority(base_url: str) -> None:
+    """U6：路径 / 查询串携带 @ 的 base_url 通过搜索创建面 DTO。"""
+    create = SearchProviderCreateDTO(name="p", kind="bocha", base_url=base_url)
+    assert create.base_url == base_url
+
+
+async def test_a_credentials_url_never_reaches_the_registry_or_the_disk(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """U9：搜索创建与更新携带凭据 URL 均 400；文件字节不变、目录零新文件、列表不回显。"""
+    yaml_path = config_dir / "config.yaml"
+    original_bytes = yaml_path.read_bytes()
+
+    create_response = await client.post(
+        "/api/v1/search/providers",
+        json={
+            "name": "cred",
+            "kind": "bocha",
+            "base_url": "https://alice:s3cret@example.com/v1",
+        },
+    )
+    assert create_response.status_code == 400
+    assert create_response.json()["code"] == "VALIDATION_ERROR"
+
+    update_response = await client.put(
+        "/api/v1/search/providers/bocha-main",
+        json={"base_url": "https://bob:hunter2@example.com/v1"},
+    )
+    assert update_response.status_code == 400
+    assert update_response.json()["code"] == "VALIDATION_ERROR"
+
+    assert yaml_path.read_bytes() == original_bytes
+    assert list(config_dir.iterdir()) == [yaml_path]
+
+    list_response = await client.get("/api/v1/search/providers")
+    assert list_response.status_code == 200
+    for token in ("alice", "s3cret", "bob", "hunter2"):
+        assert token not in list_response.text
 
 
 class TestUpdateProvider:

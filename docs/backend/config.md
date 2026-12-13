@@ -188,7 +188,7 @@ llm:
 |---|---|---|---|
 | `name` | `str (min_length=1)` | — | 条目唯一标识；重名条目后者覆盖前者（告警） |
 | `provider` | `str` | `openai_compatible` | provider 类型（多 provider OpenAI 兼容注册表） |
-| `base_url` | `str (min_length=1)` | — | API 基础 URL（含 `/v1`） |
+| `base_url` | `str (min_length=1)` | — | API 基础 URL（含 `/v1`）；携带 userinfo（用户名 / 密码）即拒绝（条目模型在加载期裁决——凭据请经 `api_key_env` 指向的环境变量提供，拒绝信息不回显提交值） |
 | `api_key_env` | `str` | `""` | 密钥环境变量名（空 = 本地免鉴权；密钥永不落 yaml） |
 | `model` | `str (min_length=1)` | — | 模型名（provider model 参数） |
 | `max_context_length` | `int (ge=1)` | **必填** | 上下文总长（token——提示 + 补全的上限；C） |

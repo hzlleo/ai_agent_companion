@@ -739,7 +739,7 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
 }
 ```
 
-字段规则：`name` 非空且全局唯一（strip 后校验）；`base_url` 须 http(s) URL；`model` 非空；`api_key_env` 只接受**环境变量名**（密钥值永不进请求 / 响应 / yaml——密钥唯一入口是 .env / 进程环境变量）；三个能力字段必填且满足条目一致性规则（`max_context_length` ≥ 1、`max_input_tokens` ≥ 1、`max_output_tokens` ≥ 0 且为 0 仅限 roles 非空全 embed 的条目、`max_input_tokens + max_output_tokens ≤ max_context_length`、条目级 `default_params.max_tokens` ≤ `max_output_tokens`——违反即 422 `VALIDATION_ERROR`）；`roles` 值域同 `ModelRole`；`concurrency` ≥ 1（本工程注册表无 per-entry 超时字段——请求超时统一走全局 `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`）。更新体无 `name`（不可变）；三个能力字段**缺席 = 不变**；`concurrency` **缺席 = 不变，显式 null = 重置全局默认**（经 `model_fields_set` 区分）；`roles: []` = 清空声明。此外，`max_output_tokens = 0` 的条目不得经 `role_bindings` 绑定到 `embed` 以外的角色（条件路由策略声明的源 / 目标角色包含在内）：加载期为 `CONFIG_INVALID`；经创建 / 更新端点触达（既有绑定指名更新后的条目 / 悬挂绑定指名新建条目）时为 422 `VALIDATION_ERROR`（`data` 携带 `name` / `reason` / `errors`，见下方示例；持久化不发生）。
+字段规则：`name` 非空且全局唯一（strip 后校验）；`base_url` 须 http(s) URL 且不得携带 userinfo（用户名 / 密码，如 `https://user:password@host`——携带即 400 拒绝，凭据请经 `api_key_env` 指向的环境变量提供，拒绝信息只陈述规则、不回显提交值）；`model` 非空；`api_key_env` 只接受**环境变量名**（密钥值永不进请求 / 响应 / yaml——密钥唯一入口是 .env / 进程环境变量）；三个能力字段必填且满足条目一致性规则（`max_context_length` ≥ 1、`max_input_tokens` ≥ 1、`max_output_tokens` ≥ 0 且为 0 仅限 roles 非空全 embed 的条目、`max_input_tokens + max_output_tokens ≤ max_context_length`、条目级 `default_params.max_tokens` ≤ `max_output_tokens`——违反即 422 `VALIDATION_ERROR`）；`roles` 值域同 `ModelRole`；`concurrency` ≥ 1（本工程注册表无 per-entry 超时字段——请求超时统一走全局 `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`）。更新体无 `name`（不可变）；三个能力字段**缺席 = 不变**；`concurrency` **缺席 = 不变，显式 null = 重置全局默认**（经 `model_fields_set` 区分）；`roles: []` = 清空声明。此外，`max_output_tokens = 0` 的条目不得经 `role_bindings` 绑定到 `embed` 以外的角色（条件路由策略声明的源 / 目标角色包含在内）：加载期为 `CONFIG_INVALID`；经创建 / 更新端点触达（既有绑定指名更新后的条目 / 悬挂绑定指名新建条目）时为 422 `VALIDATION_ERROR`（`data` 携带 `name` / `reason` / `errors`，见下方示例；持久化不发生）。
 
 条目级规则违反与角色绑定冲突的 422 拒绝响应体（`errors` 列表由 `validation_error_items` 统一构建——与 400 请求校验载荷同一来源）：
 
@@ -794,7 +794,7 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
 ### 写路径链（原子持久化 + 热重建 + 回滚——顺序单一真相）
 
 ```
-校验（DTO：http(s) / 非空 / extra=forbid；服务：唯一 409 / 存在 404 / 删除守卫 409）
+校验（DTO：http(s) 且无 userinfo / 非空 / extra=forbid；服务：唯一 409 / 存在 404 / 删除守卫 409）
     ↓ 构造新 LlmConfig（不可变重建——绝不原地修改运行时对象；asyncio.Lock 串行化突变窗口）
     ↓ 原子持久化：写前整文件备份 config.yaml.bak-<epoch-ms>（shutil.copy2）
     │             → 临时文件 config.yaml.tmp-<epoch-ms> 写入 + flush + fsync

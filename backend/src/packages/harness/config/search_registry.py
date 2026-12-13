@@ -33,7 +33,7 @@
 链路顺序（与 LLM 注册表管理面共用同一真相，文档化于
 docs/backend/search.md 配置节管理一节）::
 
-    校验（DTO 层：kind 值域 / base_url http(s) / extra=forbid；
+    校验（DTO 层：kind 值域 / base_url http(s) 且无 userinfo / extra=forbid；
           服务层：条目名唯一 409 / 存在性 404 / 删除唯一 provider 守卫 409）
         ↓ 构造新 SearchConfig（不可变重建——绝不原地修改运行时对象）
         ↓ 原子持久化（基座：写前备份 config.yaml.bak-<epoch-ms> → 临时文件
@@ -55,6 +55,7 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from packages.harness.config import loader as config_loader
+from packages.harness.config.model_entry import BASE_URL_USERINFO_MESSAGE, url_has_userinfo
 from packages.harness.config.models import (
     SEARCH_PROVIDER_KINDS,
     SearchConfig,
@@ -205,11 +206,12 @@ def load_search_config(
     try:
         config = SearchConfig.model_validate(section)
     except Exception as exc:
+        reason = rejection_reason(exc)
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            message=f"search 段解析失败: {exc}",
-            details={"source": str(yaml_path), "reason": str(exc)},
-        ) from exc
+            message=f"search 段解析失败: {reason}",
+            details={"source": str(yaml_path), "reason": reason},
+        ) from rejection_cause(exc)
 
     runtime_search_config = config
     _loaded_search_yaml_path = yaml_path
@@ -238,18 +240,18 @@ def reset_search_runtime_state() -> None:
 def _rebuild_runtime_from_yaml(yaml_path: Path) -> None:
     """热重建钩子实现：重读磁盘 ``search`` 段 → 整体换血运行时。
 
+    经 :func:`load_search_config` 完成重读——与启动加载同一入口，拒绝
+    形态同源（``CONFIG_INVALID`` 业务异常，原因只含规则与定位、不带
+    pydantic 的输入转储；``from`` 链同样收敛）。
+
     Args:
         yaml_path: 刚持久化的 config.yaml 路径。
 
     Raises:
-        Exception: 落盘内容不可解析（调用方回滚内存后统一包装
-            ``CONFIG_INVALID``）。
+        BusinessException: 落盘内容不可解析 / 条目校验失败
+            （``CONFIG_INVALID``——调用方回滚内存后统一包装）。
     """
-    global runtime_search_config, _loaded_search_yaml_path
-    data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    section = (data or {}).get(config_loader.SEARCH_SECTION_KEY) or {}
-    runtime_search_config = SearchConfig.model_validate(section)
-    _loaded_search_yaml_path = yaml_path
+    load_search_config(path=yaml_path)
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +303,7 @@ def _search_section(config: SearchConfig) -> dict[str, Any]:
 
 
 def _validate_http_base_url(value: str) -> str:
-    """校验 base_url 为 http(s) URL（管理面写路径唯一 scheme 值域）。
+    """校验 base_url 为 http(s) 且无 userinfo（管理面写路径唯一 URL 值域）。
 
     Args:
         value: 原始字段值。
@@ -310,15 +312,20 @@ def _validate_http_base_url(value: str) -> str:
         去除首尾空白后的 URL。
 
     Raises:
-        ValueError: scheme 非 http/https 或缺少 host。
+        ValueError: scheme 非 http/https、缺少 host，或 URL 携带 userinfo
+            （用户名或密码任一存在——密钥请经 ``api_key_env`` 指向的环境
+            变量提供）。
 
     拒绝信息只陈述规则、永不携带提交值：URL 可携带凭据，而该信息会到达
-    响应、控制台与日志。
+    响应、控制台与日志。userinfo 判定与条目模型（``url_has_userinfo``）
+    同一口径——提交的 URL 在 DTO 层即被拒，不再进入后续写路径。
     """
     stripped = value.strip()
     parsed = urlparse(stripped)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("base_url 必须为 http(s) URL")
+    if url_has_userinfo(stripped):
+        raise ValueError(BASE_URL_USERINFO_MESSAGE)
     return stripped
 
 
@@ -328,7 +335,7 @@ class SearchProviderCreateDTO(BaseModel):
     Attributes:
         name: 条目唯一标识（非空；唯一性校验在服务层——冲突 409）。
         kind: provider 类型（bocha / zhipu）。
-        base_url: API 基础 URL（http(s)；空 = 按 kind 缺省官方端点）。
+        base_url: API 基础 URL（http(s) 且无 userinfo；空 = 按 kind 缺省官方端点）。
         api_key_env: API Key 环境变量名（空 = 按 kind 缺省；**只接受
             变量名，永不接受密钥明文**）。
         model: provider 专属模型 / 引擎标识（空 = 按 kind 缺省）。
@@ -391,7 +398,7 @@ class SearchProviderCreateDTO(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _validate_base_url(cls, value: str) -> str:
-        """base_url 提供 http(s) 校验（空串透传——按 kind 缺省语义）。
+        """base_url 提供 http(s) + userinfo 校验（空串透传——按 kind 缺省语义）。
 
         Args:
             value: 原始字段值。
@@ -400,7 +407,7 @@ class SearchProviderCreateDTO(BaseModel):
             校验通过的 URL 或空串。
 
         Raises:
-            ValueError: 提供了非 http(s) URL。
+            ValueError: 提供了非 http(s) URL 或携带 userinfo 的 URL。
         """
         if not value.strip():
             return ""
@@ -430,7 +437,8 @@ class SearchProviderUpdateDTO(BaseModel):
 
     Attributes:
         kind: 新 provider 类型（None = 不变）。
-        base_url: 新 API 基础 URL（None = 不变；"" = 按 kind 缺省）。
+        base_url: 新 API 基础 URL（None = 不变；提供时须 http(s) 且无 userinfo；
+            "" = 按 kind 缺省）。
         api_key_env: 新 API Key 环境变量名（None = 不变；"" = 按 kind 缺省）。
         model: 新模型 / 引擎标识（None = 不变；"" = 按 kind 缺省）。
         max_results: 新返回条数上限（None = 不变）。
@@ -480,7 +488,7 @@ class SearchProviderUpdateDTO(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _validate_base_url(cls, value: str | None) -> str | None:
-        """base_url 提供时校验 http(s)（None / 空串透传）。
+        """base_url 提供时校验 http(s) + userinfo（None / 空串透传）。
 
         Args:
             value: 原始字段值。
@@ -489,7 +497,7 @@ class SearchProviderUpdateDTO(BaseModel):
             校验通过的 URL、空串或 None。
 
         Raises:
-            ValueError: 提供了非 http(s) URL。
+            ValueError: 提供了非 http(s) URL 或携带 userinfo 的 URL。
         """
         if value is None or not value.strip():
             return value

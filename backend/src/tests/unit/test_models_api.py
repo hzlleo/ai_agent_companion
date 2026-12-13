@@ -21,6 +21,7 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 
 from app.api.models import (
     create_entry,
@@ -36,6 +37,7 @@ from app.api.models import (
 from app.middleware.error_handler import register_exception_handlers
 from packages.harness.config import loader as config_loader
 from packages.harness.config.loader import get_loaded_config_yaml_path, reset_config_runtime_state
+from packages.harness.config.model_entry import BASE_URL_USERINFO_MESSAGE
 from packages.harness.config.model_resolver import get_model_resolver
 from packages.harness.config.registry_admin import REGISTRY_BACKUP_KEEP, RegistryAdminService
 from packages.harness.config.registry_admin_dtos import (
@@ -346,22 +348,56 @@ async def test_update_entry_invalid_base_url_400(client: AsyncClient, config_dir
 
 
 @pytest.mark.parametrize(
-    ("case_id", "base_url"),
+    ("case_id", "base_url", "msg"),
     [
-        ("create-ftp-with-credentials", "ftp://alice:s3cret@example.com/v1"),
-        ("create-no-scheme", "example.com/v1"),
-        ("update-ftp-with-credentials", "ftp://alice:s3cret@example.com/v1"),
-        ("update-no-scheme", "example.com/v1"),
+        pytest.param(
+            "create-ftp-with-credentials",
+            "ftp://alice:s3cret@example.com/v1",
+            "Value error, base_url 必须为 http(s) URL",
+            id="create-ftp-with-credentials",
+        ),
+        pytest.param(
+            "create-no-scheme",
+            "example.com/v1",
+            "Value error, base_url 必须为 http(s) URL",
+            id="create-no-scheme",
+        ),
+        pytest.param(
+            "update-ftp-with-credentials",
+            "ftp://alice:s3cret@example.com/v1",
+            "Value error, base_url 必须为 http(s) URL",
+            id="update-ftp-with-credentials",
+        ),
+        pytest.param(
+            "update-no-scheme",
+            "example.com/v1",
+            "Value error, base_url 必须为 http(s) URL",
+            id="update-no-scheme",
+        ),
+        pytest.param(
+            "create-https-with-credentials",
+            "https://alice:s3cret@example.com/v1",
+            f"Value error, {BASE_URL_USERINFO_MESSAGE}",
+            id="create-https-with-credentials",
+        ),
+        pytest.param(
+            "update-https-with-credentials",
+            "https://bob:hunter2@example.com/v1",
+            f"Value error, {BASE_URL_USERINFO_MESSAGE}",
+            id="update-https-with-credentials",
+        ),
     ],
     ids=[
         "create-ftp-with-credentials",
         "create-no-scheme",
         "update-ftp-with-credentials",
         "update-no-scheme",
+        "create-https-with-credentials",
+        "update-https-with-credentials",
     ],
 )
 async def test_a_rejected_base_url_is_not_echoed_in_the_400_body(
-    client: AsyncClient, config_dir: Path, case_id: str, base_url: str
+    client: AsyncClient, config_dir: Path, case_id: str, base_url: str, msg: str
 ) -> None:
     """拒绝的 base_url 不回显进 400 响应体（URL 可携带凭据）。"""
     if case_id.startswith("create"):
@@ -378,12 +414,117 @@ async def test_a_rejected_base_url_is_not_echoed_in_the_400_body(
     assert body["data"]["errors"] == [
         {
             "loc": ["body", "base_url"],
-            "msg": "Value error, base_url 必须为 http(s) URL",
+            "msg": msg,
             "type": "value_error",
         }
     ]
     # 提交值（含凭据）不得出现在响应全文。
     assert base_url not in response.text
+    for token in ("alice", "s3cret", "bob", "hunter2"):
+        assert token not in response.text
+
+
+async def test_model_dtos_refuse_base_url_userinfo() -> None:
+    """U6：两个模型 DTO 拒绝携带凭据的 base_url（None 透传更新面）。"""
+    with pytest.raises(ValidationError) as create_exc:
+        ModelEntryCreateDTO.model_validate(
+            _create_payload(base_url="https://alice:s3cret@example.com/v1")
+        )
+    create_errors = create_exc.value.errors()
+    assert len(create_errors) == 1
+    assert create_errors[0]["loc"] == ("base_url",)
+    assert create_errors[0]["type"] == "value_error"
+    assert "userinfo" in create_errors[0]["msg"]
+    assert "s3cret" not in create_errors[0]["msg"]
+
+    with pytest.raises(ValidationError) as update_exc:
+        ModelEntryUpdateDTO.model_validate(
+            {"base_url": "https://alice:s3cret@example.com/v1"}
+        )
+    update_errors = update_exc.value.errors()
+    assert len(update_errors) == 1
+    assert update_errors[0]["loc"] == ("base_url",)
+    assert update_errors[0]["type"] == "value_error"
+    assert "userinfo" in update_errors[0]["msg"]
+    assert "s3cret" not in update_errors[0]["msg"]
+
+    assert ModelEntryUpdateDTO.model_validate({}).base_url is None
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        pytest.param("https://example.com/users/@me", id="at-in-path"),
+        pytest.param("https://example.com/v1?a=b@c.com", id="at-in-query"),
+    ],
+)
+async def test_model_create_dto_accepts_an_at_sign_outside_the_authority(base_url: str) -> None:
+    """U6：路径 / 查询串携带 @ 的 base_url 通过模型创建面 DTO。"""
+    create = ModelEntryCreateDTO.model_validate(_create_payload(base_url=base_url))
+    assert create.base_url == base_url
+
+
+async def test_a_credentials_url_never_reaches_the_registry_or_the_disk(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """U9：创建与更新携带凭据 URL 均 400；文件字节不变、目录零新文件、列表不回显。"""
+    yaml_path = config_dir / "config.yaml"
+    original_bytes = yaml_path.read_bytes()
+
+    create_response = await client.post(
+        "/api/v1/models/entries",
+        json=_create_payload(base_url="https://alice:s3cret@example.com/v1"),
+    )
+    assert create_response.status_code == 400
+    assert create_response.json()["code"] == "VALIDATION_ERROR"
+
+    update_response = await client.put(
+        "/api/v1/models/entries/main-chat",
+        json={"base_url": "https://bob:hunter2@example.com/v1"},
+    )
+    assert update_response.status_code == 400
+    assert update_response.json()["code"] == "VALIDATION_ERROR"
+
+    assert yaml_path.read_bytes() == original_bytes
+    assert list(config_dir.iterdir()) == [yaml_path]
+
+    list_response = await client.get("/api/v1/models/entries")
+    assert list_response.status_code == 200
+    for token in ("alice", "s3cret", "bob", "hunter2"):
+        assert token not in list_response.text
+
+
+#: 条目 base_url 携带凭据的 config.yaml llm 段。
+_CREDENTIALS_ENTRY_YAML = """llm:
+  models:
+    - name: cred-entry
+      provider: openai_compatible
+      base_url: https://alice:s3cret@example.com/v1
+      api_key_env: MAIN_CHAT_API_KEY
+      model: glm-5.3
+      max_context_length: 131072
+      max_input_tokens: 122880
+      max_output_tokens: 8192
+      roles: [chat]
+"""
+
+
+async def test_rebuild_from_disk_refuses_a_credentials_base_url(tmp_path: Path) -> None:
+    """U14：热重建钩子对凭据条目文件拒绝为 CONFIG_INVALID 且消息与 details 不回显。"""
+    directory = tmp_path / "rebuild-credentials-config"
+    directory.mkdir()
+    yaml_path = directory / "config.yaml"
+    yaml_path.write_text(_CREDENTIALS_ENTRY_YAML, encoding="utf-8")
+
+    service = RegistryAdminService()
+    with pytest.raises(BusinessException) as exc_info:
+        service._rebuild_from_disk(yaml_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.__cause__ is None
+    rendered = exc.message + str(exc.details)
+    for token in ("alice", "s3cret"):
+        assert token not in rendered
 
 
 # ---------------------------------------------------------------------------
