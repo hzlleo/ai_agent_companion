@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12047,
-    "raises": 909,
+    "asserts": 12063,
+    "raises": 911,
     "files": 257
   },
   "files": {
@@ -323,9 +323,9 @@
       "digest": "b75e3782161b5bd023a037b6e1810b54de912fcb9171ac7a0e2db8f9afdfd0b8"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
-      "asserts": 89,
-      "raises": 25,
-      "digest": "8dbb0711800a4290e41649a1be7c5113e986f2cb3b43c2747df8a907b0694ec8"
+      "asserts": 100,
+      "raises": 27,
+      "digest": "9f2a726f10bb6c38e87e00cd2d9822f0d8f982e8f7c0334cb1b8599fb51e5a78"
     },
     "backend/src/tests/unit/test_config_model_resolver.py": {
       "asserts": 31,
@@ -623,14 +623,14 @@
       "digest": "d65312611bfb9c5c7a5c71b986144b07f9680592a01ef80b0b6414b85a0cf07a"
     },
     "backend/src/tests/unit/test_llm_intimate_channel.py": {
-      "asserts": 110,
+      "asserts": 109,
       "raises": 8,
-      "digest": "cab26f6873e48d26f15fbe97061d3a9a8bdc382cd8ab30174aa1976fb195bedd"
+      "digest": "cc51dd9cc7f5d6be290d155778be8f34c959311cc23467456ead15681f7d50b6"
     },
     "backend/src/tests/unit/test_llm_limits.py": {
-      "asserts": 30,
+      "asserts": 36,
       "raises": 0,
-      "digest": "577cea0e7d599795180ca84625d72568704f0a5f274f0983c1213ab6b1e17b16"
+      "digest": "3cdc4fe8647f46bfa5528363bf608ac60bcb4aa29ee0457cfabbed330f7f6962"
     },
     "backend/src/tests/unit/test_llm_logprobs.py": {
       "asserts": 74,
