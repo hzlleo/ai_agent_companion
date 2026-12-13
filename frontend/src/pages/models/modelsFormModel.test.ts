@@ -21,7 +21,7 @@ describe('isValidHttpBaseUrl', () => {
     expect(isValidHttpBaseUrl('')).toBe(false)
   })
 
-  it('F1：携带凭据的 URL 非法；路径携带 @ 合法', () => {
+  it('携带凭据的 URL 非法；路径携带 @ 合法', () => {
     expect(isValidHttpBaseUrl('https://alice:s3cret@example.com/v1')).toBe(false)
     expect(isValidHttpBaseUrl('https://:s3cret@example.com/v1')).toBe(false)
     expect(isValidHttpBaseUrl('https://example.com/users/@me')).toBe(true)
@@ -132,7 +132,7 @@ describe('validateEntryForm', () => {
     expect(errors['model']).toContain('必填')
   })
 
-  it('F2：凭据 base_url 报凭据错误；无 scheme 报 http(s) 错误', () => {
+  it('凭据 base_url 报凭据错误；无 scheme 报 http(s) 错误', () => {
     const credentialsForm = {
       ...createEmptyEntryForm(),
       name: 'main',
