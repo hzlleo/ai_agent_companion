@@ -786,3 +786,17 @@ tests = [
     "tests/unit/test_config_wizard.py::test_write_config_files_overwrite_confirmed_writes",
     "tests/unit/test_config_wizard.py::TestWizardBackFillIntegration::test_run_wizard_back_fills_the_preserved_config",
 ]
+
+[[probes]]
+name = "text-tokens-estimator-removal"
+symbol = "packages.harness.core.text_tokens:estimate_text_tokens"
+tests = [
+    "tests/unit/test_core_text_tokens.py::test_estimate_text_tokens_cjk_and_latin",
+]
+
+[[probes]]
+name = "llm-limits-request-max-tokens-removal"
+symbol = "packages.harness.llm.limits:request_max_tokens"
+tests = [
+    "tests/unit/test_llm_limits.py::test_request_max_tokens_derives_from_the_output_cap",
+]

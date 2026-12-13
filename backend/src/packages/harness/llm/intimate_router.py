@@ -29,6 +29,7 @@ from packages.harness.llm.intimate_models import (
     INTIMATE_CHANNEL_ENTRY_NAME,
     IntimateChannelConfig,
 )
+from packages.harness.llm.limits import affords_chat_compose, chat_compose_floor
 
 __all__ = [
     "build_intimate_entry",
@@ -41,10 +42,11 @@ def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
 
     条目承载寻址与观测字段加三个能力字段（上下文总长 / 最大输入 /
     最大输出——来自 ``LLM_INTIMATE_MAX_*`` 三个 env 键，与注册表条目
-    同规则裁决）：``api_key_env`` 留空（密钥不经环境变量再次解析——
-    调用方用 :meth:`IntimateChannelConfig.api_key` 的值直接注入
-    wire 配置），并发上限沿用全局默认，多模态关闭（对话通道不消费图像
-    分块）。
+    同规则裁决；承接 chat 对话组装的条目其 ``max_input_tokens`` 还须
+    严格高于组装地板——组装地板规则，与本网关发送前终检同源）：``api_key_env``
+    留空（密钥不经环境变量再次解析——调用方用
+    :meth:`IntimateChannelConfig.api_key` 的值直接注入 wire 配置），并发
+    上限沿用全局默认，多模态关闭（对话通道不消费图像分块）。
 
     Args:
         config: 亲密通道配置（必须已通过 :attr:`is_configured` 校验）。
@@ -55,15 +57,29 @@ def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
     Raises:
         BusinessException: 配置不齐全（``INTERNAL_ERROR``——调用方在
             装配内置策略之前不应构建条目）；三个能力字段不一致
-            （``CONFIG_INVALID``——如 I + O > C；启动路径经
-            ``loader._rebuild_runtime_resolver`` 调用本函数、位于其
-            ``CONFIG_INVALID`` 包装 try 之外，故在此处就地转换）。
+            （``CONFIG_INVALID``——如 I + O > C）；``max_input_tokens``
+            不高于对话组装地板（``CONFIG_INVALID``——组装地板规则，通道条目承接
+            chat 提示词）。启动路径经 ``loader._rebuild_runtime_resolver``
+            调用本函数、位于其 ``CONFIG_INVALID`` 包装 try 之外，故在此处
+            就地转换。
     """
     if not config.is_configured:
         raise BusinessException(
             code=ErrorCode.INTERNAL_ERROR,
             message="亲密通道配置不完整，不能构建模型条目",
             details={"missing_env_keys": list(config.missing_env_keys)},
+        )
+    input_tokens = cast(int, config.max_input_tokens)
+    if not affords_chat_compose(input_tokens):
+        raise BusinessException(
+            code=ErrorCode.CONFIG_INVALID,
+            message="亲密通道能力字段非法",
+            details={
+                "reason": (
+                    f"max_input_tokens={input_tokens} 不高于对话组装地板 "
+                    f"{chat_compose_floor()}（组装注入面装不下）"
+                )
+            },
         )
     try:
         return LlmModelEntry(

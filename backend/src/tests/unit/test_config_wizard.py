@@ -1785,6 +1785,65 @@ class TestBackFillModelLimits:
         assert [gap.missing for gap in report.gaps] == [missing]
         assert "probe" in report.message
 
+    async def test_w1_the_copy_gives_a_chat_serving_gap_entry_the_floor_plus_one(
+        self, tmp_path: Path
+    ) -> None:
+        """W1：承接 chat 的缺口条目补齐拷贝的占位输入取地板 + 1（运维可给的值——原位复判不再判死）；不承接 chat 的条目保持 1。"""
+        from packages.harness.config.wizard_limits import EntryLimitsGap, _filled_copy
+        from packages.harness.llm.limits import chat_compose_floor
+
+        gap = EntryLimitsGap(section="models", name="probe", missing=("max_input_tokens",))
+        raw_entry: dict[str, object] = {
+            "name": "probe",
+            "base_url": "http://p/v1",
+            "model": "mp",
+            "roles": ["chat"],
+            "max_context_length": 131072,
+            "max_output_tokens": 8192,
+        }
+        chat_copy = _filled_copy(gap, raw_entry, 0, serves_chat=True)
+        assert chat_copy["max_input_tokens"] == chat_compose_floor() + 1
+
+        plain = _filled_copy(gap, raw_entry, 0, serves_chat=False)
+        assert plain["max_input_tokens"] == 1
+
+    async def test_w1_the_judge_asks_about_a_chat_gap_entry(self, tmp_path: Path) -> None:
+        """W1：chat 缺口条目的占位复判被地板 + 1 放行——裁决放行进入问询（ok=True 携带缺口、不写盘）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+
+        report = judge_back_fill_text(
+            "llm:\n  models:\n    - name: solo\n      base_url: http://s/v1\n"
+            "      model: ms\n      roles: [chat]\n",
+            config_path=tmp_path / "config.yaml",
+            label="probe",
+        )
+        assert report.ok is True
+        assert [gap.name for gap in report.gaps] == ["solo"]
+        assert report.written is False
+
+    async def test_w1_a_chat_gap_entry_with_a_present_input_at_the_floor_is_unfixable(
+        self, tmp_path: Path
+    ) -> None:
+        """W1：已有 max_input_tokens 恰在地板的 chat 缺口条目仍不可修复（回填不覆写已有值——首问前拒绝并点名条目）。"""
+        from packages.harness.config.wizard_limits import judge_back_fill_text
+        from packages.harness.llm.limits import chat_compose_floor
+
+        report = judge_back_fill_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: at-floor\n"
+            "      base_url: http://a/v1\n"
+            "      model: ma\n"
+            "      roles: [chat]\n"
+            "      max_context_length: 131072\n"
+            f"      max_input_tokens: {chat_compose_floor()}\n",
+            config_path=tmp_path / "config.yaml",
+            label="probe",
+        )
+        assert report.ok is False
+        assert [gap.missing for gap in report.gaps] == [("max_output_tokens",)]
+        assert "at-floor" in report.message
+
     @pytest.mark.parametrize(
         ("text", "missing"),
         [
@@ -2119,6 +2178,43 @@ class TestBackFillModelLimits:
         assert config.read_bytes() == original_bytes
         assert not (tmp_path / "config.yaml.bak").exists()
 
+    async def test_back_fill_refuses_a_chat_entry_at_the_compose_floor(
+        self, tmp_path: Path
+    ) -> None:
+        """R2：承接 chat 的条目已有 max_input_tokens 恰在组装地板——裁决拒绝（消息点名条目与地板，零问询、不写盘）。"""
+        from packages.harness.config.wizard_limits import back_fill_model_limits
+        from packages.harness.llm.limits import chat_compose_floor
+
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            "llm:\n"
+            "  models:\n"
+            "    - name: floor-guard\n"
+            "      base_url: http://f/v1\n"
+            "      model: mf\n"
+            "      roles: [chat]\n"
+            "      max_context_length: 131072\n"
+            f"      max_input_tokens: {chat_compose_floor()}\n"
+            "      max_output_tokens: 8192\n",
+            encoding="utf-8",
+        )
+        original_bytes = config.read_bytes()
+        _read, prompts = _recording_input()
+        report = back_fill_model_limits(
+            config,
+            non_interactive=False,
+            dry_run=False,
+            input_fn=_read,
+            answers={},
+        )
+        assert report.ok is False
+        assert report.written is False
+        assert "floor-guard" in report.message
+        assert str(chat_compose_floor()) in report.message
+        assert prompts == []
+        assert config.read_bytes() == original_bytes
+        assert not (tmp_path / "config.yaml.bak").exists()
+
     async def test_back_fill_dry_run_reports_and_writes_nothing(self, tmp_path: Path) -> None:
         """dry-run：ok 成立、缺口清单入报告、零问询、文件不动、无 .bak。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
@@ -2147,8 +2243,8 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 100\n"
-            "      max_output_tokens: 50\n"
+            "      max_input_tokens: 12288\n"
+            "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
         )
@@ -2516,8 +2612,8 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 100\n"
-            "      max_output_tokens: 50\n"
+            "      max_input_tokens: 12288\n"
+            "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
         )
@@ -2528,7 +2624,7 @@ class TestBackFillModelLimits:
             non_interactive=False,
             dry_run=False,
             input_fn=_read,
-            answers={"night.max_context_length": "10"},
+            answers={"night.max_context_length": "10000"},
             probe=_no_report,
         )
         assert report.ok is False
@@ -2994,7 +3090,7 @@ class TestBackFillModelLimits:
     async def test_back_fill_asks_plainly_when_the_endpoint_does_not_report(
         self, tmp_path: Path
     ) -> None:
-        """端点未报告：上下文字段恰好问一次、键入 4096 写入（无预填值提供）。"""
+        """端点未报告：上下文字段恰好问一次、键入 16384 写入（无预填值提供）。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -3004,7 +3100,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 3072\n"
+            "      max_input_tokens: 12288\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
@@ -3015,13 +3111,13 @@ class TestBackFillModelLimits:
             non_interactive=False,
             dry_run=False,
             input_fn=_read,
-            answers={"night.max_context_length": "4096"},
+            answers={"night.max_context_length": "16384"},
             probe=_no_report,
         )
         assert report.ok is True
         assert report.written is True
         doc = yaml.safe_load(config.read_text(encoding="utf-8"))
-        assert doc["llm"]["models"][0]["max_context_length"] == 4096
+        assert doc["llm"]["models"][0]["max_context_length"] == 16384
         context_prompts = [p for p in prompts if "max_context_length" in p]
         assert len(context_prompts) == 1
 
@@ -3439,9 +3535,9 @@ class TestBackFillModelLimits:
             dry_run=False,
             input_fn=_read,
             answers={
-                "main.max_context_length": "8192",
-                "main.max_input_tokens": "7168",
-                "main.max_output_tokens": "1024",
+                "main.max_context_length": "32768",
+                "main.max_input_tokens": "16384",
+                "main.max_output_tokens": "8192",
             },
             probe=_no_report,
         )
@@ -3493,7 +3589,7 @@ class TestBackFillModelLimits:
     async def test_back_fill_asks_again_when_the_prefill_breaks_the_sum(
         self, tmp_path: Path
     ) -> None:
-        """预填 4096 与键入 I/O 触发和式违规：整条目重询、第二轮预填再次提供、写盘。"""
+        """预填 16384 与键入 I/O 触发和式违规：整条目重询、第二轮预填再次提供、写盘。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -3530,11 +3626,11 @@ class TestBackFillModelLimits:
                 {},
                 {
                     "night.max_context_length": ["", ""],
-                    "night.max_input_tokens": ["8192", "3072"],
+                    "night.max_input_tokens": ["32768", "12288"],
                     "night.max_output_tokens": ["1024", "1024"],
                 },
             ),
-            probe=_reports(4096),
+            probe=_reports(16384),
         )
         assert report.ok is True
         assert report.written is True
@@ -3544,10 +3640,10 @@ class TestBackFillModelLimits:
             entry["max_context_length"],
             entry["max_input_tokens"],
             entry["max_output_tokens"],
-        ) == (4096, 3072, 1024)
+        ) == (16384, 12288, 1024)
         context_prompts = [p for p in prompts if "max_context_length" in p]
         assert len(context_prompts) == 2
-        assert "4096" in context_prompts[1]
+        assert "16384" in context_prompts[1]
 
     async def test_back_fill_reasks_an_empty_answer_when_nothing_is_reported(
         self, tmp_path: Path
@@ -3593,8 +3689,8 @@ class TestBackFillModelLimits:
     ) -> None:
         """预填只服务上下文长度：缺输出上限的条目空串应答不取预填、问满三轮中止。
 
-        输入上限取得足够小（7168）——被误当作预填的 32768 也能通过条目校验，
-        中止只能来自「该字段没有预填」本身。
+        输入上限取得足够大（12288，高于组装地板）——被误当作预填的 32768
+        也能通过条目校验，中止只能来自「该字段没有预填」本身。
         """
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
@@ -3606,7 +3702,7 @@ class TestBackFillModelLimits:
             "      base_url: http://solo/v1\n"
             "      model: sm\n"
             "      max_context_length: 131072\n"
-            "      max_input_tokens: 7168\n"
+            "      max_input_tokens: 12288\n"
             "      roles: [chat]\n",
             encoding="utf-8",
         )
@@ -3681,7 +3777,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 3072\n"
+            "      max_input_tokens: 12288\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
@@ -3812,7 +3908,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 3072\n"
+            "      max_input_tokens: 12288\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
@@ -4040,9 +4136,9 @@ class TestBackFillModelLimits:
             non_interactive=False,
             dry_run=False,
             answers={
-                "dup.max_context_length": "8192",
-                "dup.max_input_tokens": "7168",
-                "dup.max_output_tokens": "1024",
+                "dup.max_context_length": "32768",
+                "dup.max_input_tokens": "16384",
+                "dup.max_output_tokens": "8192",
             },
             probe=_no_report,
         )
@@ -4054,7 +4150,7 @@ class TestBackFillModelLimits:
             filled["max_context_length"],
             filled["max_input_tokens"],
             filled["max_output_tokens"],
-        ) == (8192, 7168, 1024)
+        ) == (32768, 16384, 8192)
 
     async def test_back_fill_probes_the_endpoint_the_runtime_uses(
         self, tmp_path: Path

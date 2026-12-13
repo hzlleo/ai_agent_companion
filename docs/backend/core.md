@@ -18,6 +18,7 @@
 | `i18n.py` | 消息查找 + locale 解析 + resolver 注册 | `get_message` / `resolve_locale` |
 | `cache.py` | 进程内 TTL 缓存 + 装饰器（锁定决策：NO Redis） | `async_ttl_cache` / `MemoryTTLCache` |
 | `enums.py` | 跨域通用枚举 | `Locale` / `TaskStatus` / `SUPPORTED_LOCALES` |
+| `text_tokens.py` | token 近似估算纯函数（全后端唯一估算器之家——chat 与 llm 两域同向消费） | `estimate_text_tokens` |
 
 ## errors.py — 业务异常与错误码
 

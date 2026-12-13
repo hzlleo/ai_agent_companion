@@ -18,11 +18,11 @@
 | `flow_gate.py` | 心流门控纯函数（判定矩阵 / 入站记录 / 连发合并 / 静默窗口与状态迁移——时间全部注入） | `evaluate_flow_gate` / `record_inbound` / `merge_buffered_texts` / `remaining_quiet_ms` / `mark_pending` / `clear_pending` / `clear_backlog` / `rhythm_state_from_gate` |
 | `persona_rotation_models.py` | 群聊多人格 Model Classes（Unit 文件）：`GROUP_PERSONA_` 配置 / 选择理由枚举 / 应答候选 / 应答记忆 / 选择结论 | `GroupPersonaSettings` / `GroupSelectionReason` / `GroupResponderCandidateModel` / `GroupResponderStateModel` / `GroupPersonaSelectionModel` |
 | `persona_rotation.py` | 群聊多人格选择纯函数（轮转 / 冷却 / 重复抑制 / 全冷却兜底——确定性） | `select_group_responders` |
-| `world_book.py` | 世界书高级选择算法链（纯函数 Unit 文件；rng / 回合状态可注入）+ token 近似估算 | `select_world_book_entries` / `SelectedEntryModel` / `WorldBookTurnStateModel` / `WorldBookSelectionResult` / `RECURSION_HOP_CAP` / `estimate_text_tokens` |
+| `world_book.py` | 世界书高级选择算法链（纯函数 Unit 文件；rng / 回合状态可注入）；token 估算消费 core 的 `text_tokens` 估算器（本域不再持有） | `select_world_book_entries` / `SelectedEntryModel` / `WorldBookTurnStateModel` / `WorldBookSelectionResult` / `RECURSION_HOP_CAP` |
 | `service.py` | 消息组装（消费选择结果）+ 生成路径统一入口（注入防御裁决收敛）+ `ChatService` 会话循环（回合状态回存 / 可选工具循环与发送者来源分级工具闸） | `compose_messages` / `compose_for_generation` / `GenerationIntent` / `ChatService` |
 | `cli.py` | 控制台 REPL（启动 / 停机序列 + 命令面 + 流式直写） | `run_chat_cli` / `main` |
 
-依赖方向：chat → persona（chara card / PersonaRecordDTO / PersonaService / 核心记忆读取面与工具） + llm（LlmGateway / 消息模型）+ config / database / pools（CLI 启动栈）+ core（errors / time_utils）。prompt 文本与逻辑分离（模板全在 prompts.py；service / cli 禁止内联 prompt 字符串）。`world_book` 只依赖 persona 卡片模型（不导入 chat 其他 Unit——依赖无环；`service` 再导出 `estimate_text_tokens` 供既有测试面）。
+依赖方向：chat → persona（chara card / PersonaRecordDTO / PersonaService / 核心记忆读取面与工具） + llm（LlmGateway / 消息模型）+ config / database / pools（CLI 启动栈）+ core（errors / time_utils / text_tokens token 估算器）。prompt 文本与逻辑分离（模板全在 prompts.py；service / cli 禁止内联 prompt 字符串）。`world_book` 只依赖 persona 卡片模型与 core 估算器（不导入 chat 其他 Unit——依赖无环；估算器唯一之家是 `core.text_tokens`，无任何模块再导出）。
 
 ## 提示词组装链（单一真相）
 
@@ -220,7 +220,7 @@ DIRECTIVE 捕获副作用按 `sender_provenance` 收口：**仅 `owner` 回合�
 | 互斥分组 | 同 `include_group` 非 constant 命中条目只注入 `(insertion_order, 条目索引)` 升序最高优先级者；constant 无视分组 |
 | 概率门 | `trigger_probability < 1.0` 时消耗 `rng.random() < p`；=1.0 恒过门零消耗（既有卡片零随机性） |
 | 冷却门 | 注入后 `cooldown_turns` 个组装回合内拒绝（第 N+1 回合解禁）；回合状态功能式传递（选择函数不变更入参，推进态经结果返回由 `ChatService` 回存） |
-| token 预算 | 候选按渲染序累计 `estimate_text_tokens`；首条超 `token_budget` 即截断（其后非 constant 候选不再评估） |
+| token 预算 | 候选按渲染序累计 `core.text_tokens.estimate_text_tokens` 估算（估算器之家在 core——chat / llm 两域同向消费）；首条超 `token_budget` 即截断（其后非 constant 候选不再评估） |
 | 注入次序（渲染序） | `before_char` 段在人格正典前 / `after_char` 段在后；**段内 `(depth 降序, insertion_order 升序, 索引升序)`**——depth 0 为段尾槽（最贴近对话末尾一侧）；缺省 depth=4 同槽退化为既有纯 insertion_order 序（兼容证明：既有测试零变更） |
 
 冷却的会话作用域（诚实文档化）：回合计数与注入追踪存于 `ChatSessionStateModel.world_book_state`（组装调用计数 + `{条目索引: 注入回合号}`）——**纯内存态、无持久化**，进程重启即复位；`reply / stream_reply` 每次组装后回存推进态（快径回复不组装、不推进时钟）。

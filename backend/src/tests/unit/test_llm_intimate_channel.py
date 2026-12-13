@@ -36,6 +36,7 @@ from packages.harness.llm.intimate_models import (
     IntimateChannelConfig,
 )
 from packages.harness.llm.intimate_router import build_intimate_entry
+from packages.harness.llm.limits import chat_compose_floor
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
     ChatMessageRole,
@@ -296,6 +297,10 @@ def _builtin_policy_decision(
 # ---------------------------------------------------------------------------
 
 
+#: 与实现字面同源的通道字段拒绝消息（模块常量——断言在字面之外比较）。
+_INTIMATE_INVALID_FIELDS_MESSAGE: str = "亲密通道能力字段非法"
+
+
 async def test_config_defaults_disabled_and_incomplete() -> None:
     """缺省形态：关闭 + 三项必填全缺（不依赖环境——显式空值构造；
     三个能力字段显式给值，缺项清单只列原三项）。"""
@@ -504,6 +509,23 @@ async def test_inconsistent_intimate_limits_are_config_invalid() -> None:
         build_intimate_entry(config)
     assert exc_info.value.code == ErrorCode.CONFIG_INVALID
     assert isinstance(exc_info.value.details["reason"], str)
+
+
+async def test_intimate_entry_at_the_compose_floor_is_config_invalid() -> None:
+    """R4：``max_input_tokens`` 恰在组装地板的通道条目构建即拒（CONFIG_INVALID，原因点名字段与地板）；高于地板放行。"""
+    at_floor = _complete_config(max_input_tokens=chat_compose_floor())
+    with pytest.raises(BusinessException) as exc_info:
+        build_intimate_entry(at_floor)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    message = exc_info.value.message
+    reason = exc_info.value.details["reason"]
+    assert isinstance(reason, str)
+    assert message == _INTIMATE_INVALID_FIELDS_MESSAGE
+    assert "max_input_tokens" in reason
+    assert str(chat_compose_floor()) in reason
+
+    entry = build_intimate_entry(_complete_config(max_input_tokens=chat_compose_floor() + 1))
+    assert entry.max_input_tokens == chat_compose_floor() + 1
 
 
 # ---------------------------------------------------------------------------

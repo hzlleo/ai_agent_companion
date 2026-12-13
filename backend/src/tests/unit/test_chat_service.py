@@ -29,10 +29,10 @@ from packages.harness.chat.chat_models import (
 from packages.harness.chat.service import (
     ChatService,
     compose_messages,
-    estimate_text_tokens,
 )
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.errors import BusinessException
+from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
     ChatMessageRole,
@@ -402,15 +402,6 @@ async def test_compose_maps_turns_in_order() -> None:
         ChatMessageRole.SYSTEM,  # 历史后再注入
     ]
     assert result.estimated_system_tokens == estimate_text_tokens(result.system_prompt)
-
-
-async def test_estimate_text_tokens_cjk_and_latin() -> None:
-    """token 估算：CJK 1 字 1 token；拉丁 4 字符 1 token。"""
-    assert estimate_text_tokens("") == 0
-    assert estimate_text_tokens("你好世界") == 4
-    assert estimate_text_tokens("abcd") == 1
-    assert estimate_text_tokens("你好abcd") == 3
-    assert estimate_text_tokens("你好abc") == 3  # 2 CJK + ceil(3/4)=1
 
 
 # ---------------------------------------------------------------------------

@@ -7,14 +7,50 @@
 | 模块 | 职责 | 关键导出 |
 |---|---|---|
 | `llm_models.py` | 消息 / 参数 / 响应 / embeddings / wire DTO / 用量事件 Model Classes（含原生工具调用与多模态内容分块契约） | `ChatMessageModel` / `ChatRequestParams` / `ChatResponseModel` / `ChatStreamChunkModel` / `EmbeddingsResponseModel` / `LlmUsageEvent` / `ToolDefinitionModel` / `ToolCallModel` / `TextContentPart` / `ImageContentPart` / `ContentPartModel` / `build_chat_request_body` / `messages_have_content_parts` |
+| `limits.py` | 上限派生纯函数（能力字段 → 请求预算——审计 A-1 / A-2、提示词估算折叠、base64 长度帽公式、R4 组装地板常量；只依赖 core.text_tokens / llm_models / pydantic，不依赖 config 与 chat） | `ContextBudgetModel` / `request_max_tokens` / `input_budget_tokens` / `limits_for_request` / `prompt_text_tokens` / `base64_length_cap` / `CHAT_INJECTION_BLOCK_TOKENS` / `CHAT_FIXED_TEMPLATE_TOKENS` / `chat_compose_floor` / `affords_chat_compose` |
 | `client.py` | OpenAI 兼容客户端（非流式 + SSE 流式 + embeddings + tenacity 重试 + 错误映射） | `LlmHttpClient` / `LlmRetryableError` / `parse_retry_after_seconds` |
-| `gateway.py` | 角色路由门面（wire 构建 → entry_gate → client → 用量发射；chat 与 embed 双面；条件路由 + 内置亲密策略装配） | `LlmGateway` / `UsageRecorder` / `wire_default_usage_recorder` |
+| `gateway.py` | 角色路由门面（wire 构建 → entry_gate → client → 用量发射；chat 与 embed 双面；条件路由 + 内置亲密策略装配；预算派生与发送前终检 + 纯预算查询 `resolve_limits`） | `LlmGateway` / `UsageRecorder` / `wire_default_usage_recorder` |
 | `route_policy_models.py` | 条件路由 Model Classes：策略 / 条件 / 时段 / 裁决契约（Unit 文件） | `RoutePolicyModel` / `RouteConditionModel` / `TimeWindowModel` / `RouteDecisionModel` / `RouteDecisionReason` |
 | `route_policy.py` | 条件路由纯函数：优先级排序 / 条件矩阵 / 时段换算 / 目标绑定检查（Unit 文件） | `evaluate_route` / `time_window_matches` |
 | `intimate_models.py` | 内置亲密策略配置面：`LLM_INTIMATE_*` 环境契约（Unit 文件） | `IntimateChannelConfig` / `INTIMATE_CHANNEL_ENTRY_NAME` |
 | `intimate_router.py` | 内置亲密策略装配面：条目构建 / 半配置告警（Unit 文件） | `build_intimate_entry` / `log_incomplete_intimate_config` |
 
-依赖方向：llm → config（model_resolver / llm_wire / Settings）+ pools（entry_gate / 共享 HTTP 池）+ core（errors / context / time_utils）；**不硬依赖 usage 域**（经注入式记录器 + 惰性接线，见下文）。
+依赖方向：llm → config（model_resolver / llm_wire / Settings）+ pools（entry_gate / 共享 HTTP 池）+ core（errors / context / time_utils / text_tokens 估算器——limits 模块的唯一估算来源）；**不硬依赖 usage 域**（经注入式记录器 + 惰性接线，见下文）；limits 模块不依赖 config 与 chat（R4 两个常量以数字声明、真值由测试对账）。
+
+## 上下文预算派生与发送前终检（limits.py + gateway）
+
+模型条目的三个能力字段（`max_context_length` / `max_input_tokens` /
+`max_output_tokens`）在请求路径上的唯一读法是 `llm/limits.py`：
+
+- **A-1 `request_max_tokens(requested, output_cap)`**：本次请求携带的
+  `max_tokens`——调用方显式值优先，未设置回落输出帽，永不越过输出帽，
+  下限 1。网关在合并条目缺省参数之后派生，因此实际优先级为
+  调用方值 > 条目 `default_params.max_tokens` > `max_output_tokens`。
+  **每次 chat / stream 请求（角色链与条目直连同）恒携带该字段**——请求体
+  不再有「无 `max_tokens`」形态；
+- **A-2 `input_budget_tokens(max_input, max_context, m)`**：输入预算
+  `min(max_input, max_context − m)`——给本次生成留足余量后的输入上限；
+- `limits_for_request(...)`：两式合流，返回预算五数
+  （`ContextBudgetModel`：条目三字段 + 派生两数）与请求应携带的
+  `ChatRequestParams`（只改 `max_tokens`，其余字段原样）；
+- **发送前终检**：`_chat_for_entry` / `_stream_for_entry` 在日预算闸、
+  client 构建与 entry_gate 之前判定
+  `prompt_text_tokens(messages) + request_max_tokens > max_context_length`
+  ——超过即抛 `VALIDATION_ERROR`，`details` 携带 `prompt_tokens` /
+  `max_tokens` / `max_context_length` / `model`，消息点名三个数字与模型。
+  终检不计条目熔断失败（提示词装不下是调用方输入的形状问题，不是端点
+  健康信号）。估算口径：`core.text_tokens` 估算器——字符串内容整体计、
+  文本分块累计 `TextContentPart.text`、图片分块不计（重图片请求仍可能被
+  端点拒绝，估算面如实不覆盖；chat 模板与工具包裹开销亦不计——按预算
+  裁剪属后续切片）；
+- **纯预算查询** `gateway.resolve_limits(role, *, purpose=None,
+  intimacy_level=None, params=None) -> ContextBudgetModel`：条目裁决与
+  `chat_by_role` 完全同路（条件路由命中 / 回落 / 未绑定语义一致——未绑定
+  角色抛同一个 `MODEL_NOT_FOUND`），返回该条目的预算五数；不发送请求、
+  不建 client、不触熔断与日预算闸。
+
+条目输入帽的地板（R4）与两处配置面拒绝见
+[config.md](config.md)（`LlmConfig` 容器校验与 `build_intimate_entry`）。
 
 ## 调用链（单一真相）
 
