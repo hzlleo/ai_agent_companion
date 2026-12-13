@@ -1,0 +1,156 @@
+# The injection blocks' caps move into configuration (the audit's S2)
+
+## 0. Summary
+
+The audit (`docs/plans/hardcoded-limits-audit.md:37`) splits the limit work into seven pieces and says of this one: 「其余都是搬常量、缺省等于现值」. Five character caps bound the blocks the chat composition injects after the persona's own prompt — the directives, the facts, the core memory, the relationship and the skills. Today each is a module constant; the composition never consults anything else. This slice moves the five numbers into one env-backed settings class, `ComposeBlockSettings` (keys `COMPOSE_BLOCK_*`), and threads the effective values through the three places that need them: the composition, the facts read side, and the compose floor that decides whether a model entry may serve chat.
+
+Nothing changes at the defaults. The five numbers stay 2000 / 1500 / 2400 / 1200 / 2000, the floor stays 9702, every rendered block is byte for byte what it is today. What changes is that an operator can raise or lower a cap, and that the floor — the guard that refuses an entry too small for the composition — follows the cap instead of a constant frozen at 9100.
+
+Not in this slice (§5): the count caps beside these five, the default 2400 itself (the audit's 「只够 1.2 个满块」), the uncapped inputs, and the thin margin an entry one above the floor lives with.
+
+## 1. Measured before the fix (main agent; tree `83b375e`)
+
+**1.1 The five caps and where each is applied.** Three renderers already take the cap as a keyword with the constant as its default: `render_core_memory_block` (`chat/prompts.py:601`, cap `CORE_MEMORY_COMPOSE_MAX_CHARS` declared at `persona/core_memory_models.py:62`), `render_relationship_block` (`chat/prompts.py:649`, cap at `persona/relationship_models.py:111`), `render_skills_block` (`chat/prompts.py:718`, cap at `persona/skills_models.py:95`). The directives' cap is read inside the function body with no parameter at all: `DIRECTIVES_MAX_CHARS` (`chat/prompts.py:204`) in `render_directives_block` (`chat/prompts.py:541`). The facts' cap is applied at the read side, before the renderer: `FactsService.top_facts_for_compose` (`persona/facts.py:500`) takes `max_chars` with `FACT_COMPOSE_MAX_CHARS` (`persona/facts_models.py:66`) as its default — and its only production caller, `ChatService._current_facts` (`chat/service.py:2342`; the call at `:2360`), passes nothing. The protocol that caller is typed against, `FactsReaderFace.top_facts_for_compose` (`chat/service.py:991`), has no such keyword.
+
+**1.2 What each cap cuts today.** `probe_pre.py` (`probe_pre.log`, run from `backend/` with the backend's python; pure functions, the facts read side over a fake session):
+
+- Directives, thirty of 200 CJK characters: 「[kept] of 30: 9 lines | inner chars 1817 (cap 2000) | rendered 1836」 — the ninth line fills the cap to within 183 characters, the tenth would not fit.
+- Core memory, four blocks of the 2000 characters a block can store: 「[sections] 2 of 4 blocks rendered | section lengths [2009, 389]」 — the first block whole, the second cut to 380, the third and fourth dropped. The audit's defect, measured: 「[defect] a full block is ~2009 chars with its header; the cap 2400 holds 1.19 such blocks」.
+- Facts, twenty of 200 characters through the read side: 「[kept] of 20: 7 lines | inner chars 1434 (cap 1500)」.
+- Relationship, thirty events of 100 characters and one boundary: 「[kept] of 30 events: 12 lines | rendered 1200 (cap 1200)」.
+- Skills, two of 3000 characters: 「[sizes] inner 2000 (cap 2000) | header 7 | rendered 2007 | second skill chars kept 0」.
+
+**1.3 The floor, and whether it holds.** `chat_compose_floor()` (`llm/limits.py:227`) is the sum of two constants: `CHAT_INJECTION_BLOCK_TOKENS` (`llm/limits.py:75`, 9100 — the five caps as tokens, one per CJK character) and `CHAT_FIXED_TEMPLATE_TOKENS` (`llm/limits.py:82`, 602). 「[floor] 9702 = 9100 + 602」. It is consulted in three places: the model container's rule for entries that serve chat (`LlmConfig._validate_role_bindings`, `config/models.py:1976`, the judgement at `:2042`), the wizard's placeholder copy for a gap entry (`_filled_copy`, `config/wizard_limits.py:774`), and the intimate channel's entry (`llm/intimate_router.py:73`).
+
+A second probe fills every cap to the brim and composes the whole system prompt (`probe_pre2.py`, `probe_pre2.log`). The five blocks then cost 「9019 (the floor counts 9100)」 tokens — the floor over-counts them by 81 — while the fixed templates cost 646 composed against 602 declared. The two errors offset: 「[all five at the brim] 9665 tokens over 9948 chars」 against the floor of 9702, a margin of 37. **The floor is a true upper bound of the fixed part at the defaults** — but by 37 tokens, and only because two errors cancel. This slice keeps the formula and pins the measurement (§4.2 L3), so that a template growing past the margin is caught by a test rather than by an endpoint.
+
+**1.4 The margin an entry lives with.** The floor bounds the fixed part alone. An entry one above it — `max_input_tokens` 9703, the smallest the rule admits — with every block at the brim: 「[max_input 9703] input budget 9703 | reserve 486 | request cost 9683 | under the budget: True | under budget - reserve: False」. The request fits the entry's input budget but not the 5% reserve the history trimming works inside; with the current turn at its own cap the request is 「11681 against input budget 9703」. The gateway's final check (`llm/gateway.py:748-750`) judges against the context total, not the input budget, so nothing is refused locally; the endpoint decides. That is the rule's definition, not this slice's defect (§5).
+
+**1.5 The settings convention this slice follows.** A domain's env-backed settings are a `BaseSettings` with its own prefix, physically defined in the domain (`InjectionGuardSettings`, `chat/injection_models.py:143`, prefix `INJECTION_`) and constructed where used: `ChatService.__init__` takes `injection_settings: InjectionGuardSettings | None = None` (`chat/service.py:1127`) and falls back to a fresh instance (`:1208`). The llm package has the same shape in `IntimateChannelConfig` (`llm/intimate_models.py`, keys `LLM_INTIMATE_*`). The rule that binds every key is the ledger's sixth hard constraint (`docs/LEDGER.md:42`): every setting must be manageable through `.env.example`, the example config and the Setup Wizard. A new prefix is registered in two tables and pinned in one file: the template generator's section list (`_ENV_SECTIONS`, `scripts/generate_examples_env.py:67`; the INJECTION and COMPLIANCE entries at `:98-99`), the wizard's step list (`_STEP_DEFINITIONS`, `config/wizard_generators.py:54`; the two chat steps at `:87-88`), and the test environment's hard overrides (`backend/src/conftest.py:500` is the compliance one). Two existing tests enforce the tables: every key in `.env.example` must be claimed by a step prefix, and the committed trio must equal what the generator produces.
+
+## 2. Design
+
+**2.1 The five numbers move to `llm/limits.py`.** The constants keep their names and values and lose their old homes: `DIRECTIVES_MAX_CHARS` (2000), `FACT_COMPOSE_MAX_CHARS` (1500), `CORE_MEMORY_COMPOSE_MAX_CHARS` (2400), `RELATIONSHIP_BLOCK_MAX_CHARS` (1200), `SKILL_COMPOSE_MAX_CHARS` (2000), each `Final[int]`, each in `__all__`. The reason is the module's own, stated at `llm/limits.py:73-74`: llm cannot import the chat composition, while chat, persona and config all import llm. No old module re-exports its constant.
+
+**2.2 One settings class beside them.** `ComposeBlockSettings(BaseSettings)` in the same module, prefix `COMPOSE_BLOCK_`, the same `SettingsConfigDict` shape as its siblings. Five fields, each an `int` with `ge=1` and the moved constant as its default:
+
+| field | key | default |
+|---|---|---|
+| `directives_max_chars` | `COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS` | 2000 |
+| `facts_max_chars` | `COMPOSE_BLOCK_FACTS_MAX_CHARS` | 1500 |
+| `core_memory_max_chars` | `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS` | 2400 |
+| `relationship_max_chars` | `COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS` | 1200 |
+| `skills_max_chars` | `COMPOSE_BLOCK_SKILLS_MAX_CHARS` | 2000 |
+
+`ge=1` because a cap of zero would blank a block silently — the renderers return an empty string and the composition skips it — and no one asked for that switch. Like the two guard settings, the class is not aggregated into `Settings`: it is constructed where used.
+
+**2.3 Pure functions keep pure defaults; the boundaries pass the settings.** Every function that takes a cap today still defaults to the moved constant — the four renderers, `top_facts_for_compose` — so direct tests see today's numbers without reading the environment. The effective values arrive as arguments:
+
+- `compose_messages` gains `block_settings: ComposeBlockSettings | None = None`; `None` means the built-in defaults and the function stays free of I/O. Given, its four caps go to the four renderers it calls (`chat/service.py:660-672`); `render_directives_block` gains the `max_chars` keyword the other three already have. The facts cap is not used here — the lines arrive already trimmed.
+- `compose_for_generation` (`chat/service.py:813`) gains `block_settings: ComposeBlockSettings` as a required keyword, as `injection` is: a production path that forgot it would silently compose with the built-in numbers instead of the configured ones, and the type checker refuses the omission.
+- `ChatService.__init__` and `SwipeService.__init__` gain `block_settings: ComposeBlockSettings | None = None`, falling back to a fresh instance, exactly as they do for `injection_settings`. `reply`, `stream_reply` and the swipe service hand theirs to `compose_for_generation`; `_current_facts` passes `max_chars=self._block_settings.facts_max_chars` to the reader. `FactsReaderFace.top_facts_for_compose` gains the required keyword `max_chars: int` — required, so that a reader cannot silently trim with the built-in number — while `FactsService.top_facts_for_compose` keeps its `int` default for direct callers: an implementation with a default is compatible with a protocol that requires the keyword, and the reverse is not true. The six test fakes that stand in for the reader (four files) accept the keyword.
+- `chat_compose_floor(block_settings: ComposeBlockSettings | None = None)` and `affords_chat_compose(max_input_tokens, block_settings=None)`: `None` sums the constants (9702, as today); given, the settings' five values. The three production callers pass a fresh `ComposeBlockSettings()` — the container's rule, the wizard's copy (which then gives floor + 1 of the configured floor), and the intimate channel's entry. Each of the three constructs it once and uses it for both the judgement and the number in the message.
+
+**2.4 `CHAT_INJECTION_BLOCK_TOKENS` is removed.** The floor sums the five constants; nothing else reads the 9100.
+
+**2.5 The registration surfaces.** One entry in `_ENV_SECTIONS` after the compliance one, `("COMPOSE_BLOCK — 对话组装注入块字符帽（缺省等于内置值）", [ComposeBlockSettings])`; one step in `_STEP_DEFINITIONS` after the compliance step, `("对话组装注入块帽配置", ["COMPOSE_BLOCK_"])`; five hard overrides in `backend/src/conftest.py` beside `COMPLIANCE_MAX_RETRIES`, equal to the defaults; `backend/.env.example` regenerated with `pixi run gen-examples` from `backend/` and never edited by hand; the generated block of `docs/backend/config.md` rewritten with `python ../scripts/generate_examples_env.py --sync-docs` from `backend/`.
+
+**2.6 Documents.** `docs/backend/chat.md:101` and `:108` (the facts and core-memory caps) name the keys; the key table at `docs/backend/chat.md:433` gains the five rows in the form the compliance key has. `docs/backend/persona.md:504`, `:584` and `:853` name the keys, and `:853` points its constant at the new home. `docs/backend/llm.md` lists the class and the five constants among the module's exports and says the floor follows them. `docs/backend/README.md:19` mentions the section where it lists the guard settings. The mentions of the constants under their old module — sixteen in `chat/prompts.py`, three each in `persona/core_memory_models.py` and `persona/skills_models.py`, three in `persona/facts.py`, two each in `persona/facts_models.py` and `persona/relationship_models.py` — point at the new one, and each old module's `__all__` drops the name; the composition's own docstring (`chat/service.py:571-582`) says the caps come from the settings.
+
+**2.7 What does not change.** The count caps beside the five — `DIRECTIVES_MAX_ENTRIES` (20), `FACT_COMPOSE_MAX_FACTS` (12), `SKILL_COMPOSE_MAX_SKILLS` (2). The storage bound `CORE_MEMORY_CONTENT_MAX_LENGTH` (2000). The templates, byte-locked. `CHAT_FIXED_TEMPLATE_TOKENS` (602), the estimator, the 64-turn window, the 2000-character turn cap, the budget trimming of the previous slice. The rendered blocks at the defaults.
+
+## 3. Whitelist
+
+**Source.** `backend/src/packages/harness/llm/limits.py`; `llm/intimate_router.py`; `chat/prompts.py`; `chat/service.py`; `chat/swipe.py`; `persona/facts.py`; `persona/facts_models.py`; `persona/core_memory_models.py`; `persona/relationship_models.py`; `persona/skills_models.py`; `config/models.py` (the one rule); `config/wizard_limits.py` (`_filled_copy` only); `config/wizard_generators.py` (`_STEP_DEFINITIONS` only); `backend/src/conftest.py` (the five overrides); `scripts/generate_examples_env.py` (one import, one entry).
+
+**Generated, never hand-edited.** `backend/.env.example`; `docs/backend/config.md` (the generated block only); `backend/config.example.yaml` and `backend/extensions_config.example.json` if the generator changes them.
+
+**Documents.** `docs/backend/chat.md`; `docs/backend/persona.md`; `docs/backend/llm.md`; `docs/backend/README.md`.
+
+**Tests.** `test_llm_limits.py`; `test_config_settings.py`; `test_config_model_entry.py`; `test_config_wizard.py`; `test_llm_intimate_channel.py`; `test_chat_service.py`; `test_chat_swipe.py`; `test_chat_directives.py`; `test_chat_relationship.py`; `test_facts_service.py`; `test_chat_facts.py`; `test_chat_stream_gate.py`; and a test file that fails to import because a constant moved.
+
+**Not allowed.** Any baseline (`scripts/.assertion_baseline.json`, `scripts/.todo_baseline.json`) — the main agent refreshes them. Git. The frontend. The templates' text. `core/text_tokens.py`. The gateway, the tool loops, the dream, the duty service. Any wizard module other than the two named.
+
+## 4. Cases, matrix, gates
+
+**4.1 The arithmetic, by hand.** Every number below follows from the renderers' rules as read this session; **the implementer checks each against the tree before pinning it and reports every discrepancy with the rule that decides it** — three of the previous slice's hand-computed expectations were wrong.
+
+- A core-memory section is its header plus its body; the header is `### `, a four-character label and a newline, nine characters. Two blocks of 2000 against 2400: the first is 2009 whole; the second has `2400 − 2009 − 2 = 389` left, 380 of body. Against 4400 both are whole: `2009 + 2 + 2009 = 4020`.
+- A directives line is `- ` and the text: 202 characters for a text of 200, and one more between lines. Against 2000 nine lines fit (`202 + 8 × 203 = 1826`; ten would be 2029); against 1000 four fit (`202 + 3 × 203 = 811`; five would be 1014). A cut appends the note.
+- A relationship block opens with 24 characters (`【关系进展】\n当前阶段：亲近（亲密等级 2/3）`), the events header costs 7, and an event line of a 97-character summary costs 100. Against 1200 eleven events fit whole and the twelfth is cut to 68; against 600 five fit and the sixth is cut to 68; a cut ends the block.
+- A skills section is eight characters of header plus the body. Against 2000 the first skill keeps 1992 and the second nothing; against 6100 both are whole (`3008 + 2 + 3008 = 6018`).
+- A fact line is `【偏好】` and the content: 204 characters for a content of 200, and one more between lines. Against 1500 seven lines fit (`204 + 6 × 205 = 1434`); against 800 three fit (`204 + 2 × 205 = 614`; four would be 819).
+- The floor: 9702 at the defaults; with the core-memory cap at 4400, 11702.
+
+**4.2 Cases.** Each asserts structure and machine values; no sentence is pinned. Every fixture row carries its own distinct text, and each case asserts that what is kept is the newest or the first — never only a count.
+
+*L — `test_llm_limits.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| L1 | `test_compose_block_settings_defaults_env_and_bounds` | `ComposeBlockSettings()` gives the five defaults; with `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS=4400` in the environment that field is 4400 and the other four unchanged; `0`, `-5` and `abc` on one key are each refused with a validation error naming the field |
+| L2 | `test_chat_compose_floor_follows_the_block_settings` | `chat_compose_floor()` and `chat_compose_floor(ComposeBlockSettings())` are 9702; with the core-memory cap at 4400 it is 11702; `affords_chat_compose` is false at a floor and true one above it, for both floors |
+| L3 | `test_chat_compose_constants_match_the_chat_composition` | the five constants sum to `chat_compose_floor() − 602` (9100); the four fixed templates still sum to 602; and the brim: the composition of §1.3, rebuilt exactly, costs 646 tokens over 775 characters with no blocks and 9665 over 9948 with all five at the brim — and 9665 is below the floor |
+| L4 | `test_the_old_homes_no_longer_export_the_caps` | `chat.prompts` has no `DIRECTIVES_MAX_CHARS`, `persona.core_memory_models` no `CORE_MEMORY_COMPOSE_MAX_CHARS`, `persona.facts_models` no `FACT_COMPOSE_MAX_CHARS`, `persona.relationship_models` no `RELATIONSHIP_BLOCK_MAX_CHARS`, `persona.skills_models` no `SKILL_COMPOSE_MAX_CHARS`; `llm.limits.__all__` carries the five names and `ComposeBlockSettings` |
+
+The brim fixture of L3, exactly: a card named 「大肥鱼」, one user turn 「在吗」, `wrap_current_message=False`, no budget. Directives — nine of `指` + two digits + `令` × 196, then one of `令` × 180, then one of `令` × 200 (the eleventh is what triggers the note). Facts — twelve lines built as the read side builds them, `【偏好】` + `好` + two digits + `的` × 117. Relationship — stage close, level 2, score 42.0, forty events of `变` + two digits + `化` × 96, one boundary of `边` × 80. Core memory — the four keys in their fixed order, each `记` × 2000, each locked. Skills — two named `技能1` and `技能2`, each `能` × 3000.
+
+*S — the settings, the registry and the three callers of the floor*
+
+| id | file | case | what it pins |
+|---|---|---|---|
+| S1 | `test_config_settings.py` | `test_the_block_keys_are_registered_and_claimed` | `.env.example`, parsed the way the wizard parses it, carries the five keys with 2000 / 1500 / 2400 / 1200 / 2000; `_STEP_DEFINITIONS` has a step whose prefixes are `["COMPOSE_BLOCK_"]` |
+| S2 | `test_config_model_entry.py` | `test_the_chat_rule_follows_the_block_settings` | mirrors `test_a_chat_entry_above_the_compose_floor_passes` (`:53`): with the core-memory cap at 4400 in the environment an entry at 9703 is refused and the message carries `11702`, an entry at 11703 passes; without it the entry at 9703 passes |
+| S3 | `test_config_wizard.py` | `test_the_placeholder_copy_follows_the_block_settings` | mirrors `test_w1_the_copy_gives_a_chat_serving_gap_entry_the_floor_plus_one` (`:1788`): with the cap at 4400 the copy of a chat-serving gap entry gets 11703, of any other 1 |
+| S4 | `test_llm_intimate_channel.py` | `test_the_intimate_entry_follows_the_block_settings` | mirrors `test_intimate_entry_at_the_compose_floor_is_config_invalid` (`:510`): with the cap at 4400 a channel at 9703 is refused with `CONFIG_INVALID` and `11702` in the reason; one at 11703 builds |
+| S5 | `test_config_model_entry.py` | `test_a_refused_block_cap_is_refused_where_it_is_read` | with `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS` at `0`, `-5` and `abc` (three instances) a chat entry's container is refused and the message names `core_memory_max_chars` |
+
+*C — the composition and the two services*
+
+| id | file | case | what it pins |
+|---|---|---|---|
+| C1 | `test_chat_service.py` | `test_compose_core_memory_block_follows_the_block_settings` | two blocks, `甲` × 2000 and `乙` × 2000: by default the first is whole and the second keeps 380 of its body; with the core-memory cap at 4400 both are whole |
+| C2 | `test_chat_service.py` | `test_compose_directives_block_follows_the_block_settings` | twelve distinct directives of 200: by default nine lines and the note; with the cap at 1000 four lines and the note, the fifth directive absent |
+| C3 | `test_chat_service.py` | `test_compose_relationship_block_follows_the_block_settings` | forty events of 97 and one boundary: by default the twelfth event is cut to 68 characters and the thirteenth absent; with the cap at 600 the sixth is cut to 68, the seventh and the boundary absent, and the block is 600 long |
+| C4 | `test_chat_service.py` | `test_compose_skills_block_follows_the_block_settings` | two skills of 3000, `能` and `量`: by default the first keeps 1992 and the second's name is absent; with the cap at 6100 both are whole |
+| C5 | `test_facts_service.py` | `test_top_facts_for_compose_takes_its_cap_from_the_caller` | twenty facts of 200 with descending confidences: the default keeps seven, the first seven by confidence; `max_chars=800` keeps the first three and the fourth's text is absent |
+| C6 | `test_chat_service.py` | `test_reply_hands_its_block_settings_to_the_composition` | through `reply` with a core-memory reader wired: given a service whose settings raise the cap to 4400, the request's system prompt carries both blocks whole; and a service built without the argument under the same environment value composes the same |
+| C7 | `test_chat_service.py` | `test_reply_hands_the_facts_cap_to_the_reader` | a reader that records the `max_chars` it is given: 900 from a service configured so, 1500 from one left to default |
+| C8 | `test_chat_swipe.py` | `test_swipe_hands_its_block_settings_to_the_composition` | the swipe service's request reflects its own settings, not the built-in numbers — shown on a block the swipe path composes |
+
+For C8 read `regenerate_variants` (`chat/swipe.py:142`) first: the path derives the relationship summary (`chat/swipe.py:230`) and may compose other blocks. Show the pass-through on whichever block it composes most directly, and say in the report which and why.
+
+**4.3 Matrix.** Each row names the cases that must turn red when the mutation is applied; the count is taken by the main agent in a sandbox copy, the real tree untouched.
+
+| # | mutation | must turn red |
+|---|---|---|
+| 1 | the constants move but the floor keeps a hard-coded 9100 | L2, S2, S3, S4 |
+| 2 | `compose_messages` ignores its `block_settings` | C1, C2, C3, C4, C6 |
+| 3 | `render_directives_block` ignores its `max_chars` | C2 |
+| 4 | `render_core_memory_block` ignores its `max_chars` | C1, C6 |
+| 5 | `ChatService` passes a fresh default instance instead of its own to the composition | C6 |
+| 6 | `ChatService` passes nothing to the facts reader | C7 |
+| 7 | `SwipeService` passes a fresh default instance | C8 |
+| 8 | the container's rule judges with the built-in floor | S2, S5 |
+| 9 | the wizard's copy uses the built-in floor | S3 |
+| 10 | the intimate channel judges with the built-in floor | S4 |
+| 11 | one field loses its `ge=1` | L1; S5 — its zero and negative instances |
+| 12 | the section is left out of `_ENV_SECTIONS` | S1 |
+| 13 | the step is left out of `_STEP_DEFINITIONS` | S1; and `test_step_definitions_match_env_example_key_surface` goes red |
+| 14 | an old module re-exports its constant | L4 |
+| 15 | the class reads under another prefix | L1, S2 |
+
+**4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `python3 scripts/count_sync_tests.py --enforce` (a new case is `async def`), `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
+
+## 5. Not in this slice
+
+- **The count caps** beside the five — 20 directives, 12 facts, 2 skills. Not in the audit's list; they bound rows, not the context.
+- **The default 2400.** The audit calls it a defect (「只够 1.2 个满块」, measured 1.19). This slice makes it tunable and leaves the default: raising it raises the floor and refuses entries that pass today — a product decision for the user.
+- **The uncapped inputs** the audit lists as omissions: the card's own fields, the world book's constant entries, the tool schema. They have no constant to move.
+- **The margin of §1.4.** An entry within about 2000 tokens above the floor can still send a request over its input budget when every block is at the brim and the current turn at its cap; the 5% reserve cannot be honoured there. The rule's definition; changing it refuses entries that pass today.
+- **The offsetting errors of §1.3.** The floor over-counts the blocks by 81 and under-counts the templates by 44. Sound as it stands, pinned by L3.
+- **A gate that looks one way.** `scripts/conftest_env_check.py` reports a registered key without a hard override (`:198`) and not an override whose key was never registered — so a section left out of `_ENV_SECTIONS` passes that gate, and its keys never reach `.env.example`. S1 is what catches it here; making the gate look both ways is a change to the gate, not to this slice.
+
+## 6. Record of the work and the review rounds
+
+**Status.** The book is written; nothing is implemented. Measured before the fix on `83b375e` (`/tmp/opencode/s2-probe/probe_pre.log`, `probe_pre2.log`).
