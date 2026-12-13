@@ -127,7 +127,10 @@ function parseHttpBaseUrl(value: string): URL | null {
   }
 }
 
-/** base_url 校验（http(s) scheme + 非空 host + 无凭据——与后端 _validate_http_base_url 对齐）。 */
+/**
+ * base_url 校验（http(s) scheme + 非空 host + 无凭据——与后端 _validate_http_base_url 对齐）。
+ * 已知例外：`https://@host/v1` 的空 userinfo 在此读作无凭据而放行，由服务端拒绝。
+ */
 export function isValidHttpBaseUrl(value: string): boolean {
   const parsed = parseHttpBaseUrl(value)
   return parsed !== null && parsed.username === '' && parsed.password === ''
@@ -144,7 +147,7 @@ const CAPABILITY_LIMITS: readonly { key: CapabilityLimitKey; min: number }[] = [
  * 表单整体校验：
  * - name（仅创建必校验）：1-128 字符；
  * - provider：必填；
- * - base_url：必填且为 http(s) URL；
+ * - base_url：必填且为 http(s) URL，且不携带凭据（user:pass@）；
  * - model：1-256 字符；
  * - api_key_env：≤128 字符；
  * - concurrency：留空合法；填了须为 ≥1 整数；

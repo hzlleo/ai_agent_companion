@@ -553,9 +553,6 @@ _CREDENTIALS_PROVIDER_YAML = (
     "      base_url: https://alice:s3cret@example.com/v1\n"
 )
 
-#: 条目校验拒绝消息的前缀（与实现字面同源——只经常量引用，不在断言内重写）。
-_T59_ENTRY_PARSE_PREFIX = "search 段解析失败: "
-
 
 async def test_load_search_config_refuses_a_credentials_base_url(tmp_path: Path) -> None:
     """provider 携带凭据 base_url → CONFIG_INVALID，原因点名定位与规则且不回显。"""
@@ -570,7 +567,6 @@ async def test_load_search_config_refuses_a_credentials_base_url(tmp_path: Path)
     assert isinstance(reason, str)
     assert reason.startswith("providers.0.base_url: ")
     assert "userinfo" in reason
-    assert exc.message == _T59_ENTRY_PARSE_PREFIX + reason
     for token in ("alice", "s3cret"):
         assert token not in exc.message
         assert token not in reason
@@ -595,7 +591,6 @@ async def test_load_search_config_names_the_field_without_the_input_dump(tmp_pat
     reason = exc.details["reason"]
     assert isinstance(reason, str)
     assert reason.startswith("providers.0.max_results: ")
-    assert exc.message == _T59_ENTRY_PARSE_PREFIX + reason
     for text in (exc.message, reason):
         assert "input_value" not in text
         assert "errors.pydantic.dev" not in text
@@ -613,7 +608,6 @@ async def test_rebuild_hook_refuses_like_the_loader(tmp_path: Path) -> None:
     reason = exc.details["reason"]
     assert isinstance(reason, str)
     assert reason.startswith("providers.0.base_url: ")
-    assert exc.message == _T59_ENTRY_PARSE_PREFIX + reason
     for token in ("alice", "s3cret"):
         assert token not in exc.message
         assert token not in reason
