@@ -25,14 +25,18 @@ from app.api import voiceprints as voiceprints_api
 from app.api.voiceprints import router as voiceprints_router
 from app.middleware.error_handler import register_exception_handlers
 from packages.harness.database.engine import db_engine_holder
+from packages.harness.llm.limits import base64_length_cap
 from packages.harness.persona.dtos import PersonaCreateDTO
 from packages.harness.persona.service import PersonaService
 from packages.harness.voice.voiceprint_models import (
-    VOICEPRINT_AUDIO_BASE64_MAX_LENGTH,
+    VOICEPRINT_MAX_UPLOAD_BYTES,
     VoiceprintSettings,
 )
 from packages.harness.voice.voiceprint_service import VoiceprintService
 from tests.unit.test_voiceprint_service import _wav_bytes
+
+#: B2（API 调大）场景的字节帽（20 MiB——与任务书实测口径一致）。
+_RAISED_BYTE_CAP = 20971520
 
 
 class FakeEmbedding:
@@ -208,9 +212,10 @@ async def test_request_body_validation(
 
 async def test_audio_base64_over_dto_cap_422(client: AsyncClient) -> None:
     """声纹 base64 超 DTO 长度帽：请求体校验层拒绝（共享处理器归一 400，不进服务层）。"""
+    dto_cap = base64_length_cap(VoiceprintSettings().max_upload_bytes)
     payload = {
         "sample": {
-            "audio_base64": "A" * (VOICEPRINT_AUDIO_BASE64_MAX_LENGTH + 1),
+            "audio_base64": "A" * (dto_cap + 1),
             "content_type": "audio/wav",
             "duration_ms": 0,
             "sample_rate_hz": 0,
@@ -218,3 +223,25 @@ async def test_audio_base64_over_dto_cap_422(client: AsyncClient) -> None:
     }
     response = await client.post("/api/v1/voiceprints/user-1/verify", json=payload)
     assert response.status_code == 400
+
+
+async def test_audio_base64_over_old_cap_passes_dto_when_byte_cap_raised(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """声纹 B2（API 调大）：env 调大字节帽后，旧上限载荷不再被请求体校验拒绝。
+
+    无主人格——载荷通过 DTO 层后进入路由处理器，人格解析以 NOT_FOUND（404）
+    拒绝；404 即证明请求体已过校验层（若仍按导入期冻结的旧长度帽，此处为 400）。
+    """
+    monkeypatch.setenv("VOICEPRINT_MAX_UPLOAD_BYTES", str(_RAISED_BYTE_CAP))
+    old_cap = base64_length_cap(VOICEPRINT_MAX_UPLOAD_BYTES)
+    payload = {
+        "sample": {
+            "audio_base64": "A" * (old_cap + 1),
+            "content_type": "audio/wav",
+            "duration_ms": 0,
+            "sample_rate_hz": 0,
+        }
+    }
+    response = await client.post("/api/v1/voiceprints/user-1/verify", json=payload)
+    assert response.status_code == 404

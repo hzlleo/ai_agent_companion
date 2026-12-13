@@ -27,13 +27,13 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Protocol
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from packages.harness.llm.limits import base64_length_cap
 from packages.harness.usage.budget_limits import DAILY_BUDGET_MAX
 
 __all__ = [
-    "VOICEPRINT_AUDIO_BASE64_MAX_LENGTH",
     "VOICEPRINT_AUDIO_MIME_ALLOWLIST",
     "VOICEPRINT_CONSENT_TEXT_VERSION",
     "VOICEPRINT_MAX_UPLOAD_BYTES",
@@ -66,12 +66,11 @@ VOICEPRINT_CONSENT_TEXT_VERSION: str = "v1"
 #: 隐私告知版本（与同意文本版本同步演进；管理 API 回传供前端展示）。
 VOICEPRINT_PRIVACY_NOTICE_VERSION: str = "v1"
 
-#: 单样本音频字节上限的代码默认（服务层字节帽与 DTO 长度帽的单一来源）。
+#: 单样本音频字节上限的代码默认（设置字段 ``max_upload_bytes`` 的缺省值，
+#: env ``VOICEPRINT_MAX_UPLOAD_BYTES`` 可按部署覆盖）。DTO 的 base64 长度帽
+#: 不再由本常量在导入期冻结——校验运行时按**生效**字节帽经
+#: ``base64_length_cap``（``4 × ceil(n / 3)``，见 ``llm/limits.py``）派生。
 VOICEPRINT_MAX_UPLOAD_BYTES: int = 10485760
-
-#: base64 载荷字符串上限（按字节帽的 4/3 展开精确推导——pydantic 层
-#: 提前拒绝超大请求体，服务层仍保留解码后的精确字节校验）。
-VOICEPRINT_AUDIO_BASE64_MAX_LENGTH: int = 4 * ((VOICEPRINT_MAX_UPLOAD_BYTES + 2) // 3)
 
 #: 可接受的音频 MIME 白名单（WAV / MP3 / OGG / WebM / MP4 容器）。
 VOICEPRINT_AUDIO_MIME_ALLOWLIST: frozenset[str] = frozenset(
@@ -238,9 +237,11 @@ class VoiceprintSampleUploadModel(BaseModel):
     """单条声纹样本上传形态（JSON base64 载荷——与 look_at 同约定）。
 
     Attributes:
-        audio_base64: 音频字节的 base64 编码（DTO 层按代码默认字节帽的
-            4/3 展开上限拒绝超大载荷；解码后服务层仍按生效
-            ``max_upload_bytes`` 与 MIME 白名单精确校验）。
+        audio_base64: 音频字节的 base64 编码（DTO 层按**生效**字节帽
+            ``max_upload_bytes`` 经 ``base64_length_cap``（``4 × ceil(n / 3)``）
+            派生的长度上限拒绝超大载荷——上限在每次校验时派生，跟随环境
+            配置而非导入期冻结的代码默认；DTO 不做解码，解码与生效字节帽
+            的精确字节校验仍在服务层）。
         content_type: 音频 MIME 类型（缺省 ``audio/wav``）。
         duration_ms: 音频时长毫秒（上传方声明；服务以实测为准——WAV 头
             或裸 PCM 字节长度，不一致时采用实测值）。
@@ -250,7 +251,6 @@ class VoiceprintSampleUploadModel(BaseModel):
 
     audio_base64: str = Field(
         min_length=1,
-        max_length=VOICEPRINT_AUDIO_BASE64_MAX_LENGTH,
         description="音频字节 base64 载荷",
     )
     content_type: str = Field(
@@ -258,6 +258,36 @@ class VoiceprintSampleUploadModel(BaseModel):
     )
     duration_ms: int = Field(ge=0, description="音频时长（毫秒）")
     sample_rate_hz: int = Field(ge=0, description="采样率（赫兹）")
+
+    @field_validator("audio_base64")
+    @classmethod
+    def _enforce_base64_length_cap(cls, value: str) -> str:
+        """按生效字节帽派生的长度上限拒绝超大 base64 载荷。
+
+        长度帽在**校验运行时**经 ``base64_length_cap(VoiceprintSettings()
+        .max_upload_bytes)`` 派生——设置类每次校验时重新构建，读到的总是
+        生效环境值（env ``VOICEPRINT_MAX_UPLOAD_BYTES``），而非导入期冻结
+        的代码默认。只比较字符串长度、不解码 base64：解码与解码后的精确
+        字节校验（同一生效 ``max_upload_bytes``）由服务层保留。
+
+        Args:
+            value: 音频字节的 base64 编码字符串。
+
+        Returns:
+            原值（长度未越界时原样通过）。
+
+        Raises:
+            ValueError: 载荷长度超过按生效字节帽派生的上限（信息点名载荷
+                长度、长度上限与推导所依据的字节帽）。
+        """
+        byte_cap = VoiceprintSettings().max_upload_bytes
+        length_cap = base64_length_cap(byte_cap)
+        if len(value) > length_cap:
+            raise ValueError(
+                f"audio_base64 长度 {len(value)} 超过上限 {length_cap}"
+                f"（按生效 max_upload_bytes={byte_cap} 以 4×ceil(n/3) 推导）"
+            )
+        return value
 
 
 class VoiceprintEnrollRequestDTO(BaseModel):

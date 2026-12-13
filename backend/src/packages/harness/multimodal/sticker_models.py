@@ -24,14 +24,14 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import Protocol
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from packages.harness.config.model_entry import LlmModelEntry
+from packages.harness.llm.limits import base64_length_cap
 from packages.harness.llm.llm_models import ChatMessageModel, ChatResponseModel
 
 __all__ = [
-    "STICKER_IMAGE_BASE64_MAX_LENGTH",
     "STICKER_IMAGE_MIME_ALLOWLIST",
     "STICKER_MAX_UPLOAD_BYTES",
     "StickerSettings",
@@ -52,12 +52,11 @@ __all__ = [
     "StickerAnnotateGatewayFace",
 ]
 
-#: 单文件图片字节上限的代码默认（服务层字节帽与 DTO 长度帽的单一来源）。
+#: 单文件图片字节上限的代码默认（设置字段 ``max_upload_bytes`` 的缺省值，
+#: env ``STICKER_MAX_UPLOAD_BYTES`` 可按部署覆盖）。DTO 的 base64 长度帽
+#: 不再由本常量在导入期冻结——校验运行时按**生效**字节帽经
+#: ``base64_length_cap``（``4 × ceil(n / 3)``，见 ``llm/limits.py``）派生。
 STICKER_MAX_UPLOAD_BYTES: int = 5242880
-
-#: base64 载荷字符串上限（按字节帽的 4/3 展开精确推导——pydantic 层
-#: 提前拒绝超大请求体，服务层仍保留解码后的精确字节校验）。
-STICKER_IMAGE_BASE64_MAX_LENGTH: int = 4 * ((STICKER_MAX_UPLOAD_BYTES + 2) // 3)
 
 #: 允许入库的图片 MIME 白名单（与 look_at 图像能力面一致）。
 STICKER_IMAGE_MIME_ALLOWLIST: frozenset[str] = frozenset(
@@ -134,9 +133,11 @@ class StickerUploadItemModel(BaseModel):
     """单条表情包上传形态（JSON base64 载荷）。
 
     Attributes:
-        image_base64: 图片字节 base64 编码（DTO 层按代码默认字节帽的
-            4/3 展开上限拒绝超大载荷；解码后服务层仍按生效
-            ``max_upload_bytes`` 与 MIME 白名单精确校验）。
+        image_base64: 图片字节 base64 编码（DTO 层按**生效**字节帽
+            ``max_upload_bytes`` 经 ``base64_length_cap``（``4 × ceil(n / 3)``）
+            派生的长度上限拒绝超大载荷——上限在每次校验时派生，跟随环境
+            配置而非导入期冻结的代码默认；DTO 不做解码，解码与生效字节帽
+            的精确字节校验仍在服务层）。
         content_type: 图片 MIME 类型（png / jpeg / webp / gif）。
         source_note: 素材来源与授权备注（必填——法律边界提示义务）。
         tags: 初始标签（可选；服务归一去重并套用上限）。
@@ -145,7 +146,6 @@ class StickerUploadItemModel(BaseModel):
 
     image_base64: str = Field(
         min_length=1,
-        max_length=STICKER_IMAGE_BASE64_MAX_LENGTH,
         description="图片字节 base64 载荷",
     )
     content_type: str = Field(
@@ -156,6 +156,36 @@ class StickerUploadItemModel(BaseModel):
     )
     tags: list[str] = Field(default_factory=list, description="初始标签")
     description: str = Field(default="", max_length=500, description="描述")
+
+    @field_validator("image_base64")
+    @classmethod
+    def _enforce_base64_length_cap(cls, value: str) -> str:
+        """按生效字节帽派生的长度上限拒绝超大 base64 载荷。
+
+        长度帽在**校验运行时**经 ``base64_length_cap(StickerSettings()
+        .max_upload_bytes)`` 派生——设置类每次校验时重新构建，读到的总是
+        生效环境值（env ``STICKER_MAX_UPLOAD_BYTES``），而非导入期冻结
+        的代码默认。只比较字符串长度、不解码 base64：解码与解码后的精确
+        字节校验（同一生效 ``max_upload_bytes``）由服务层保留。
+
+        Args:
+            value: 图片字节的 base64 编码字符串。
+
+        Returns:
+            原值（长度未越界时原样通过）。
+
+        Raises:
+            ValueError: 载荷长度超过按生效字节帽派生的上限（信息点名载荷
+                长度、长度上限与推导所依据的字节帽）。
+        """
+        byte_cap = StickerSettings().max_upload_bytes
+        length_cap = base64_length_cap(byte_cap)
+        if len(value) > length_cap:
+            raise ValueError(
+                f"image_base64 长度 {len(value)} 超过上限 {length_cap}"
+                f"（按生效 max_upload_bytes={byte_cap} 以 4×ceil(n/3) 推导）"
+            )
+        return value
 
 
 class StickerBatchUploadDTO(BaseModel):
