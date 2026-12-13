@@ -91,7 +91,7 @@ Nothing under `packages/harness/chat/` changes beyond the two files named; `duty
 | Case | Through | Expected |
 |---|---|---|
 | E1 | `core.text_tokens.estimate_text_tokens` | the test that lives today in `test_chat_service.py:407-413`, moved: empty 0; four CJK 4; `abcd` 1; `你好abcd` 3; `你好abc` 3 |
-| L1 | `request_max_tokens` | unset → the cap; 64 with a cap of 8192 → 64; 99999 with a cap of 8192 → 8192 |
+| L1 | `request_max_tokens` | unset → the cap; 64 with a cap of 8192 → 64; 99999 with a cap of 8192 → 8192; a requested 0 → 1; unset with a cap of 0 → 1 — the one value the rule can give for an entry that cannot generate, which the entry rules keep off the chat path |
 | L2 | `limits_for_request` with params, an entry default, neither, and a caller above the cap | A-1 and A-2 on each: the params come back with `max_tokens` set and nothing else changed; `input_budget_tokens` is `min(I, C − m)` |
 | L3 | `prompt_text_tokens` | a string content; a list of a text part and an image part; an empty list |
 | L4 | `base64_length_cap` | `10485760` → 13981016; `5242880` → 6990508; `65536` → the realtime constant |
