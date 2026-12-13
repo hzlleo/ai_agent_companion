@@ -852,3 +852,30 @@ async def test_llm_model_entry_refuses_credentials_in_any_shape(base_url: str) -
     assert errors[0]["type"] == "value_error"
     assert "alice" not in errors[0]["msg"]
     assert "s3cret" not in errors[0]["msg"]
+
+
+async def test_the_chat_rule_follows_the_block_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """容器规则随 COMPOSE_BLOCK_ env 变化：核心记忆帽 4400 时 9703 被拒且消息携带 11702、11703 通过；帽回缺省时 9703 通过。"""
+    monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
+    with pytest.raises(ValidationError) as exc_info:
+        LlmConfig(models=[_chat_entry_named("raised-floor", 9703)], role_bindings={})
+    assert "11702" in str(exc_info.value)
+
+    parsed = LlmConfig(models=[_chat_entry_named("raised-above", 11703)], role_bindings={})
+    assert parsed.models[0].max_input_tokens == 11703
+
+    monkeypatch.delenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS")
+    default = LlmConfig(models=[_chat_entry_named("default-above", 9703)], role_bindings={})
+    assert default.models[0].max_input_tokens == 9703
+
+
+async def test_a_refused_block_cap_is_refused_where_it_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """非法帽在读取处拒绝：0 / -5 / abc 三个实例下 chat 条目的容器构造即失败，错误位置点名 core_memory_max_chars。"""
+    for bad in ("0", "-5", "abc"):
+        monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", bad)
+        with pytest.raises(ValidationError) as exc_info:
+            LlmConfig(models=[_chat_entry_named("capped", 122880)], role_bindings={})
+        assert any(
+            error["loc"] == ("core_memory_max_chars",)
+            for error in exc_info.value.errors()
+        )

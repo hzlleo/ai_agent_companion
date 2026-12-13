@@ -17,14 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入（共享建表）
 from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.prompts import (
-    DIRECTIVES_MAX_CHARS,
     DIRECTIVES_MAX_ENTRIES,
     DIRECTIVES_TRUNCATION_NOTE,
     render_directives_block,
 )
 from packages.harness.chat.service import ChatService, compose_messages
 from packages.harness.database.engine import db_engine_holder
-from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
+from packages.harness.llm.limits import DIRECTIVES_MAX_CHARS, ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import ChatResponseModel
 from packages.harness.memory.service import ChatSessionService
 from packages.harness.persona.chara_card import CharaCardModel

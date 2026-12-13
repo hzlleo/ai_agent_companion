@@ -100,7 +100,7 @@ from packages.harness.config.models import (
 from packages.harness.config.wizard_ui import _print_info
 from packages.harness.core.errors import BusinessException
 from packages.harness.core.time_utils import now_ms
-from packages.harness.llm.limits import chat_compose_floor
+from packages.harness.llm.limits import ComposeBlockSettings, chat_compose_floor
 from packages.harness.llm.llm_models import ChatRequestParams
 from packages.harness.llm.model_catalog import (
     CatalogOutcome,
@@ -743,9 +743,10 @@ def _filled_copy(
     """缺口条目的补齐拷贝（原位复判用——候选拷贝按补齐后的形态受检）。
 
     已有数值原样保留；缺的最大输入取 1，但承接 chat 的条目取
-    ``chat_compose_floor() + 1``——地板规则禁止承接 chat 的条目拿不高于
-    地板的输入帽，占位 1 会让原位复判把每一个缺输入的 chat 缺口条目都判
-    成「补不上」而拒绝问询，而那恰是回填存在的流程；地板 + 1 是运维本可
+    ``chat_compose_floor(ComposeBlockSettings()) + 1``——地板规则禁止承接
+    chat 的条目拿不高于地板的输入帽（地板按 ``COMPOSE_BLOCK_`` env 面
+    的生效帽求和），占位 1 会让原位复判把每一个缺输入的 chat 缺口条目都
+    判成「补不上」而拒绝问询，而那恰是回填存在的流程；地板 + 1 是运维本可
     给出的值，拷贝据此受检，不改变问询只补缺项的语义。缺的最大输出取
     ``output_tokens``（候选值——见 :func:`_output_candidates`），缺的最大
     上下文取 :data:`_IN_PLACE_CONTEXT_PLACEHOLDER` 与补齐后输入 + 输出之
@@ -771,7 +772,9 @@ def _filled_copy(
     """
     filled = dict(raw_entry)
     if "max_input_tokens" in gap.missing:
-        filled["max_input_tokens"] = chat_compose_floor() + 1 if serves_chat else 1
+        filled["max_input_tokens"] = (
+            chat_compose_floor(ComposeBlockSettings()) + 1 if serves_chat else 1
+        )
     if "max_output_tokens" in gap.missing:
         filled["max_output_tokens"] = output_tokens
     if "max_context_length" in gap.missing:

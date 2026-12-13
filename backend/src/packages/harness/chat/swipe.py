@@ -17,6 +17,8 @@
       本服务经构造注入 ``InjectionGuardSettings``（与 ``ChatService`` 同形
       态），并**经同一统一入口** ``compose_for_generation``（intent=SWIPE）
       裁决包裹 / 标签 / 提示——``INJECTION_`` 配置对变体路径同样生效；
+      注入块字符帽经构造注入 ``ComposeBlockSettings``（与 ``ChatService``
+      同形态——本路径组装的关系进展块按其生效值截断）；
       无来源分级信息时标签取 ``UNTRUSTED_LABEL_DEFAULT``，见
       docs/backend/defense.md；
     - **协议面**：每个候选先经 ``chat.compliance_retry`` 的共享合规守卫
@@ -64,6 +66,7 @@ from packages.harness.core import time_utils
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.emotion.service import EmotionService
 from packages.harness.llm.gateway import LlmGateway
+from packages.harness.llm.limits import ComposeBlockSettings
 from packages.harness.llm.llm_models import ChatMessageRole
 from packages.harness.memory.dtos import ChatMessageDTO
 from packages.harness.memory.orm import ChatMessageRow
@@ -97,6 +100,7 @@ class SwipeService:
         facts_reader: FactsReaderFace | None = None,
         relationship_thresholds: RelationshipThresholdsModel | None = None,
         injection_settings: InjectionGuardSettings | None = None,
+        block_settings: ComposeBlockSettings | None = None,
         compliance_settings: ComplianceGuardSettings | None = None,
     ) -> None:
         """初始化服务。
@@ -113,6 +117,9 @@ class SwipeService:
             injection_settings: 注入防御配置（None = 现场构造默认实例——
                 读 ``INJECTION_`` env；与 ``ChatService`` 同形态，变体路径
                 的包裹 / 检测 / 提示完全按该配置生效）。
+            block_settings: 注入块字符帽配置（None = 现场构造默认实例——
+                读 ``COMPOSE_BLOCK_`` env；变体组装的渲染帽唯一来源，与
+                ``ChatService`` 同形态，缺省等于内置常量——行为零变更）。
             compliance_settings: 人格输出合规守卫配置（None = 现场构造
                 默认实例——读 ``COMPLIANCE_`` env；每个候选命中即带提醒块
                 重试一次，与 ``ChatService`` 同形态）。
@@ -130,6 +137,9 @@ class SwipeService:
         )
         self._injection_settings = (
             injection_settings if injection_settings is not None else InjectionGuardSettings()
+        )
+        self._block_settings = (
+            block_settings if block_settings is not None else ComposeBlockSettings()
         )
         self._compliance_settings = (
             compliance_settings if compliance_settings is not None else ComplianceGuardSettings()
@@ -238,6 +248,7 @@ class SwipeService:
         composition = compose_for_generation(
             state,
             injection=self._injection_settings,
+            block_settings=self._block_settings,
             intent=GenerationIntent.SWIPE,
             provenance=None,
             emotion_summary=emotion_summary,

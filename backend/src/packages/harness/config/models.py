@@ -94,7 +94,11 @@ from packages.harness.config.validation_reason import format_validation_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging_models import LoggingConfig
 from packages.harness.intent.intent_models import IntentSettings
-from packages.harness.llm.limits import affords_chat_compose, chat_compose_floor
+from packages.harness.llm.limits import (
+    ComposeBlockSettings,
+    affords_chat_compose,
+    chat_compose_floor,
+)
 from packages.harness.llm.route_policy_models import RoutePolicyModel
 from packages.harness.multimodal.sticker_models import StickerSettings
 from packages.harness.rhythm.rhythm_models import RhythmSettings
@@ -2035,15 +2039,18 @@ class LlmConfig(BaseModel):
             if bound_entry is not None:
                 to_judge.append(bound_entry)
         judged: set[int] = set()
+        # 组装地板按 COMPOSE_BLOCK_ env 面的生效帽求和——判定与拒绝消息
+        # 用同一份配置（构造一次，逐条目复用）。
+        block_settings = ComposeBlockSettings()
         for entry in to_judge:
             if id(entry) in judged:
                 continue
             judged.add(id(entry))
-            if not affords_chat_compose(entry.max_input_tokens):
+            if not affords_chat_compose(entry.max_input_tokens, block_settings=block_settings):
                 raise ValueError(
                     f"条目 {entry.name} 承接 chat 但 max_input_tokens="
                     f"{entry.max_input_tokens} 不高于对话组装地板 "
-                    f"{chat_compose_floor()}（组装注入面装不下）"
+                    f"{chat_compose_floor(block_settings)}（组装注入面装不下）"
                 )
         return self
 

@@ -27,13 +27,16 @@ import packages.harness.persona.facts_orm as facts_orm  # noqa: F401  模型注�
 from packages.harness.chat.chat_models import ChatSessionStateModel
 from packages.harness.chat.compliance_models import ComplianceGuardSettings
 from packages.harness.chat.prompts import (
-    RELATIONSHIP_BLOCK_MAX_CHARS,
     render_relationship_block,
 )
 from packages.harness.chat.service import ChatService, compose_messages
 from packages.harness.core.dtos import PageResponse
 from packages.harness.database.engine import db_engine_holder
-from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
+from packages.harness.llm.limits import (
+    RELATIONSHIP_BLOCK_MAX_CHARS,
+    ContextBudgetModel,
+    limits_for_request,
+)
 from packages.harness.llm.llm_models import (
     ChatResponseModel,
     ChatStreamChunkModel,
@@ -101,7 +104,9 @@ class ScriptedFactsReader:
         self._error = error
         self.queries: list[FactQueryDTO] = []
 
-    async def top_facts_for_compose(self, session: AsyncSession) -> list[str]:
+    async def top_facts_for_compose(
+        self, session: AsyncSession, *, max_chars: int
+    ) -> list[str]:
         """人物事实注入行（关系测试不关心——空列表）。"""
         return []
 
@@ -118,7 +123,9 @@ class ScriptedFactsReader:
 class ExplodingFactsReader:
     """读取即炸的事实读面（证明纯内存形态零调用）。"""
 
-    async def top_facts_for_compose(self, session: AsyncSession) -> list[str]:
+    async def top_facts_for_compose(
+        self, session: AsyncSession, *, max_chars: int
+    ) -> list[str]:
         """不应被调用。"""
         raise AssertionError("纯内存形态不应读取人物事实")
 

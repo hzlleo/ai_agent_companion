@@ -39,7 +39,6 @@ __all__ = [
     "FACT_CONTENT_MAX_LENGTH",
     "FACT_EVIDENCE_QUOTE_MAX_LENGTH",
     "FACT_COMPOSE_MAX_FACTS",
-    "FACT_COMPOSE_MAX_CHARS",
     "FACT_MIN_CONFIDENCE",
     "PersonaFactCategory",
     "PersonaFactStatus",
@@ -61,9 +60,6 @@ FACT_EVIDENCE_QUOTE_MAX_LENGTH: int = 200
 
 #: compose 注入的事实条数上限（现行高置信事实按置信度降序取前 N 条）。
 FACT_COMPOSE_MAX_FACTS: int = 12
-
-#: compose 注入的事实总字符上限（含类别标签与行符号——超出即截断）。
-FACT_COMPOSE_MAX_CHARS: int = 1500
 
 #: 梦境提取的置信度下限（低于此值的提案丢弃——不落库、计数 dropped）。
 FACT_MIN_CONFIDENCE: float = 0.3

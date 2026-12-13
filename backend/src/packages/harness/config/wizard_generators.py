@@ -86,6 +86,7 @@ _STEP_DEFINITIONS: list[tuple[str, list[str]]] = [
     ("轻情绪引擎配置", ["EMOTION_"]),
     ("提示词注入防御配置", ["INJECTION_"]),
     ("人格输出合规守卫配置", ["COMPLIANCE_"]),
+    ("对话组装注入块帽配置", ["COMPOSE_BLOCK_"]),
     ("其他配置", ["ENV"]),
 ]
 

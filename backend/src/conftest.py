@@ -499,6 +499,17 @@ os.environ["COMPLIANCE_THRESHOLD"] = "2.0"
 os.environ["COMPLIANCE_TEMPERATURE_BUMP"] = "0.2"
 os.environ["COMPLIANCE_MAX_RETRIES"] = "1"
 
+# --- 对话组装注入块帽（COMPOSE_BLOCK_ 前缀 → ComposeBlockSettings；缺省等于
+#     内置值（行为零变更）；S3 硬覆盖模式——裸构造 ComposeBlockSettings() 与
+#     ChatService / SwipeService / 配置容器的缺省帽面在开发者 shell / 本地 .env
+#     导出同名键时仍取测试值。五个帽保持生产缺省——组装用例显式注入自己的
+#     配置对象，不依赖本全局值） ---
+os.environ["COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS"] = "2000"
+os.environ["COMPOSE_BLOCK_FACTS_MAX_CHARS"] = "1500"
+os.environ["COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS"] = "2400"
+os.environ["COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS"] = "1200"
+os.environ["COMPOSE_BLOCK_SKILLS_MAX_CHARS"] = "2000"
+
 # --- 运行环境标识（Settings.env → ENV） ---
 os.environ["ENV"] = "test"
 

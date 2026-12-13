@@ -21,24 +21,33 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入（共享建表）
+import packages.harness.persona.core_memory_orm as core_memory_orm  # noqa: F401  模型注册副作用导入（共享建表）
 from packages.harness.chat.chat_models import (
     ChatSessionStateModel,
     ChatTurnModel,
     MessageCompositionResult,
 )
-from packages.harness.chat.prompts import UNTRUSTED_LABEL_OWNER
+from packages.harness.chat.prompts import (
+    DIRECTIVES_TRUNCATION_NOTE,
+    UNTRUSTED_LABEL_OWNER,
+    WORLD_BOOK_SECTION_SEPARATOR,
+)
 from packages.harness.chat.service import (
     ChatService,
     compose_messages,
 )
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.config.model_resolver import ModelResolver
+from packages.harness.core.dtos import PageResponse
 from packages.harness.core.errors import BusinessException
 from packages.harness.core.text_tokens import estimate_text_tokens
+from packages.harness.database.engine import db_engine_holder
 from packages.harness.llm.limits import (
     TOOL_RESULT_BUDGET_MARKER,
+    ComposeBlockSettings,
     ContextBudgetModel,
     limits_for_request,
     prompt_text_tokens,
@@ -50,13 +59,28 @@ from packages.harness.llm.llm_models import (
     ChatStreamChunkModel,
     ToolParametersSchema,
 )
+from packages.harness.memory.service import ChatSessionService
 from packages.harness.persona.chara_card import (
     CharaBookEntryModel,
     CharaBookModel,
     CharaCardModel,
 )
+from packages.harness.persona.core_memory import CoreMemoryService
+from packages.harness.persona.core_memory_models import (
+    CoreBlockKey,
+    CoreMemoryActor,
+    CoreMemoryBlockDTO,
+    OwnerEditModel,
+)
 from packages.harness.persona.dtos import PersonaCreateDTO, PersonaRecordDTO
-from packages.harness.persona.service import PersonaService
+from packages.harness.persona.facts_models import FactQueryDTO, FactRecordDTO
+from packages.harness.persona.relationship_models import (
+    RelationshipEventModel,
+    RelationshipStage,
+    RelationshipSummaryModel,
+)
+from packages.harness.persona.service import PersonaService, bind_persona_context
+from packages.harness.persona.skills_models import SkillRecordDTO, SkillSource, SkillStatus
 from packages.harness.tools.tool_models import (
     ToolCallRequestModel,
     ToolResultModel,
@@ -727,6 +751,273 @@ async def test_reply_loop_respects_cooldown_and_re_allows() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 注入块字符帽——组装帽跟随配置（block_settings）
+# ---------------------------------------------------------------------------
+
+
+def _core_block(block: CoreBlockKey, content: str) -> CoreMemoryBlockDTO:
+    """核心记忆块记录（渲染测试铺底）。"""
+    return CoreMemoryBlockDTO(
+        id=1,
+        block=block,
+        content=content,
+        locked=False,
+        version=1,
+        updated_by=CoreMemoryActor.OWNER,
+        last_edited_session_id=None,
+        created_at=0,
+        updated_at=0,
+    )
+
+
+def _skill_record(skill_id: int, name: str, content: str) -> SkillRecordDTO:
+    """技能记录（渲染测试铺底）。"""
+    return SkillRecordDTO(
+        id=skill_id,
+        name=name,
+        slug=f"skill-{skill_id}",
+        description="何时使用",
+        triggers=["触发"],
+        content=content,
+        status=SkillStatus.ACTIVE,
+        source=SkillSource.MANUAL,
+        confidence=0.9,
+        use_count=1,
+        last_used_ms=None,
+        version=1,
+        created_at=0,
+        updated_at=0,
+    )
+
+
+def _evented_relationship_summary() -> RelationshipSummaryModel:
+    """四十条 97 字符事件 + 80 字符边界的关系摘要（亲近 / 等级 2）。"""
+    return RelationshipSummaryModel(
+        stage=RelationshipStage.CLOSE,
+        intimacy_level=2,
+        score=42.0,
+        event_count=40,
+        recent_events=[
+            RelationshipEventModel(
+                fact_id=index + 1,
+                summary=f"变{index:02d}" + "化" * 94,
+                importance=5.0,
+                ts_ms=1000 + index,
+            )
+            for index in range(40)
+        ],
+        boundaries=["边" * 80],
+        generated_at_ms=9999,
+    )
+
+
+async def test_compose_core_memory_block_follows_the_block_settings() -> None:
+    """核心记忆帽：缺省 2400 首块全文、次块正文 380；帽 4400 两块全文。"""
+    state = await _make_state()
+    blocks = [
+        _core_block(CoreBlockKey.SELF_IDENTITY, "甲" * 2000),
+        _core_block(CoreBlockKey.OWNER_PROFILE, "乙" * 2000),
+    ]
+    default = compose_messages(state, core_memory=blocks, wrap_current_message=False)
+    assert "甲" * 2000 in default.system_prompt
+    assert "乙" * 380 in default.system_prompt
+    assert "乙" * 381 not in default.system_prompt
+
+    raised = compose_messages(
+        state,
+        core_memory=blocks,
+        block_settings=ComposeBlockSettings(core_memory_max_chars=4400),
+        wrap_current_message=False,
+    )
+    assert "甲" * 2000 in raised.system_prompt
+    assert "乙" * 2000 in raised.system_prompt
+
+
+async def test_compose_directives_block_follows_the_block_settings() -> None:
+    """长期指令帽：缺省 2000 保留前九条与截断说明；帽 1000 保留前四条、第五条缺席、说明仍在。"""
+    state = await _make_state()
+    directives = [f"指{index:02d}" + "令" * 197 for index in range(12)]
+    default = compose_messages(state, directives=directives, wrap_current_message=False)
+    assert "指08" + "令" * 197 in default.system_prompt
+    assert "指09" + "令" * 197 not in default.system_prompt
+    assert DIRECTIVES_TRUNCATION_NOTE in default.system_prompt
+
+    strict = compose_messages(
+        state,
+        directives=directives,
+        block_settings=ComposeBlockSettings(directives_max_chars=1000),
+        wrap_current_message=False,
+    )
+    assert "指03" + "令" * 197 in strict.system_prompt
+    assert "指04" + "令" * 197 not in strict.system_prompt
+    assert DIRECTIVES_TRUNCATION_NOTE in strict.system_prompt
+
+
+async def test_compose_relationship_block_follows_the_block_settings() -> None:
+    """关系帽：缺省 1200 第十二条事件截到 68 字符、第十三条缺席；帽 600 第六条截到 68、第七条与边界缺席、块恰 600。"""
+    state = await _make_state()
+    summary = _evented_relationship_summary()
+    default = compose_messages(state, relationship=summary, wrap_current_message=False)
+    assert "- 变11" + "化" * 63 in default.system_prompt
+    assert "变11" + "化" * 94 not in default.system_prompt
+    assert "变12" not in default.system_prompt
+
+    strict = compose_messages(
+        state,
+        relationship=summary,
+        block_settings=ComposeBlockSettings(relationship_max_chars=600),
+        wrap_current_message=False,
+    )
+    assert "- 变05" + "化" * 63 in strict.system_prompt
+    assert "变05" + "化" * 94 not in strict.system_prompt
+    assert "变06" not in strict.system_prompt
+    assert "边" * 80 not in strict.system_prompt
+    segment = next(
+        part
+        for part in strict.system_prompt.split(WORLD_BOOK_SECTION_SEPARATOR)
+        if part.startswith("【关系进展】")
+    )
+    assert len(segment) == 600
+
+
+async def test_compose_skills_block_follows_the_block_settings() -> None:
+    """技能帽：缺省 2000 首条正文保留 1992、次条名称缺席；帽 6100 两条全文。"""
+    state = await _make_state()
+    skills = [
+        _skill_record(1, "技能甲", "能" * 3000),
+        _skill_record(2, "技能乙", "量" * 3000),
+    ]
+    default = compose_messages(state, skills=skills, wrap_current_message=False)
+    assert "能" * 1992 in default.system_prompt
+    assert "能" * 1993 not in default.system_prompt
+    assert "技能乙" not in default.system_prompt
+
+    raised = compose_messages(
+        state,
+        skills=skills,
+        block_settings=ComposeBlockSettings(skills_max_chars=6100),
+        wrap_current_message=False,
+    )
+    assert "能" * 3000 in raised.system_prompt
+    assert "量" * 3000 in raised.system_prompt
+
+
+@pytest.fixture
+async def reply_env(
+    shared_db_engine: AsyncEngine,
+) -> AsyncIterator[tuple[ChatSessionService, PersonaRecordDTO, AsyncSession]]:
+    """持久化回复环境（共享引擎外装 + 主人格铺底——读取面接线用）。"""
+    db_engine_holder.async_engine = shared_db_engine
+    db_engine_holder.session_factory = async_sessionmaker(
+        bind=shared_db_engine, expire_on_commit=False
+    )
+    db_engine_holder.owner_token = None
+    async with async_sessionmaker(bind=shared_db_engine, expire_on_commit=False)() as db_session:
+        persona = await PersonaService().create(
+            db_session,
+            PersonaCreateDTO.model_validate(
+                {
+                    "name": "compose-caps",
+                    "status": "active",
+                    "card": {"name": "大肥鱼", "first_mes": "你回来啦！"},
+                }
+            ),
+        )
+        yield ChatSessionService(), persona, db_session
+    db_engine_holder.reset()
+
+
+async def test_reply_hands_its_block_settings_to_the_composition(
+    reply_env: tuple[ChatSessionService, PersonaRecordDTO, AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """reply 组装帽跟随服务自己的配置：帽 4400 时两块全文；同一 env 下缺省构造的服务组装出相同 system 提示。"""
+    session_service, persona, db_session = reply_env
+    monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
+    core_service = CoreMemoryService()
+    async with bind_persona_context(persona.id):
+        await core_service.owner_update(
+            db_session, CoreBlockKey.SELF_IDENTITY, OwnerEditModel(content="甲" * 2000)
+        )
+        await core_service.owner_update(
+            db_session, CoreBlockKey.OWNER_PROFILE, OwnerEditModel(content="乙" * 2000)
+        )
+    gateway = FakeGateway()
+    service = ChatService(
+        gateway=gateway,
+        session_service=session_service,
+        core_memory_reader=core_service,
+        block_settings=ComposeBlockSettings(core_memory_max_chars=4400),
+    )
+    state = await service.create_session(persona=persona, db_session=db_session)
+    await service.reply(state, "今天想聊点什么")
+    system_prompt = gateway.chat_calls[0]["messages"][0].content
+    assert "甲" * 2000 in system_prompt
+    assert "乙" * 2000 in system_prompt
+
+    fallback_gateway = FakeGateway()
+    fallback = ChatService(
+        gateway=fallback_gateway,
+        session_service=session_service,
+        core_memory_reader=core_service,
+    )
+    fallback_state = await fallback.create_session(persona=persona, db_session=db_session)
+    await fallback.reply(fallback_state, "今天想聊点什么")
+    fallback_prompt = fallback_gateway.chat_calls[0]["messages"][0].content
+    assert "甲" * 2000 in fallback_prompt
+    assert "乙" * 2000 in fallback_prompt
+    assert fallback_prompt == system_prompt
+
+
+class RecordingFactsReader:
+    """记录读取帽的事实读面（恒返回空注入行与空页）。"""
+
+    def __init__(self) -> None:
+        """初始化记录器。"""
+        self.calls: list[int] = []
+
+    async def top_facts_for_compose(
+        self, session: AsyncSession, *, max_chars: int
+    ) -> list[str]:
+        """记录本次传入的字符帽并返回空列表。"""
+        self.calls.append(max_chars)
+        return []
+
+    async def list_facts(
+        self, session: AsyncSession, query: FactQueryDTO
+    ) -> PageResponse[FactRecordDTO]:
+        """返回空页（关系派生无事件——关系块按 stranger 形态注入）。"""
+        return PageResponse(items=[], total=-1, page_size=query.limit)
+
+
+async def test_reply_hands_the_facts_cap_to_the_reader(
+    reply_env: tuple[ChatSessionService, PersonaRecordDTO, AsyncSession],
+) -> None:
+    """reply 把事实帽传给读取面：配置 900 的服务传 900；缺省构造的服务传 1500。"""
+    session_service, persona, db_session = reply_env
+    recorder = RecordingFactsReader()
+    service = ChatService(
+        gateway=FakeGateway(),
+        session_service=session_service,
+        facts_reader=recorder,
+        block_settings=ComposeBlockSettings(facts_max_chars=900),
+    )
+    state = await service.create_session(persona=persona, db_session=db_session)
+    await service.reply(state, "早呀")
+    assert recorder.calls == [900]
+
+    fallback_recorder = RecordingFactsReader()
+    fallback = ChatService(
+        gateway=FakeGateway(),
+        session_service=session_service,
+        facts_reader=fallback_recorder,
+    )
+    fallback_state = await fallback.create_session(persona=persona, db_session=db_session)
+    await fallback.reply(fallback_state, "早呀")
+    assert fallback_recorder.calls == [1500]
+
+
+# ---------------------------------------------------------------------------
 # compose_for_generation——注入防御单一入口
 # ---------------------------------------------------------------------------
 
@@ -742,6 +1033,7 @@ async def test_compose_for_generation_wraps_and_labels_by_provenance() -> None:
     wrapped = compose_for_generation(
         state,
         injection=InjectionGuardSettings.model_construct(enabled=True),
+        block_settings=ComposeBlockSettings(),
         intent=GenerationIntent.REPLY,
         provenance=MemoryProvenance.OWNER,
     )
@@ -756,6 +1048,7 @@ async def test_compose_for_generation_wraps_and_labels_by_provenance() -> None:
     disabled = compose_for_generation(
         state,
         injection=InjectionGuardSettings.model_construct(enabled=False),
+        block_settings=ComposeBlockSettings(),
         intent=GenerationIntent.STREAM,
         provenance=MemoryProvenance.PEER,
     )
@@ -776,6 +1069,7 @@ async def test_compose_for_generation_swipe_uses_default_label() -> None:
     result = compose_for_generation(
         state,
         injection=InjectionGuardSettings.model_construct(enabled=True),
+        block_settings=ComposeBlockSettings(),
         intent=GenerationIntent.SWIPE,
         provenance=None,
     )
@@ -799,6 +1093,7 @@ async def test_compose_for_generation_reply_requires_provenance() -> None:
         compose_for_generation(
             state,
             injection=InjectionGuardSettings.model_construct(enabled=True),
+            block_settings=ComposeBlockSettings(),
             intent=GenerationIntent.REPLY,
             provenance=None,
         )

@@ -32,7 +32,7 @@
 compose 注入面（:meth:`FactsService.top_facts_for_compose`）：现行事实按
 置信度降序取前 :data:`~packages.harness.persona.facts_models.FACT_COMPOSE_MAX_FACTS`
 条、总字符不超过
-:data:`~packages.harness.persona.facts_models.FACT_COMPOSE_MAX_CHARS`
+:data:`~packages.harness.llm.limits.FACT_COMPOSE_MAX_CHARS`
 （含类别标签与行符号）——输出已装配的注入行（``【类别标签】正文``），
 由 chat 域模板包裹为【关于对方】块。
 
@@ -55,13 +55,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.harness.core import time_utils
 from packages.harness.core.dtos import PageResponse, decode_cursor, encode_cursor
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.llm.limits import FACT_COMPOSE_MAX_CHARS
 from packages.harness.memory.dtos import EpisodeRecordDTO
 from packages.harness.memory.models import MemoryProvenance
 from packages.harness.memory.retrieval import flatten_episode_content
 from packages.harness.memory.service import MemoryService
 from packages.harness.persona.facts_models import (
     FACT_CATEGORY_LABELS,
-    FACT_COMPOSE_MAX_CHARS,
     FACT_COMPOSE_MAX_FACTS,
     FACT_CONTENT_MAX_LENGTH,
     FACT_EVIDENCE_QUOTE_MAX_LENGTH,

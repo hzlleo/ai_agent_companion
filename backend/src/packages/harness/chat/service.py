@@ -2,7 +2,7 @@
 
 组装链（单一真相，文档化于 docs/backend/chat.md）::
 
-    compose_for_generation(state, injection=..., intent=..., provenance=...)
+    compose_for_generation(state, injection=..., block_settings=..., intent=..., provenance=...)
         ↓（注入防御裁决：包裹开关 / 来源标签 / 检测提示——单一入口）
         ↓ compose_messages(state, wrap_current_message=...)
         ↓ ① prompts.render_charter()                      会话章程帧
@@ -16,17 +16,20 @@
         ↓ ⑥ 非中性情绪摘要块（render_emotion_state_block——轻情绪引擎；
               无状态 / 全中性跳过）
         ↓ ⑦ 长期指令块（render_directives_block——常备指令注入；现行指令
-              注入，20 条 / 2000 字符帽截断；无指令跳过）
+              注入，20 条条数帽、总字符帽取 block_settings 生效值截断；
+              无指令跳过）
         ↓ ⑧ 人物事实块（render_facts_block——人物事实注入；【关于对方】现行高置信
-              事实注入，12 条 / 1500 字符帽由读取面裁剪；无事实跳过）
+              事实注入，12 条 / 总字符帽（block_settings）由读取面裁剪；
+              无事实跳过）
         ↓ ⑨ 核心记忆块（render_core_memory_block——自编辑核心记忆；【自我认知】四块
-              自编辑自我模型的非空块注入，锁定块带锁定标识，总字符 2400
-              帽由渲染面截断；全空跳过）
+              自编辑自我模型的非空块注入，锁定块带锁定标识，总字符帽
+              （block_settings）由渲染面截断；全空跳过）
         ↓ ⑩ 关系进展块（render_relationship_block——关系进展摘要；【关系进展】由
               关系类事实派生的阶段 / 最近变化 / 边界约定摘要，恒注入——
-              空事实渲染「初识」，总字符 1200 帽）
+              空事实渲染「初识」，总字符帽（block_settings））
         ↓ ⑪ 相关技能块（render_skills_block——程序性技能注入；【相关技能】仅当命中
-              本轮用户文本时注入，2 条 / 2000 字符帽；无命中跳过）
+              本轮用户文本时注入，2 条条数帽、总字符帽（block_settings）；
+              无命中跳过）
         ↓ ⑫ prompts.render_output_protocol()               输出格式协议（心声 /
               情绪标签指令）
         ↓ ⑬ 世界书 after_char 条目块                       检索增强（后段）
@@ -184,7 +187,8 @@ purpose="chat"、persona_id 显式参数直传（网关用量面直接携带；�
 
     - compose 链在长期指令块之后、输出格式协议之前注入【关于对方】块
       （``render_facts_block``——现行高置信事实按类别标签逐行列出，
-      12 条 / 1500 字符帽由 ``FactsService.top_facts_for_compose`` 裁剪）；
+      12 条条数帽与总字符帽（``block_settings.facts_max_chars``）由
+      ``FactsService.top_facts_for_compose`` 裁剪）；
     - 注入面与长期指令同轴：仅在持久化会话绑定且已落库时读取（
       ``session_scope`` 独立短事务 + 人格上下文绑定）；读取失败不阻断
       回复（日志 + 空块——画像注入是增强面而非回复前提），无现行事实时
@@ -194,7 +198,8 @@ purpose="chat"、persona_id 显式参数直传（网关用量面直接携带；�
 
     - compose 链在核心记忆块之后、相关技能块之前恒注入【关系进展】块
       （``render_relationship_block``——由关系类现行事实派生的阶段 / 最近
-      变化 / 边界约定摘要，总字符 1200 帽由渲染函数执行确定性截断）；
+      变化 / 边界约定摘要，总字符帽（``block_settings``）由渲染函数执行
+      确定性截断）；
     - **来源只读既有 facts 层**：经 ``facts_reader.list_facts``（类别 =
       relationship、状态 = active）读取事实记录，再用
       ``persona.relationship.build_relationship_summary`` 纯函数聚合——
@@ -381,8 +386,10 @@ from packages.harness.intent.intent_models import IntentMatchModel, PersonaNamin
 from packages.harness.llm.gateway import LlmGateway
 from packages.harness.llm.limits import (
     MESSAGE_OVERHEAD_TOKENS,
+    ComposeBlockSettings,
     ContextBudgetModel,
     blank_oldest_tool_results,
+    compose_block_caps,
     input_reserve_tokens,
     prompt_text_tokens,
     tools_schema_tokens,
@@ -538,6 +545,7 @@ def compose_messages(
     core_memory: Sequence[CoreMemoryBlockDTO] | None = None,
     relationship: RelationshipSummaryModel | None = None,
     skills: Sequence[SkillRecordDTO] | None = None,
+    block_settings: ComposeBlockSettings | None = None,
     wrap_current_message: bool,
     current_message_label: str = "",
     injection_hint: str | None = None,
@@ -568,18 +576,22 @@ def compose_messages(
     心情状态块仅在 ``emotion_summary`` 非空时注入（非中性情绪——由
     ChatService 经 emotion 域读取 M 态产出）；长期指令块仅在
     ``directives`` 有有效条目时注入（现行指令——由 ChatService 经
-    DirectivesService 读取；20 条 / 2000 字符帽由
-    ``render_directives_block`` 施加）；人物事实块仅在 ``facts`` 有有效
-    条目时注入（【关于对方】——由 ChatService 经事实读取面提供；条数 /
-    字符帽在读取面施加）；核心记忆块仅在 ``core_memory`` 有非空块时注入
-    （【自我认知】——由 ChatService 经核心记忆读取面提供；总字符帽在
-    ``render_core_memory_block`` 施加）；关系进展块在 ``relationship`` 非空时
-    恒注入（【关系进展】——由 ChatService 经事实读取面派生；空事实摘要同样
-    注入，总字符帽在 ``render_relationship_block`` 施加）；相关技能块仅在
-    ``skills`` 有命中条目时注入（【相关技能】——由 ChatService 经技能读取面
-    按本轮用户文本匹配；条数帽在读取面、字符帽在 ``render_skills_block``
-    施加）；输出格式协议块恒注入（心声 / 情绪标签指令——解析面见
-    ``chat/output_protocol``）。
+    DirectivesService 读取；20 条条数帽由 ``render_directives_block``
+    施加、总字符帽取 ``block_settings`` 的生效值）；人物事实块仅在
+    ``facts`` 有有效条目时注入（【关于对方】——由 ChatService 经事实
+    读取面提供；条数 / 字符帽在读取面施加）；核心记忆块仅在
+    ``core_memory`` 有非空块时注入（【自我认知】——由 ChatService 经核心
+    记忆读取面提供；总字符帽在 ``render_core_memory_block`` 施加）；关系
+    进展块在 ``relationship`` 非空时恒注入（【关系进展】——由 ChatService
+    经事实读取面派生；空事实摘要同样注入，总字符帽在
+    ``render_relationship_block`` 施加）；相关技能块仅在 ``skills`` 有命中
+    条目时注入（【相关技能】——由 ChatService 经技能读取面按本轮用户文本
+    匹配；条数帽在读取面、字符帽在 ``render_skills_block`` 施加）；输出
+    格式协议块恒注入（心声 / 情绪标签指令——解析面见
+    ``chat/output_protocol``）。四个渲染帽的生效值统一来自
+    ``block_settings``（None = 内置缺省，即
+    :class:`~packages.harness.llm.limits.ComposeBlockSettings` 各字段的缺省
+    常量；本函数保持纯函数无 I/O，不读环境）。
 
     当轮入站包裹（结构隔离，锁定边界）：``wrap_current_message=True``
     时**最后一条 user 回合**（即本轮刚追加的入站消息）被定界包裹；历史
@@ -617,6 +629,11 @@ def compose_messages(
         skills: 命中本轮用户文本的技能记录列表（None / 空 = 不注入相关
             技能块；匹配与条数帽在调用方、字符帽在 ``render_skills_block``
             ——本函数保持纯函数无 I/O）。
+        block_settings: 注入块字符帽配置（None = 内置缺省——四个渲染帽
+            取 :func:`~packages.harness.llm.limits.compose_block_caps`
+            的常量回落；给定时长期指令 / 核心记忆 / 关系进展 / 相关技能
+            四个渲染帽取其字段。人物事实帽不在此处使用——注入行到达时
+            已由读取面裁剪）。
         wrap_current_message: 是否把当轮入站 user 回合与**全部**历史 user
             回合包进不可信内容定界帧（**必填关键字**——生产调用一律经
             :func:`compose_for_generation` 统一入口决定；直调测试须显式
@@ -647,6 +664,9 @@ def compose_messages(
     after_entries: list[CharaBookEntryModel] = []
     if book is not None:
         before_entries, after_entries = _split_sections(book.entries, selection)
+    directives_cap, _facts_cap, core_memory_cap, relationship_cap, skills_cap = (
+        compose_block_caps(block_settings)
+    )
     system_parts: list[str] = [render_charter()]
     before_block = render_world_book_block(before_entries)
     if before_block:
@@ -657,19 +677,19 @@ def compose_messages(
     emotion_block = render_emotion_state_block(emotion_summary)
     if emotion_block:
         system_parts.append(emotion_block)
-    directives_block = render_directives_block(directives or [])
+    directives_block = render_directives_block(directives or [], max_chars=directives_cap)
     if directives_block:
         system_parts.append(directives_block)
     facts_block = render_facts_block(facts or [])
     if facts_block:
         system_parts.append(facts_block)
-    core_memory_block = render_core_memory_block(core_memory or [])
+    core_memory_block = render_core_memory_block(core_memory or [], max_chars=core_memory_cap)
     if core_memory_block:
         system_parts.append(core_memory_block)
-    relationship_block = render_relationship_block(relationship)
+    relationship_block = render_relationship_block(relationship, max_chars=relationship_cap)
     if relationship_block:
         system_parts.append(relationship_block)
-    skills_block = render_skills_block(skills or [])
+    skills_block = render_skills_block(skills or [], max_chars=skills_cap)
     if skills_block:
         system_parts.append(skills_block)
     system_parts.append(render_output_protocol())
@@ -814,6 +834,7 @@ def compose_for_generation(
     state: ChatSessionStateModel,
     *,
     injection: InjectionGuardSettings,
+    block_settings: ComposeBlockSettings,
     intent: GenerationIntent,
     provenance: MemoryProvenance | None,
     rng: random.Random | None = None,
@@ -830,7 +851,9 @@ def compose_for_generation(
 
     包裹开关 / 来源标签 / 检测提示由 ``INJECTION_`` 配置与调用意图统一
     决定，生产代码不得直连 :func:`compose_messages`（结构测试枚举直连
-    调用点守护）。判定语义（与历史实现等价）：
+    调用点守护）。注入块字符帽由 ``block_settings`` 必填关键字携带（与
+    ``injection`` 同位必填——生产调用方持有一份配置，漏传由类型检查拒绝，
+    避免静默回落内置数值）。判定语义（与历史实现等价）：
 
         - 配置关闭：不包裹、不检测、无提示；
         - 会话回合（``REPLY`` / ``STREAM``）：标签按发送者来源分级
@@ -843,6 +866,8 @@ def compose_for_generation(
     Args:
         state: 会话状态（末位回合为本轮入站消息）。
         injection: 注入防御配置（调用方持有一份，测试可注入）。
+        block_settings: 注入块字符帽配置（**必填关键字**——调用方持有一份，
+            测试可注入；四个渲染帽经组装面取其生效值）。
         intent: 生成意图（决定来源分级合法性 / 默认标签）。
         provenance: 发送者来源分级（``REPLY`` / ``STREAM`` 必填；
             ``SWIPE`` 传 None）。
@@ -903,6 +928,7 @@ def compose_for_generation(
         core_memory=core_memory,
         relationship=relationship,
         skills=skills,
+        block_settings=block_settings,
         wrap_current_message=wrap_current_message,
         current_message_label=current_message_label,
         injection_hint=injection_hint,
@@ -982,17 +1008,22 @@ class FactsReaderFace(Protocol):
 
     结构化类型：真实 :class:`~packages.harness.persona.facts.FactsService`
     天然满足（``top_facts_for_compose``——现行高置信事实的注入行读取，
-    条数 / 字符帽在实现侧施加；``list_facts``——类别 / 状态过滤的公开
-    分页读面，关系进展摘要据此读取关系类事实）；测试注入 fake 同形态。
-    注入面与长期指令同轴：仅在持久化会话已落库时读取（见模块 docstring
-    「人物事实注入」／「关系进展注入」）。
+    条数帽在实现侧施加、字符帽由调用方以 ``max_chars`` 必填关键字传入
+    ——读取面不得静默回落内置数值；``list_facts``——类别 / 状态过滤的
+    公开分页读面，关系进展摘要据此读取关系类事实）；测试注入 fake 同
+    形态。注入面与长期指令同轴：仅在持久化会话已落库时读取（见模块
+    docstring「人物事实注入」／「关系进展注入」）。
     """
 
-    async def top_facts_for_compose(self, session: AsyncSession) -> list[str]:
-        """读取 compose 注入行（现行高置信事实——实现侧裁剪）。
+    async def top_facts_for_compose(
+        self, session: AsyncSession, *, max_chars: int
+    ) -> list[str]:
+        """读取 compose 注入行（现行高置信事实——实现侧按帽裁剪）。
 
         Args:
             session: 注入的异步 Session（人格上下文已绑定）。
+            max_chars: 注入行总字符上限（调用方自 ``COMPOSE_BLOCK_``
+                配置传入——必填关键字，实现侧不设缺省）。
 
         Returns:
             注入行列表（``【类别标签】正文``；空列表 = 无现行事实）。
@@ -1125,6 +1156,7 @@ class ChatService:
         core_memory_reader: CoreMemoryReaderFace | None = None,
         skills_reader: SkillsReaderFace | None = None,
         injection_settings: InjectionGuardSettings | None = None,
+        block_settings: ComposeBlockSettings | None = None,
         compliance_settings: ComplianceGuardSettings | None = None,
         relationship_thresholds: RelationshipThresholdsModel | None = None,
         episode_sink: EpisodeSinkFace | None = None,
@@ -1168,6 +1200,9 @@ class ChatService:
             injection_settings: 注入防御配置（None = 现场构造默认实例——
                 读 ``INJECTION_`` env；缺省启用结构隔离与检测提示，见
                 模块 docstring「注入面防护」）。
+            block_settings: 注入块字符帽配置（None = 现场构造默认实例——
+                读 ``COMPOSE_BLOCK_`` env；组装渲染帽与事实读取帽的唯一
+                来源，缺省等于内置常量——行为零变更）。
             compliance_settings: 人格输出合规守卫配置（None = 现场构造
                 默认实例——读 ``COMPLIANCE_`` env；缺省启用一次强化重试，
                 见模块 docstring「人格输出合规守卫」）。
@@ -1207,6 +1242,9 @@ class ChatService:
         #: 注入防御配置（默认实例读 INJECTION_ env——见模块 docstring）。
         self._injection_settings = (
             injection_settings if injection_settings is not None else InjectionGuardSettings()
+        )
+        self._block_settings = (
+            block_settings if block_settings is not None else ComposeBlockSettings()
         )
         #: 合规守卫配置（默认实例读 COMPLIANCE_ env——见模块 docstring）。
         self._compliance_settings = (
@@ -1491,6 +1529,7 @@ class ChatService:
         result = compose_for_generation(
             state,
             injection=self._injection_settings,
+            block_settings=self._block_settings,
             intent=GenerationIntent.REPLY,
             provenance=sender_provenance,
             emotion_summary=emotion_summary,
@@ -1613,6 +1652,7 @@ class ChatService:
         result = compose_for_generation(
             state,
             injection=self._injection_settings,
+            block_settings=self._block_settings,
             intent=GenerationIntent.STREAM,
             provenance=sender_provenance,
             emotion_summary=emotion_summary,
@@ -2357,7 +2397,9 @@ class ChatService:
             return []
         try:
             async with session_scope() as db_session, bind_persona_context(state.persona_id):
-                return await self._facts_reader.top_facts_for_compose(db_session)
+                return await self._facts_reader.top_facts_for_compose(
+                    db_session, max_chars=self._block_settings.facts_max_chars
+                )
         except Exception:  # best-effort：事实读取失败不阻断回复链路
             logger.opt(exception=True).warning(
                 "人物事实读取失败（本轮不注入人物事实块）: persona_id={}", state.persona_id

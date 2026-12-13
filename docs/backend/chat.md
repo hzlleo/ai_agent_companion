@@ -98,14 +98,16 @@
 
 人物事实块（⑧）的渲染语义（`render_facts_block`）：每条事实一行
 `- 【类别标签】正文`；注入行由 `FactsService.top_facts_for_compose` 提供并按
-置信度降序裁剪（12 条 / 1500 字符帽——含类别标签与行符号），无现行事实时整块
+置信度降序裁剪（12 条 / 1500 字符帽——含类别标签与行符号，键
+`COMPOSE_BLOCK_FACTS_MAX_CHARS`），无现行事实时整块
 跳过。块文本模板（`FACTS_BLOCK_TEMPLATE`）属 prompt Unit 文件 byte-lock 面
 （版本常量 `FACTS_BLOCK_TEMPLATE_VERSION`）。
 
 核心记忆块（⑨）的渲染语义（`render_core_memory_block`）：块记录由
 `CoreMemoryService.list_blocks` 提供（固定四块序），**仅非空块**进入注入；
 每块渲染为 `### 块名称` 标题行 + 正文，锁定块标题追加「（锁定）」标识，块间
-空行分隔，累计字符（含标题 / 换行 / 分隔）≤ 2400——预算不足时截断当前块正文
+空行分隔，累计字符（含标题 / 换行 / 分隔）≤ 2400（键
+`COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS`）——预算不足时截断当前块正文
 并停止追加后续块（块序即优先级）。四块全空时整块跳过。块文本模板
 （`CORE_MEMORY_BLOCK_TEMPLATE`）属 prompt Unit 文件 byte-lock 面（版本常量
 `CORE_MEMORY_BLOCK_TEMPLATE_VERSION`）。
@@ -444,6 +446,34 @@ COMPLIANCE_MAX_RETRIES=1
 四个键由 `ComplianceGuardSettings`（chat 域本地 `BaseSettings`，
 `env_prefix=COMPLIANCE_`）读取；`.env.example` / Setup Wizard 的示例模板由根
 脚本统一生成。
+
+### `COMPOSE_BLOCK_` 配置面
+
+组装链注入块（⑦-⑪）的五个总字符帽由一组 env 键承载，缺省等于内置常量
+（行为零变更）；组装地板（`chat_compose_floor`）按同一组生效值求和派生。
+
+| 键 | 缺省 | 说明 |
+|---|---|---|
+| `COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS` | `2000` | 长期指令块注入总字符上限（含列表符号与换行——渲染面截断） |
+| `COMPOSE_BLOCK_FACTS_MAX_CHARS` | `1500` | 人物事实块注入总字符上限（含类别标签与行符号——读取面裁剪） |
+| `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS` | `2400` | 核心记忆块注入总字符上限（含标题与分隔——渲染面截断） |
+| `COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS` | `1200` | 关系进展块注入总字符上限（含标题与行符号——渲染面截断） |
+| `COMPOSE_BLOCK_SKILLS_MAX_CHARS` | `2000` | 相关技能块注入总字符上限（含标题与分隔——渲染面截断） |
+
+`.env` 示例：
+
+```
+COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS=2000
+COMPOSE_BLOCK_FACTS_MAX_CHARS=1500
+COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS=2400
+COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS=1200
+COMPOSE_BLOCK_SKILLS_MAX_CHARS=2000
+```
+
+五个键由 `ComposeBlockSettings`（`llm/limits.py` 的 `BaseSettings`，
+`env_prefix=COMPOSE_BLOCK_`）读取——`ChatService` / `SwipeService` 构造
+注入（None = 现场构造默认实例），`compose_for_generation` 以必填关键字
+携带；`.env.example` / Setup Wizard 的示例模板由根脚本统一生成。
 
 ## 输出协议（`<心声>` / `<情绪>`）
 

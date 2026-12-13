@@ -35,7 +35,7 @@ from packages.harness.chat.swipe import SwipeService
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.core.errors import BusinessException, ErrorCode
-from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
+from packages.harness.llm.limits import ComposeBlockSettings, ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import ChatMessageRole, ChatResponseModel
 from packages.harness.memory.dtos import (
     ChatVariantRegenerateRequestDTO,
@@ -410,6 +410,43 @@ async def test_regenerate_derives_relationship_and_routes_intimate(
     assert "【关系进展】" in sent[0].content
     assert "亲密等级 3/3" in sent[0].content
     assert gateway.chat_calls[0]["intimacy_level"] == 3
+
+
+async def test_swipe_hands_its_block_settings_to_the_composition(swipe_env: SwipeEnv) -> None:
+    """变体组装帽跟随服务自己的配置：关系帽 300 时【关系进展】块恰 300、最新事件保留、最旧事件缺席（内置 1200 帽截不到这条脊柱）。"""
+    facts = FactsService()
+    async with bind_persona_context(swipe_env.persona.id):
+        for index in range(5):
+            await facts.upsert_fact(
+                swipe_env.db_session,
+                FactCreateDTO(
+                    category=PersonaFactCategory.RELATIONSHIP,
+                    content=f"第{index}次一起去看海" + "潮" * 55,
+                    confidence=1.0,
+                ),
+            )
+    gateway = ScriptedGateway(["候选一"])
+    service = SwipeService(
+        gateway=gateway,
+        session_service=swipe_env.session_service,
+        emotion_service=FakeEmotionService(),
+        facts_reader=facts,
+        block_settings=ComposeBlockSettings(relationship_max_chars=300),
+    )
+    await service.regenerate_variants(
+        swipe_env.db_session,
+        session_id=swipe_env.session_id,
+        parent_message_id=swipe_env.parent_id,
+        persona=swipe_env.persona,
+        count=1,
+    )
+    system_prompt = gateway.chat_calls[0]["messages"][0].content
+    segment = next(
+        part for part in system_prompt.split("\n\n") if part.startswith("【关系进展】")
+    )
+    assert len(segment) == 300
+    assert "第4次一起去看海" in segment
+    assert "第0次一起去看海" not in system_prompt
 
 
 async def test_regenerate_wraps_last_user_turn_and_adds_injection_hint(

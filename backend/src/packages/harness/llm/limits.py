@@ -15,21 +15,24 @@
       字符串内容整体计、文本分块累计、图片分块不计）；
     - :func:`base64_length_cap` —— 字节帽 → base64 字符长度帽
       （``4 × ceil(n / 3)``）的公共公式（声纹 / 表情包 / 实时音频同式）；
-    - **对话组装地板** —— :data:`CHAT_INJECTION_BLOCK_TOKENS` /
+    - **对话组装地板** —— :data:`DIRECTIVES_MAX_CHARS` 等五个注入块
+      字符帽常量 / :class:`ComposeBlockSettings`（``COMPOSE_BLOCK_`` env 面）/
       :data:`CHAT_FIXED_TEMPLATE_TOKENS` / :func:`chat_compose_floor` /
       :func:`affords_chat_compose`：承接 chat 的条目其 ``max_input_tokens``
-      必须高于组装地板；
+      必须高于组装地板——地板由五个字符帽常量求和派生，字符帽可经
+      ``COMPOSE_BLOCK_`` env 面调整、地板随之变化；
     - **按预算裁剪**—— :data:`MESSAGE_OVERHEAD_TOKENS` /
       :func:`input_reserve_tokens` / :func:`tools_schema_tokens` /
       :func:`blank_oldest_tool_results` / :func:`budget_candidate_cap`：
       组装保留历史尾部、两个工具循环逐次发送前清空最老工具结果、梦境
       按预算截候选的消费面共用的纯函数与两个常数。
 
-依赖边界（锁定）：本模块只导入 ``core.text_tokens``、``llm.llm_models``
-与 pydantic——不导入 config、不导入 chat（llm 不依赖 chat；地板的两个
-常量因此以数字形式在此声明，真值由测试对账——见
-``tests/unit/test_llm_limits.py``）。全部函数为纯函数：无 I/O、无时钟、
-无随机性。
+依赖边界（锁定）：本模块只导入 ``core.text_tokens``、``llm.llm_models``、
+pydantic 与 pydantic-settings——不导入 config、不导入 chat（llm 不依赖
+chat；五个注入块字符帽常量因此以数字形式在此声明，真值由测试对账——见
+``tests/unit/test_llm_limits.py``）。除 :class:`ComposeBlockSettings` 的
+构造（配置载体——构造时按 pydantic-settings 惯例读环境，与其余守卫
+配置类同形）之外全部函数为纯函数：无 I/O、无时钟、无随机性。
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.llm.llm_models import (
@@ -51,15 +55,20 @@ from packages.harness.llm.llm_models import (
 
 __all__ = [
     "CHAT_FIXED_TEMPLATE_TOKENS",
-    "CHAT_INJECTION_BLOCK_TOKENS",
-    "ContextBudgetModel",
+    "ComposeBlockSettings",
+    "CORE_MEMORY_COMPOSE_MAX_CHARS",
+    "DIRECTIVES_MAX_CHARS",
+    "FACT_COMPOSE_MAX_CHARS",
     "MESSAGE_OVERHEAD_TOKENS",
+    "RELATIONSHIP_BLOCK_MAX_CHARS",
+    "SKILL_COMPOSE_MAX_CHARS",
     "TOOL_RESULT_BUDGET_MARKER",
     "affords_chat_compose",
     "base64_length_cap",
     "blank_oldest_tool_results",
     "budget_candidate_cap",
     "chat_compose_floor",
+    "compose_block_caps",
     "input_budget_tokens",
     "input_reserve_tokens",
     "limits_for_request",
@@ -68,11 +77,109 @@ __all__ = [
     "tools_schema_tokens",
 ]
 
-#: 对话组装五个带字符帽的注入块（长期指令 2000 / 人物事实 1500 / 核心记忆
-#: 2400 / 关系进展 1200 / 相关技能 2000）按 CJK 最坏情况（1 字 1 token）
-#: 折算的 token 预算总和。数值在此声明是因为本模块不能导入 chat 组装
-#: （llm 不依赖 chat）；与组装的真值对账由测试持有（L5）。
-CHAT_INJECTION_BLOCK_TOKENS: Final[int] = 9100
+#: 长期指令块（USER.md 式常备指令注入）的 compose 注入总字符上限
+#: （含列表符号与换行——
+#: ``packages.harness.chat.prompts.render_directives_block`` 截断）。数值
+#: 在此声明是因为本模块不能导入 chat 组装（llm 不依赖 chat）；与组装的
+#: 真值对账由测试持有（test_llm_limits.py）。
+DIRECTIVES_MAX_CHARS: Final[int] = 2000
+
+#: 人物事实块（【关于对方】）的 compose 注入总字符上限（含类别标签与行
+#: 符号——
+#: ``packages.harness.persona.facts.FactsService.top_facts_for_compose``
+#: 读取面截断）。数值在此声明的理由同上。
+FACT_COMPOSE_MAX_CHARS: Final[int] = 1500
+
+#: 核心记忆块（【自我认知】）的 compose 注入总字符上限（含标题与分隔——
+#: ``packages.harness.chat.prompts.render_core_memory_block`` 截断）。数值
+#: 在此声明的理由同上。
+CORE_MEMORY_COMPOSE_MAX_CHARS: Final[int] = 2400
+
+#: 关系进展块（【关系进展】）的 compose 注入总字符上限（含标题与行符号——
+#: ``packages.harness.chat.prompts.render_relationship_block`` 截断）。数值
+#: 在此声明的理由同上。
+RELATIONSHIP_BLOCK_MAX_CHARS: Final[int] = 1200
+
+#: 相关技能块（【相关技能】）的 compose 注入总字符上限（含标题与分隔——
+#: ``packages.harness.chat.prompts.render_skills_block`` 截断）。数值在此
+#: 声明的理由同上。
+SKILL_COMPOSE_MAX_CHARS: Final[int] = 2000
+
+
+class ComposeBlockSettings(BaseSettings):
+    """对话组装注入块字符帽配置（env_prefix=``COMPOSE_BLOCK_``——llm 域本地设置）。
+
+    五个字符帽（长期指令 / 人物事实 / 核心记忆 / 关系进展 / 相关技能）的
+    运营调整面：缺省等于内置常量（行为零变更），调高调低由组装链与地板
+    共同跟随——组装注入面按配置裁剪，承接 chat 的组装地板按同一组配置
+    求和派生。与 ``INJECTION_`` / ``COMPLIANCE_`` 两个守卫配置同形：不在
+    :class:`~packages.harness.config.models.Settings` 内聚合，由使用方在
+    需要处构造。
+
+    帽的下界为 1（``ge=1``）：帽为 0 会把对应块静默清空（渲染面返回空串、
+    组装链跳过空块）——那是一个无人要求要的开关，声明边界直接拒绝。
+
+    Attributes:
+        directives_max_chars: 长期指令块总字符上限（含列表符号与换行）。
+        facts_max_chars: 人物事实块总字符上限（含类别标签与行符号）。
+        core_memory_max_chars: 核心记忆块总字符上限（含标题与分隔）。
+        relationship_max_chars: 关系进展块总字符上限（含标题与行符号）。
+        skills_max_chars: 相关技能块总字符上限（含标题与分隔）。
+    """
+
+    directives_max_chars: int = Field(
+        default=DIRECTIVES_MAX_CHARS, ge=1, description="长期指令块注入总字符上限（含列表符号与换行）"
+    )
+    facts_max_chars: int = Field(
+        default=FACT_COMPOSE_MAX_CHARS, ge=1, description="人物事实块注入总字符上限（含类别标签与行符号）"
+    )
+    core_memory_max_chars: int = Field(
+        default=CORE_MEMORY_COMPOSE_MAX_CHARS, ge=1, description="核心记忆块注入总字符上限（含标题与分隔）"
+    )
+    relationship_max_chars: int = Field(
+        default=RELATIONSHIP_BLOCK_MAX_CHARS, ge=1, description="关系进展块注入总字符上限（含标题与行符号）"
+    )
+    skills_max_chars: int = Field(
+        default=SKILL_COMPOSE_MAX_CHARS, ge=1, description="相关技能块注入总字符上限（含标题与分隔）"
+    )
+
+    model_config = SettingsConfigDict(
+        env_prefix="COMPOSE_BLOCK_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+def compose_block_caps(settings: ComposeBlockSettings | None) -> tuple[int, int, int, int, int]:
+    """注入块字符帽的生效值（给定时取配置、None 时取内置常量——不读环境）。
+
+    组装面（:func:`packages.harness.chat.service.compose_messages`）与地板
+    （:func:`chat_compose_floor`）共用的唯一回落点：``None`` 语义是「内置
+    缺省」而非「读环境」，故回落直接取常量，保持调用面无 I/O。
+
+    Args:
+        settings: 注入块字符帽配置（None = 内置缺省）。
+
+    Returns:
+        五个字符帽的生效值，按（长期指令 / 人物事实 / 核心记忆 / 关系进展
+        / 相关技能）顺序排列。
+    """
+    if settings is None:
+        return (
+            DIRECTIVES_MAX_CHARS,
+            FACT_COMPOSE_MAX_CHARS,
+            CORE_MEMORY_COMPOSE_MAX_CHARS,
+            RELATIONSHIP_BLOCK_MAX_CHARS,
+            SKILL_COMPOSE_MAX_CHARS,
+        )
+    return (
+        settings.directives_max_chars,
+        settings.facts_max_chars,
+        settings.core_memory_max_chars,
+        settings.relationship_max_chars,
+        settings.skills_max_chars,
+    )
 
 #: 对话组装四个固定模板（会话章程 + 宪章 + 人格输出契约 + 输出格式协议，
 #: 人格名按三字 CJK 计）经 token 估算器的**四个估算之和**（每个模板的
@@ -224,26 +331,40 @@ def base64_length_cap(byte_cap: int) -> int:
     return 4 * ((byte_cap + 2) // 3)
 
 
-def chat_compose_floor() -> int:
+def chat_compose_floor(block_settings: ComposeBlockSettings | None = None) -> int:
     """承接 chat 的条目 ``max_input_tokens`` 的组装地板（对话组装规则）。
 
+    地板由五个注入块字符帽（给定时按配置、缺省按内置常量——
+    :func:`compose_block_caps`）与四个固定模板估算求和派生：字符帽经
+    ``COMPOSE_BLOCK_`` env 面调整后地板随之变化，配置容器 / 向导占位 /
+    亲密通道三处裁决共用同一口径。
+
+    Args:
+        block_settings: 注入块字符帽配置（None = 内置缺省——行为与既有
+            形态一致）。
+
     Returns:
-        五个注入块预算与四个固定模板估算之和（严格高于该值才承载对话
+        五个注入块字符帽与四个固定模板估算之和（严格高于该值才承载对话
         组装的注入面）。
     """
-    return CHAT_INJECTION_BLOCK_TOKENS + CHAT_FIXED_TEMPLATE_TOKENS
+    caps = compose_block_caps(block_settings)
+    return sum(caps) + CHAT_FIXED_TEMPLATE_TOKENS
 
 
-def affords_chat_compose(max_input_tokens: int) -> bool:
+def affords_chat_compose(
+    max_input_tokens: int, block_settings: ComposeBlockSettings | None = None
+) -> bool:
     """判断条目输入帽是否承载得了对话组装（严格高于地板）。
 
     Args:
         max_input_tokens: 条目 ``max_input_tokens``。
+        block_settings: 注入块字符帽配置（None = 内置缺省——与地板同一
+            回落口径）。
 
     Returns:
         True = 高于组装地板（可承接 chat）。
     """
-    return max_input_tokens > chat_compose_floor()
+    return max_input_tokens > chat_compose_floor(block_settings)
 
 
 #: 逐消息固定开销（估算器对 ``content`` 之外的序列化与角色结构的每条

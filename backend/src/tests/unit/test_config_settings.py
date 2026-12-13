@@ -322,3 +322,20 @@ async def test_daily_budget_limit_is_single_source_across_config_and_counters() 
 async def test_llm_endpoint_env_has_no_route_policies_surface() -> None:
     """env 面不解析 route_policies（结构化路由只在 config.yaml llm 段）。"""
     assert "route_policies" not in LlmEndpointConfig.model_fields
+
+
+async def test_the_block_keys_are_registered_and_claimed() -> None:
+    """组装注入块帽：示例模板携带五个键（缺省等于内置值），向导步骤按前缀认领。"""
+    from packages.harness.config import wizard_paths
+    from packages.harness.config.wizard_generators import _STEP_DEFINITIONS
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    defaults = {field.key: field.default for field in parse_env_template(wizard_paths.ENV_EXAMPLE)}
+    assert defaults["COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS"] == "2000"
+    assert defaults["COMPOSE_BLOCK_FACTS_MAX_CHARS"] == "1500"
+    assert defaults["COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS"] == "2400"
+    assert defaults["COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS"] == "1200"
+    assert defaults["COMPOSE_BLOCK_SKILLS_MAX_CHARS"] == "2000"
+    assert any(
+        prefixes == ["COMPOSE_BLOCK_"] for _name, prefixes in _STEP_DEFINITIONS
+    )
