@@ -57,14 +57,16 @@ Not allowed: `llm/gateway.py`, `llm/llm_models.py`, `core/text_tokens.py`, `chat
 
 ## 4. Cases, matrix, gates
 
-**4.1 The arithmetic, by hand.** The fixtures below rest on two measured numbers: the system block of a card with only a name is 646 tokens, and the injection frame is 23 a user turn. A history of `state_with(32)` — 32 pairs of a 2000-character turn each — plus the current turn 「在吗」, composed with the frame: the current turn costs 2 + 23 + 8 = 33, an assistant turn 2000 + 8 = 2008, a wrapped user turn 2000 + 23 + 8 = 2031, the system block 646 + 8 = 654. From the newest: 33, 2041, 4072, 6080, 8111, 10119, 12150, 14158. With no post-history instruction and no injection hint, the room for the history is `input − reserve − 654`.
+**4.1 The arithmetic, by hand.** The fixture rests on two measured numbers: the system block of a card with only a name is 646 tokens, and the injection frame is 23 tokens a wrapped user turn with a four-character label. A history of 32 pairs — every turn exactly 2000 CJK characters and no prefix (the probe's turns of §1.2 carried one and were 1999 tokens: 128,582 is 64 × 1999 + 646) — plus the current turn 「在吗」: the session's window keeps the newest 64 of the 65 turns, so the composition receives 64 history messages, and dropped below counts what the composition removes from those 64. Composed with the frame: the current turn costs 2 + 23 + 8 = 33, an assistant turn 2000 + 8 = 2008, a wrapped user turn 2000 + 23 + 8 = 2031, the system block 646 + 8 = 654. From the newest: 33, 2041, 4072, 6080, 8111, 10119, 12150, 14158. With no post-history instruction and no injection hint, the room for the history is `input − reserve − 654`.
 
-| Input budget | Reserve | Room | Kept after the current turn | Messages | Dropped |
+| Input budget | Reserve | Room | History kept before the current turn | Messages | Dropped |
 |---|---|---|---|---|---|
-| 12288 | 615 | 11019 | 5 (10119; the next would make 12150) | 7 | 59 |
-| 12288, `reserved_tokens` 2000 | 615 | 9019 | 4 (8111) | 6 | 60 |
-| 12900 | 645 | 11601 | 6 (12150 would fit only without the reserve: 12246) | 8 | 58 |
-| 13470 | 674 | 12142 | 6 (the seventh would fit only without the 8 a message: 12150 against 12150) | 8 | 57 |
+| 12288 | 615 | 11019 | 5 (10119; the next would make 12150) | 7 | 58 |
+| 12288, `reserved_tokens` 2000 | 615 | 9019 | 4 (8111) | 6 | 59 |
+| 12900 | 645 | 11601 | 5 (12150 would fit only without the reserve: 12246) | 7 | 58 |
+| 13470 | 674 | 12142 | 5 (the seventh would fit only without the 8 a message: 12150 against 12150) | 7 | 58 |
+
+The first version of this table printed 8 with 58 and 8 with 57 for its last two rows, and counted the dropped from 65: the values the mutations of §4.3 produce, not the rule's. The delivery's report caught it (§6).
 
 **4.2 Cases.** Each asserts structure and machine values; no sentence is pinned.
 
