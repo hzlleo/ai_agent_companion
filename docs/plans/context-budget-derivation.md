@@ -1,6 +1,6 @@
 # S1-a — the derivation module and the gateway
 
-Slice 23. The first half of the limit-derivation work S1 that the hard-coded-limits audit defined (`docs/plans/hardcoded-limits-audit.md` §2–§5; `docs/plans/hardcoded-limits-verdicts.md` §Q2.1–Q2.3 and the S1 row of §Q4). Branch `feat/context-budget-derivation-s1`, off `main` `24d8850`; the tree this book was measured on is `ee60534`. No decision of the user is needed: the three points of the audit were decided on 2026-12-09, and this slice changes behaviour only where the audit said S1 would.
+Slice 23. The first half of the limit-derivation work S1 that the hard-coded-limits audit defined (`docs/plans/hardcoded-limits-audit.md` §2–§5; `docs/plans/hardcoded-limits-verdicts.md` §Q2.1–Q2.3 and the S1 row of §Q4). Branch `feat/context-budget-derivation-s1`, off `main` `24d8850`. The trees this book was measured on: `ee60534` before the fix, `8c9d8b9` for the deliveries and the matrix. The line references of §1 and §2 are those of `ee60534`, the tree they describe, unless a tree is named; §6 names where the delivered code stands. No decision of the user is needed: the three points of the audit were decided on 2026-12-09, and this slice changes behaviour only where the audit said S1 would.
 
 **Why S1 is two slices.** The audit's S1 spans seven packages and changes two default behaviours. This slice is the half that can stand on its own: the derivation module, the estimator's new home, the gateway's pure query, the `max_tokens` the request carries, the send-time refusal, the R4 rule and the two base64 caps. The other half — trimming the composition, the tool loops and the dream by the budget (formulas A-3…A-6) — is slice 25; between the two comes slice 24, T59, whose fix the user chose on 2026-12-13. Between the two, an oversized prompt is refused by the gateway with its numbers in the message, where before it was sent and refused by the endpoint.
 
@@ -61,13 +61,16 @@ The two constants of R4 are the only place where this module states a fact about
 
 **The wizard and R4.** The back-fill's in-place re-judgement (`config/wizard_limits.py:766-803`, `_fill_refusal`) judges a gap entry through a copy that fills a missing `max_input_tokens` with 1 (`:754`, `_filled_copy`) and runs the whole file through the loader (`:537`). With R4 on the container, every candidate copy of a chat entry that lacks `max_input_tokens` is refused, and the wizard declares the entry unfixable without asking — the one flow it exists for. The first delivery of this unit did exactly that and kept its tests green by moving their fixtures from the chat role to the duty role; that is a regression hidden, and the fixtures go back. So the copy fills a chat-serving entry's missing input with `chat_compose_floor() + 1`, a value the operator could give; an entry that does not serve chat keeps 1. The validator and the wizard name the serving entries through one helper of `config/models.py`, `chat_serving_entry_names(entries, role_bindings, chat_targets)` — entry names with their roles, the bindings, and the roles that chat-sourced policies target. An answer at or below the floor is still refused by the check after the questions (`:1257`), and nothing is written; a chat-serving entry whose present `max_input_tokens` is at the floor is still unfixable, since back-fill does not overwrite a present value.
 
-**The base64 caps.** The voiceprint and sticker DTOs drop `max_length` from the field and gain a validator that decodes the base64 and refuses a length above `base64_length_cap(VoiceprintSettings().max_upload_bytes)` — the settings class is defined in the same module (`voice/voiceprint_models.py:117`, `multimodal/sticker_models.py:88`), so the validator reads the effective environment-backed value without an import; the module cannot import the settings singleton, which imports it. The two module constants `VOICEPRINT_AUDIO_BASE64_MAX_LENGTH` and `STICKER_IMAGE_BASE64_MAX_LENGTH` are deleted. The realtime site keeps its constant, computed through `base64_length_cap`.
+**The base64 caps.** The voiceprint and sticker DTOs drop `max_length` from the field and gain a validator that refuses a length above `base64_length_cap(VoiceprintSettings().max_upload_bytes)` — the settings class is defined in the same module (`voice/voiceprint_models.py:117`, `multimodal/sticker_models.py:88`), built when the validator runs, so it reads the byte cap that is in effect without an import; the module cannot import the settings singleton, which imports it. The DTO does not decode, as today: decoding and the exact byte check stay in the service. The two module constants `VOICEPRINT_AUDIO_BASE64_MAX_LENGTH` and `STICKER_IMAGE_BASE64_MAX_LENGTH` are deleted. The realtime site keeps its constant, computed through `base64_length_cap`. The sticker DTO is in the exported contract of the frontend, whose fixture embeds its docstring and its `maxLength` (`frontend/src/test/contract/dtoSchemas.json`): the fixture is regenerated with `pixi run export-dto-schemas`, and its freshness test is the gate.
 
 **Not changed.** `build_chat_request_body` — it writes `max_tokens` when the params hold one, as today. The embedding request. The daily budget, the route policies, the intimate channel's credential and temperature. What the composition sends: it still takes every turn; trimming is slice 25. The replay path.
 
 **Documented.** `docs/backend/core.md` gains `text_tokens`; `docs/backend/llm.md` gains `limits` and the gateway's query, the `max_tokens` rule and the refusal; `docs/backend/config.md` gains R4; `docs/backend/chat.md` (`:21`, `:25`, `:223`) and `docs/backend/persona.md` (`:253`) stop saying where the estimator lives and that the service re-exports it; `docs/backend/voice.md` and `docs/backend/multimodal.md` say the cap follows the configured byte cap.
 
-**Limits, stated.** The estimator is not a tokenizer: the refusal is an estimate, and chat templates and tool wrappers are not counted — the next slice adds the per-message allowance and the reserve. An image or audio part contributes nothing to the estimate, so a request heavy with them can still be refused by the endpoint, as today. A time-window route policy can resolve to another entry between the query and the send; the send then computes for the entry that serves, and its refusal is the one that counts.
+**Limits, stated.** The estimator is not a tokenizer: the refusal is an estimate, and chat templates and tool wrappers are not counted — the next slice adds the per-message allowance and the reserve. An image or audio part contributes nothing to the estimate, so a request heavy with them can still be refused by the endpoint, as today. A time-window route policy can resolve to another entry between the query and the send; the send then computes for the entry that serves, and its refusal is the one that counts. And two things the matrix showed:
+
+- **For every entry the rules admit, A-2 is `max_input_tokens`.** With `I + O ≤ C` and `m ≤ O`, `C − m` is never below `I`, so the `min` never takes the context side. The two formulas tell apart only on a triple that breaks the sum rule — the numbers case L2 uses, since no valid entry can show the difference; the gateway's cases cannot. The next slice's context budget starts from `I`.
+- **Where the refusal stands matters for the ledger, not the breaker.** A `VALIDATION_ERROR` is never counted against the entry's breaker, wherever it is raised. Before the gate — and before the `try` that records a call — a refused prompt leaves no trace in the usage ledger; raised inside, it is entered as a failed call. Case G3 pins the first.
 
 ## 3. Whitelist
 
@@ -79,10 +82,11 @@ The two constants of R4 are the only place where this module states a fact about
 - `backend/src/packages/harness/voice/voiceprint_models.py`, `backend/src/packages/harness/voice/realtime_models.py`, `backend/src/packages/harness/multimodal/sticker_models.py`
 - `backend/red_manifest.toml`
 - `backend/src/tests/unit/test_core_text_tokens.py` (new), `test_llm_limits.py` (new), `test_llm_gateway.py`, `test_chat_service.py`, `test_config_wizard.py`, `test_base64_payload_bounds.py`, `test_voiceprint_api.py`, `test_sticker_api.py`, `test_config_loader.py`, `test_config_model_entry.py`, and any other test that the change turns red — named in the delivery's report, adapted in its intent and never moved off the behaviour it was written to pin
-- `docs/backend/core.md`, `llm.md`, `config.md`, `chat.md`, `persona.md`, `voice.md`, `multimodal.md`
-- `scripts/.assertion_baseline.json` — re-counted once, by the main agent
+- `docs/backend/core.md`, `llm.md`, `config.md`, `chat.md`, `persona.md`, `voice.md`, `multimodal.md`, `realtime-voice.md`
+- `frontend/src/test/contract/dtoSchemas.json` — regenerated by the exporter, not edited
+- `scripts/.assertion_baseline.json` — re-counted by the main agent
 
-Nothing under `packages/harness/chat/` changes beyond the two files named; `duty/`, `memory/` and `frontend/` do not change.
+Nothing under `packages/harness/chat/` changes beyond the two files named; `duty/` and `memory/` do not change; `frontend/` changes only by the regenerated fixture.
 
 ## 4. Cases, matrix, gates
 
@@ -96,37 +100,39 @@ Nothing under `packages/harness/chat/` changes beyond the two files named; `duty
 | L3 | `prompt_text_tokens` | a string content; a list of a text part and an image part; an empty list |
 | L4 | `base64_length_cap` | `10485760` → 13981016; `5242880` → 6990508; `65536` → the realtime constant |
 | L5 | the two constants of R4 | `CHAT_INJECTION_BLOCK_TOKENS == 2000 + 1500 + 2400 + 1200 + 2000` read from the five modules; `CHAT_FIXED_TEMPLATE_TOKENS == T(charter) + T(constitution) + T(persona contract of 「大肥鱼」) + T(output protocol)` |
-| G1 | `resolve_limits` | the same entry `chat_by_role` resolves: declared, bound, under a policy that hits and one that misses; an unbound role raises the same error; the five numbers; nothing is sent |
+| G1 | `resolve_limits` | the same entry `chat_by_role` resolves: declared, bound, under a policy that hits and one that misses — the routed entry carries its own three numbers, so a hit and a miss are told apart by them; an unbound role raises the same error; the five numbers; nothing is sent |
 | G2 | the request the client receives, through `chat_by_role`, `stream_by_role` and `chat_for_entry` | `max_tokens` is the caller's, else the entry's default, else `max_output_tokens`; never above it; always present |
-| G3 | a prompt that cannot fit | `VALIDATION_ERROR` before the gate, with the three numbers in `details`; the client is not called; the breaker records no failure; the entry still serves the next request |
+| G3 | a prompt that cannot fit | `VALIDATION_ERROR` before the gate, with the three numbers in `details`; the client is not called; the breaker records no failure; no usage record is written; the entry still serves the next request, and that call is the only one recorded |
 | G4 | a prompt with content parts | the text parts are counted and the image part is not: two text parts that fit pass, the same text one token over the context is refused |
 | R1 | `LlmConfig`, and the intimate channel's entry | a chat entry at the floor is refused with its name in the message, one above it passes; a non-chat entry below the floor passes; an entry bound to chat without declaring it is refused; an entry that a chat-sourced route policy targets is refused; the intimate entry below the floor is refused when it is built |
 | R2 | the loader and the wizard | the file of R1 is `CONFIG_INVALID` whose reason names the entry; the wizard, asked to back-fill a chat entry whose present `max_input_tokens` sits at the floor, refuses before any question with the same message and writes nothing |
 | W1 | the wizard's in-place copy of a gap entry (`_filled_copy`, `_fill_refusal`) | a chat-serving entry that lacks `max_input_tokens` gets the floor plus one in the copy, and the judge asks about it; an entry that does not serve chat keeps 1; a chat-serving entry whose present `max_input_tokens` is at the floor is still unfixable |
 | B1 | the voiceprint and sticker DTOs | with the environment at the default, a payload of the default cap passes and one character more is refused — as today |
 | B2 | the same DTOs, the byte cap raised and lowered in the environment | raised: a longer payload passes; lowered: a payload of the default size is refused |
-| B3 | the API | over the cap is still a 422, at the cap the upload proceeds |
+| B3 | the API | over the cap is still a 422 — refused at the body's validation, never reaching the service; at the cap the upload proceeds; with the byte cap raised, a payload over the old cap passes the body's validation |
 
-**Matrix** — each mutation must turn the named cases red, and nothing else, for the reason named:
+**Matrix** — run on `8c9d8b9`: fourteen mutations, each in a sandbox copy of the committed tree over twelve test files (489 tests); each had to turn the named cases red, and nothing else, for the reason named. The last column counts the tests that went red.
 
-| Row | Mutation | Must go red | Why |
-|---|---|---|---|
-| 1 | `request_max_tokens` returns the requested value without the cut | L1, L2, G2 | a caller can ask for more than the entry allows |
-| 2 | `request_max_tokens` returns the requested value or nothing — the output cap is not the fallback | L1, L2, G2 | the request carries no `max_tokens` again |
-| 3 | `input_budget_tokens` returns `max_input` — the context is not consulted | L2, G1 | a budget above what the context can hold |
-| 4 | `prompt_text_tokens` counts nothing | G3, G4 | an oversized prompt is sent again |
-| 5 | the gateway skips the refusal | G3, G4 | the same |
-| 6 | the refusal is raised inside the gate | G3 | a prompt's fault counts against the entry's breaker |
-| 7 | `resolve_limits` resolves the role without the route policies | G1 | a routed request is measured against the wrong entry |
-| 8 | `affords_chat_compose` is always true | R1, R2 | a chat entry too small for its blocks is accepted |
-| 9 | the two constants of R4 are lowered | L5 | the floor drifts from the composition |
-| 10 | the voiceprint validator uses the code default again | B2 | the environment is ignored again |
-| 11 | the sticker validator uses the code default again | B2 | the same |
-| 12 | `base64_length_cap` rounds down | L4, B1 | a payload of exactly the cap is refused |
-| 13 | `estimate_text_tokens` counts four characters a token for CJK too | E1, L5, G3 | the estimate is a quarter of the truth |
-| 14 | the wizard's copy fills a chat-serving entry's missing input with 1 again | W1 and the wizard tests that ask about a chat entry | the wizard stops asking again |
+| Row | Mutation | Went red | Why | Red |
+|---|---|---|---|---|
+| 1 | `request_max_tokens` returns the requested value without the cut | L1, L2, G2 | a caller can ask for more than the entry allows | 3 |
+| 2 | `request_max_tokens` falls to 1 instead of the output cap when nothing is requested | L1, L2, G1, G2, G3, G4 | the request carries a one-token generation limit, and a prompt that should not fit fits | 6 |
+| 3 | `input_budget_tokens` returns `max_input` | L2 | only a triple that breaks the sum rule tells them apart | 1 |
+| 4 | `prompt_text_tokens` counts nothing | L3, G3, G4 | an oversized prompt is sent again | 3 |
+| 5 | the gateway skips the refusal | G3, G4 | the same | 2 |
+| 6 | the refusal is raised inside the `try` that records a call | G3 | a prompt that was never sent is entered as a failed call | 1 |
+| 7 | `resolve_limits` resolves the role without the route policies | G1 | a routed request is measured against the wrong entry | 1 |
+| 8 | `affords_chat_compose` is always true | L5 (the predicate at the floor), R1 (its four refusal cases), R2 (both), W1 (its third) | a chat entry too small for its blocks is accepted | 8 |
+| 9 | `CHAT_INJECTION_BLOCK_TOKENS` is lowered to 9000 | L5 | the floor drifts from the composition | 1 |
+| 10 | the voiceprint validator uses the code default again | B2 (both voiceprint cases), B3 (its raised-cap case) | the environment is ignored again | 3 |
+| 11 | the sticker validator uses the code default again | B2 (both sticker cases), B3 (its raised-cap case) | the same | 3 |
+| 12 | `base64_length_cap` rounds down | L4, B1 (both `covers_default_byte_cap` cases), and the realtime boundary test | a payload of exactly the cap is refused — the realtime cap is written through the same formula | 4 |
+| 13 | `estimate_text_tokens` counts four characters a token for CJK too | E1 (both), L3, L5, G3, G4 | the estimate is a quarter of the truth | 6 |
+| 14 | the wizard's copy fills a chat-serving entry's missing input with 1 again | W1 (its first two cases) and 34 wizard tests, each of which asks about a chat entry that lacks a field | the wizard stops asking again — 26 report not ok, 3 abort in the non-interactive mode, 4 ask no question, 1 names the refusal | 36 |
 
-**Gates**: the changed files' tests; the full suite; `lint`; `typecheck`; `comment-gates`; `red-probe-gate` — the two new source files each need a probe; `docs-truth`; `doc-counts`; `coverage-gates`; the root `gates` (the sync-test ratchet among them); the prose pin; the assertion baseline re-counted once for the two new test files.
+Fourteen rows, none mismatched. The measurement corrected the book in nine of them: row 2 (its first mutation returned `None` and broke forty-one tests; the fallback that can be told from the cap is the floor), row 3 (the gateway's case cannot tell — every admissible entry gives the same budget), rows 4 and 13 (the unit cases of the count and of the estimator go red as well), row 6 (the reason is the ledger, not the breaker), row 7 (the case could not tell a hit from a miss until the routed entry carried its own numbers — the main agent gave it three of its own), row 8 (L5 pins the predicate's edge as well as the constants), row 12 (the realtime boundary test is connected), row 14 (the connected tests are named).
+
+**Gates**: the changed files' tests; the full suite; `lint`; `typecheck`; `comment-gates`; `red-probe-gate` — the two new source files each have a probe; `docs-truth`; `doc-counts`; `coverage-gates`; the root `gates` (the sync-test ratchet among them); the prose pin; the assertion baseline re-counted by the main agent.
 
 ## 5. Not in this slice
 
@@ -137,6 +143,28 @@ Nothing under `packages/harness/chat/` changes beyond the two files named; `duty
 
 ## 6. Record of the work and the review rounds
 
-**First delivery.** Pending.
+**Unit A — the derivation module and the gateway** (one implementer; the first delivery took 31 minutes, then two correction rounds; verified and committed by the main agent as `d95b0a1`, 23 files).
 
-**Next:** the first delivery, its verification and the matrix.
+*The first delivery* did what §2 asks and reported, honestly, what R4 did to the wizard: the in-place re-judgement fills a gap entry's missing `max_input_tokens` with 1, the container refused every such copy of a chat entry, and the wizard stopped asking. It then kept its wizard tests green by moving their fixtures from the chat role to the duty role — a regression hidden. The main agent sent it back with the design §2 now states.
+
+*The second round* put the fixtures back — the wizard test file then differed from its committed self by 96 added lines and nothing else —, set the floor's second constant to 602, added `chat_serving_entry_names` and the floor-plus-one copy, and wrote W1. It stopped there and reported nine wizard tests still red instead of adapting them: six carry a chat entry whose present `max_input_tokens` is 100, 3072 or 7168, which back-fill cannot overwrite and R4 refuses; three have the operator answer below the floor. Both readings were right.
+
+*The third round* raised the numbers of those nine and kept every role and the shape of every assertion; two corrections went in with them — `request_max_tokens` never returns a value below 1, and R4's message prints the value the decision used.
+
+After the commit the main agent strengthened two cases that the matrix had shown to be blind: G3 now also pins that a refused prompt writes no usage record (`576ab28`), and G1 tells a policy hit from a miss by the routed entry's own numbers (`8c9d8b9`).
+
+**Unit B — the two base64 caps** (a second implementer; verified and committed by the main agent as `62979a5` with the regenerated contract fixture, 10 files). Delivered as §2 asks. It reported, without touching it, that `frontend/src/test/contract/dtoSchemas.json` embeds the sticker DTO's docstring and its `maxLength`, so the fixture's freshness test had gone red. The main agent ran `pixi run export-dto-schemas`; the regeneration changed six lines of the fixture, all in that DTO's entry, and the freshness test passes.
+
+**Verified on `8e17ef5`** — the code is at `62979a5`; the commits after it change tests and the baseline only: the full suite 4397 passed (4369 before the slice); coverage 24 groups, each ≥ 80%, the two new source files among them; `lint`, `typecheck` (238 source files), `comment-gates` (0 violations), `red-probe-gate`, `docs-truth`, `doc-counts`, the prose pin (71), the sync-test ratchet (0) and the root `gates` all exit 0; the two red probes went red on assertions; the assertion baseline was re-counted by the main agent to 12047 asserts and 909 raises in 257 files.
+
+**Where the delivered code stands**, on `8e17ef5`: `llm/limits.py` — the two constants at `:61` and `:68`, `ContextBudgetModel` at `:71`, the functions from `:93` on; `llm/gateway.py` — `resolve_limits` at `:397`, the two send sites at `:625-631` and `:978-984`, `_resolve_entry` at `:697`, `_refuse_overflow` at `:725`; `config/models.py` — `chat_serving_entry_names` at `:1838-1880`, R4 inside `_validate_role_bindings` (`:1981`), the rule itself at `:2027-2038`; `config/wizard_limits.py` — `_filled_copy` at `:734`, the floor-plus-one fill at `:770`, `_fill_refusal` at `:782-844`; `llm/intimate_router.py:73` — the floor for the intimate entry; the validators at `voice/voiceprint_models.py:264` and `multimodal/sticker_models.py:162`; `voice/realtime_models.py:101`.
+
+**Measured after it**:
+
+- The gateway, over a mocked transport (`probe_gateway_post.py`, `probe_gateway_post.log`): with no params the client receives 「[chat_by_role, no params] max_tokens=8192 | other keys=['logprobs', 'prompt_logprobs', 'top_logprobs']」; an explicit 64 is carried as 64 and an explicit 99999 as 8192; `resolve_limits("chat")` gives 「{'max_context_length': 131072, 'max_input_tokens': 122880, 'max_output_tokens': 8192, 'request_max_tokens': 8192, 'input_budget_tokens': 122880}」. Nine CJK characters against a context of 16: 「[chat_by_role, 9 CJK against C=16] BusinessException | code=VALIDATION_ERROR | details={'prompt_tokens': 9, 'max_tokens': 8, 'max_context_length': 16, 'model': 'test-model'}」, then 「requests the client received for the overflow: 0」; the breaker stands at 0 failures and the next request is served.
+- The two base64 caps (`probe_base64.py` again, `probe_base64_post.log`): with both byte caps at 20,971,520 in the environment, 「[voiceprint] effective byte cap in the environment=20971520 | the cap the DTO derives=27962028 / [voiceprint] accepted」, and the sticker the same — before, refused at 13,981,016 and at 6,990,508.
+- The wizard: the tests whose fixtures went back to the chat role pass as they were written before the slice; the nine whose numbers were raised pass with the chat role kept.
+
+**The matrix** (§4): fourteen rows, none mismatched, on `8c9d8b9`; its first run mismatched seven, for the reasons §4 lists.
+
+**Next:** the first review round, on the tree that carries this book.
