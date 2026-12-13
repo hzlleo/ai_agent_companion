@@ -2002,8 +2002,8 @@ class TestBackFillModelLimits:
         assert report.ok is False
         assert [gap.missing for gap in report.gaps] == [missing]
         assert "probe" in report.message
-        # 报告的原因是最后一个候选的：末位候选能生成、只能败于求和规则
-        # （点名 max_context_length——候选 0 的零输出 / 绑定 / 回退拒绝不点名它）。
+        # 报告的原因取最后一个候选的：末位候选能生成，不以候选 0 的零输出 /
+        # 绑定 / 回退被拒；本例各案它败于求和规则（点名 max_context_length）。
         assert "max_context_length" in report.message
 
     @pytest.mark.parametrize(
