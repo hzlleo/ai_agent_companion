@@ -6,7 +6,7 @@
 - **Measured before the fix** (§1): the four management write paths return 200 and echo the URL; it is stored in `config.yaml` and in the write-before backups; the two entry models accept it — and accept a non-http URL; a `config.yaml` that carries it loads, and the wizard's judgement passes it.
 - **The design** (§2): one criterion, `url_has_userinfo`, beside `binding_target` in `config/model_entry.py`. The two entry models refuse through it — the layer every construction path goes through. The four validators of the management plane refuse through it — so a submitted URL never reaches a later path. The search section's loader and rebuild hook stop rendering pydantic's raw text, which carries the input dump: the refusal itself must not echo what it refuses. The frontend's form check is aligned with the rule it already claims to follow. Two backend documents, one field table and the README's upgrade notes state the rule.
 - **An upgrade consequence, for the user to know.** A `config.yaml` that already carries such a URL is refused at startup, with a message that names the entry and the rule and carries no part of the URL.
-- **Cases** (§4): sixteen backend cases, U1–U16, and two frontend cases; eleven mutation rows.
+- **Cases** (§4): sixteen backend cases, U1–U16, and two frontend cases; twelve mutation rows, ten backend and two frontend.
 
 ## 1. Measured before the fix (main agent; tree `4e116fc`)
 
@@ -62,7 +62,7 @@ def url_has_userinfo(value: str) -> bool:
     return parsed.username is not None or parsed.password is not None
 ```
 
-It is the extension tools' line moved into a function (§1.3), and `_validate_url_scheme` calls it in place of its own condition; the validator's three messages and its two tests do not change. 「同口径」 is then a fact of the code, not of a reading.
+It is the extension tools' line moved into a function (§1.3), and `_validate_url_scheme` calls it in place of its own condition; the validator's three messages and its two tests do not change. 「同口径」 is then a fact of the code, not of a reading. Its password clause is redundant on every form — a password never comes without a user name, even an empty one — and stays because the line is the extension tools' verbatim; a mutation that drops it was measured and turns nothing red (§6).
 
 **2.2 The two entry models — the root.** `LlmModelEntry` gains a second field validator on `base_url`, after `_strip_non_empty` so that it reads the stripped value; `SearchProviderEntry` gains one that lets an empty value through, as the kind's default is filled in after. Both raise `ValueError(BASE_URL_USERINFO_MESSAGE)`. The message names the field and the rule, and where the secret goes — both kinds of entry take their key from the variable `api_key_env` names — and no part of the value. After this: startup, the hot rebuild of either section, the wizard's judgement and its back-fill all refuse such a file, each through the loader's own shape (§1.4, the llm loader). No scheme rule is added at this layer — a non-http URL is accepted there today and still is (§5).
 
@@ -118,21 +118,24 @@ Not allowed: `section_admin.py`, `registry_admin.py`, `validation_reason.py`, `l
 
 U9 needs the routers and a scratch directory: take the shape of `test_models_api.py`'s `client` and `config_dir` fixtures. U14 constructs `RegistryAdminService()` directly, as `test_models_api.py:484` does, and U10 sits beside `test_load_config_yaml_invalid_entry_raises` (`tests/unit/test_config_loader.py:268`).
 
-**4.2 Matrix.** Eleven rows; each names the cases that must turn red when the mutation is applied. The counts are filled from the first run (§6).
+**4.2 Matrix.** Twelve rows; each names the cases that must turn red when the mutation is applied. The counts are in §6.
 
 | Row | Mutation | Must turn red |
 |---|---|---|
 | 1 | `url_has_userinfo` returns `False` | U1, U2, U4, U5, U6, U7, U8, U9, U10, U11, U13, U14, U15, `test_url_userinfo_and_secret_query_rejected` |
-| 2 | the criterion drops its password clause | U1 (`https://:s3cret@example.com/v1`) |
+| 2 | the criterion drops its user-name clause | U1 (`https://alice@example.com/v1`, `https://@example.com/v1`) |
 | 3 | the criterion reads presence as truth (`bool(parsed.username) or bool(parsed.password)`) | U1 (`https://@example.com/v1`) |
 | 4 | `LlmModelEntry`'s validator returns the value | U2, U4, U10, U14, U15 |
 | 5 | `SearchProviderEntry`'s validator returns the value | U5, U11, U13 |
 | 6 | `registry_admin_dtos._validate_http_base_url` without its credential clause | U6 (the two model DTOs), U7, U9 |
 | 7 | `search_registry._validate_http_base_url` without its credential clause | U6 (the two search DTOs), U8, U9 |
-| 8 | `load_search_config` back to `str(exc)` and `from exc` | U11, U12 |
+| 8 | `load_search_config` back to `str(exc)` and `from exc` | U11, U12, U13 — the rebuild hook goes through the loader |
 | 9 | the rebuild hook back to the raw `SearchConfig.model_validate` | U13 |
 | 10 | `_validate_url_scheme` without its userinfo refusal | `test_url_userinfo_and_secret_query_rejected` |
-| 11 | frontend: `isValidHttpBaseUrl` without its credential clause | F1, F2 |
+| 11 | frontend: `isValidHttpBaseUrl` without its credential clause | F1 |
+| 12 | frontend: `validateEntryForm` without its credential branch | F2 |
+
+The frontend writes the credential clause twice — in the exported function and in the form's validation, which tells two refusals apart — so each has its case and its row.
 
 **4.3 Gates.** Backend: `pixi run lint`, `typecheck`, `comment-gates`, `coverage-gates` (the whole suite, 24 groups), `docs-truth`, `doc-counts`, the prose pin (71), the sync-test ratchet (every new case `async def`), and the root `gates`. Frontend: lint, the tests with coverage, the build. The assertion baseline is refreshed by the main agent with the backend's python.
 
@@ -170,4 +173,8 @@ Measured on `4e116fc`; for the user, or for a later slice.
 - **The search section.** The loader and the rebuild hook on that file: 「search 段解析失败: providers.0.base_url: Value error, base_url 不支持 userinfo（密钥请经 api_key_env 指向的环境变量提供）」, cause `None`; on the out-of-range provider: 「search 段解析失败: providers.0.max_results: Input should be less than or equal to 20」 — the two texts §2.4 predicted, now measured.
 - **The entry models** refuse the credentials URL and the empty userinfo, accept an `@` in the path, and accept the bracketed form (「accepted=True」 — the criterion answers no; the management plane refuses that form by its own `urlparse`).
 
-**The matrix** (§4.2) is run on the commit that carries this record; its rows and their counts are entered below when it has.
+**The matrix** (§4.2), with the sandbox executors of `.omo/handoff/t59/` (`rows_t59.py` with `build_t59.py` for the backend, `rows_fe.py` with `fe_engine.py` for the frontend; the real tree untouched throughout). The baselines: backend on `7973fc5` — 「baseline: rc=0 failed=0 passed=494 unmapped=[]」; frontend on `fc5695a` — 「baseline: rc=0 failed=0 passed=43 unmapped=[]」. The rows on `fc5695a` (`matrix-run3.log`, `matrix-fe-run1.log`): twelve rows, none mismatched — 「rows=10 rows_mismatched=0」 with 34, 2, 1, 7, 3, 4, 4, 3, 1 and 1 red; 「rows=2 rows_mismatched=0」 with 1 and 1.
+
+Two rows were written wrong the first time (`matrix-run1.log`) and corrected before the run above. Row 2 dropped the criterion's password clause and turned nothing red: the clause is redundant, as §2.1 now says; the row now drops the user-name clause. Row 9's text lacked the `global` line, so the hook's assignment went to a local name — a different defect, which turned ten cases of the search registry red as well; the row now carries the pre-fix code verbatim. Row 8 turns U13 red as well as U11 and U12, since the rebuild hook goes through the loader.
+
+`fc5695a` differs from `7973fc5` in two frontend test titles only: the case codes were removed from the two `it` names, as they had been from the backend docstrings in `7973fc5`.
