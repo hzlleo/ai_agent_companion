@@ -125,7 +125,7 @@
 - `fix/yaml-error-line-echo-t60`：切片 22 T60——切片 21 调研发现的既有缺陷：`config.yaml` 有 YAML 语法错误时，pyyaml 的错误文本带出错的那一行（密钥完整进入 `CONFIG_INVALID` 的 message 与 `details["reason"]`）；基于 main `f227073`，已随 PR #74 合并到 main `24d8850`（2026-12-13 00:25；九个提交，通过轮全链复验 8/8，证据 `284c944a`），远端分支仍在、未删（切片记录见第 5 节——请用户过目的读法见其末段）。
 - `feat/context-budget-derivation-s1`：切片 23——上限派生工作 S1 的前半「派生模块与网关」（`llm/limits.py` 落 A-1 / A-2、估算器 `estimate_text_tokens` 移到 core、网关纯查询 `resolve_limits` 与发送前的 `max_tokens` 及终检、R4 派生一致性校验、声纹 / 表情包 base64 帽取生效配置值；任务书 `docs/plans/context-budget-derivation.md`）；审计的 S1 拆成两片——后半「按预算裁剪」（A-3…A-6：compose、工具循环、梦境）是切片 25（其间插入切片 24 = T59，用户 2026-12-13 拍板甲）；基于 main `24d8850`，已随 PR #75 合并到 main `d4818d1`（2026-12-13 15:35；二十八个提交，通过轮全链复验 8/8，证据 `996ac707`），远端分支仍在、未删（切片记录见第 5 节——请用户过目的读法见其末段）。
 - `fix/base-url-userinfo-t59`：切片 24——T59 带 userinfo 的网址拒绝（模型条目与搜索 provider 的 `base_url` 在校验处拒绝 userinfo，与扩展工具的 URL 校验同口径——`config/models.py:2397-2416` 的 `_validate_url_scheme`；用户 2026-12-13 拍板甲，原话见 §4「T59 修法拍板」）；基于 main `d4818d1`，已随 PR #76 合并到 main `f2e9d71`（2026-12-13 18:37；十四个提交，通过轮全链复验 8/8，证据 `3b5cf1bd`），远端分支仍在、未删（切片记录见第 5 节——请用户过目的读法见其末段）。
-- `feat/context-budget-trimming-s1b`：切片 25——上限派生工作 S1 的后半「按预算裁剪」（审计 `docs/plans/hardcoded-limits-audit.md` §2 的四条：compose 的上下文预算 = 输入预算 − 固定段 − ceil(5% × 输入预算)、有效历史窗口、chat / duty 工具循环守卫、梦境候选上限；上下文预算从承接条目的最大输入起算——切片 23 量出对一切能生成的条目输入预算 ≡ 最大输入；审计写的 `DREAM_MAX_CANDIDATES` 不存在，候选帽是 `DreamJobConfig` 的字段）；基于 main `f2e9d71`，已随 PR #77 合并到 main（合并点由下一片的台账首提交补记；十四个提交，通过轮全链复验 8/8，证据 `ca73d52c`），远端分支仍在、未删（切片记录见第 5 节——请用户过目的读法见其末段）。
+- `feat/context-budget-trimming-s1b`：切片 25——上限派生工作 S1 的后半「按预算裁剪」（审计 `docs/plans/hardcoded-limits-audit.md` §2 的四条：compose 的上下文预算 = 输入预算 − 固定段 − ceil(5% × 输入预算)、有效历史窗口、chat / duty 工具循环守卫、梦境候选上限；上下文预算从承接条目的最大输入起算——切片 23 量出对一切能生成的条目输入预算 ≡ 最大输入；审计写的 `DREAM_MAX_CANDIDATES` 不存在，候选帽是 `DreamJobConfig` 的字段）；基于 main `f2e9d71`，已随 PR #77 合并到 main（合并点由下一片的台账首提交补记；十六个提交，通过轮全链复验 8/8，证据 `ca73d52c`），远端分支仍在、未删（切片记录见第 5 节——请用户过目的读法见其末段）。
 - 远端除 main 外有上述二十四支已合并的分支（均未删）；历史堆叠分支均已合入 main；停机路径的搁置分支 `fix/stop-path-t29-t32` 仅在本地、未推送。
 
 ## 4. 全部拍板记录（原文语义）
@@ -4394,7 +4394,7 @@ model 齐备 → 内置策略（源 chat → 目标 intimate，最低优先级�
 - `chat/service.py`：`compose_messages` 增 `budget` / `reserved_tokens`，消息建成后保留装得下的最新历史尾部、当轮必留，`history_turns_dropped` 计数；`reply` 经 `_resolve_budget`（网关纯查询 + 整个绑定工具面的预留）取预算，`stream_reply` 自取预算、不预留工具面（流式请求不带工具）；工具循环每步与收尾前、合规重试前过守卫。
 - `chat/swipe.py`（变体）、`duty/duty_service.py`（值班循环；持久化的 `steps` 不动）、`memory/dreaming.py`（门控后按梦境条目预算裁候选，被裁的记 skipped 决策、理由 `DREAM_BUDGET_SKIP_REASON`）。
 
-**提交**（自 `f2e9d71` 起，十四个，本条台账是最后一个）：`3928f92` 台账首提交 → `bfc8f36` 任务书 → `51826b0` 模板固定段 → `82f8f92` 省略标记归属 → `6ac1a5e` §4.1 算术更正 → `4c87127` 实现（三十八个文件）→ `16b3570` 交付记录 → `a999e9c` 实时语音假网关 → `aafc4f2` 记录 → `a8924c5` 一轮修正 → `8dc1db8` 一轮记录 → `cfc2af4` 二轮记录 → `86c9bb1` 通过轮记录 → 本条台账。
+**提交**（自 `f2e9d71` 起，十六个，本条台账是最后一个）：`3928f92` 台账首提交 → `bfc8f36` 任务书 → `51826b0` 模板固定段 → `82f8f92` 省略标记归属 → `6ac1a5e` §4.1 算术更正 → `4c87127` 实现（三十八个文件）→ `16b3570` 交付记录 → `a999e9c` 实时语音假网关 → `aafc4f2` 记录 → `a8924c5` 一轮修正 → `8dc1db8` 一轮记录 → `cfc2af4` 二轮记录 → `86c9bb1` 通过轮记录 → 本条台账。
 
 **验收**（`86c9bb1`，证据 `ca73d52c`）：`verify-slice --with-seekdb --with-frontend --slice context-budget-trimming` **8/8 PASS**——覆盖率门禁 24 组 / 4494 条、lint、typecheck 238 文件、根 gates、SeekDB 集成 16 条、前端覆盖率 96.2% / 739 条、前端 lint、前端构建。断言基线 12257 / 923（修前 12172 / 923）。变异矩阵 15 行在 `a8924c5` 上全部一致（比任务书初稿多出的第 15 行：前十四行没有一行能弄红 C4）。修后探针的四个场景见任务书 §6。
 
