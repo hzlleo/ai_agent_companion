@@ -592,6 +592,7 @@ async def test_load_search_config_names_the_field_without_the_input_dump(tmp_pat
     assert isinstance(reason, str)
     assert reason.startswith("providers.0.max_results: ")
     for text in (exc.message, reason):
+        assert "providers.0.max_results" in text
         assert "input_value" not in text
         assert "errors.pydantic.dev" not in text
 
@@ -608,6 +609,7 @@ async def test_rebuild_hook_refuses_like_the_loader(tmp_path: Path) -> None:
     reason = exc.details["reason"]
     assert isinstance(reason, str)
     assert reason.startswith("providers.0.base_url: ")
+    assert "userinfo" in reason
     for token in ("alice", "s3cret"):
         assert token not in exc.message
         assert token not in reason

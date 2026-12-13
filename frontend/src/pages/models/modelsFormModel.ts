@@ -129,7 +129,9 @@ function parseHttpBaseUrl(value: string): URL | null {
 
 /**
  * base_url 校验（http(s) scheme + 非空 host + 无凭据——与后端 _validate_http_base_url 对齐）。
- * 已知例外：`https://@host/v1` 的空 userinfo 在此读作无凭据而放行，由服务端拒绝。
+ * userinfo 判定的例外：`https://@host/v1` 的空 userinfo 在此读作无凭据而放行，由服务端拒绝。
+ * 另有既有的解析器差异：`https:///v1`、`https:x//host/v1` 这类没有授权部分的形态，WHATWG 解析器
+ * 读得出主机而放行，python 的 `urlparse` 读不出——服务端以「必须为 http(s) URL」拒绝。
  */
 export function isValidHttpBaseUrl(value: string): boolean {
   const parsed = parseHttpBaseUrl(value)
