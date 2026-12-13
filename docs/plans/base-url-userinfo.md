@@ -191,3 +191,5 @@ Two rows were written wrong the first time (`matrix-run1.log`) and corrected bef
 7. **P3 — the comment 「与后端 _validate_http_base_url 对齐」 did not name the one exception.** *Corrected:* the exception is written there.
 
 Verified after the corrections, on the tree that carries this record: the nine files 494 passed; the assertion baseline refreshed again — 257 files, 「asserts=12170」, 「raises=923」, three equalities fewer; `lint`, `typecheck`, `comment-gates` (0 violations), the prose pin (71), the root `gates`, the frontend's lint and its 43 tests of the models pages exit 0. The matrix's rows 8 and 9, the rows whose cases changed, are run again on this commit and entered in the next record.
+
+**Rows 8 and 9 again, on `028bf00`** (`matrix-baseline2.log`: 「baseline: rc=0 failed=0 passed=494 unmapped=[]」; `matrix-run4.log`): 3 and 1 red, 「rows=2 rows_mismatched=0」 — the three cases keep their grip without the equalities. No other row reads a case that changed: rows 1–7 and 10 read none of the three, and rows 11 and 12 read two lines of `modelsFormModel.ts` that the corrections did not touch.
