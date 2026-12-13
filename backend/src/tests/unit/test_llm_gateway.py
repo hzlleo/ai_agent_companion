@@ -89,17 +89,18 @@ def _entry(
     roles: tuple[str, ...] = ("chat",),
     api_key_env: str = "",
     base_url: str = "http://llm.test/v1",
+    limits: tuple[int, int, int] = (131072, 122880, 8192),
 ) -> Any:
-    """构造测试模型条目（parse_model_entry 归一）。"""
+    """构造测试模型条目（parse_model_entry 归一；``limits`` 为上下文总长 / 最大输入 / 最大输出）。"""
     return parse_model_entry(
         {
             "name": name,
             "base_url": base_url,
             "api_key_env": api_key_env,
             "model": "test-model",
-            "max_context_length": 131072,
-            "max_input_tokens": 122880,
-            "max_output_tokens": 8192,
+            "max_context_length": limits[0],
+            "max_input_tokens": limits[1],
+            "max_output_tokens": limits[2],
             "roles": list(roles),
         }
     )
@@ -1091,8 +1092,11 @@ def _night_policy() -> RoutePolicyModel:
 def _routed_gateway(
     manager: PoolManager, recorder: RecordingUsageRecorder | None = None
 ) -> LlmGateway:
-    """构造带命中策略与三角色条目的网关（chat 声明 / duty 声明 / chat_night 绑定）。"""
-    night_entry = _entry("chat-night", roles=())
+    """构造带命中策略与三角色条目的网关（chat 声明 / duty 声明 / chat_night 绑定）。
+
+    chat_night 条目的三个能力数字与其余条目不同——策略命中与否在预算五数上可见。
+    """
+    night_entry = _entry("chat-night", roles=(), limits=(65536, 32768, 4096))
     resolver = ModelResolver(
         [
             _entry("main-chat", roles=("chat",)),
@@ -1138,6 +1142,8 @@ async def test_resolve_limits_resolves_like_chat_by_role() -> None:
 
         miss = gateway.resolve_limits("chat", intimacy_level=None)
         entry_main = resolver.resolve("chat")
+        assert entry_night.max_context_length != entry_main.max_context_length
+        assert miss.max_context_length == entry_main.max_context_length
         assert miss.max_input_tokens == entry_main.max_input_tokens
         assert miss.max_output_tokens == entry_main.max_output_tokens
 
