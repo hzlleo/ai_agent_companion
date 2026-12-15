@@ -931,9 +931,8 @@ async def test_reply_hands_its_block_settings_to_the_composition(
     reply_env: tuple[ChatSessionService, PersonaRecordDTO, AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """reply 组装帽跟随服务自己的配置：帽 4400 时两块全文；同一 env 下缺省构造的服务组装出相同 system 提示。"""
+    """reply 组装帽跟随服务自己的配置：缺省环境下构造参数把帽抬到 4400 时两块全文；环境值取 4400 时不带参数的服务组装出相同 system 提示。"""
     session_service, persona, db_session = reply_env
-    monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
     core_service = CoreMemoryService()
     async with bind_persona_context(persona.id):
         await core_service.owner_update(
@@ -955,6 +954,7 @@ async def test_reply_hands_its_block_settings_to_the_composition(
     assert "甲" * 2000 in system_prompt
     assert "乙" * 2000 in system_prompt
 
+    monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
     fallback_gateway = FakeGateway()
     fallback = ChatService(
         gateway=fallback_gateway,
