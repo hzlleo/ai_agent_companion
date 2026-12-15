@@ -56,6 +56,7 @@ from packages.harness.llm.llm_models import (
 __all__ = [
     "CHAT_FIXED_TEMPLATE_TOKENS",
     "ComposeBlockSettings",
+    "ContextBudgetModel",
     "CORE_MEMORY_COMPOSE_MAX_CHARS",
     "DIRECTIVES_MAX_CHARS",
     "FACT_COMPOSE_MAX_CHARS",
@@ -185,7 +186,7 @@ def compose_block_caps(settings: ComposeBlockSettings | None) -> tuple[int, int,
 #: 人格名按三字 CJK 计）经 token 估算器的**四个估算之和**（每个模板的
 #: 拉丁尾部各自向上取整——和是四者中的较大者，地板取保守值；四串拼接
 #: 后只估一次得 600，不是地板用的口径）。数值在此声明的理由同上——本
-#: 模块不能导入 chat 组装；真值对账由测试持有（L5）。
+#: 模块不能导入 chat 组装；真值对账由测试持有（test_llm_limits.py）。
 CHAT_FIXED_TEMPLATE_TOKENS: Final[int] = 602
 
 

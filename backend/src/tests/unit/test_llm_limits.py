@@ -269,7 +269,7 @@ def _brim_skills() -> list[SkillRecordDTO]:
 
 
 async def test_chat_compose_constants_match_the_chat_composition() -> None:
-    """R4 对账：五个字符帽常量之和构成地板的注入块份额；四个固定模板估算 602；满块组装 9665 token 落在地板之下。"""
+    """五个字符帽常量之和构成地板的注入块份额；四个固定模板估算 602；满块组装 9665 token 落在地板之下。"""
     assert chat_compose_floor() - CHAT_FIXED_TEMPLATE_TOKENS == (
         DIRECTIVES_MAX_CHARS
         + FACT_COMPOSE_MAX_CHARS
@@ -333,6 +333,7 @@ async def test_the_old_homes_no_longer_export_the_caps() -> None:
         "RELATIONSHIP_BLOCK_MAX_CHARS",
         "SKILL_COMPOSE_MAX_CHARS",
         "ComposeBlockSettings",
+        "ContextBudgetModel",
     ):
         assert name in llm_limits.__all__
 

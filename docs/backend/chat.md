@@ -117,8 +117,8 @@
 读取关系类事实，再用 `build_relationship_summary` 派生（来源 / 公式 / 阈值表 /
 衰减档 / 夹取语义见 [persona.md](persona.md) 关系进展摘要一节）。渲染为
 「【关系进展】+ 当前阶段（中文称谓 + 亲密等级）」恒注入行，有最近事件时追加
-「最近的变化：」与逐条 `- 摘要` 行，有边界约定时追加「相处边界：…」行；累计
-字符 ≤ 1200，事件按时间倒序逐条追加，放不下即截断当前行并停止追加后续事件与
+「最近的变化：」与逐条 `- 摘要` 行，有边界约定时追加「相处边界：…」行；字符
+帽 1200（含标题与行符号，键 `COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS`），事件按时间倒序逐条追加，放不下即截断当前行并停止追加后续事件与
 边界行（确定性截断）。空事实摘要渲染「当前阶段：初识（亲密等级 0/3）」——
 关系状态是恒注入面，不是「有内容才注入」。块文本模板
 （`RELATIONSHIP_BLOCK_TEMPLATE` / `RELATIONSHIP_EVENTS_HEADER` /
@@ -159,7 +159,7 @@ prompt Unit 文件 byte-lock 面（版本常量 `RELATIONSHIP_BLOCK_TEMPLATE_VER
 时**注入——命中由 `SkillsService.match_for_compose` 按启用技能的触发短语字面
 包含（NFKC + casefold）或描述关键词片段判定，条数帽 2 条在读取面施加；每条
 技能渲染为 `### 名称` 标题行 + markdown 正文，技能之间空行分隔，总字符
-≤ 2000（含标题与分隔），预算不足时按命中顺序截断当前技能正文并停止追加后续
+帽 2000（含标题与分隔，键 `COMPOSE_BLOCK_SKILLS_MAX_CHARS`），预算不足时按命中顺序截断当前技能正文并停止追加后续
 技能。无命中时整块跳过（技能内容不随历史累积——只跟当前输入走）。块文本模板
 （`SKILLS_BLOCK_TEMPLATE`）属 prompt Unit 文件 byte-lock 面（版本常量
 `SKILLS_BLOCK_TEMPLATE_VERSION`）。命中后的使用计数由服务层 fire-and-forget
