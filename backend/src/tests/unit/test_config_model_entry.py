@@ -870,7 +870,7 @@ async def test_the_chat_rule_follows_the_block_settings(monkeypatch: pytest.Monk
 
 
 async def test_a_refused_block_cap_is_refused_where_it_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """非法帽在读取处拒绝：0 / -5 / abc 三个实例下 chat 条目的容器构造即失败，错误位置点名 core_memory_max_chars。"""
+    """非法帽在读取处拒绝：0 / -5 / abc 三个取值下 chat 条目的容器构造即失败，错误位置点名 core_memory_max_chars。"""
     for bad in ("0", "-5", "abc"):
         monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", bad)
         with pytest.raises(ValidationError) as exc_info:
