@@ -2,9 +2,9 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12341,
-    "raises": 927,
-    "files": 257
+    "asserts": 12401,
+    "raises": 937,
+    "files": 258
   },
   "files": {
     "backend/src/tests/unit/test_admin_auth.py": {
@@ -76,6 +76,11 @@
       "asserts": 19,
       "raises": 0,
       "digest": "fb496f13f93205bb775e4d7d88264b8cc164f2ffe93896ec706be69d78307b20"
+    },
+    "backend/src/tests/unit/test_app_startup_config_refusal.py": {
+      "asserts": 4,
+      "raises": 0,
+      "digest": "aa93552534975f657cf13fe5a431b686ecff39d4b7eccef8bb3bccbf3d3624b9"
     },
     "backend/src/tests/unit/test_app_wechat_gui_channels_lifespan.py": {
       "asserts": 38,
@@ -318,14 +323,14 @@
       "digest": "613fbb0755cc9043a843c6d7769cbca3f9eaf47541a4f432c6f3f1d35e81533f"
     },
     "backend/src/tests/unit/test_config_loader.py": {
-      "asserts": 211,
-      "raises": 30,
-      "digest": "9ca295fd0fd7b1d5d25a8711007c2d3adeef5611ba02f82bc989985dd74e6adb"
+      "asserts": 242,
+      "raises": 35,
+      "digest": "bb31828d71d014572d63f8a6d6279d6f1c1d4ba2c92c613c9bc52df052f0c295"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
-      "asserts": 117,
-      "raises": 31,
-      "digest": "bf6d116e5e00598bbf5362a01777c677e4dcb6ea02c57258f6bb223bb7ce1a7b"
+      "asserts": 130,
+      "raises": 35,
+      "digest": "da18eeb13b6b8ea9a3fb73bd9d90687657bed537cd8fb780955c2ccad383eb21"
     },
     "backend/src/tests/unit/test_config_model_resolver.py": {
       "asserts": 31,
@@ -348,14 +353,14 @@
       "digest": "ded2df9a52c8e7cda243701a2254b0f0e4d11a1e6ec95eeda10f9a7b889e6f0a"
     },
     "backend/src/tests/unit/test_config_validation_reason.py": {
-      "asserts": 22,
+      "asserts": 30,
       "raises": 1,
-      "digest": "3df118902cd23b8cc313b96ec66b2d8a47107fd71e9f9f082e6c95157b298752"
+      "digest": "514f149c652ed958f83d22f838f0a35506184117ecd8344ab1863bcf9a551439"
     },
     "backend/src/tests/unit/test_config_wizard.py": {
-      "asserts": 633,
-      "raises": 22,
-      "digest": "c24900e109a7248174b00dc415844e10d7d4ab4cf41ad818cafdc168d940a60d"
+      "asserts": 637,
+      "raises": 23,
+      "digest": "b3a9c390d3e9ae8a92ee73f00ad9ea2bd2ae04fe1b1b25097c0f42d8c156949d"
     },
     "backend/src/tests/unit/test_conftest_env_hardening.py": {
       "asserts": 16,

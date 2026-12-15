@@ -64,6 +64,7 @@ from packages.harness.config.models import (
 )
 from packages.harness.config.multimodal_fallback_loader import record_multimodal_fallback
 from packages.harness.config.validation_reason import (
+    compose_refusal,
     format_validation_reason,
     rejection_cause,
     rejection_reason,
@@ -431,8 +432,10 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
 
     模型条目与回退链的 ``ValidationError`` 分别收集、合并为**一个**
     ``CONFIG_INVALID`` 上抛（``details`` 携带来源与全部违规位置——运维
-    手工修文件与向导回填一轮拿全清单）；两者之外的错误（结构非法 /
-    角色绑定 / 路由策略）保持各自的既有上抛时机与形态。
+    手工修文件与向导回填一轮拿全清单；``details["reason"]`` 携带规则句，
+    消息经 :func:`compose_refusal` 点名条目下标、名字与各自原因——终端
+    一行即完整诊断）；两者之外的错误（结构非法 / 角色绑定 / 路由策略）
+    保持各自的既有上抛时机与形态（消息即规则句）。
 
     Args:
         llm_section: ``llm`` 段原始 dict。
@@ -446,17 +449,20 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
         BusinessException: 模型条目 / 回退链校验失败合并为一个
             ``CONFIG_INVALID``（``details``：``source``（给了 source 时）/
             ``entries``（有违规条目时）/ ``multimodal_fallback``（回退链
-            失败时））；结构非法（models / role_bindings / multimodal_fallback
-            / route_policies 容器形态）即刻上抛 ``CONFIG_INVALID``。
+            失败时）/ ``reason``（规则句））；结构非法（models /
+            role_bindings / multimodal_fallback / route_policies 容器形态）
+            即刻上抛 ``CONFIG_INVALID``（``details`` 仅 ``reason``）。
         ValidationError: 角色绑定等容器字段校验失败。
     """
     raw_models = llm_section.get("models", [])
     if raw_models is None:
         raw_models = []
     if not isinstance(raw_models, list):
+        rule = "llm.models 必须是列表"
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            details={"reason": "llm.models 必须是列表"},
+            message=compose_refusal(rule, {"reason": rule}),
+            details={"reason": rule},
         )
     # 逐条目收集 ValidationError（不 fail fast）——运维手工修文件与向导
     # 回填都需要完整清单；非 mapping 条目仍由 parse_model_entry 以
@@ -469,10 +475,12 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
         except BusinessException as exc:
             # 非 mapping 成员：parse_model_entry 即刻拒绝（结构错误不进
             # 收集面），而拒绝面拿不到成员位置——re-raise 前把下标补进
-            # details；parse_model_entry 的其余结构拒绝（roles 形态 /
-            # 未知角色）自带条目名定位，保持原样上抛。
+            # details 并按同一合成器重拼消息（终端一行点名下标与类型）；
+            # parse_model_entry 的其余结构拒绝（roles 形态 / 未知角色）
+            # 自带条目名定位，保持原样上抛。
             if exc.details is not None and "got" in exc.details:
                 exc.details["index"] = index
+                exc.message = compose_refusal(exc.details["reason"], exc.details)
             raise
         except ValidationError as exc:
             name = raw_entry.get("name") if isinstance(raw_entry, dict) else None
@@ -488,18 +496,22 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
     if raw_bindings is None:
         raw_bindings = {}
     if not isinstance(raw_bindings, dict):
+        rule = "llm.role_bindings 必须是 mapping"
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            details={"reason": "llm.role_bindings 必须是 mapping"},
+            message=compose_refusal(rule, {"reason": rule}),
+            details={"reason": rule},
         )
 
     raw_fallback = llm_section.get("multimodal_fallback", {})
     if raw_fallback is None:
         raw_fallback = {}
     if not isinstance(raw_fallback, dict):
+        rule = "llm.multimodal_fallback 必须是 mapping"
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            details={"reason": "llm.multimodal_fallback 必须是 mapping"},
+            message=compose_refusal(rule, {"reason": rule}),
+            details={"reason": rule},
         )
     fallback_failure: str | None = None
     try:
@@ -519,24 +531,25 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
         if fallback_failure is not None:
             details["multimodal_fallback"] = {"reason": fallback_failure}
         if invalid_entries and fallback_failure is not None:
-            message = (
+            rule = (
                 f"llm.models 中 {len(invalid_entries)} 个条目与"
                 " multimodal_fallback 条目未通过模型校验"
                 "（常见原因：能力字段缺失或不一致）"
             )
         elif invalid_entries:
-            message = (
+            rule = (
                 f"llm.models 中 {len(invalid_entries)} 个条目未通过模型校验"
                 "（常见原因：能力字段缺失或不一致）"
             )
         else:
-            message = (
+            rule = (
                 "llm.multimodal_fallback 条目未通过模型校验"
                 "（常见原因：能力字段缺失或不一致）"
             )
+        details["reason"] = rule
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            message=message,
+            message=compose_refusal(rule, details),
             details=details,
         ) from None
 
@@ -544,9 +557,11 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
     if raw_policies is None:
         raw_policies = []
     if not isinstance(raw_policies, list):
+        rule = "llm.route_policies 必须是列表"
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            details={"reason": "llm.route_policies 必须是列表"},
+            message=compose_refusal(rule, {"reason": rule}),
+            details={"reason": rule},
         )
     policies = [RoutePolicyModel.model_validate(item) for item in raw_policies]
 

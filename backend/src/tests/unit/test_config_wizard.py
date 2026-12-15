@@ -1470,6 +1470,52 @@ _T60_UNPARSEABLE_REPORT_PREFIX = "既有 config.yaml 无法解析："
 class TestBackFillModelLimits:
     """back_fill_model_limits / find_entries_missing_limits 直测。"""
 
+    async def test_the_wizard_renders_a_refusal_once(self) -> None:
+        """拒绝渲染只出现一次 entries 清单：未重映射时即消息本身，重映射后仍一处点名。"""
+        from packages.harness.config.loader import parse_llm_config_section
+        from packages.harness.config.wizard_limits import (
+            _describe_rejection,
+            _remap_rejection_indices,
+        )
+        from packages.harness.core.errors import BusinessException
+
+        data = yaml.safe_load(
+            "llm:\n"
+            "  models:\n"
+            "    - name: good\n"
+            "      base_url: http://g/v1\n"
+            "      model: mg\n"
+            "      max_context_length: 8192\n"
+            "      max_input_tokens: 7168\n"
+            "      max_output_tokens: 1024\n"
+            "    - name: missing-output\n"
+            "      base_url: http://m/v1\n"
+            "      model: mm\n"
+            "      max_context_length: 8192\n"
+            "      max_input_tokens: 7168\n"
+            "    - name: good-two\n"
+            "      base_url: http://g2/v1\n"
+            "      model: mg2\n"
+            "      max_context_length: 8192\n"
+            "      max_input_tokens: 7168\n"
+            "      max_output_tokens: 1024\n"
+            "    - name: conflict\n"
+            "      base_url: http://c/v1\n"
+            "      model: mc\n"
+            "      max_context_length: 8192\n"
+            "      max_input_tokens: 8000\n"
+            "      max_output_tokens: 1024\n"
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            parse_llm_config_section(data, source="config.yaml")
+        exc = exc_info.value
+        assert _describe_rejection(exc) == exc.message
+        _remap_rejection_indices(exc, [0, 2, 3, 4])
+        remapped = _describe_rejection(exc)
+        assert remapped.count("entries:") == 1
+        assert "#2 missing-output" in remapped
+        assert "#4 conflict" in remapped
+
     async def test_find_entries_missing_limits_lists_models_and_fallback(self) -> None:
         """models 缺项条目与回退链 remote 缺项分别成缺口（段标识与 missing 有序）。"""
         from packages.harness.config.wizard_limits import find_entries_missing_limits
@@ -2845,7 +2891,7 @@ class TestBackFillModelLimits:
             pytest.param(
                 "- just\n- a\n- list\n",
                 {},
-                (),
+                ("顶层结构非 mapping（实际 list）", "配置解析失败"),
                 True,
                 id="read-site-source-path",
             ),
@@ -2860,7 +2906,7 @@ class TestBackFillModelLimits:
                 "      max_output_tokens: 1024\n"
                 "    - not-a-mapping\n",
                 {},
-                ("index=1", "reason="),
+                ("index=1", "模型条目必须是 mapping"),
                 False,
                 id="non-mapping-member",
             ),
@@ -2875,7 +2921,7 @@ class TestBackFillModelLimits:
                 "      max_output_tokens: 1024\n"
                 "      roles: chat\n",
                 {},
-                ("reason=", "entry=ros"),
+                ("roles 必须是列表", "entry=ros"),
                 False,
                 id="structural-reason",
             ),
@@ -2889,7 +2935,7 @@ class TestBackFillModelLimits:
         expected_markers: tuple[str, ...],
         expect_source_path: bool,
     ) -> None:
-        """拒绝报告携带 details 摘要：条目名 / 角色名 / 位置序号 / 段与字段定位 / 来源路径进 message（非裸码）。"""
+        """拒绝报告携带写定的拒绝消息：条目名 / 角色名 / 位置序号 / 规则句 / 来源路径进 message（非裸码）。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -3434,7 +3480,7 @@ class TestBackFillModelLimits:
                 "    - name: gap\n"
                 "      base_url: http://g/v1\n"
                 "      model: mg\n",
-                ("index=0", "reason="),
+                ("index=0", "模型条目必须是 mapping"),
                 id="non-mapping-member",
             ),
             pytest.param(
