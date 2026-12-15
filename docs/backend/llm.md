@@ -7,7 +7,7 @@
 | 模块 | 职责 | 关键导出 |
 |---|---|---|
 | `llm_models.py` | 消息 / 参数 / 响应 / embeddings / wire DTO / 用量事件 Model Classes（含原生工具调用与多模态内容分块契约） | `ChatMessageModel` / `ChatRequestParams` / `ChatResponseModel` / `ChatStreamChunkModel` / `EmbeddingsResponseModel` / `LlmUsageEvent` / `ToolDefinitionModel` / `ToolCallModel` / `TextContentPart` / `ImageContentPart` / `ContentPartModel` / `build_chat_request_body` / `messages_have_content_parts` |
-| `limits.py` | 上限派生纯函数（能力字段 → 请求预算——审计 A-1 / A-2、提示词估算折叠、base64 长度帽公式、R4 组装地板常量、按预算裁剪面（5% 保留 / 工具面估算 / 最老工具结果清空 / 候选数上限）；只依赖 core.text_tokens / llm_models / pydantic，不依赖 config 与 chat） | `ContextBudgetModel` / `request_max_tokens` / `input_budget_tokens` / `limits_for_request` / `prompt_text_tokens` / `base64_length_cap` / `CHAT_INJECTION_BLOCK_TOKENS` / `CHAT_FIXED_TEMPLATE_TOKENS` / `chat_compose_floor` / `affords_chat_compose` / `MESSAGE_OVERHEAD_TOKENS` / `TOOL_RESULT_BUDGET_MARKER` / `input_reserve_tokens` / `tools_schema_tokens` / `blank_oldest_tool_results` / `budget_candidate_cap` |
+| `limits.py` | 上限派生纯函数（能力字段 → 请求预算——审计 A-1 / A-2、提示词估算折叠、base64 长度帽公式、R4 组装地板（五个注入块字符帽常量求和派生——`COMPOSE_BLOCK_` env 面 `ComposeBlockSettings` 可调、地板随之变化）、按预算裁剪面（5% 保留 / 工具面估算 / 最老工具结果清空 / 候选数上限）；只依赖 core.text_tokens / llm_models / pydantic / pydantic-settings，不依赖 config 与 chat） | `ContextBudgetModel` / `request_max_tokens` / `input_budget_tokens` / `limits_for_request` / `prompt_text_tokens` / `base64_length_cap` / `ComposeBlockSettings` / `DIRECTIVES_MAX_CHARS` / `FACT_COMPOSE_MAX_CHARS` / `CORE_MEMORY_COMPOSE_MAX_CHARS` / `RELATIONSHIP_BLOCK_MAX_CHARS` / `SKILL_COMPOSE_MAX_CHARS` / `CHAT_FIXED_TEMPLATE_TOKENS` / `chat_compose_floor` / `affords_chat_compose` / `compose_block_caps` / `MESSAGE_OVERHEAD_TOKENS` / `TOOL_RESULT_BUDGET_MARKER` / `input_reserve_tokens` / `tools_schema_tokens` / `blank_oldest_tool_results` / `budget_candidate_cap` |
 | `client.py` | OpenAI 兼容客户端（非流式 + SSE 流式 + embeddings + tenacity 重试 + 错误映射） | `LlmHttpClient` / `LlmRetryableError` / `parse_retry_after_seconds` |
 | `gateway.py` | 角色路由门面（wire 构建 → entry_gate → client → 用量发射；chat 与 embed 双面；条件路由 + 内置亲密策略装配；预算派生与发送前终检 + 纯预算查询 `resolve_limits`） | `LlmGateway` / `UsageRecorder` / `wire_default_usage_recorder` |
 | `route_policy_models.py` | 条件路由 Model Classes：策略 / 条件 / 时段 / 裁决契约（Unit 文件） | `RoutePolicyModel` / `RouteConditionModel` / `TimeWindowModel` / `RouteDecisionModel` / `RouteDecisionReason` |
@@ -15,7 +15,7 @@
 | `intimate_models.py` | 内置亲密策略配置面：`LLM_INTIMATE_*` 环境契约（Unit 文件） | `IntimateChannelConfig` / `INTIMATE_CHANNEL_ENTRY_NAME` |
 | `intimate_router.py` | 内置亲密策略装配面：条目构建 / 半配置告警（Unit 文件） | `build_intimate_entry` / `log_incomplete_intimate_config` |
 
-依赖方向：llm → config（model_resolver / llm_wire / Settings）+ pools（entry_gate / 共享 HTTP 池）+ core（errors / context / time_utils / text_tokens 估算器——limits 模块的唯一估算来源）；**不硬依赖 usage 域**（经注入式记录器 + 惰性接线，见下文）；limits 模块不依赖 config 与 chat（R4 两个常量以数字声明、真值由测试对账）。
+依赖方向：llm → config（model_resolver / llm_wire / Settings）+ pools（entry_gate / 共享 HTTP 池）+ core（errors / context / time_utils / text_tokens 估算器——limits 模块的唯一估算来源）；**不硬依赖 usage 域**（经注入式记录器 + 惰性接线，见下文）；limits 模块不依赖 config 与 chat（五个注入块字符帽常量与固定模板估算以数字声明、真值由测试对账）。
 
 ## 上下文预算派生与发送前终检（limits.py + gateway）
 
@@ -54,7 +54,8 @@
   `input_reserve_tokens`」守卫（`blank_oldest_tool_results` 清空最老工具结果），
   梦境在门控后取一次、按 `budget_candidate_cap` 截候选。
 
-条目输入帽的地板（R4）与两处配置面拒绝见
+条目输入帽的地板（R4——五个注入块字符帽常量之和 + 固定模板估算，字符帽
+经 `COMPOSE_BLOCK_` env 面调整后地板随之变化）与两处配置面拒绝见
 [config.md](config.md)（`LlmConfig` 容器校验与 `build_intimate_entry`）。
 
 ## 调用链（单一真相）

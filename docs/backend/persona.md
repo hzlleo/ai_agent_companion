@@ -501,7 +501,7 @@ active + 历史链 + 唯一键强制）与删除语义直接继承策展层，�
 | `topic` | `directive:<slug>` | 前缀强制（`DIRECTIVE_TOPIC_PREFIX`）；缺省 slug = 正文 sha256 前 12 hex（同文重复创建收敛同链——天然去重）；显式 topic 用于编辑（同 topic 覆盖 supersede，`version` 递增） |
 | `content` | 1-500 字符 | 首尾空白裁剪；超长 / 空白拒绝（`VALIDATION_ERROR`） |
 | `provenance` | `owner` | 固定（长期指令恒属主人受信层——管理面创建恒 owner；对话捕获只接受 owner 来源，群聊统一按 peer 处理） |
-| 注入帽 | 20 条 / 2000 字符 | chat compose 渲染帽（超帽追加截断说明行） |
+| 注入帽 | 20 条 / 2000 字符 | chat compose 渲染帽（超帽追加截断说明行；字符帽键 `COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS`） |
 
 `DirectivesService` API（人格作用域——调用方先 `bind_persona_context`）：
 
@@ -581,7 +581,7 @@ record = await service.correct_fact(session, fact_id, FactCorrectDTO(...))  # �
 record = await service.reject_fact(session, fact_id)                # 驳回（幂等）
 await service.delete_fact(session, fact_id)                         # 硬删除（管理面）
 page = await service.list_facts(session, FactQueryDTO(...))         # 游标分页（类别 / 状态 + 置信度降序）
-lines = await service.top_facts_for_compose(session)                # compose 注入行（12 条 / 1500 字符帽）
+lines = await service.top_facts_for_compose(session, max_chars=...)   # compose 注入行（12 条条数帽；字符帽键 COMPOSE_BLOCK_FACTS_MAX_CHARS——调用方传入）
 ```
 
 证据校验口径：带 `episode_id` 的证据须指向当前人格作用域内真实存在的情景事件；
@@ -850,7 +850,9 @@ delete 修订的语句，块删除时由 `ON DELETE CASCADE` 随块清理。仅�
 工具循环结束即复位。
 
 **compose 注入面**：非空块按固定块序渲染【自我认知】块（`### 块名称` + 正文；
-锁定块标题追加「（锁定）」），总字符 2400 帽（`CORE_MEMORY_COMPOSE_MAX_CHARS`，
+锁定块标题追加「（锁定）」），总字符 2400 帽
+（`COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS`，常量
+`CORE_MEMORY_COMPOSE_MAX_CHARS` 迁至 `packages.harness.llm.limits`，
 超出即截断停止）；链位置在【关于对方】之后、【相关技能】之前（见
 [chat.md](chat.md) 组装链）。注入面仅在持久化会话已落库时读取，读取失败不
 阻断回复（日志 + 空块）。

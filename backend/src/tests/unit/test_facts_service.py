@@ -525,6 +525,23 @@ async def test_top_facts_for_compose_caps(db_session: AsyncSession) -> None:
     assert sum(len(line) + 1 for line in strict) <= 41
 
 
+async def test_top_facts_for_compose_takes_its_cap_from_the_caller(db_session: AsyncSession) -> None:
+    """compose 注入面的字符帽由调用方传入：缺省 1500 保留置信度前七条；帽 800 保留前三条、第四条缺席。"""
+    async with bind_persona_context(PERSONA_A):
+        for index in range(20):
+            await facts_service.upsert_fact(
+                db_session,
+                _create(f"好{index:02d}" + "的" * 197, confidence=0.9 - index / 100),
+            )
+        lines = await facts_service.top_facts_for_compose(db_session)
+        strict = await facts_service.top_facts_for_compose(db_session, max_chars=800)
+    assert len(lines) == 7
+    assert [line[-200:] for line in lines] == [f"好{index:02d}" + "的" * 197 for index in range(7)]
+    assert len(strict) == 3
+    assert all(line.endswith(f"好{index:02d}" + "的" * 197) for index, line in enumerate(strict))
+    assert "好03" + "的" * 197 not in "".join(strict)
+
+
 async def test_persona_isolation(db_session: AsyncSession) -> None:
     """人格隔离：他人格事实不可见 / 不可更正（NOT_FOUND）。"""
     async with bind_persona_context(PERSONA_A):

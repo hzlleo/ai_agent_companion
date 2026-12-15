@@ -145,7 +145,9 @@ class GateRelationshipLookup:
     10 之上、亲密下限 24 之下）——流式路由输入一致性用例的摘要源。
     """
 
-    async def top_facts_for_compose(self, session: AsyncSession) -> list[str]:
+    async def top_facts_for_compose(
+        self, session: AsyncSession, *, max_chars: int
+    ) -> list[str]:
         """人物事实注入行（门用例不关心——空列表）。"""
         return []
 

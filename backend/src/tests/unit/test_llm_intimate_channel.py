@@ -522,6 +522,23 @@ async def test_intimate_entry_at_the_compose_floor_is_config_invalid() -> None:
     assert entry.max_input_tokens == chat_compose_floor() + 1
 
 
+async def test_the_intimate_entry_follows_the_block_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """亲密通道条目随 COMPOSE_BLOCK_ env 变化：核心记忆帽 4400 时 9703 被拒（CONFIG_INVALID，原因携带 11702）、11703 构建成功。"""
+    monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
+    at_raised_floor = _complete_config(max_input_tokens=9703)
+    with pytest.raises(BusinessException) as exc_info:
+        build_intimate_entry(at_raised_floor)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    reason = exc_info.value.details["reason"]
+    assert isinstance(reason, str)
+    assert "11702" in reason
+
+    entry = build_intimate_entry(_complete_config(max_input_tokens=11703))
+    assert entry.max_input_tokens == 11703
+
+
 # ---------------------------------------------------------------------------
 # 路由矩阵
 # ---------------------------------------------------------------------------

@@ -59,22 +59,21 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from packages.harness.llm import limits as llm_limits
 from packages.harness.persona.chara_card import (
     CharaBookEntryModel,
     CharaCardModel,
 )
 from packages.harness.persona.core_memory_models import (
     CORE_BLOCK_LABELS,
-    CORE_MEMORY_COMPOSE_MAX_CHARS,
     CORE_MEMORY_LOCKED_SUFFIX,
     CoreMemoryBlockDTO,
 )
 from packages.harness.persona.relationship_models import (
-    RELATIONSHIP_BLOCK_MAX_CHARS,
     RELATIONSHIP_STAGE_LABELS,
     RelationshipSummaryModel,
 )
-from packages.harness.persona.skills_models import SKILL_COMPOSE_MAX_CHARS, SkillRecordDTO
+from packages.harness.persona.skills_models import SkillRecordDTO
 
 __all__ = [
     "PROMPTS_VERSION",
@@ -97,10 +96,6 @@ __all__ = [
     "SKILLS_BLOCK_TEMPLATE_VERSION",
     "TOOL_LOOP_FINAL_INSTRUCTION_TEMPLATE_VERSION",
     "DIRECTIVES_MAX_ENTRIES",
-    "DIRECTIVES_MAX_CHARS",
-    "SKILL_COMPOSE_MAX_CHARS",
-    "CORE_MEMORY_COMPOSE_MAX_CHARS",
-    "RELATIONSHIP_BLOCK_MAX_CHARS",
     "CHARTER_TEMPLATE",
     "CONSTITUTION_TEMPLATE",
     "PERSONA_CONTRACT_TEMPLATE",
@@ -199,9 +194,6 @@ TOOL_LOOP_FINAL_INSTRUCTION_TEMPLATE_VERSION: str = "1.0.0"
 #: 长期指令注入上限——条数（超出部分不进系统提示；截断说明行提示存在
 #: 其余指令）。
 DIRECTIVES_MAX_ENTRIES: int = 20
-
-#: 长期指令注入上限——总字符（含列表符号；超出即截断并追加说明行）。
-DIRECTIVES_MAX_CHARS: int = 2000
 
 # ---------------------------------------------------------------------------
 # 模板文本（byte-lock——修改须同步版本常量与测试摘要）
@@ -538,18 +530,25 @@ def render_emotion_state_block(summary: str | None) -> str:
     return EMOTION_STATE_TEMPLATE.format(summary=summary.strip())
 
 
-def render_directives_block(directives: Sequence[str]) -> str:
+def render_directives_block(
+    directives: Sequence[str],
+    *,
+    max_chars: int = llm_limits.DIRECTIVES_MAX_CHARS,
+) -> str:
     """渲染长期指令块（USER.md 式常备指令——条数 / 字符双帽截断）。
 
     渲染语义（锁定）：每条指令一行 ``- 正文``；最多
-    :data:`DIRECTIVES_MAX_ENTRIES` 条且总字符不超过
-    :data:`DIRECTIVES_MAX_CHARS`（含列表符号与换行）；帽触发时追加
+    :data:`DIRECTIVES_MAX_ENTRIES` 条且总字符不超过 ``max_chars``（缺省
+    :data:`~packages.harness.llm.limits.DIRECTIVES_MAX_CHARS`——含列表
+    符号与换行）；帽触发时追加
     :data:`DIRECTIVES_TRUNCATION_NOTE` 说明行。空列表 / 全空白条目返回
     空串（组装链跳过空块）。
 
     Args:
         directives: 现行指令正文列表（服务层按写入倒序提供——调用方
             保证顺序；本函数只做装配与截断）。
+        max_chars: 总字符预算（含列表符号与换行；缺省 2000——组装链传
+            ``COMPOSE_BLOCK_`` 配置的生效值）。
 
     Returns:
         长期指令块文本；无有效指令返回空串。
@@ -566,7 +565,7 @@ def render_directives_block(directives: Sequence[str]) -> str:
             break
         line = f"- {stripped}"
         added = len(line) + (1 if lines else 0)
-        if used_chars + added > DIRECTIVES_MAX_CHARS:
+        if used_chars + added > max_chars:
             truncated = True
             break
         lines.append(line)
@@ -601,7 +600,7 @@ def render_facts_block(facts: Sequence[str]) -> str:
 def render_core_memory_block(
     blocks: Sequence[CoreMemoryBlockDTO],
     *,
-    max_chars: int = CORE_MEMORY_COMPOSE_MAX_CHARS,
+    max_chars: int = llm_limits.CORE_MEMORY_COMPOSE_MAX_CHARS,
 ) -> str:
     """渲染核心记忆块（【自我认知】——人格自编辑自我模型的非空块注入）。
 
@@ -610,7 +609,7 @@ def render_core_memory_block(
     :data:`~packages.harness.persona.core_memory_models.CORE_MEMORY_LOCKED_SUFFIX`
     标识（让模型知道该块本轮不可改写）；块之间空行分隔；累计字符（含
     标题、换行与分隔）不超过 ``max_chars``（缺省
-    :data:`~packages.harness.persona.core_memory_models.CORE_MEMORY_COMPOSE_MAX_CHARS`）。
+    :data:`~packages.harness.llm.limits.CORE_MEMORY_COMPOSE_MAX_CHARS`）。
     预算不足时按块序截断：当前块正文截到剩余预算即停止（不继续追加后续
     块——块序即优先级，先注入的块优先）。空白内容块跳过；全部为空返回
     空串（组装链跳过空块）。
@@ -649,7 +648,7 @@ def render_core_memory_block(
 def render_relationship_block(
     summary: RelationshipSummaryModel | None,
     *,
-    max_chars: int = RELATIONSHIP_BLOCK_MAX_CHARS,
+    max_chars: int = llm_limits.RELATIONSHIP_BLOCK_MAX_CHARS,
 ) -> str:
     """渲染关系进展块（【关系进展】——阶段 / 最近变化 / 边界约定）。
 
@@ -658,7 +657,7 @@ def render_relationship_block(
     不是「有内容才注入」的记忆块）；有最近事件时追加「最近的变化：」标题
     与逐条 ``- 摘要`` 行；有边界约定时追加「相处边界：…」行（「；」连接）。
     累计字符（含标题、换行与行符号）不超过 ``max_chars``（缺省
-    :data:`~packages.harness.persona.relationship_models.RELATIONSHIP_BLOCK_MAX_CHARS`
+    :data:`~packages.harness.llm.limits.RELATIONSHIP_BLOCK_MAX_CHARS`
     ——1200）。
 
     确定性截断规则：事件按摘要给出的时间倒序逐条追加，某条放不下时按剩余
@@ -718,14 +717,14 @@ def render_relationship_block(
 def render_skills_block(
     skills: Sequence[SkillRecordDTO],
     *,
-    max_chars: int = SKILL_COMPOSE_MAX_CHARS,
+    max_chars: int = llm_limits.SKILL_COMPOSE_MAX_CHARS,
 ) -> str:
     """渲染相关技能块（【相关技能】——命中当前用户文本的技能注入）。
 
     渲染语义（锁定）：每条技能以 ``### 名称`` 标题行 + markdown 正文渲染，
     技能之间空行分隔；累计字符（含标题、换行与分隔）不超过
     ``max_chars``（缺省
-    :data:`~packages.harness.persona.skills_models.SKILL_COMPOSE_MAX_CHARS`）。
+    :data:`~packages.harness.llm.limits.SKILL_COMPOSE_MAX_CHARS`）。
     预算不足时按出现顺序截断：当前技能正文截到剩余预算即停止（不继续
     追加后续技能——命中顺序已按使用次数降序，先注入的优先级更高）。
     空列表返回空串（组装链跳过空块）。

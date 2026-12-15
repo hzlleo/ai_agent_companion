@@ -1,9 +1,10 @@
-"""harness/llm limits 测试——上限派生纯函数与 R4 地板常量（A-1 / A-2）。
+"""harness/llm limits 测试——上限派生纯函数与 R4 组装地板（A-1 / A-2）。
 
 覆盖：请求 ``max_tokens`` 的派生规则（A-1：调用方值优先、缺省回落输出帽、
 截到帽、下限 1）；输入预算（A-2：``min(I, C − m)``）；提示词文本估算
 （字符串内容整体 / 文本分块累计 / 图片分块不计）；base64 长度帽公式；
-R4 两个常量与聊天组装的真值对账（五个封顶块 + 四个固定模板）；按预算裁剪面
+``COMPOSE_BLOCK_`` 配置类与组装地板（五个字符帽常量 + 四个固定模板、
+env 覆写与边界、满块组装成本对账、旧居清空）；按预算裁剪面
 （5% 保留 / 工具面估算 / 最老工具结果清空 / 候选数上限）。
 """
 
@@ -12,20 +13,27 @@ from __future__ import annotations
 import json
 
 import pytest
+from pydantic import ValidationError
 
+from packages.harness.chat.chat_models import ChatSessionStateModel, ChatTurnModel
 from packages.harness.chat.prompts import (
-    DIRECTIVES_MAX_CHARS,
     render_charter,
     render_constitution,
     render_output_protocol,
     render_persona_contract,
 )
+from packages.harness.chat.service import compose_messages
 from packages.harness.core.text_tokens import estimate_text_tokens
 from packages.harness.llm.limits import (
     CHAT_FIXED_TEMPLATE_TOKENS,
-    CHAT_INJECTION_BLOCK_TOKENS,
+    CORE_MEMORY_COMPOSE_MAX_CHARS,
+    DIRECTIVES_MAX_CHARS,
+    FACT_COMPOSE_MAX_CHARS,
     MESSAGE_OVERHEAD_TOKENS,
+    RELATIONSHIP_BLOCK_MAX_CHARS,
+    SKILL_COMPOSE_MAX_CHARS,
     TOOL_RESULT_BUDGET_MARKER,
+    ComposeBlockSettings,
     affords_chat_compose,
     base64_length_cap,
     blank_oldest_tool_results,
@@ -47,10 +55,18 @@ from packages.harness.llm.llm_models import (
     ToolDefinitionModel,
     ToolParametersSchema,
 )
-from packages.harness.persona.core_memory_models import CORE_MEMORY_COMPOSE_MAX_CHARS
-from packages.harness.persona.facts_models import FACT_COMPOSE_MAX_CHARS
-from packages.harness.persona.relationship_models import RELATIONSHIP_BLOCK_MAX_CHARS
-from packages.harness.persona.skills_models import SKILL_COMPOSE_MAX_CHARS
+from packages.harness.persona.chara_card import CharaCardModel
+from packages.harness.persona.core_memory_models import (
+    CORE_BLOCK_ORDER,
+    CoreMemoryActor,
+    CoreMemoryBlockDTO,
+)
+from packages.harness.persona.relationship_models import (
+    RelationshipEventModel,
+    RelationshipStage,
+    RelationshipSummaryModel,
+)
+from packages.harness.persona.skills_models import SkillRecordDTO, SkillSource, SkillStatus
 from packages.harness.voice.realtime_models import REALTIME_AUDIO_CHUNK_MAX_BASE64_CHARS
 
 
@@ -129,15 +145,138 @@ async def test_base64_length_cap_rounds_up() -> None:
     assert base64_length_cap(4) == 8
 
 
+async def test_compose_block_settings_defaults_env_and_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """配置类：五个字段缺省等于内置常量；env 覆写只动目标字段；0 / 负数 / 非数字在字段边界拒绝且点名该字段。"""
+    settings = ComposeBlockSettings()
+    assert settings.directives_max_chars == 2000
+    assert settings.facts_max_chars == 1500
+    assert settings.core_memory_max_chars == 2400
+    assert settings.relationship_max_chars == 1200
+    assert settings.skills_max_chars == 2000
+
+    monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
+    raised = ComposeBlockSettings()
+    assert raised.core_memory_max_chars == 4400
+    assert raised.directives_max_chars == 2000
+    assert raised.facts_max_chars == 1500
+    assert raised.relationship_max_chars == 1200
+    assert raised.skills_max_chars == 2000
+
+    for bad in ("0", "-5", "abc"):
+        monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", bad)
+        with pytest.raises(ValidationError) as exc_info:
+            ComposeBlockSettings()
+        assert any(
+            error["loc"] == ("core_memory_max_chars",)
+            for error in exc_info.value.errors()
+        )
+
+
+async def test_chat_compose_floor_follows_the_block_settings() -> None:
+    """组装地板：缺省 9702（配置实例同值）；核心记忆帽 4400 时 11702；两份地板的进出裁决一致。"""
+    assert chat_compose_floor() == 9702
+    assert chat_compose_floor(ComposeBlockSettings()) == 9702
+    raised = ComposeBlockSettings(core_memory_max_chars=4400)
+    assert chat_compose_floor(raised) == 11702
+    assert affords_chat_compose(chat_compose_floor()) is False
+    assert affords_chat_compose(chat_compose_floor() + 1) is True
+    assert affords_chat_compose(chat_compose_floor(raised), block_settings=raised) is False
+    assert affords_chat_compose(chat_compose_floor(raised) + 1, block_settings=raised) is True
+
+
+def _brim_state() -> ChatSessionStateModel:
+    """满块对账的会话状态（卡名「大肥鱼」+ 单条 user 回合「在吗」）。"""
+    return ChatSessionStateModel(
+        persona_id=7,
+        persona_name="test-persona",
+        display_name="测试人格",
+        card=CharaCardModel(name="大肥鱼"),
+        turns=[ChatTurnModel(role=ChatMessageRole.USER, content="在吗")],
+    )
+
+
+def _brim_directives() -> list[str]:
+    """满块长期指令：九条 199 字符 + 180 字符 + 200 字符（第十一条触发截断说明）。"""
+    return [f"指{index:02d}" + "令" * 196 for index in range(9)] + ["令" * 180, "令" * 200]
+
+
+def _brim_facts() -> list[str]:
+    """满块人物事实：读取面形态的十二行注入行（【偏好】+ 好NN + 的 × 117）。"""
+    return [f"【偏好】好{index:02d}" + "的" * 117 for index in range(12)]
+
+
+def _brim_core_memory() -> list[CoreMemoryBlockDTO]:
+    """满块核心记忆：固定块序四块、每块正文 2000 字符、全部锁定。"""
+    return [
+        CoreMemoryBlockDTO(
+            id=index + 1,
+            block=key,
+            content="记" * 2000,
+            locked=True,
+            version=1,
+            updated_by=CoreMemoryActor.OWNER,
+            last_edited_session_id=None,
+            created_at=1,
+            updated_at=1,
+        )
+        for index, key in enumerate(CORE_BLOCK_ORDER)
+    ]
+
+
+def _brim_relationship() -> RelationshipSummaryModel:
+    """满块关系摘要：亲近 / 等级 2 / 四十条 99 字符事件 + 80 字符边界。"""
+    return RelationshipSummaryModel(
+        stage=RelationshipStage.CLOSE,
+        intimacy_level=2,
+        score=42.0,
+        event_count=40,
+        recent_events=[
+            RelationshipEventModel(
+                fact_id=index + 1,
+                summary=f"变{index:02d}" + "化" * 96,
+                importance=5.0,
+                ts_ms=1000 + index,
+            )
+            for index in range(40)
+        ],
+        boundaries=["边" * 80],
+        generated_at_ms=9999,
+    )
+
+
+def _brim_skills() -> list[SkillRecordDTO]:
+    """满块相关技能：两条 3000 字符技能（技能1 / 技能2）。"""
+
+    def _skill(skill_id: int, name: str) -> SkillRecordDTO:
+        return SkillRecordDTO(
+            id=skill_id,
+            name=name,
+            slug=f"skill-{skill_id}",
+            description="何时使用",
+            triggers=["触发"],
+            content="能" * 3000,
+            status=SkillStatus.ACTIVE,
+            source=SkillSource.MANUAL,
+            confidence=0.9,
+            use_count=1,
+            last_used_ms=None,
+            version=1,
+            created_at=1,
+            updated_at=1,
+        )
+
+    return [_skill(1, "技能1"), _skill(2, "技能2")]
+
+
 async def test_chat_compose_constants_match_the_chat_composition() -> None:
-    """R4 两个常量与聊天组装真值对账：五个封顶块之和 + 四个固定模板估算。"""
-    assert (
+    """五个字符帽常量之和构成地板的注入块份额；四个固定模板估算 602；满块组装 9665 token 落在地板之下。"""
+    assert chat_compose_floor() - CHAT_FIXED_TEMPLATE_TOKENS == (
         DIRECTIVES_MAX_CHARS
         + FACT_COMPOSE_MAX_CHARS
         + CORE_MEMORY_COMPOSE_MAX_CHARS
         + RELATIONSHIP_BLOCK_MAX_CHARS
         + SKILL_COMPOSE_MAX_CHARS
-    ) == CHAT_INJECTION_BLOCK_TOKENS
+    )
     fixed_total = (
         estimate_text_tokens(render_charter())
         + estimate_text_tokens(render_constitution())
@@ -145,9 +284,58 @@ async def test_chat_compose_constants_match_the_chat_composition() -> None:
         + estimate_text_tokens(render_output_protocol())
     )
     assert fixed_total == CHAT_FIXED_TEMPLATE_TOKENS
-    assert chat_compose_floor() == CHAT_INJECTION_BLOCK_TOKENS + CHAT_FIXED_TEMPLATE_TOKENS
+    assert chat_compose_floor() == (
+        DIRECTIVES_MAX_CHARS
+        + FACT_COMPOSE_MAX_CHARS
+        + CORE_MEMORY_COMPOSE_MAX_CHARS
+        + RELATIONSHIP_BLOCK_MAX_CHARS
+        + SKILL_COMPOSE_MAX_CHARS
+        + CHAT_FIXED_TEMPLATE_TOKENS
+    )
     assert affords_chat_compose(chat_compose_floor()) is False
     assert affords_chat_compose(chat_compose_floor() + 1) is True
+
+    empty = compose_messages(_brim_state(), wrap_current_message=False)
+    assert empty.estimated_system_tokens == 646
+    assert len(empty.system_prompt) == 775
+    full = compose_messages(
+        _brim_state(),
+        wrap_current_message=False,
+        directives=_brim_directives(),
+        facts=_brim_facts(),
+        core_memory=_brim_core_memory(),
+        relationship=_brim_relationship(),
+        skills=_brim_skills(),
+    )
+    assert full.estimated_system_tokens == 9665
+    assert len(full.system_prompt) == 9948
+    assert full.estimated_system_tokens < chat_compose_floor()
+
+
+async def test_the_old_homes_no_longer_export_the_caps() -> None:
+    """字符帽常量搬家的旧居清空：五个旧模块不再携带常量，llm.limits 承接五个名字与配置类。"""
+    import packages.harness.chat.prompts as chat_prompts
+    import packages.harness.llm.limits as llm_limits
+    import packages.harness.persona.core_memory_models as core_memory_models
+    import packages.harness.persona.facts_models as facts_models
+    import packages.harness.persona.relationship_models as relationship_models
+    import packages.harness.persona.skills_models as skills_models
+
+    assert not hasattr(chat_prompts, "DIRECTIVES_MAX_CHARS")
+    assert not hasattr(core_memory_models, "CORE_MEMORY_COMPOSE_MAX_CHARS")
+    assert not hasattr(facts_models, "FACT_COMPOSE_MAX_CHARS")
+    assert not hasattr(relationship_models, "RELATIONSHIP_BLOCK_MAX_CHARS")
+    assert not hasattr(skills_models, "SKILL_COMPOSE_MAX_CHARS")
+    for name in (
+        "DIRECTIVES_MAX_CHARS",
+        "FACT_COMPOSE_MAX_CHARS",
+        "CORE_MEMORY_COMPOSE_MAX_CHARS",
+        "RELATIONSHIP_BLOCK_MAX_CHARS",
+        "SKILL_COMPOSE_MAX_CHARS",
+        "ComposeBlockSettings",
+        "ContextBudgetModel",
+    ):
+        assert name in llm_limits.__all__
 
 
 def _tool_definition(name: str, description: str) -> ToolDefinitionModel:

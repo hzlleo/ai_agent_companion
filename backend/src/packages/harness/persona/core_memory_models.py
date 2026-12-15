@@ -23,9 +23,11 @@
     - 修订来源双轴：``provenance``（谁改的：owner / agent）与 ``source``
       （从哪改的：admin 管理面 / chat 对话）——两轴组合在服务层强制配对
       （admin 恒 owner、chat 恒 agent）；
-    - compose 注入帽 :data:`CORE_MEMORY_COMPOSE_MAX_CHARS` 由聊天域渲染
-      函数施加（块标题 + 正文 + 分隔合计，超出即截断停止——低优先级块
-      不进注入）。
+    - compose 注入帽
+      :data:`~packages.harness.llm.limits.CORE_MEMORY_COMPOSE_MAX_CHARS`
+      由聊天域渲染函数施加（块标题 + 正文 + 分隔合计，超出即截断停止——
+      低优先级块不进注入；env 面 ``COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS``
+      可调）。
 
 依赖方向：pydantic / 标准库（DTO 层不触 ORM / 不触服务）。
 """
@@ -38,7 +40,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "CORE_MEMORY_CONTENT_MAX_LENGTH",
-    "CORE_MEMORY_COMPOSE_MAX_CHARS",
     "CORE_MEMORY_REVISIONS_PAGE_LIMIT",
     "CORE_MEMORY_TOOL_NAME",
     "CORE_MEMORY_LOCKED_SUFFIX",
@@ -57,9 +58,6 @@ __all__ = [
 
 #: 核心记忆块内容上限（管理面与工具写入共同边界；服务构造可收窄）。
 CORE_MEMORY_CONTENT_MAX_LENGTH: int = 2000
-
-#: compose 注入的总字符上限（块标题 + 正文 + 分隔——超出即截断停止）。
-CORE_MEMORY_COMPOSE_MAX_CHARS: int = 2400
 
 #: 修订列表的缺省返回条数（最新在前；API 上限同值放宽见路由层）。
 CORE_MEMORY_REVISIONS_PAGE_LIMIT: int = 20

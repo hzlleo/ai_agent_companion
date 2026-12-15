@@ -58,6 +58,7 @@ from packages.harness.config.models import (
 from packages.harness.emotion.emotion_models import EmotionSettings
 from packages.harness.intent.intent_models import IntentSettings
 from packages.harness.llm.intimate_models import IntimateChannelConfig
+from packages.harness.llm.limits import ComposeBlockSettings
 from packages.harness.multimodal.sticker_models import StickerSettings
 from packages.harness.rhythm.rhythm_models import RhythmSettings
 from packages.harness.voice.realtime_models import RealtimeVoiceSettings
@@ -97,6 +98,7 @@ _ENV_SECTIONS: list[tuple[str, list[type[BaseSettings]]]] = [
     ("EMOTION — 轻情绪引擎配置（默认开启——协议解析宽容降级；驱动 M 层情绪状态）", [EmotionSettings]),
     ("INJECTION — 提示词注入防御配置（默认开启——保守阈值；反击风格可选）", [InjectionGuardSettings]),
     ("COMPLIANCE — 人格输出合规守卫配置（默认开启——一次强化重试）", [ComplianceGuardSettings]),
+    ("COMPOSE_BLOCK — 对话组装注入块字符帽（缺省等于内置值）", [ComposeBlockSettings]),
 ]
 
 

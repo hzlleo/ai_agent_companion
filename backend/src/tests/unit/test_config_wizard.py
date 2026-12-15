@@ -1807,6 +1807,28 @@ class TestBackFillModelLimits:
         plain = _filled_copy(gap, raw_entry, 0, serves_chat=False)
         assert plain["max_input_tokens"] == 1
 
+    async def test_the_placeholder_copy_follows_the_block_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """占位拷贝随 COMPOSE_BLOCK_ env 变化：核心记忆帽 4400 时承接 chat 的缺口条目取 11703，其余取 1。"""
+        from packages.harness.config.wizard_limits import EntryLimitsGap, _filled_copy
+
+        monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
+        gap = EntryLimitsGap(section="models", name="probe", missing=("max_input_tokens",))
+        raw_entry: dict[str, object] = {
+            "name": "probe",
+            "base_url": "http://p/v1",
+            "model": "mp",
+            "roles": ["chat"],
+            "max_context_length": 131072,
+            "max_output_tokens": 8192,
+        }
+        chat_copy = _filled_copy(gap, raw_entry, 0, serves_chat=True)
+        assert chat_copy["max_input_tokens"] == 11703
+
+        plain = _filled_copy(gap, raw_entry, 0, serves_chat=False)
+        assert plain["max_input_tokens"] == 1
+
     async def test_w1_the_judge_asks_about_a_chat_gap_entry(self, tmp_path: Path) -> None:
         """W1：chat 缺口条目的占位复判被地板 + 1 放行——裁决放行进入问询（ok=True 携带缺口、不写盘）。"""
         from packages.harness.config.wizard_limits import judge_back_fill_text

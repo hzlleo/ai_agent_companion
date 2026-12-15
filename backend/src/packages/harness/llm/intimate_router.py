@@ -29,7 +29,11 @@ from packages.harness.llm.intimate_models import (
     INTIMATE_CHANNEL_ENTRY_NAME,
     IntimateChannelConfig,
 )
-from packages.harness.llm.limits import affords_chat_compose, chat_compose_floor
+from packages.harness.llm.limits import (
+    ComposeBlockSettings,
+    affords_chat_compose,
+    chat_compose_floor,
+)
 
 __all__ = [
     "build_intimate_entry",
@@ -70,14 +74,17 @@ def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
             details={"missing_env_keys": list(config.missing_env_keys)},
         )
     input_tokens = cast(int, config.max_input_tokens)
-    if not affords_chat_compose(input_tokens):
+    # 组装地板按 COMPOSE_BLOCK_ env 面的生效帽求和——判定与拒绝原因用
+    # 同一份配置（构造一次，两处复用）。
+    block_settings = ComposeBlockSettings()
+    if not affords_chat_compose(input_tokens, block_settings=block_settings):
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
             message="亲密通道能力字段非法",
             details={
                 "reason": (
                     f"max_input_tokens={input_tokens} 不高于对话组装地板 "
-                    f"{chat_compose_floor()}（组装注入面装不下）"
+                    f"{chat_compose_floor(block_settings)}（组装注入面装不下）"
                 )
             },
         )

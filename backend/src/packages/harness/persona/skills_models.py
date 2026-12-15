@@ -16,8 +16,10 @@
     - ``SKILL_MINED_CONTENT_MAX_LENGTH`` 是梦境提取面的更窄上限（模型
       产出步骤正文须精炼），手工面可用满 ``SKILL_CONTENT_MAX_LENGTH``；
     - compose 注入帽（:data:`SKILL_COMPOSE_MAX_SKILLS` /
-      :data:`SKILL_COMPOSE_MAX_CHARS`）由聊天域渲染函数施加——最多两条
-      技能、总字符 2000（含标题与分隔），防止技能正文挤占对话上下文；
+      :data:`~packages.harness.llm.limits.SKILL_COMPOSE_MAX_CHARS`）由
+      聊天域渲染函数施加——最多两条技能、总字符 2000（含标题与分隔，
+      env 面 ``COMPOSE_BLOCK_SKILLS_MAX_CHARS`` 可调），防止技能正文挤占
+      对话上下文；
     - 置信度下限 :data:`SKILL_MIN_CONFIDENCE` 只作用于梦境提取提案
       （低于下限丢弃），手工录入可自由给值。
 
@@ -44,7 +46,6 @@ __all__ = [
     "SKILL_MANUAL_DEFAULT_CONFIDENCE",
     "SKILL_PROPOSAL_CAP",
     "SKILL_COMPOSE_MAX_SKILLS",
-    "SKILL_COMPOSE_MAX_CHARS",
     "SkillStatus",
     "SkillSource",
     "SkillTriggerModel",
@@ -90,9 +91,6 @@ SKILL_PROPOSAL_CAP: int = 5
 
 #: compose 注入的技能条数上限（命中技能按使用次数降序取前 N 条）。
 SKILL_COMPOSE_MAX_SKILLS: int = 2
-
-#: compose 注入的技能总字符上限（含标题与分隔——超出即截断）。
-SKILL_COMPOSE_MAX_CHARS: int = 2000
 
 #: 单条触发短语的类型化形态（1-40 字符——DTO 边界即拒绝越界）。
 SkillTriggerModel = Annotated[

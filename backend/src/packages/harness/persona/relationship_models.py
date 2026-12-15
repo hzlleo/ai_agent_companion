@@ -64,7 +64,6 @@ __all__ = [
     "RELATIONSHIP_EVENT_SUMMARY_MAX_CHARS",
     "RELATIONSHIP_BOUNDARY_LIMIT",
     "RELATIONSHIP_IMPORTANCE_SCALE",
-    "RELATIONSHIP_BLOCK_MAX_CHARS",
     "RELATIONSHIP_BOUNDARY_MARKERS",
     "DEFAULT_RELATIONSHIP_DECAY_BANDS",
     "DEFAULT_RELATIONSHIP_THRESHOLDS",
@@ -106,9 +105,6 @@ RELATIONSHIP_BOUNDARY_LIMIT: int = 3
 
 #: 置信度到重要度的线性映射系数（confidence 0-1 × 系数 = importance 0-10）。
 RELATIONSHIP_IMPORTANCE_SCALE: float = 10.0
-
-#: 关系进展块的硬字符帽（模板 + 阶段行 + 事件行 + 边界行的合计上界）。
-RELATIONSHIP_BLOCK_MAX_CHARS: int = 1200
 
 #: 边界约定识别短语（正文包含任一短语即视为边界——宁窄勿宽，见模块文档）。
 RELATIONSHIP_BOUNDARY_MARKERS: tuple[str, ...] = (

@@ -71,7 +71,9 @@ class ScriptedFactsReader:
         self._error = error
         self.queries: list[FactQueryDTO] = []
 
-    async def top_facts_for_compose(self, session: AsyncSession) -> list[str]:
+    async def top_facts_for_compose(
+        self, session: AsyncSession, *, max_chars: int
+    ) -> list[str]:
         """人物事实注入行（本测试不关心——空列表）。"""
         return []
 
