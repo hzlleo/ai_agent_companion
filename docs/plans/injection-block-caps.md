@@ -114,18 +114,18 @@ The brim fixture of L3, exactly: a card named 「大肥鱼」, one user turn 「
 | C3 | `test_chat_service.py` | `test_compose_relationship_block_follows_the_block_settings` | forty events of 97 and one boundary: by default the twelfth event is cut to 68 characters and the thirteenth absent; with the cap at 600 the sixth is cut to 68, the seventh and the boundary absent, and the block is 600 long |
 | C4 | `test_chat_service.py` | `test_compose_skills_block_follows_the_block_settings` | two skills of 3000, `能` and `量`: by default the first keeps 1992 and the second's name is absent; with the cap at 6100 both are whole |
 | C5 | `test_facts_service.py` | `test_top_facts_for_compose_takes_its_cap_from_the_caller` | twenty facts of 200 with descending confidences: the default keeps seven, the first seven by confidence; `max_chars=800` keeps the first three and the fourth's text is absent |
-| C6 | `test_chat_service.py` | `test_reply_hands_its_block_settings_to_the_composition` | through `reply` with a core-memory reader wired: given a service whose settings raise the cap to 4400, the request's system prompt carries both blocks whole; and a service built without the argument under the same environment value composes the same |
+| C6 | `test_chat_service.py` | `test_reply_hands_its_block_settings_to_the_composition` | through `reply` with a core-memory reader wired: a service given settings that raise the cap to 4400, under the default environment, has the request's system prompt carry both blocks whole — its own settings, not the environment's; and a service built without the argument under the environment value 4400 composes the same |
 | C7 | `test_chat_service.py` | `test_reply_hands_the_facts_cap_to_the_reader` | a reader that records the `max_chars` it is given: 900 from a service configured so, 1500 from one left to default |
 | C8 | `test_chat_swipe.py` | `test_swipe_hands_its_block_settings_to_the_composition` | the swipe service's request reflects its own settings, not the built-in numbers — shown on a block the swipe path composes |
 
 For C8 read `regenerate_variants` (`chat/swipe.py:142`) first: the path derives the relationship summary (`chat/swipe.py:230`) and may compose other blocks. Show the pass-through on whichever block it composes most directly, and say in the report which and why.
 
-**4.3 Matrix.** Each row names the cases that must turn red when the mutation is applied; the count is taken by the main agent in a sandbox copy, the real tree untouched.
+**4.3 Matrix.** Each row names the cases that must turn red when the mutation is applied; the count is taken by the main agent in a sandbox copy, the real tree untouched. The executor runs nine test files — the eight of the cases and `test_config_examples_generation.py`; two existing tests outside the case list carry codes for the registry rows: G1, `test_generated_trio_matches_committed_files`, and W1, `test_step_definitions_match_env_example_key_surface`.
 
 | # | mutation | must turn red |
 |---|---|---|
 | 1 | the constants move but the floor keeps a hard-coded 9100 | L2, S2, S3, S4 |
-| 2 | `compose_messages` ignores its `block_settings` | C1, C2, C3, C4, C6 |
+| 2 | `compose_messages` ignores its `block_settings` | C1, C2, C3, C4, C6, C8 — the swipe path composes through the same function |
 | 3 | `render_directives_block` ignores its `max_chars` | C2 |
 | 4 | `render_core_memory_block` ignores its `max_chars` | C1, C6 |
 | 5 | `ChatService` passes a fresh default instance instead of its own to the composition | C6 |
@@ -135,8 +135,8 @@ For C8 read `regenerate_variants` (`chat/swipe.py:142`) first: the path derives 
 | 9 | the wizard's copy uses the built-in floor | S3 |
 | 10 | the intimate channel judges with the built-in floor | S4 |
 | 11 | one field loses its `ge=1` | L1; S5 — its zero and negative instances |
-| 12 | the section is left out of `_ENV_SECTIONS` | S1 |
-| 13 | the step is left out of `_STEP_DEFINITIONS` | S1; and `test_step_definitions_match_env_example_key_surface` goes red |
+| 12 | the section is left out of `_ENV_SECTIONS` | G1 — the committed template still carries the keys, so S1, which reads that file, stays green |
+| 13 | the step is left out of `_STEP_DEFINITIONS` | S1, W1 |
 | 14 | an old module re-exports its constant | L4 |
 | 15 | the class reads under another prefix | L1, S2 |
 
@@ -153,7 +153,7 @@ For C8 read `regenerate_variants` (`chat/swipe.py:142`) first: the path derives 
 
 ## 6. Record of the work and the review rounds
 
-**Status.** Delivered on `aefe571`; the matrix and the review rounds are not begun. Measured before the fix on `83b375e` (`/tmp/opencode/s2-probe/probe_pre.log`, `probe_pre2.log`).
+**Status.** Delivered on `aefe571`, one case strengthened on `9091d88` after the matrix; the review rounds are not begun. Measured before the fix on `83b375e` (`/tmp/opencode/s2-probe/probe_pre.log`, `probe_pre2.log`).
 
 **The delivery.** One implementer (deep-low), thirty-one minutes; its report is kept in `.omo/handoff/s26/impl-report.md`. Thirty-three files, all inside §3, plus the assertion baseline refreshed by the main agent: 「34 files changed, 1033 insertions(+), 160 deletions(-)」. It confirmed every expected value of §4.1 against the tree with the real functions — the book's own reckoning script, run on the delivered tree, with no mismatch — and showed C8 on the relationship block, the one capped block the swipe path composes: `regenerate_variants` derives the relationship summary and composes no directives, facts, core memory or skills.
 
@@ -167,4 +167,6 @@ For C8 read `regenerate_variants` (`chat/swipe.py:142`) first: the path derives 
 
 **Left as found.** `docs/plans/context-budget-derivation.md` still describes `CHAT_INJECTION_BLOCK_TOKENS` as a live constant: the record of an earlier slice, true of its own tree; §3 does not list it. The ledger's branch line for this slice still gives the five constants' old homes; the ledger is rewritten at the closing.
 
-**Not begun** — paused by the user after this delivery: the matrix of §4.3, the review rounds, the closing chain.
+**Not begun** — paused by the user after this delivery: the review rounds, the closing chain.
+
+**The matrix.** `.omo/handoff/s26/rows_s26.py` through the executor of the earlier slices (`build_s26.py`, the sandbox `/tmp/opencode/s26`). Baseline, no mutation: 510 passed. The first run (`/tmp/opencode/s2-probe/matrix-run1.log`): thirteen rows consistent, two not. Row 2 turned C8 red as well — the swipe path composes through `compose_messages` — and C8 is now in the row. Row 5 turned nothing red: C6 had set the environment to 4400 before either half, so a service handing the composition a fresh instance read the same 4400 and passed. The case could not tell its service's own settings from a fresh one. *Corrected before the matrix was accepted* (`9091d88`): the first half now runs under the default environment with the cap raised by the constructor's argument, the second under the environment value without it; the assertion count is unchanged. Rows 2 and 5 were run again (`matrix-run2.log`), then rows 4 and 15, whose lists carry C6 (`matrix-run3.log`): all consistent on `9091d88`. The counts of red, rows 1 to 15: 4 / 6 / 1 / 2 / 1 / 1 / 1 / 2 / 1 / 1 / 2 / 1 / 2 / 1 / 7. Row 12 had named S1 in the table as first written; the committed template does not change when the registry loses its entry, so S1 stays green and G1, which regenerates and compares, is the case that turns red — the table says so now.
