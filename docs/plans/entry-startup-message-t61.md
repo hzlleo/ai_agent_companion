@@ -127,7 +127,7 @@ The YAML-parse sites (`loader.py:187`, `:212`) carry their reason already and ar
 
 ## 6. Record of the work and the review rounds
 
-**Status.** Delivered on `e8b38aa`, after four corrections at the intake; the review rounds are not begun. Measured before the fix on `be873a4` (`/tmp/opencode/t61-probe/probe_pre.log`, `startup-A.stderr.txt`).
+**Status.** Delivered on `e8b38aa`, after four corrections at the intake; the first review round is recorded below, its findings received and not yet corrected. Measured before the fix on `be873a4` (`/tmp/opencode/t61-probe/probe_pre.log`, `startup-A.stderr.txt`).
 
 **The delivery.** One implementer (deep-low), about a quarter of an hour by the main agent's clock; its report is kept in `.omo/handoff/t61/impl-report.md`. Nine files, all inside §3 — four source files and five test files, one of them new. It confirmed the expected strings of §4.1 against the tree and found the one the book had wrong: the unknown-roles message carries no `valid_roles`, the key list never having had it; §4.1 now says so. Its own gates: `lint`, `typecheck` (238 files), `comment-gates`, `docs-truth`, `doc-counts`, the seven touched and adjacent test files — 453 passed; the sync-test ratchet; the root `gates` with the assertion freeze reporting, not blocking.
 
@@ -147,3 +147,16 @@ The first full run failed twice in `test_check_hash_roots.py` — the new test f
 **Verified by the main agent on the delivered tree** (`/tmp/opencode/t61-probe/gatesB/`): the seven touched and adjacent test files — 453 passed (`seven.log`); `lint`, `typecheck` (238 files), `comment-gates` (0 violations); the whole suite with coverage — 4523 passed, 24 groups (`coverage3.log`; main: 4510); the prose pin at 71 (`prose.log`); the root `gates` exit 0 (`gates4.log`). The commit holds 11 files, 557 insertions and 107 deletions.
 
 **The matrix.** `.omo/handoff/t61/rows_t61.py` through the executor of the earlier slices (`build_t61.py`, the sandbox `/tmp/opencode/t61`). Baseline, no mutation: 396 passed. The first run (`/tmp/opencode/t61-probe/matrix-run1.log`): rows 2, 3, 4, 7 and 8 consistent; rows 1, 5 and 6 not — each for collateral the book's table had not named: the wizard's reports that look for the entry list (row 1), the twelve-entry case whose reasons change with the field wording (row 5), and four instances of W2, not two (row 6). The lists were completed by what the runs showed (`matrix-run2.log`: the three rows consistent). The counts of red, rows 1 to 8: 8 / 2 / 1 / 1 / 4 / 14 / 1 / 1.
+
+**Review round 1 — FAIL (tree `e4a21bd`; P2 ×6, P3 ×2; by its own count 29 calls, 89 tool parts in 30 tool-bearing messages by the export (`/tmp/opencode/t61-probe/recount-r1.log`), against the 30 its brief allowed; the last `git status --porcelain`, empty).** Its report is kept as exported from the session's last message in `.omo/handoff/t61/oracle-round-1.md`, byte-identical with it (`reports-identical.log`). It confirmed the renderer, the loader's sites, `parse_model_entry`, the wizard, the regression's fix and the restored pin, the matrix, and the numbers of §6 it took. Eight findings, **received and not yet corrected** — the tree is as reviewed; each is to be checked against the tree and corrected in the next working session:
+
+1. **P2 — §4.2's 「A test does not echo a rule sentence as a literal」 is an 「all」 without its limit:** L1, L2, L3 and L5 pin the loader's rule sentences as literals, L3 as its four parametrize values; the report finds that only V1, L4, E1, E2, S1 and W1 assert by composition.
+2. **P2 — §1.5's 「four instances」 of the wizard's parametrized case is a count the tree does not support:** three instances carried markers of the old render; the fourth changed pin the implementer's report names is in another test.
+3. **P2 — this section and the matrix's row 1 call the collateral 「the wizard's reports that look for the entry list」;** the report finds that they look for the fallback's reason, which the mutation drops.
+4. **P2 — a sentence of `_parse_llm_section`'s docstring says role bindings and route policies keep their message as a rule sentence;** pydantic refuses them, with its own text.
+5. **P2 — the comment on `_DETAIL_RENDER_KEYS` calls the four keys common to the loader's merged exception and `parse_model_entry`;** the merged exception's `details` carries none of them.
+6. **P2 — `parse_model_entry`'s `Raises` says the refusal names the index;** at the refusal point only the type is named, the index after the loader recomposes.
+7. **P3 — `README.md:78`'s schematic omits the rule's own parenthetical.**
+8. **P3 — this section records only `README.md:78` among the documents made false;** the implementer's report names two more, left as historical records.
+
+No code changed and no sentence was corrected after this round; this record alone was added, and the work paused by the user until the next day.
