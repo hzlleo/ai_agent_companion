@@ -1243,6 +1243,7 @@ class ChatService:
         self._injection_settings = (
             injection_settings if injection_settings is not None else InjectionGuardSettings()
         )
+        #: 对话组装注入块字符帽配置（默认实例读 COMPOSE_BLOCK_ env——见模块 docstring）。
         self._block_settings = (
             block_settings if block_settings is not None else ComposeBlockSettings()
         )
