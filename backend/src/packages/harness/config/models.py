@@ -210,8 +210,18 @@ class ServerConfig(BaseSettings):
             密钥本值；名字留空属配置不完整，拒绝启动；变量值为空 = 鉴权关闭
             ——见类 docstring 取舍）。
         shutdown_channel_worker_drain_seconds: 企微 / QQ / WhatsApp 通道 runner
-            停机时等待在途入站消息收尾的上限秒数（须小于通道停机等待 5 秒——
-            装配期跨值校验；0 = 不等待，直接取消）。
+            停机时等待在途入站消息收尾的上限秒数（须小于通道停机等待
+            ``shutdown_channels_timeout_seconds``——装配期跨值校验；0 = 不等待，
+            直接取消）。
+        shutdown_channels_timeout_seconds: 通道 runner 停机 bounded 等待秒数
+            （七通道串行逐个等待；超时 cancel 兜底；0 = 不等待）。
+        shutdown_scheduler_timeout_seconds: 中央调度器停机 bounded 等待秒数
+            （覆盖 tick 收尾 + 在途作业排水全程——聚合期跨值校验要求不小于
+            ``SCHEDULER_TICK_SECONDS + SCHEDULER_DRAIN_TIMEOUT_SECONDS``；
+            超时 cancel 兜底）。
+        shutdown_background_drain_timeout_seconds: 全局后台任务 drain 等待
+            秒数（fire-and-forget 在途任务的宽限期——先于池关闭执行；超时
+            cancel 兜底；0 = 不等待）。
     """
 
     host: str = Field(default="127.0.0.1", description="服务监听地址")
@@ -238,6 +248,30 @@ class ServerConfig(BaseSettings):
         description=(
             "企微 / QQ / WhatsApp 通道 runner 停机时等待在途入站消息收尾的上限秒数"
             "（须小于通道停机等待 5 秒；0 = 不等待）"
+        ),
+    )
+    shutdown_channels_timeout_seconds: float = Field(
+        default=5.0,
+        ge=0.0,
+        description=(
+            "通道 runner 停机 bounded 等待秒数（七通道串行逐个等待；"
+            "须大于通道排水上限；0 = 不等待）"
+        ),
+    )
+    shutdown_scheduler_timeout_seconds: float = Field(
+        default=10.0,
+        ge=0.0,
+        description=(
+            "中央调度器停机 bounded 等待秒数（覆盖 tick + 排水全程；"
+            "聚合期校验要求不小于 tick + 排水之和）"
+        ),
+    )
+    shutdown_background_drain_timeout_seconds: float = Field(
+        default=10.0,
+        ge=0.0,
+        description=(
+            "全局后台任务 drain 等待秒数（fire-and-forget 在途任务的宽限期"
+            "——先于池关闭执行；0 = 不等待）"
         ),
     )
 
@@ -845,9 +879,18 @@ class SchedulerSettings(BaseSettings):
     Attributes:
         tick_seconds: 调度器 tick 循环间隔秒（到期判定分辨率下限；
             > 0）。
+        drain_timeout_seconds: 停机在途作业排水等待封顶秒（超时 cancel
+            兜底；app 装配期构造注入 Scheduler——聚合期跨值校验要求
+            ``SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`` 不小于
+            tick + 本值之和）。
     """
 
     tick_seconds: float = Field(default=1.0, gt=0, description="调度器 tick 循环间隔秒")
+    drain_timeout_seconds: float = Field(
+        default=5.0,
+        ge=0.0,
+        description="停机在途作业排水等待封顶秒（超时 cancel 兜底；0 = 不排水）",
+    )
 
     model_config = SettingsConfigDict(
         env_prefix="SCHEDULER_",
@@ -1759,7 +1802,7 @@ class Settings(BaseSettings):
         channels: 通道域配置分节（telegram / qq 默认关闭）。
         duty: 值班轮配置（默认关闭）。
         dream_schedule: 梦境定时调度配置（默认关闭）。
-        scheduler: 中央调度器配置（tick 间隔）。
+        scheduler: 中央调度器配置（tick 间隔 + 停机排水封顶）。
         tools_sandbox: 工具沙盒配置（默认关闭；沙盒为可选
             运行时，duty 工具面在沙盒不可达时回落到内置工具）。
         tools_browser_sidecar: 浏览器 sidecar 配置（默认关闭；sidecar
@@ -1850,6 +1893,37 @@ class Settings(BaseSettings):
                 "环境变量名字段留空、含不可见字符或以 # 开头，拒绝启动："
                 + named
                 + "。这里填的是密钥所在环境变量的名字；留空不是关闭。"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _scheduler_stop_covers_tick_and_drain(self) -> Settings:
+        """调度器停机等待必须覆盖 tick + 排水全程（聚合期跨分节校验）。
+
+        ``SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`` 短于
+        ``SCHEDULER_TICK_SECONDS + SCHEDULER_DRAIN_TIMEOUT_SECONDS`` 之和时，
+        停机 bounded 等待会在调度器仍在 tick 收尾 / 排水途中就超时 cancel
+        ——优雅停机语义名存实亡。规则在聚合器统一裁决（子配置无法独立
+        判断——tick 与排水在 ``SchedulerSettings``，等待在 ``ServerConfig``），
+        生产模块级单例与测试 / 工具的隔离构造都被覆盖；缺省值（10.0 对
+        1.0 + 5.0）通过，默认部署不被拒绝。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: 停机等待小于 tick + 排水之和（消息点名两个 env 键
+                并携带当前值）。
+        """
+        wait = self.server.shutdown_scheduler_timeout_seconds
+        tick = self.scheduler.tick_seconds
+        drain = self.scheduler.drain_timeout_seconds
+        if wait < tick + drain:
+            raise ValueError(
+                "SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS 须不小于 "
+                "SCHEDULER_TICK_SECONDS + SCHEDULER_DRAIN_TIMEOUT_SECONDS 之和"
+                f"（当前 {wait:g}s < {tick:g}s + {drain:g}s——停机等待短于 "
+                "tick + 排水会让调度任务在收尾 / 排水途中被强制取消）"
             )
         return self
 

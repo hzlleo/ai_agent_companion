@@ -197,6 +197,7 @@ request_stop() → 循环退出（停机延迟 ≤ tick）
 | `dream_schedule.enabled` | `DREAM_SCHEDULE_ENABLED` | `false` | 是否注册 dream 调度作业（false = 仅 admin API 手工触发） |
 | `dream_schedule.daily_at` | `DREAM_SCHEDULE_DAILY_AT` | `03:00` | 每日梦境时刻（HH:MM） |
 | `scheduler.tick_seconds` | `SCHEDULER_TICK_SECONDS` | `1.0` | tick 循环间隔秒（> 0；到期判定分辨率下限） |
+| `scheduler.drain_timeout_seconds` | `SCHEDULER_DRAIN_TIMEOUT_SECONDS` | `5.0` | 停机在途作业排水等待封顶秒（超时 cancel 兜底；0 = 不排水；装配期注入 Scheduler） |
 
 ```bash
 # .env 形态（分节 env 前缀——三个分节任一启用即装配中央调度器）
@@ -210,6 +211,7 @@ DREAM_SCHEDULE_ENABLED=true
 DREAM_SCHEDULE_DAILY_AT=03:00
 
 SCHEDULER_TICK_SECONDS=1.0
+SCHEDULER_DRAIN_TIMEOUT_SECONDS=5.0
 ```
 
 ```python
@@ -243,7 +245,7 @@ settings = build_isolated_settings(
           + 沙盒工具（按开关 warn-and-continue 追加）+ look_at 工具
           （装配网关注册——图像理解消费面）
         → DutyService（gateway / registry / channels_router / owner_chat_id / report_to_owner）
-        → Scheduler（tick_seconds）→ register_daily("duty", …) / register_daily("dream", …)
+        → Scheduler（tick_seconds、drain_timeout_seconds）→ register_daily("duty", …) / register_daily("dream", …)
         → create_task(scheduler.run()) + background_task_manager 托管
         （app.state.scheduler / scheduler_task / duty_service / duty_registry 四槽位）
 停机（LIFO 六步）：_shutdown_scheduler（先于通道——duty 出站消费通道路由器）
@@ -252,7 +254,7 @@ settings = build_isolated_settings(
     → close_database → shutdown_shared_thread_pool
 ```
 
-停机链：`request_stop`（优雅——tick 收尾 + 在途作业排水 5s 封顶）→ bounded 等待（10s）→ 超时 `cancel` 兜底。**装配顺序依据**：调度器后于通道启动（duty 报告出站复用通道路由器——通道先行则路由器可达）；停机先于通道（LIFO——出站消费方先收口）。全部关闭时 no-op（零调度器对象构造）。
+停机链：`request_stop`（优雅——tick 收尾 + 在途作业排水 `SCHEDULER_DRAIN_TIMEOUT_SECONDS`（默认 5s）封顶）→ bounded 等待（`SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`，默认 10s）→ 超时 `cancel` 兜底。**装配顺序依据**：调度器后于通道启动（duty 报告出站复用通道路由器——通道先行则路由器可达）；停机先于通道（LIFO——出站消费方先收口）。全部关闭时 no-op（零调度器对象构造）。
 
 ## 错误码（零新增）
 

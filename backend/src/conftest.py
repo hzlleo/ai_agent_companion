@@ -56,6 +56,9 @@ os.environ["SERVER_HOST"] = "127.0.0.1"
 os.environ["SERVER_PORT"] = "8000"
 os.environ["SERVER_WORKERS"] = "1"
 os.environ["SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS"] = "3.0"
+os.environ["SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS"] = "5.0"
+os.environ["SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS"] = "10.0"
+os.environ["SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS"] = "10.0"
 # 七个环境变量名字段的键（SERVER_ADMIN_TOKEN_ENV / TELEGRAM_BOT_TOKEN_ENV /
 # QQ_ACCESS_TOKEN_ENV / QQ_WEBHOOK_TOKEN_ENV / WECOM_SECRET_ENV /
 # TOOLS_SANDBOX_TOKEN_ENV / TOOLS_BROWSER_SIDECAR_TOKEN_ENV，分节注释见各自
@@ -295,6 +298,7 @@ os.environ["DREAM_SCHEDULE_DAILY_AT"] = "03:00"
 
 # --- 中央调度器（SCHEDULER_ 前缀 → SchedulerSettings；S3 硬覆盖模式） ---
 os.environ["SCHEDULER_TICK_SECONDS"] = "1.0"
+os.environ["SCHEDULER_DRAIN_TIMEOUT_SECONDS"] = "5.0"
 
 # --- 工具沙盒（TOOLS_SANDBOX_ 前缀 → ToolsSandboxSettings；默认关闭 →
 #     测试零沙盒探测 / 零真实连接；S3 硬覆盖模式——开发者 shell 导出的

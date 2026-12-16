@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -24,18 +26,27 @@ import packages.harness.persona.trait_library as trait_library
 from app.api import health as health_module
 from app.api.health import APP_VERSION, health
 from app.main import create_app, lifespan, shutdown_app_state, startup_app_state
-from packages.harness.config.models import DatabaseConfig, Settings
+from packages.harness.config.models import (
+    DatabaseConfig,
+    DutySettings,
+    SchedulerSettings,
+    ServerConfig,
+    Settings,
+)
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.database.engine import db_engine_holder
 from packages.harness.llm.gateway import LlmGateway
 from packages.harness.pools.manager import get_pool_manager
+from tests.async_wait import wait_until
+from tests.log_capture import capture_log_records
 
 
 @pytest.fixture
 def isolated_settings(tmp_path: Path) -> Settings:
-    """隔离 Settings（tmp SQLite 库文件）。"""
+    """隔离 Settings（tmp SQLite 库文件 + 独立后台 drain 等待读数）。"""
     return build_isolated_settings(
-        database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-main.db"))
+        database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-main.db")),
+        server=ServerConfig(shutdown_background_drain_timeout_seconds=4.5),
     )
 
 
@@ -96,9 +107,11 @@ async def test_shutdown_app_state_lifo_order(
 
     后台任务 drain 经 stub 管理器追踪（不触真实单例——shutdown 会将其
     is_shutting_down 永久置位；真实 drain 语义由 test_core_background_tasks
-    覆盖）；断言 drain 先于池关闭（在途 fire-and-forget 任务消费池资源）。
+    覆盖）；断言 drain 先于池关闭（在途 fire-and-forget 任务消费池资源），
+    且 drain 等待透传 SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS
+    的生效值（隔离 Settings 注入独立读数）。
     """
-    app = create_app()
+    app = create_app(isolated_settings)
     await startup_app_state(app, isolated_settings, config_dir=tmp_path)
     manager = get_pool_manager()
     assert manager is not None
@@ -109,7 +122,7 @@ async def test_shutdown_app_state_lifo_order(
     class _TracedBackgroundManager:
         """stub 后台任务管理器（仅追踪 shutdown 调用序与超时参数）。"""
 
-        async def shutdown(self, timeout: float = 30.0) -> None:
+        async def shutdown(self, timeout: float) -> None:
             order.append("background_drain")
             drain_timeouts.append(timeout)
 
@@ -144,10 +157,123 @@ async def test_shutdown_app_state_lifo_order(
     await shutdown_app_state(app)
 
     assert order == ["background_drain", "pools", "db", "thread_pool"]
-    assert drain_timeouts == [app_main._BACKGROUND_DRAIN_TIMEOUT_SECONDS]
+    assert drain_timeouts == [isolated_settings.server.shutdown_background_drain_timeout_seconds]
     assert manager.started is False
     assert db_engine_holder.async_engine is None
     assert app.state.gateway is None
+
+
+class _TracedScheduler:
+    """stub 中央调度器（构造参数必填镜像 + run 生命周期——停机等待与排水接线面）。"""
+
+    def __init__(self, *, tick_seconds: float, drain_timeout_seconds: float) -> None:
+        """初始化（drain_timeout_seconds 必填——生产装配缺传即 TypeError）。"""
+        self.tick_seconds = tick_seconds
+        self.drain_timeout_seconds = drain_timeout_seconds
+        self.stop_event = asyncio.Event()
+        self.stop_requested = False
+        self.ran = False
+
+    def register_interval(self, name: str, factory: Any, *, every_seconds: float) -> None:
+        """记录间隔注册（本组用例的作业面零消费——no-op）。"""
+
+    def register_daily(self, name: str, factory: Any, *, daily_at: str) -> None:
+        """记录每日注册（本组用例的作业面零消费——no-op）。"""
+
+    @property
+    def job_names(self) -> list[str]:
+        """已注册作业名（注册面 no-op——恒空）。"""
+        return []
+
+    def request_stop(self) -> None:
+        """优雅停机请求（放行 run 等待）。"""
+        self.stop_requested = True
+        self.stop_event.set()
+
+    async def run(self) -> None:
+        """fake tick 循环（await 停机事件）。"""
+        self.ran = True
+        await self.stop_event.wait()
+
+
+class _HangingScheduler(_TracedScheduler):
+    """无视停机请求的 stub 变体（停机等待超时路径——cancel 兜底）。"""
+
+    def request_stop(self) -> None:
+        """只登记停机请求，不放行 run 等待（模拟排水悬挂）。"""
+        self.stop_requested = True
+
+
+class _StubBackgroundManager:
+    """stub 后台任务管理器（register / shutdown 零副作用——不触真实单例）。"""
+
+    def register(self, task: object) -> None:
+        """登记为 no-op（托管面由用例直驱任务句柄观测）。"""
+
+    async def shutdown(self, timeout: float) -> None:
+        """停机为 no-op（等待值透传面由 LIFO 用例单独追踪）。"""
+
+
+def _duty_enabled_settings(tmp_path: Path, *, name: str) -> Settings:
+    """构造 duty 启用的隔离 Settings（tmp SQLite + 调度器与停机等待测试值）。"""
+    return build_isolated_settings(
+        database=DatabaseConfig(type="sqlite", name=str(tmp_path / name)),
+        duty=DutySettings(enabled=True, daily_at="21:30"),
+        scheduler=SchedulerSettings(tick_seconds=0.01, drain_timeout_seconds=2.5),
+        server=ServerConfig(shutdown_background_drain_timeout_seconds=4.5),
+    )
+
+
+async def test_the_scheduler_receives_the_configured_drain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """装配透传：app 启动的调度器携带 SCHEDULER_DRAIN_TIMEOUT_SECONDS 的生效值。"""
+    settings = _duty_enabled_settings(tmp_path, name="app-main-drain.db")
+    monkeypatch.setattr(app_main, "Scheduler", _TracedScheduler)
+    monkeypatch.setattr(app_main, "background_task_manager", _StubBackgroundManager())
+    app = create_app(settings)
+    await startup_app_state(app, settings, config_dir=tmp_path)
+    try:
+        scheduler = app.state.scheduler
+        assert isinstance(scheduler, _TracedScheduler)
+        assert scheduler.drain_timeout_seconds == settings.scheduler.drain_timeout_seconds
+    finally:
+        await shutdown_app_state(app)
+
+
+async def test_a_hanging_scheduler_task_is_cancelled_after_the_configured_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """调度器任务悬挂：SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS 生效值内超时 cancel + 告警。"""
+    settings = build_isolated_settings(
+        database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-main-hang.db")),
+        duty=DutySettings(enabled=True, daily_at="21:30"),
+        scheduler=SchedulerSettings(tick_seconds=0.01, drain_timeout_seconds=0.01),
+        server=ServerConfig(
+            shutdown_background_drain_timeout_seconds=4.5,
+            shutdown_scheduler_timeout_seconds=0.05,
+        ),
+    )
+    monkeypatch.setattr(app_main, "Scheduler", _HangingScheduler)
+    monkeypatch.setattr(app_main, "background_task_manager", _StubBackgroundManager())
+    app = create_app(settings)
+    await startup_app_state(app, settings, config_dir=tmp_path)
+    scheduler = app.state.scheduler
+    task = app.state.scheduler_task
+    assert isinstance(scheduler, _HangingScheduler)
+    assert task is not None
+    await wait_until(lambda: scheduler.ran, description="调度器任务进入等待")
+    with capture_log_records() as records:
+        await asyncio.wait_for(shutdown_app_state(app), timeout=2.0)
+    assert scheduler.stop_requested is True
+    assert task.cancelled() is True
+    warnings = [
+        record
+        for record in records
+        if record["level"].name == "WARNING" and "中央调度器停机等待超时" in record["message"]
+    ]
+    assert len(warnings) == 1
+    assert app.state.scheduler_task is None
 
 
 async def test_shutdown_app_state_idempotent_without_startup() -> None:

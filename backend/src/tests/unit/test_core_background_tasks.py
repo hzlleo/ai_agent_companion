@@ -220,6 +220,12 @@ class TestBackgroundTaskManagerShutdown:
         assert isinstance(background_task_manager, BackgroundTaskManager)
         assert isinstance(task_queue, TaskQueue)
 
+    async def test_shutdown_requires_its_timeout(self) -> None:
+        """shutdown 缺 timeout：TypeError（必填形态——运行时由 app 层传配置值）。"""
+        mgr = BackgroundTaskManager()
+        with pytest.raises(TypeError):
+            await mgr.shutdown()
+
 
 class TestTaskRecord:
     async def test_initial_state_is_pending(self) -> None:

@@ -833,6 +833,8 @@ startup_app_state(app, settings[, config_dir])   可独立驱动的纯异步函�
 shutdown_app_state(app)                          LIFO 六步停机链：scheduler → channels
                                                   → 后台任务 drain → pool stop
                                                   → close_database → 线程池幂等兜底
+                                                  （三段 bounded 等待读 SERVER_SHUTDOWN_*
+                                                  停机键——见 config.md 停机等待一节）
 lifespan                                          上述函数对的 asynccontextmanager 薄封装
 ```
 
