@@ -316,7 +316,7 @@ async def test_the_shutdown_keys_are_registered_and_claimed() -> None:
 
 
 async def test_scheduler_wait_below_tick_plus_drain_is_refused() -> None:
-    """聚合期跨值校验：调度器停机等待短于 tick + 排水之和拒绝（缺省 10 ≥ 1 + 5 通过）。"""
+    """聚合期跨值校验：调度器停机等待短于 tick + 排水之和拒绝（缺省 10 ≥ 1 + 5 通过；只差浮点误差的相等通过）。"""
     with pytest.raises(ValidationError) as exc_info:
         Settings(
             server=ServerConfig(shutdown_scheduler_timeout_seconds=5.9),
@@ -324,10 +324,15 @@ async def test_scheduler_wait_below_tick_plus_drain_is_refused() -> None:
         )
     message = str(exc_info.value)
     assert "SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS" in message
+    assert "SCHEDULER_TICK_SECONDS" in message
     assert "SCHEDULER_DRAIN_TIMEOUT_SECONDS" in message
     Settings(
         server=ServerConfig(shutdown_scheduler_timeout_seconds=6.0),
         scheduler=SchedulerSettings(tick_seconds=1.0, drain_timeout_seconds=5.0),
+    )
+    Settings(
+        server=ServerConfig(shutdown_scheduler_timeout_seconds=0.3),
+        scheduler=SchedulerSettings(tick_seconds=0.1, drain_timeout_seconds=0.2),
     )
 
 

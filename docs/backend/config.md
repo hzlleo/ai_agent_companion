@@ -117,15 +117,18 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 打到不同进程，去重窗各自独立（窗口内的重投可能被另一进程重消费）。
 需要严格单实例语义时保持 `SERVER_WORKERS=1`（默认）；横向扩展前先评估上述放大与隔离面。
 
+### 停机等待（SERVER_SHUTDOWN_*）
+
 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`（默认 3.0，最小 0——0 = 停机不等待）是
 企微 / QQ / WhatsApp 三个通道 runner 停机时等待在途入站消息收尾的上限秒数；装配期跨值校验要求它
-必须**小于**通道停机等待 `SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`（默认 5.0，最小 0——七个
-通道 runner 停机时串行逐个 bounded 等待，超时 cancel 兜底），达到等待上限即启动失败
+必须**小于**通道停机等待 `SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`（默认 5.0，最小 0——0 = 不等待；
+七个通道 runner 停机时串行逐个 bounded 等待，超时 cancel 兜底；为 0 时不校验），达到等待上限即启动失败
 （`CONFIG_INVALID`——否则 app 会在 runner 停机收尾途中强制取消任务）。
 `SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`（默认 10.0，最小 0）承担中央调度器停机的 bounded
 等待（覆盖 tick 收尾 + 在途作业排水全程）；聚合期（`Settings` 构造）跨值校验要求它**不小于**
 `SCHEDULER_TICK_SECONDS + SCHEDULER_DRAIN_TIMEOUT_SECONDS` 之和，短于之和即拒绝构造（拒绝消息
-点名两个键——等待短于 tick + 排水会让调度任务在收尾 / 排水途中被强制取消）；缺省 10.0 不小于
+点名三个键——等待 / tick / 排水——等待短于 tick + 排水会让调度任务在收尾 / 排水途中被强制取消；只差
+浮点误差的相等通过）；缺省 10.0 不小于
 1.0 + 5.0，默认部署不被拒绝。`SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS`（默认 10.0，
 最小 0——0 = 停机不等待）承担全局后台任务 drain 的宽限秒数（fire-and-forget 在途任务先于池
 关闭排空，超时 cancel 兜底）。

@@ -650,7 +650,8 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
     """
     channels_stop = settings.server.shutdown_channels_timeout_seconds
     worker_drain = settings.server.shutdown_channel_worker_drain_seconds
-    if worker_drain >= channels_stop:
+    # 通道等待为 0 = 不等待（runner 立即取消）——收尾上限此时无从谈起，不校验。
+    if channels_stop > 0 and worker_drain >= channels_stop:
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
             message=(

@@ -327,13 +327,13 @@ class TestFailurePaths:
     async def test_worker_drain_bound_not_below_the_channel_stop_wait_is_rejected(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """排水上限达到通道停机等待：装配期 CONFIG_INVALID（fail loud）；低于上限照常装配。"""
+        """排水上限达到通道停机等待：装配期 CONFIG_INVALID（fail loud）；低于上限照常装配；通道等待为 0 不校验。"""
         monkeypatch.setattr(app_main, "TelegramChannelRunner", FakeRunner)
         app = create_app()
         settings = _settings(
             tmp_path,
             telegram_enabled=True,
-            worker_drain_seconds=5.0,
+            worker_drain_seconds=6.0,
             channels_timeout_seconds=5.0,
         )
         with pytest.raises(BusinessException) as exc_info:
@@ -361,6 +361,20 @@ class TestFailurePaths:
         finally:
             await shutdown_app_state(app_below)
         assert app_below.state.channels_task is None
+
+        zero_wait = _settings(
+            tmp_path,
+            telegram_enabled=True,
+            worker_drain_seconds=3.0,
+            channels_timeout_seconds=0.0,
+        )
+        app_zero = create_app(zero_wait)
+        await startup_app_state(app_zero, zero_wait, config_dir=tmp_path)
+        try:
+            assert app_zero.state.channels_task is not None
+        finally:
+            await shutdown_app_state(app_zero)
+        assert app_zero.state.channels_task is None
 
     async def test_a_crashed_channel_task_is_reported_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -66,6 +66,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
@@ -247,7 +248,8 @@ class ServerConfig(BaseSettings):
         ge=0.0,
         description=(
             "企微 / QQ / WhatsApp 通道 runner 停机时等待在途入站消息收尾的上限秒数"
-            "（须小于通道停机等待 5 秒；0 = 不等待）"
+            "（须小于通道停机等待 SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS，默认 5 秒；"
+            "0 = 不等待）"
         ),
     )
     shutdown_channels_timeout_seconds: float = Field(
@@ -1912,13 +1914,15 @@ class Settings(BaseSettings):
             校验通过的实例。
 
         Raises:
-            ValueError: 停机等待小于 tick + 排水之和（消息点名两个 env 键
-                并携带当前值）。
+            ValueError: 停机等待小于 tick + 排水之和（消息点名三个 env 键——
+                等待 / tick / 排水——并携带当前值）。
         """
         wait = self.server.shutdown_scheduler_timeout_seconds
         tick = self.scheduler.tick_seconds
         drain = self.scheduler.drain_timeout_seconds
-        if wait < tick + drain:
+        # 浮点加法有舍入误差（0.1 + 0.2 > 0.3）——只拒绝确实短于之和的值，
+        # 不拒绝只差浮点噪声的值。
+        if wait < tick + drain and not math.isclose(wait, tick + drain):
             raise ValueError(
                 "SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS 须不小于 "
                 "SCHEDULER_TICK_SECONDS + SCHEDULER_DRAIN_TIMEOUT_SECONDS 之和"
