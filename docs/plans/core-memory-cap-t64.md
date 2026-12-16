@@ -18,7 +18,7 @@ The core memory block (【自我认知】) composes at most 2400 characters by d
 
 **1.6 Where the old default is written** (the exploration's lists, `/tmp/opencode/t64-probe/pins.md`): the constant (`llm/limits.py:97`) and the two places that name it — the settings field's default (`:137-139`) and the no-settings fallback of `compose_block_caps` (`:173`); the renderer's default and docstring (`chat/prompts.py:603`, `:611-612`, `:619`); the test environment's override (`backend/src/conftest.py:515`); the generated template (`backend/.env.example:860`) and the generated row (`docs/backend/config.md:78`); `docs/backend/chat.md:109-110`, `:459`, `:468`; `docs/backend/persona.md:853-855`.
 
-**1.7 The tests that pin the old numbers.** The default itself: `test_llm_limits.py:153`, `test_config_settings.py:448`. Numbers derived from it: `test_llm_limits.py:177-178`, `:310-311`, `test_chat_service.py:823-824`, `test_config_model_entry.py:920-922`. Fixtures of chat-serving entries at 12288: `test_config_wizard.py:2408`, `:3265`, `:3791`, `:3867`, `:3942`, `:4073`; `test_models_api.py:1077`, `:1166`.
+**1.7 The tests that pin the old numbers.** The default itself: `test_llm_limits.py:153`, `test_config_settings.py:448`. Numbers derived from it: `test_llm_limits.py:177-178`, `:310-311`, `test_chat_service.py:823-824`, `test_config_model_entry.py:920-922`. Fixtures of chat-serving entries below the new floor: `test_config_wizard.py:2408`, `:3265`, `:3791`, `:3867`, `:3942`, `:4073`; `test_models_api.py:1077`, `:1166` — and two the exploration did not name, `test_config_wizard.py:2777` and `:3417-3418` (an input of 14336), found by the implementer when the six-file gate failed on them.
 
 **1.8 What follows by itself.** The wizard's placeholder for a chat-serving gap entry is the floor plus one (`config/wizard_limits.py:750`); the intimate channel's and the default endpoint's judgments are written against the function, and so are their tests.
 
@@ -93,15 +93,18 @@ The core memory block (【自我认知】) composes at most 2400 characters by d
 
 | id | case | what it pins |
 |---|---|---|
-| F1 | the eight fixtures of `test_config_wizard.py` and `test_models_api.py` | each chat-serving entry's input cap above 15494, its triple consistent; the tests' own assertions unchanged in meaning |
+| F1 | the ten fixtures of `test_config_wizard.py` and `test_models_api.py` | each chat-serving entry's input cap above 15494, its triple consistent; the tests' own assertions unchanged in meaning |
 
-**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices.
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the measured one (§6); the list first written here by hand was corrected by the runs.
 
 | # | mutation | must turn red |
 |---|---|---|
-| 1 | the constant is left at 2400 | L1, L2, L3, S2, E2 |
-| 2 | the no-settings fallback of `compose_block_caps` is left at 2400 | L2, S2 |
-| 3 | the test environment's override is left at 2400 | L1, E1, E2 |
+| 1 | the constant is left at 2400 | L2, L3, S1, S2, E2 — and six entry and wizard cases that build an entry from the no-settings floor and hand it to the container, which judges by the configured floor |
+| 2 | the no-settings fallback of `compose_block_caps` is left at 2400 | L2, L3, S1, S2, E1, E2 — and the same six |
+| 3 | the test environment's override is left at 2400 | L1, L2, E2 — and nine such cases, the other way round |
+| 4 | the template is not regenerated | C1 |
+
+The first three mutations make the no-settings floor and the configured floor diverge; the existing cases that compare the two are their inherent collateral, named one by one in the rows file.
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the six test files. From the root: `python3 scripts/count_sync_tests.py --enforce`, `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 
@@ -113,4 +116,16 @@ The core memory block (【自我认知】) composes at most 2400 characters by d
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `2b5a6e3` (`/tmp/opencode/t64-probe/probe_pre.log`, `example_input_caps.log`).
+**Status.** Delivered on `a2f4d8d`; the review rounds are not begun. Measured before the fix on `2b5a6e3` (`/tmp/opencode/t64-probe/probe_pre.log`, `example_input_caps.log`).
+
+**The delivery.** One implementer (deep-low); its report is kept in `.omo/handoff/t64/impl-report.md`. Fourteen files, all inside §3 — three source files, two generated, three documents, six test files. It confirmed the expected values of §4.1 by a command of its own: the default 8192, the floor 15494, the brim-full prompt at 15311 tokens and 15605 characters (the length this book left to be measured), four whole bodies, 183 to spare, the first passing cap 15495 and the last refused 15494; it found no discrepancy. It declared one deviation: §1.7's list of fixtures was short by two — `test_config_wizard.py:2777` and `:3417-3418` — which the six-file gate refused until they were raised under F1's own rule; the list above now names them. Its gates: `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `conftest-env` (253 keys), `docs-truth`, `doc-counts`, `surface-check`, the six test files — 465 passed; the sync-test ratchet and the root `gates`, both exit 0.
+
+**The intake.** The source diffs read against §2: the constant and the two lines of its comment (`llm/limits.py:96-98`); the renderer's docstring (`chat/prompts.py:619`); the test environment's override (`backend/src/conftest.py:515`). The documents: the three numbers of `chat.md`, the sentence of `persona.md`, and the README's sentence — a chat entry whose input cap is 15494 or less is refused at load; raise the cap, or lower the block's cap with `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS`. Every assertion line the six test diffs removed was matched to a line of the report: the re-pins the book names, S1's 380-character pair moved under an explicit cap, the fixtures' values, and the four docstrings that restated the old numbers; nothing was removed without being reported.
+
+**Where the delivered code stands**, on `a2f4d8d`: `llm/limits.py` — the comment at `:96-97`, the constant at `:98`, the settings field's default at `:138-140`, the no-settings fallback at `:174`; `chat/prompts.py:619`; `backend/src/conftest.py:515`; `backend/.env.example:860`; `docs/backend/config.md:78`; `docs/backend/chat.md:109`, `:459`, `:468`; `docs/backend/persona.md:853`; `README.md:78`.
+
+**The cases.** Eleven: `test_llm_limits.py:148` (L1), `:175` (L2), `:271` (L3); `test_config_settings.py:439` (C1); `test_config_model_entry.py:911` (E1), `:940` (E2); `test_chat_service.py:815` (S1), `:837` (S2); and F1, the ten fixtures, by their lines in §1.7.
+
+**Verified by the main agent on the delivered tree** (`/tmp/opencode/t64-probe/gatesD/`): `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `docs-truth`, `doc-counts`, `conftest-env`; the six test files — 465 passed (`six.log`); the whole suite with coverage — 4543 passed, 24 groups (`coverage.log`; main: 4541); the hash-roots closed set — 932 files; the assertion baseline refreshed to 260 files, asserts 12469 and raises 943 (was 12466 and 941); the root `gates` exit 0. The commit holds 15 files, 101 insertions and 61 deletions.
+
+**The matrix.** `.omo/handoff/t64/rows_t64.py` through the executor of the earlier slices (`build_t64.py`, the sandbox `/tmp/opencode/t64`). Baseline, no mutation: 465 passed. The first run (`/tmp/opencode/t64-probe/matrix-run1.log`): row 4 consistent; rows 1 to 3 turned red their cases and more — E2 under row 1, E1 and E2 under row 2, and, under each of the three, existing cases that build an entry from one floor and hand it to a container judging by the other (six, six and nine). The lists completed by what the run showed (`matrix-run2.log`: four rows consistent). The counts of red, rows 1 to 4: 11 / 12 / 12 / 1.
