@@ -256,13 +256,6 @@ _CORS_ALLOW_METHODS: list[str] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTI
 _CORS_ALLOW_HEADERS: list[str] = ["Accept", "Authorization", "Content-Type"]
 #: CORS 暴露给脚本的响应头面（画布导出需要读 Content-Disposition 取文件名）。
 _CORS_EXPOSE_HEADERS: list[str] = ["Content-Disposition"]
-#: 通道 runner 优雅停机等待秒数（在途长轮询最多一个窗口——超时 cancel 兜底）。
-_CHANNELS_STOP_TIMEOUT_SECONDS: float = 5.0
-#: 调度器优雅停机等待秒数（tick 收尾 + 在途作业排水——超时 cancel 兜底）。
-_SCHEDULER_STOP_TIMEOUT_SECONDS: float = 10.0
-#: 全局后台任务 drain 等待秒数（fire-and-forget 索引等在途任务的宽限期
-#: ——先于池关闭执行，超时 cancel 兜底）。
-_BACKGROUND_DRAIN_TIMEOUT_SECONDS: float = 10.0
 
 __all__ = [
     "APP_VERSION",
@@ -375,12 +368,29 @@ def _assemble_memory_services(app: FastAPI) -> None:
     logger.info("记忆管道已装配（索引 / 情景 sink / 检索强化 / 梦境服务）")
 
 
+def _shutdown_settings(app: FastAPI) -> Settings:
+    """停机路径的 settings 读取（与 :func:`lifespan` 同口径——不另立全局）。
+
+    ``create_app`` 把生效 Settings 上挂 ``app.state.settings``（隔离测试经
+    ``create_app(settings=...)`` 注入自己的实例）；未上挂时回落全局单例
+    （直接以 ``FastAPI()`` 裸驱动的调用方）。
+
+    Args:
+        app: 待收尾的 FastAPI 应用。
+
+    Returns:
+        生效 Settings（停机三段 bounded 等待的键面来源）。
+    """
+    return cast("Settings | None", getattr(app.state, "settings", None)) or global_settings
+
+
 async def shutdown_app_state(app: FastAPI) -> None:
     """停机全部进程级组件（启动严格逆序；幂等——组件未启动时 no-op）。
 
     停机链：调度器 → 通道 → 全局后台任务 drain（``background_task_manager.
     shutdown``——fire-and-forget 任务在池关闭前排空，``is_shutting_down``
-    标志同步置位）→ 公共池 → 数据库 → 线程池幂等兜底。
+    标志同步置位）→ 公共池 → 数据库 → 线程池幂等兜底。三段 bounded 等待
+    （调度器 / 通道 / 后台 drain）经 :func:`_shutdown_settings` 读停机配置键。
 
     Args:
         app: 待收尾的 FastAPI 应用（``app.state.gateway`` /
@@ -390,7 +400,9 @@ async def shutdown_app_state(app: FastAPI) -> None:
     await _shutdown_channels(app)
     # 后台任务 drain 先于池关闭——在途 fire-and-forget 任务（索引链等）
     # 消费 SeekDB 池 / 共享 client，池先关会让其必然失败
-    await background_task_manager.shutdown(timeout=_BACKGROUND_DRAIN_TIMEOUT_SECONDS)
+    await background_task_manager.shutdown(
+        timeout=_shutdown_settings(app).server.shutdown_background_drain_timeout_seconds
+    )
     manager = get_pool_manager()
     if manager is not None and manager.started:
         await manager.stop()
@@ -633,22 +645,25 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
         BusinessException: telegram token 环境变量缺失 / 为空
             （``CHANNEL_TOKEN_MISSING``——fail loud）；公共池未启动
             （``INTERNAL_ERROR``——调用顺序契约破坏面）；通道停机排水上限
-            不小于通道停机等待（``CONFIG_INVALID``——达到等待上限会让 app
+            不小于通道停机等待且等待大于 0（等待为 0 不校验——runner 立即
+            取消）（``CONFIG_INVALID``——达到等待上限会让 app
             在 runner 排水途中强制取消任务，跨值校验 fail loud）。
     """
-    if settings.server.shutdown_channel_worker_drain_seconds >= _CHANNELS_STOP_TIMEOUT_SECONDS:
+    channels_stop = settings.server.shutdown_channels_timeout_seconds
+    worker_drain = settings.server.shutdown_channel_worker_drain_seconds
+    # 通道等待为 0 = 不等待（runner 立即取消）——收尾上限此时无从谈起，不校验。
+    if channels_stop > 0 and worker_drain >= channels_stop:
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
             message=(
                 "SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS 须小于通道停机等待 "
-                f"{_CHANNELS_STOP_TIMEOUT_SECONDS:g} 秒（当前 "
-                f"{settings.server.shutdown_channel_worker_drain_seconds:g}s ≥ "
-                f"{_CHANNELS_STOP_TIMEOUT_SECONDS:g}s——排水上限达到等待上限会让 app 在 "
+                f"{channels_stop:g} 秒（当前 {worker_drain:g}s ≥ "
+                f"{channels_stop:g}s——排水上限达到等待上限会让 app 在 "
                 "runner 停机排水途中强制取消任务）"
             ),
             details={
-                "worker_drain_seconds": settings.server.shutdown_channel_worker_drain_seconds,
-                "channels_stop_timeout_seconds": _CHANNELS_STOP_TIMEOUT_SECONDS,
+                "worker_drain_seconds": worker_drain,
+                "channels_stop_timeout_seconds": channels_stop,
             },
         )
     app.state.channels_runner = None
@@ -1229,6 +1244,8 @@ async def _shutdown_channels(app: FastAPI) -> None:
     取消 worker 并清空待处理队列（零残留）；``channels_router`` 槽位随
     通道层复位（共享池 client 生命周期归 pools）。rhythm / intent 会话性
     组件无自有资源（随机源随实例丢弃）——槽位随通道层一同复位。
+    bounded 等待读 ``SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`` 的生效值
+    （settings 来源见 :func:`_shutdown_settings`）。
 
     Args:
         app: 待收尾的 FastAPI 应用（``channels_router`` / ``channels_runner``
@@ -1291,23 +1308,38 @@ async def _shutdown_channels(app: FastAPI) -> None:
     app.state.rhythm_service = None
     app.state.intent_shortcut = None
     app.state.sticker_service = None
-    await _stop_managed_channel_task(runner, task, label="Telegram 通道")
-    await _stop_managed_channel_task(qq_runner, qq_task, label="QQ 通道")
-    await _stop_managed_channel_task(wecom_runner, wecom_task, label="企微长连接通道")
-    await _stop_managed_channel_task(douyin_runner, douyin_task, label="抖音 web 通道")
+    channels_stop_timeout = _shutdown_settings(app).server.shutdown_channels_timeout_seconds
     await _stop_managed_channel_task(
-        wechat_gui_runner, wechat_gui_task, label="GUI 微信实验轨通道"
+        runner, task, label="Telegram 通道", timeout_seconds=channels_stop_timeout
     )
     await _stop_managed_channel_task(
-        sms_runner, sms_task, label="SmsForwarder 通道"
+        qq_runner, qq_task, label="QQ 通道", timeout_seconds=channels_stop_timeout
     )
     await _stop_managed_channel_task(
-        whatsapp_runner, whatsapp_task, label="WhatsApp 通道"
+        wecom_runner, wecom_task, label="企微长连接通道", timeout_seconds=channels_stop_timeout
+    )
+    await _stop_managed_channel_task(
+        douyin_runner, douyin_task, label="抖音 web 通道", timeout_seconds=channels_stop_timeout
+    )
+    await _stop_managed_channel_task(
+        wechat_gui_runner,
+        wechat_gui_task,
+        label="GUI 微信实验轨通道",
+        timeout_seconds=channels_stop_timeout,
+    )
+    await _stop_managed_channel_task(
+        sms_runner, sms_task, label="SmsForwarder 通道", timeout_seconds=channels_stop_timeout
+    )
+    await _stop_managed_channel_task(
+        whatsapp_runner,
+        whatsapp_task,
+        label="WhatsApp 通道",
+        timeout_seconds=channels_stop_timeout,
     )
 
 
 async def _stop_managed_channel_task(
-    runner: Any, task: asyncio.Task[None] | None, *, label: str
+    runner: Any, task: asyncio.Task[None] | None, *, label: str, timeout_seconds: float
 ) -> None:
     """停机单个通道的托管后台任务（优雅请求 → bounded 等待 → cancel 兜底）。
 
@@ -1315,13 +1347,15 @@ async def _stop_managed_channel_task(
         runner: 通道 runner（提供 ``request_stop``；None = 无 runner 可请求）。
         task: 该通道的后台任务（None / 已完成 = 无需等待）。
         label: 日志面通道名。
+        timeout_seconds: bounded 等待秒数（``SERVER_SHUTDOWN_CHANNELS_TIMEOUT_
+            SECONDS`` 的生效值——调用方自 settings 传入）。
     """
     if task is None or task.done():
         return
     if runner is not None:
         runner.request_stop()
     try:
-        await asyncio.wait_for(task, timeout=_CHANNELS_STOP_TIMEOUT_SECONDS)
+        await asyncio.wait_for(task, timeout=timeout_seconds)
     except TimeoutError:
         # wait_for 超时路径已 cancel 任务并等待取消收尾——此处仅记录
         logger.warning("{} 停机等待超时——已强制取消后台任务", label)
@@ -1372,8 +1406,8 @@ async def _startup_scheduler(app: FastAPI, settings: Settings) -> None:
     不双建池）；沙盒工具按开关 warn-and-continue 追加；look_at 工具
     经装配网关注册（duty 工具循环的图像理解消费面））→ DutyService
     （网关 / 注册表 / 通道路由器 + 属主会话——**通道先行装配**，未启用
-    通道时路由器为 None → 报告仅落记忆）→ Scheduler（tick 来自
-    Settings.scheduler）→ 注册 duty 每日作业 + dream 每日作业（按开关）
+    通道时路由器为 None → 报告仅落记忆）→ Scheduler（tick 与停机排水
+    封顶来自 Settings.scheduler）→ 注册 duty 每日作业 + dream 每日作业（按开关）
     → ``create_task(scheduler.run())`` + ``background_task_manager`` 托管。
     全部关闭时 no-op（零调度器对象构造）。
 
@@ -1409,7 +1443,10 @@ async def _startup_scheduler(app: FastAPI, settings: Settings) -> None:
         )
         return
     store = app.state.memory_store
-    scheduler = Scheduler(tick_seconds=settings.scheduler.tick_seconds)
+    scheduler = Scheduler(
+        tick_seconds=settings.scheduler.tick_seconds,
+        drain_timeout_seconds=settings.scheduler.drain_timeout_seconds,
+    )
     if duty_enabled:
         registry = ToolRegistry()
         memory_search_service = getattr(app.state, "memory_search_service", None)
@@ -1587,7 +1624,9 @@ async def _shutdown_scheduler(app: FastAPI) -> None:
 
     停机链：``request_stop``（优雅——tick 循环 + 在途作业排水）→
     bounded 等待任务收尾 → 超时 ``cancel`` 兜底（排水封顶由调度器
-    ``drain_timeout_seconds`` 承担，本层等待覆盖 tick + 排水全程）。
+    ``drain_timeout_seconds`` 承担，本层等待覆盖 tick + 排水全程——
+    ``SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`` 的生效值；settings
+    来源见 :func:`_shutdown_settings`）。
 
     Args:
         app: 待收尾的 FastAPI 应用（scheduler / scheduler_task /
@@ -1605,7 +1644,9 @@ async def _shutdown_scheduler(app: FastAPI) -> None:
     if scheduler is not None:
         scheduler.request_stop()
     try:
-        await asyncio.wait_for(task, timeout=_SCHEDULER_STOP_TIMEOUT_SECONDS)
+        await asyncio.wait_for(
+            task, timeout=_shutdown_settings(app).server.shutdown_scheduler_timeout_seconds
+        )
     except TimeoutError:
         # wait_for 超时路径已 cancel 任务并等待取消收尾——此处仅记录
         logger.warning("中央调度器停机等待超时——已强制取消调度任务")

@@ -43,7 +43,7 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 
 | 分节 | env 前缀 | 字段（默认值） |
 |---|---|---|
-| SERVER — Web 服务配置 | `SERVER_` | `SERVER_HOST`(127.0.0.1) · `SERVER_PORT`(8000) · `SERVER_WORKERS`(1) · `SERVER_ADMIN_TOKEN_ENV`(ADMIN_AUTH_TOKEN) · `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`(3.0) |
+| SERVER — Web 服务配置 | `SERVER_` | `SERVER_HOST`(127.0.0.1) · `SERVER_PORT`(8000) · `SERVER_WORKERS`(1) · `SERVER_ADMIN_TOKEN_ENV`(ADMIN_AUTH_TOKEN) · `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`(3.0) · `SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`(5.0) · `SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`(10.0) · `SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS`(10.0) |
 | DATABASE — 数据库连接配置（SeekDB 权威存储（MySQL 协议，aiomysql 驱动） / SQLite 测试） | `DATABASE_` | `DATABASE_TYPE`(mysql) · `DATABASE_HOST`(127.0.0.1) · `DATABASE_PORT`(2881) · `DATABASE_NAME`(ai_agent_companion) · `DATABASE_USER`(root) · `DATABASE_PASSWORD`(空) · `DATABASE_POOL_SIZE`(10) · `DATABASE_MAX_OVERFLOW`(20) · `DATABASE_POOL_RECYCLE`(3600) · `DATABASE_POOL_PRE_PING`(true) |
 | LOG — 日志配置（三 sink：console + 文本 + JSON） | `LOG_` | `LOG_LEVEL`(INFO) · `LOG_FILE`(logs/app.log) · `LOG_JSON_FILE`(logs/app.json.log) · `LOG_ROTATION`(1 day) · `LOG_RETENTION`(30 days) · `LOG_MODULE_LEVELS`(空) · `LOG_TEXT_FORMAT`(空) · `LOG_COLORIZE_CONSOLE`(true) · `LOG_DIAGNOSE_EXCEPTIONS`(false) |
 | POOLS — 共享池配置（线程池 / HTTP 池 / LLM 信号量 / 熔断） | `POOLS_` | `POOLS_THREAD_POOL_SIZE`(8) · `POOLS_HTTP_MAX_CONNECTIONS`(100) · `POOLS_HTTP_MAX_KEEPALIVE_CONNECTIONS`(20) · `POOLS_HTTP_CONNECT_TIMEOUT_SECONDS`(5.0) · `POOLS_HTTP_TIMEOUT_SECONDS`(30.0) · `POOLS_LLM_SEMAPHORE_LIMIT`(5) · `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`(120) · `POOLS_CB_FAIL_MAX`(5) · `POOLS_CB_RESET_TIMEOUT_SECONDS`(60) |
@@ -59,7 +59,7 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 | CHANNELS.WHATSAPP — WhatsApp Cloud API 通道配置（默认关闭；webhook 入站 + 文本出站；hub token / 应用密钥 / 访问令牌经 WHATSAPP_* 直接配置） | `WHATSAPP_` | `WHATSAPP_ENABLED`(false) · `WHATSAPP_VERIFY_TOKEN`(空) · `WHATSAPP_APP_SECRET`(空) · `WHATSAPP_ACCESS_TOKEN`(空) · `WHATSAPP_PHONE_NUMBER_ID`(空) · `WHATSAPP_API_VERSION`(v21.0) · `WHATSAPP_API_BASE`(https://graph.facebook.com) · `WHATSAPP_OWNER_NUMBERS`(空) |
 | DUTY — 值班轮配置（charter 工具循环 + 报告属主投递） | `DUTY_` | `DUTY_ENABLED`(false) · `DUTY_DAILY_AT`(22:00) · `DUTY_MAX_TOOL_STEPS`(8) · `DUTY_REPORT_TO_OWNER`(true) · `DUTY_CHARTER_TEXT`(空) |
 | DREAM_SCHEDULE — 夜间梦境定时触发配置 | `DREAM_SCHEDULE_` | `DREAM_SCHEDULE_ENABLED`(false) · `DREAM_SCHEDULE_DAILY_AT`(03:00) |
-| SCHEDULER — 中央调度器配置（自研异步循环） | `SCHEDULER_` | `SCHEDULER_TICK_SECONDS`(1.0) |
+| SCHEDULER — 中央调度器配置（自研异步循环） | `SCHEDULER_` | `SCHEDULER_TICK_SECONDS`(1.0) · `SCHEDULER_DRAIN_TIMEOUT_SECONDS`(5.0) |
 | TOOLS_SANDBOX — 工具沙盒配置（可选运行时；令牌经 SANDBOX_TOKEN 间接） | `TOOLS_SANDBOX_` | `TOOLS_SANDBOX_ENABLED`(false) · `TOOLS_SANDBOX_BASE_URL`(http://127.0.0.1:8765) · `TOOLS_SANDBOX_TOKEN_ENV`(SANDBOX_TOKEN) · `TOOLS_SANDBOX_REQUEST_TIMEOUT_SECONDS`(15.0) |
 | TOOLS_BROWSER_SIDECAR — 浏览器 sidecar 配置（可选运行时；令牌经 BROWSER_SIDECAR_TOKEN 间接；容器侧 BROWSER_SIDECAR_* 键见 compose） | `TOOLS_BROWSER_SIDECAR_` | `TOOLS_BROWSER_SIDECAR_ENABLED`(false) · `TOOLS_BROWSER_SIDECAR_BASE_URL`(http://127.0.0.1:8766) · `TOOLS_BROWSER_SIDECAR_TOKEN_ENV`(BROWSER_SIDECAR_TOKEN) · `TOOLS_BROWSER_SIDECAR_REQUEST_TIMEOUT_SECONDS`(30.0) |
 | VOICE.TTS — 语音合成配置（CosyVoice3 服务端点） | `VOICE_TTS_` | `VOICE_TTS_ENABLED`(false) · `VOICE_TTS_BASE_URL`(http://127.0.0.1:9880) · `VOICE_TTS_MODEL_ENTRY`(cosyvoice3) · `VOICE_TTS_REQUEST_TIMEOUT_SECONDS`(30.0) · `VOICE_TTS_DEFAULT_SPEAKER`(中文女) · `VOICE_TTS_DEFAULT_SPEED`(1.0) · `TTS_DAILY_BUDGET_GLOBAL`(0) · `TTS_DAILY_BUDGET_PERSONA`(0) · `VOICE_TTS_STREAMING_ENABLED`(false) · `VOICE_TTS_STREAMING_BASE_URL`(ws://127.0.0.1:9880/realtime) · `VOICE_TTS_STREAMING_MODEL`(cosyvoice3) · `VOICE_TTS_STREAMING_TIMEOUT_SECONDS`(10.0) · `VOICE_TTS_STREAMING_SAMPLE_RATE_HZ`(24000) |
@@ -117,10 +117,21 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 打到不同进程，去重窗各自独立（窗口内的重投可能被另一进程重消费）。
 需要严格单实例语义时保持 `SERVER_WORKERS=1`（默认）；横向扩展前先评估上述放大与隔离面。
 
+### 停机等待（SERVER_SHUTDOWN_*）
+
 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`（默认 3.0，最小 0——0 = 停机不等待）是
 企微 / QQ / WhatsApp 三个通道 runner 停机时等待在途入站消息收尾的上限秒数；装配期跨值校验要求它
-必须**小于**通道停机等待（5 秒），达到等待上限即启动失败（`CONFIG_INVALID`——否则 app 会在
-runner 停机收尾途中强制取消任务）。
+必须**小于**通道停机等待 `SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`（默认 5.0，最小 0——0 = 不等待；
+七个通道 runner 停机时串行逐个 bounded 等待，超时 cancel 兜底；为 0 时不校验），达到等待上限即启动失败
+（`CONFIG_INVALID`——否则 app 会在 runner 停机收尾途中强制取消任务）。
+`SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`（默认 10.0，最小 0）承担中央调度器停机的 bounded
+等待（覆盖 tick 收尾 + 在途作业排水全程）；聚合期（`Settings` 构造）跨值校验要求它**不小于**
+`SCHEDULER_TICK_SECONDS + SCHEDULER_DRAIN_TIMEOUT_SECONDS` 之和，短于之和即拒绝构造（拒绝消息
+点名三个键——等待 / tick / 排水——等待短于 tick + 排水会让调度任务在收尾 / 排水途中被强制取消；只差
+浮点误差的相等通过）；缺省 10.0 不小于
+1.0 + 5.0，默认部署不被拒绝。`SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS`（默认 10.0，
+最小 0——0 = 停机不等待）承担全局后台任务 drain 的宽限秒数（fire-and-forget 在途任务先于池
+关闭排空，超时 cancel 兜底）。
 
 ### SeekDBSettings（检索层 env 面）
 

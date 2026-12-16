@@ -1031,7 +1031,7 @@ T11 的重发预算：按预算的量纲定类——按「次数 / 延迟上限�
 | M12 | `config/wizard.py:340` `splitlines()[:10]` | 10 | C | 安装向导读取文件头 | 保持 |
 | M13 | `sticker_models.py:158` DTO `description max_length=500`（而 `STICKER_DESCRIPTION_MAX_LENGTH` 是 env） | 500 | C + 缺口 | 镜像没跟配置走，与 B353 / B370 同类 | 保持（建议随 B370 一并改按生效值） |
 | M14 | `app/api/voiceprints.py:97` 等 `sender_id max_length=128`、`intimate_models.py:78, 83`（512 / 256）、`voiceprint_models.py:296`（64）、`persona/dtos.py:283`（100）`:359`（le=3） | — | C | wire 校验界 | 保持 |
-| M15 | `docker/docker-compose*.yml` 未设 `stop_grace_period`（三份全文无匹配） | Docker 缺省 | — | 停机链最坏 = 调度器 10 + 通道 5×启用数 + 后台 10（秒）且通道串行；Docker 的缺省停止宽限期（10 秒，**未在本机核实**）可能先于优雅停机完成发 SIGKILL | 建议在 compose 设 `stop_grace_period`（部署侧字段） |
+| M15 | `docker/docker-compose*.yml` 未设 `stop_grace_period`（两份全文无匹配） | Docker 缺省 | — | 停机链最坏 = 调度器 10 + 通道 5×启用数 + 后台 10（秒）且通道串行；Docker 的缺省停止宽限期（10 秒，**未在本机核实**）可能先于优雅停机完成发 SIGKILL | 建议在 compose 设 `stop_grace_period`（部署侧字段） |
 | M16 | `persona/trait_library.py:722` 要求示例台词 3-5 条，而 DTO 界是 8（`trait_library.py:188`） | — | C | 同一路径两个界不一致 | 保持（文档写明即可） |
 
 ### Q5.3 已核实 / 未验证

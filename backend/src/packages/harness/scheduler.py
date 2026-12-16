@@ -2,7 +2,7 @@
 
 职责链（单一运行面 :meth:`Scheduler.run`）::
 
-    Scheduler(tick_seconds=?, clock=?, sleep=?)
+    Scheduler(tick_seconds=?, clock=?, sleep=?, drain_timeout_seconds=?)
         ↓ register_interval(name, factory, every_seconds)   间隔作业
         ↓ register_daily(name, factory, daily_at="HH:MM")   每日作业
         ↓ schedule_once(name, factory, delay_ms)            一次性延迟作业
@@ -194,7 +194,7 @@ class Scheduler:
         tick_seconds: float = 1.0,
         clock: Clock = now_ms,
         sleep: Sleep = asyncio.sleep,
-        drain_timeout_seconds: float = 5.0,
+        drain_timeout_seconds: float,
     ) -> None:
         """初始化调度器（未启动——注册面先行）。
 
@@ -202,7 +202,9 @@ class Scheduler:
             tick_seconds: tick 循环间隔秒（> 0；到期判定分辨率下限）。
             clock: 时钟（epoch 毫秒；注入式——测试可控）。
             sleep: 休眠函数（秒；注入式——测试可控）。
-            drain_timeout_seconds: 停机排水等待封顶秒（超时 cancel 兜底）。
+            drain_timeout_seconds: 停机排水等待封顶秒（超时 cancel 兜底；
+                必填——生产自 ``SCHEDULER_DRAIN_TIMEOUT_SECONDS`` 注入，
+                测试按用例需要显式传值）。
         """
         if tick_seconds <= 0:
             raise BusinessException(

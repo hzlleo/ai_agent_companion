@@ -31,7 +31,7 @@
     background_task_manager.register(task)
 
     # 应用关闭时（lifespan shutdown）
-    await background_task_manager.shutdown(timeout=30.0)
+    await background_task_manager.shutdown(timeout=settings.server.shutdown_background_drain_timeout_seconds)
 
 ``TaskQueue`` 提供基于内存队列的后台任务调度与状态跟踪。
 替代裸 ``asyncio.create_task``——任务入队后由固定数量的 worker 协程消费，
@@ -45,16 +45,12 @@ import contextvars
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Set
-from typing import Any, Final
+from typing import Any
 
 from loguru import logger
 
 from packages.harness.core.enums import TaskStatus
 from packages.harness.core.errors import BusinessException, ErrorCode
-
-# 默认优雅停机超时（秒）。
-# 此常量仅作为本模块内部默认值；运行时应由 app 层从 config 读取并显式传入。
-_DEFAULT_SHUTDOWN_TIMEOUT: Final[float] = 30.0
 
 # 队列元素：task_id / name / func / args / kwargs / ctx（入队时的
 # ContextVar 快照——worker 侧 ctx.run 恢复请求级上下文）。
@@ -164,9 +160,7 @@ class BackgroundTaskManager:
     # 优雅停机
     # ------------------------------------------------------------------
 
-    async def shutdown(
-        self, timeout: float = _DEFAULT_SHUTDOWN_TIMEOUT
-    ) -> ShutdownOutcome:
+    async def shutdown(self, timeout: float) -> ShutdownOutcome:
         """优雅终止所有已注册的后台任务。
 
         流程：
@@ -178,7 +172,8 @@ class BackgroundTaskManager:
                期间新注册的迟到任务强制 ``cancel()`` 并二次 ``gather`` 收集
 
         Args:
-            timeout: 宽限期超时秒数（默认 30s）。
+            timeout: 宽限期超时秒数（必填——运行时应由 app 层从 config
+                读取并显式传入）。
 
         Returns:
             收尾读数（本轮等待的任务数与超时后被取消的迟到任务数——

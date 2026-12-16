@@ -95,6 +95,19 @@ class TestSchedulerSettings:
         """默认值：tick 1.0 秒。"""
         assert SchedulerSettings().tick_seconds == 1.0
 
+    async def test_drain_timeout_default_and_env(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """停机排水封顶：缺省 5.0、读 SCHEDULER_DRAIN_TIMEOUT_SECONDS、负值拒绝（ge=0）。"""
+        monkeypatch.delenv("SCHEDULER_DRAIN_TIMEOUT_SECONDS", raising=False)
+        assert SchedulerSettings(env_file=None).drain_timeout_seconds == 5.0
+        assert SchedulerSettings.model_fields["drain_timeout_seconds"].default == 5.0
+        monkeypatch.setenv("SCHEDULER_DRAIN_TIMEOUT_SECONDS", "2.5")
+        assert SchedulerSettings(env_file=None).drain_timeout_seconds == 2.5
+        monkeypatch.delenv("SCHEDULER_DRAIN_TIMEOUT_SECONDS", raising=False)
+        with pytest.raises(ValidationError):
+            SchedulerSettings(drain_timeout_seconds=-0.1)
+
     async def test_env_mapping(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """env 面映射（SCHEDULER_ 前缀）。"""
         monkeypatch.setenv("SCHEDULER_TICK_SECONDS", "0.25")

@@ -54,11 +54,15 @@ def _settings(
     *,
     telegram_enabled: bool,
     worker_drain_seconds: float = 3.0,
+    channels_timeout_seconds: float = 5.0,
 ) -> Settings:
-    """构造隔离 Settings（tmp SQLite + 可选启用 telegram 通道 + 排水上限）。"""
+    """构造隔离 Settings（tmp SQLite + 可选启用 telegram 通道 + 两个停机键）。"""
     return build_isolated_settings(
         database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-channels.db")),
-        server=ServerConfig(shutdown_channel_worker_drain_seconds=worker_drain_seconds),
+        server=ServerConfig(
+            shutdown_channel_worker_drain_seconds=worker_drain_seconds,
+            shutdown_channels_timeout_seconds=channels_timeout_seconds,
+        ),
         channels=ChannelsSettings(
             telegram=TelegramSettings(
                 enabled=telegram_enabled,
@@ -323,16 +327,54 @@ class TestFailurePaths:
     async def test_worker_drain_bound_not_below_the_channel_stop_wait_is_rejected(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """排水上限达到通道停机等待：装配期 CONFIG_INVALID（fail loud）；停机仍幂等可用。"""
+        """排水上限达到通道停机等待：装配期 CONFIG_INVALID（fail loud）；低于上限照常装配；通道等待为 0 不校验。"""
         monkeypatch.setattr(app_main, "TelegramChannelRunner", FakeRunner)
         app = create_app()
-        settings = _settings(tmp_path, telegram_enabled=True, worker_drain_seconds=5.0)
+        settings = _settings(
+            tmp_path,
+            telegram_enabled=True,
+            worker_drain_seconds=6.0,
+            channels_timeout_seconds=5.0,
+        )
         with pytest.raises(BusinessException) as exc_info:
             await startup_app_state(app, settings, config_dir=tmp_path)
         assert exc_info.value.code == ErrorCode.CONFIG_INVALID
         assert "SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS" in exc_info.value.message
+        assert (
+            f"{settings.server.shutdown_channels_timeout_seconds:g}"
+            in exc_info.value.message
+        )
         await shutdown_app_state(app)
         assert app.state.channels_runner is None
+
+        below = _settings(
+            tmp_path,
+            telegram_enabled=True,
+            worker_drain_seconds=4.9,
+            channels_timeout_seconds=5.0,
+        )
+        app_below = create_app(below)
+        await startup_app_state(app_below, below, config_dir=tmp_path)
+        try:
+            assert app_below.state.channels_task is not None
+            assert app_below.state.channels_runner is not None
+        finally:
+            await shutdown_app_state(app_below)
+        assert app_below.state.channels_task is None
+
+        zero_wait = _settings(
+            tmp_path,
+            telegram_enabled=True,
+            worker_drain_seconds=3.0,
+            channels_timeout_seconds=0.0,
+        )
+        app_zero = create_app(zero_wait)
+        await startup_app_state(app_zero, zero_wait, config_dir=tmp_path)
+        try:
+            assert app_zero.state.channels_task is not None
+        finally:
+            await shutdown_app_state(app_zero)
+        assert app_zero.state.channels_task is None
 
     async def test_a_crashed_channel_task_is_reported_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -364,16 +406,18 @@ class TestFailurePaths:
     ) -> None:
         """runner 无视停机请求：bounded 等待超时 → cancel 兜底（任务被取消）。"""
         monkeypatch.setattr(app_main, "TelegramChannelRunner", HangingRunner)
-        monkeypatch.setattr(app_main, "_CHANNELS_STOP_TIMEOUT_SECONDS", 0.05)
-        app = create_app()
         settings = _settings(
-            tmp_path, telegram_enabled=True, worker_drain_seconds=0.0
+            tmp_path,
+            telegram_enabled=True,
+            worker_drain_seconds=0.0,
+            channels_timeout_seconds=0.05,
         )
+        app = create_app(settings)
         await startup_app_state(app, settings, config_dir=tmp_path)
         runner = app.state.channels_runner
         task = app.state.channels_task
         assert runner is not None and task is not None
-        await shutdown_app_state(app)
+        await asyncio.wait_for(shutdown_app_state(app), timeout=2.0)
         assert runner.stop_requested is True
         assert task.cancelled() is True
         assert app.state.channels_task is None

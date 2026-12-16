@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -19,6 +20,7 @@ from packages.harness.config.models import (
     LlmEndpointConfig,
     LogConfig,
     PoolsConfig,
+    SchedulerSettings,
     SeekDBSettings,
     ServerConfig,
     Settings,
@@ -259,6 +261,79 @@ async def test_server_worker_drain_bound_defaults_to_three_seconds(
     assert effective == 3.0
     assert default == 3.0
     assert effective == INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS
+
+
+async def test_server_shutdown_timeout_defaults_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """三个停机等待键：缺省 5 / 10 / 10 秒、逐键读 env 面、负值拒绝（ge=0）。"""
+    defaults = {
+        "shutdown_channels_timeout_seconds": (
+            "SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS",
+            5.0,
+        ),
+        "shutdown_scheduler_timeout_seconds": (
+            "SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS",
+            10.0,
+        ),
+        "shutdown_background_drain_timeout_seconds": (
+            "SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS",
+            10.0,
+        ),
+    }
+    for field, (key, default) in defaults.items():
+        monkeypatch.delenv(key, raising=False)
+        cfg = ServerConfig(env_file=None)
+        assert getattr(cfg, field) == default
+        assert ServerConfig.model_fields[field].default == default
+        monkeypatch.setenv(key, "2.5")
+        assert getattr(ServerConfig(env_file=None), field) == 2.5
+        monkeypatch.delenv(key, raising=False)
+        with pytest.raises(ValidationError):
+            ServerConfig(env_file=None, **{field: -0.1})
+
+
+async def test_the_shutdown_keys_are_registered_and_claimed() -> None:
+    """四个停机键在模板与生成的文档分节表都携带声明默认值（登记面闭合）。"""
+    from generate_examples_env import render_env_sections_markdown
+
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    backend_dir = Path(__file__).resolve().parents[3]
+    declared = {
+        "SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS": "5.0",
+        "SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS": "10.0",
+        "SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS": "10.0",
+        "SCHEDULER_DRAIN_TIMEOUT_SECONDS": "5.0",
+    }
+    fields = {f.key: f.default for f in parse_env_template(backend_dir / ".env.example")}
+    template_text = (backend_dir / ".env.example").read_text(encoding="utf-8")
+    docs_table = render_env_sections_markdown()
+    for key, default in declared.items():
+        assert fields.get(key) == default, f"{key} 模板值不是声明默认值"
+        assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
+        assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
+
+
+async def test_scheduler_wait_below_tick_plus_drain_is_refused() -> None:
+    """聚合期跨值校验：调度器停机等待短于 tick + 排水之和拒绝（缺省 10 ≥ 1 + 5 通过；只差浮点误差的相等通过）。"""
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(
+            server=ServerConfig(shutdown_scheduler_timeout_seconds=5.9),
+            scheduler=SchedulerSettings(tick_seconds=1.0, drain_timeout_seconds=5.0),
+        )
+    message = str(exc_info.value)
+    assert "SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS" in message
+    assert "SCHEDULER_TICK_SECONDS" in message
+    assert "SCHEDULER_DRAIN_TIMEOUT_SECONDS" in message
+    Settings(
+        server=ServerConfig(shutdown_scheduler_timeout_seconds=6.0),
+        scheduler=SchedulerSettings(tick_seconds=1.0, drain_timeout_seconds=5.0),
+    )
+    Settings(
+        server=ServerConfig(shutdown_scheduler_timeout_seconds=0.3),
+        scheduler=SchedulerSettings(tick_seconds=0.1, drain_timeout_seconds=0.2),
+    )
 
 
 async def test_llm_logprobs_env_surface_and_validation() -> None:

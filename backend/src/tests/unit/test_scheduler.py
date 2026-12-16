@@ -128,7 +128,7 @@ async def test_next_daily_occurrence_month_boundary() -> None:
 async def test_register_interval_next_run_anchored_to_now() -> None:
     """间隔作业注册：next = 注册时刻 + interval（毫秒轴）。"""
     clock = FakeClock(1_000_000)
-    scheduler = Scheduler(clock=clock, sleep=_never_sleep)
+    scheduler = Scheduler(clock=clock, sleep=_never_sleep, drain_timeout_seconds=5.0)
     scheduler.register_interval("job", _noop_job, every_seconds=10)
     assert scheduler.next_run_ms("job") == 1_010_000
     assert scheduler.job_names == ["job"]
@@ -138,7 +138,7 @@ async def test_register_daily_next_run_is_next_occurrence() -> None:
     """每日作业注册：next = 下一个 HH:MM 出现（本地墙钟轴）。"""
     now = _local_ms(2026, 11, 16, 20, 0)
     clock = FakeClock(now)
-    scheduler = Scheduler(clock=clock, sleep=_never_sleep)
+    scheduler = Scheduler(clock=clock, sleep=_never_sleep, drain_timeout_seconds=5.0)
     scheduler.register_daily("duty", _noop_job, daily_at="22:00")
     assert scheduler.next_run_ms("duty") == _local_ms(2026, 11, 16, 22, 0)
 
@@ -146,7 +146,7 @@ async def test_register_daily_next_run_is_next_occurrence() -> None:
 async def test_register_rejects_duplicate_name_and_bad_args() -> None:
     """注册校验：重名 / 非正间隔 / 非法时刻 / 非正 tick 拒绝。"""
     clock = FakeClock(0)
-    scheduler = Scheduler(clock=clock, sleep=_never_sleep)
+    scheduler = Scheduler(clock=clock, sleep=_never_sleep, drain_timeout_seconds=5.0)
     scheduler.register_interval("job", _noop_job, every_seconds=5)
     with pytest.raises(BusinessException) as dup:
         scheduler.register_daily("job", _noop_job, daily_at="22:00")
@@ -158,7 +158,7 @@ async def test_register_rejects_duplicate_name_and_bad_args() -> None:
         scheduler.register_daily("bad", _noop_job, daily_at="25:00")
     assert bad_daily.value.code == ErrorCode.VALIDATION_ERROR
     with pytest.raises(BusinessException) as bad_tick:
-        Scheduler(clock=clock, sleep=_never_sleep, tick_seconds=0)
+        Scheduler(clock=clock, sleep=_never_sleep, tick_seconds=0, drain_timeout_seconds=5.0)
     assert bad_tick.value.code == ErrorCode.VALIDATION_ERROR
     with pytest.raises(BusinessException) as unknown:
         scheduler.next_run_ms("missing")
@@ -168,7 +168,7 @@ async def test_register_rejects_duplicate_name_and_bad_args() -> None:
 async def test_interval_sub_second_clamps_to_one_ms() -> None:
     """亚毫秒间隔钳位 1ms（分辨率下限）。"""
     clock = FakeClock(0)
-    scheduler = Scheduler(clock=clock, sleep=_never_sleep)
+    scheduler = Scheduler(clock=clock, sleep=_never_sleep, drain_timeout_seconds=5.0)
     scheduler.register_interval("fast", _noop_job, every_seconds=0.0001)
     assert scheduler.next_run_ms("fast") == 1
 
@@ -192,7 +192,7 @@ async def test_run_dispatches_interval_job_and_advances_anchored() -> None:
     clock = FakeClock(0)
     controller = SleepController(clock)
     fired: list[int] = []
-    scheduler = Scheduler(clock=clock, sleep=controller)
+    scheduler = Scheduler(clock=clock, sleep=controller, drain_timeout_seconds=5.0)
 
     async def job() -> None:
         """记录触发时刻并请求停机（单次触发的确定性收束）。"""
@@ -215,7 +215,7 @@ async def test_run_catches_up_missed_slots_one_per_tick() -> None:
     clock = FakeClock(0)
     controller = SleepController(clock, advance_ms=1)  # 每 tick 推进 1ms
     fired: list[int] = []
-    scheduler = Scheduler(clock=clock, sleep=controller)
+    scheduler = Scheduler(clock=clock, sleep=controller, drain_timeout_seconds=5.0)
 
     async def job() -> None:
         """记录触发时刻；第 3 次触发后请求停机（确定性收束）。"""
@@ -238,7 +238,7 @@ async def test_run_daily_job_fires_at_boundary_and_anchors_next_day() -> None:
     clock = FakeClock(start)
     controller = SleepController(clock, advance_ms=500)  # 每 tick 推进 0.5s
     fired: list[int] = []
-    scheduler = Scheduler(clock=clock, sleep=controller)
+    scheduler = Scheduler(clock=clock, sleep=controller, drain_timeout_seconds=5.0)
 
     async def job() -> None:
         """记录触发时刻并请求停机（单次触发的确定性收束）。"""
@@ -259,7 +259,7 @@ async def test_run_per_job_error_isolation() -> None:
     clock = FakeClock(0)
     controller = SleepController(clock, advance_ms=5)
     good_fired: list[int] = []
-    scheduler = Scheduler(clock=clock, sleep=controller)
+    scheduler = Scheduler(clock=clock, sleep=controller, drain_timeout_seconds=5.0)
 
     async def bad_job() -> None:
         """每轮抛错（隔离验证）。"""
@@ -284,7 +284,7 @@ async def test_run_rejects_double_start() -> None:
     """重复 run：INTERNAL_ERROR（装配错误面）。"""
     clock = FakeClock(0)
     controller = SleepController(clock)
-    scheduler = Scheduler(clock=clock, sleep=controller)
+    scheduler = Scheduler(clock=clock, sleep=controller, drain_timeout_seconds=5.0)
     task = asyncio.create_task(scheduler.run())
     await asyncio.sleep(0)  # 让首个任务先进入运行态（started 置位）
     try:
@@ -300,7 +300,7 @@ async def test_request_stop_before_run_exits_immediately() -> None:
     """先停机后 run：循环零分发直接收束（幂等停机语义）。"""
     clock = FakeClock(0)
     controller = SleepController(clock)
-    scheduler = Scheduler(clock=clock, sleep=controller)
+    scheduler = Scheduler(clock=clock, sleep=controller, drain_timeout_seconds=5.0)
     scheduler.request_stop()
     await asyncio.wait_for(scheduler.run(), timeout=5.0)
     assert controller.sleeps == []
@@ -318,7 +318,7 @@ async def test_drain_waits_for_inflight_job() -> None:
         started.set()
         await release.wait()
 
-    scheduler = Scheduler(clock=clock, sleep=controller)
+    scheduler = Scheduler(clock=clock, sleep=controller, drain_timeout_seconds=5.0)
     scheduler.register_interval("long", long_job, every_seconds=0.001)
     clock.advance_ms(5)
     task = asyncio.create_task(scheduler.run())
@@ -348,6 +348,12 @@ async def test_drain_timeout_cancels_hanging_job() -> None:
     scheduler.request_stop()
     await asyncio.wait_for(task, timeout=5.0)
     assert task.exception() is None
+
+
+async def test_the_scheduler_requires_its_drain_timeout() -> None:
+    """构造缺 drain_timeout_seconds：TypeError（必填形态——生产自配置注入）。"""
+    with pytest.raises(TypeError):
+        Scheduler(clock=FakeClock(0), sleep=_never_sleep)
 
 
 # ---------------------------------------------------------------------------

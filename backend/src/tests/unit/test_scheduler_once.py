@@ -30,7 +30,7 @@ class FakeClock:
 async def test_one_shot_runs_once_after_delay_and_is_removed() -> None:
     """一次性作业：到期执行一次后从作业表移除，不重复触发。"""
     clock = FakeClock(1_000_000)
-    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep)
+    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep, drain_timeout_seconds=5.0)
     runs: list[str] = []
 
     async def _job() -> None:
@@ -53,7 +53,7 @@ async def test_one_shot_runs_once_after_delay_and_is_removed() -> None:
 async def test_one_shot_name_reusable_after_removal() -> None:
     """执行后同名一次性作业可再次注册（心流批次重排依赖该语义）。"""
     clock = FakeClock(1_000_000)
-    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep)
+    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep, drain_timeout_seconds=5.0)
     calls: list[int] = []
 
     async def _job() -> None:
@@ -71,7 +71,7 @@ async def test_one_shot_name_reusable_after_removal() -> None:
 async def test_one_shot_rejects_negative_delay_and_duplicate_name() -> None:
     """负延迟与在途重名 fail loud（装配错误面）。"""
     clock = FakeClock(1_000_000)
-    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep)
+    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep, drain_timeout_seconds=5.0)
 
     async def _job() -> None:
         return None
@@ -88,7 +88,7 @@ async def test_one_shot_rejects_negative_delay_and_duplicate_name() -> None:
 async def test_one_shot_dispatch_does_not_break_interval_jobs() -> None:
     """一次性作业与间隔作业共存：间隔作业照常锚定推进。"""
     clock = FakeClock(1_000_000)
-    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep)
+    scheduler = Scheduler(clock=clock, sleep=asyncio.sleep, drain_timeout_seconds=5.0)
     interval_runs: list[int] = []
 
     async def _interval() -> None:

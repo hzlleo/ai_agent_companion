@@ -119,7 +119,7 @@ WECHAT_GUI_ENABLED / SMS_FORWARDER_ENABLED / WHATSAPP_ENABLED 全为 false（缺
     no-op——零通道对象构造
 ```
 
-停机 LIFO（`shutdown_app_state` 六步）：`_shutdown_channels`（先于公共池——runner 消费共享 HTTP client）→ 后台任务 drain（`background_task_manager.shutdown`——fire-and-forget 在途任务先于池关闭排空）→ `pool_manager.stop()` → `close_database()` → `shutdown_shared_thread_pool()`。通道停机链（telegram / QQ / 企微 / 抖音 / GUI 微信 / SmsForwarder / WhatsApp 逐通道一致）：`request_stop()`（优雅——轮询态在途长轮询最多再等一个窗口；退避态的退避睡眠最长 `backoff_max_seconds`（默认 60s）：Telegram 的不可被 request_stop 中断，企微 / 抖音 / GUI 微信的可被停机即时打断）→ bounded 等待（5s）→ 超时 `cancel` 兜底（cancel 语义覆盖两种形态——优雅等待不保证收口，5s 上限后强制终止；offset 已逐批持久化，重启安全）。
+停机 LIFO（`shutdown_app_state` 六步）：`_shutdown_channels`（先于公共池——runner 消费共享 HTTP client）→ 后台任务 drain（`background_task_manager.shutdown`——fire-and-forget 在途任务先于池关闭排空）→ `pool_manager.stop()` → `close_database()` → `shutdown_shared_thread_pool()`。通道停机链（telegram / QQ / 企微 / 抖音 / GUI 微信 / SmsForwarder / WhatsApp 逐通道一致）：`request_stop()`（优雅——轮询态在途长轮询最多再等一个窗口；退避态的退避睡眠最长 `backoff_max_seconds`（默认 60s）：Telegram 的不可被 request_stop 中断，企微 / 抖音 / GUI 微信的可被停机即时打断）→ bounded 等待（`SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`，默认 5s）→ 超时 `cancel` 兜底（cancel 语义覆盖两种形态——优雅等待不保证收口，等待上限（默认 5s）后强制终止；offset 已逐批持久化，重启安全）。
 
 ## 人格语义（锁定决策）
 
@@ -878,7 +878,7 @@ IDLE → CONNECTING（wss 握手）→ 订阅（aibot_subscribe：BotID + Secret
 | 心跳 | 应用层 `{"cmd": "ping"}` 按 `WECOM_HEARTBEAT_INTERVAL_SECONDS`（默认 30s，官方建议值）发送；单次应答超时 `WECOM_HEARTBEAT_TIMEOUT_SECONDS`（默认 10s）即关闭连接交 supervisor 重连——半死连接不会继续吞消息 |
 | 重连 | `WECOM_BACKOFF_BASE_SECONDS × 2^(n-1)` 指数增长、`WECOM_BACKOFF_MAX_SECONDS` 封顶、叠加 `WECOM_BACKOFF_JITTER_RATIO` 比例抖动（默认 0.3）；成功订阅即复位计数。退避等待可被停机请求即时打断 |
 | 被踢下线 | 收到 `disconnected_event` 记 WARNING、置 KICKED 并停止重连（继续重连会与新连接反复互踢——官方建议主备切换而非多活） |
-| 优雅停机 | runner 停机三步：`request_stop()` 只停止接单（后续回调不入队、不去重、不登记回复上下文）→ 在途回复有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s——此窗口内连接与收帧循环仍在服务应答，回复可完成整个发送）→ 才请求客户端停机并关闭 WebSocket；未开始的消息丢弃并计数（队列里的与刚被取走、尚未开始处理的——合计一条 WARNING 点名条数，收尾读数另有一条 INFO）；supervisor 先结束（被踢 / 订阅被拒 / 失败——无论在停机请求之前还是收尾期间）时不再等待、worker 立即收口且异常原样上抛；app 停机路径 bounded 等待 5s，超时 `cancel` 兜底 |
+| 优雅停机 | runner 停机三步：`request_stop()` 只停止接单（后续回调不入队、不去重、不登记回复上下文）→ 在途回复有界做完（上限 `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`，默认 3s——此窗口内连接与收帧循环仍在服务应答，回复可完成整个发送）→ 才请求客户端停机并关闭 WebSocket；未开始的消息丢弃并计数（队列里的与刚被取走、尚未开始处理的——合计一条 WARNING 点名条数，收尾读数另有一条 INFO）；supervisor 先结束（被踢 / 订阅被拒 / 失败——无论在停机请求之前还是收尾期间）时不再等待、worker 立即收口且异常原样上抛；app 停机路径 bounded 等待（`SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`，默认 5s），超时 `cancel` 兜底 |
 | 观测 | 连接建立 / 订阅成功 / 就绪 / 断开退避 / 被踢 / 停机均落日志（含 endpoint、BotID、连续失败次数、退避秒数）；`state` / `reconnect_attempt` 暴露状态机读数 |
 
 命令应答关联：订阅 / 心跳 / 推送等主动命令生成独立 `req_id` 并在在途表登记；
