@@ -1073,8 +1073,8 @@ llm:
       base_url: http://127.0.0.1:8002/v1
       api_key_env: ""
       model: bge-m3
-      max_context_length: 16384
-      max_input_tokens: 12288
+      max_context_length: 32768
+      max_input_tokens: 16384
       max_output_tokens: 4096
       roles: [embed]
   role_bindings:
@@ -1163,7 +1163,7 @@ llm:
       api_key_env: ""
       model: glm-5.3
       max_context_length: 32768
-      max_input_tokens: 12288
+      max_input_tokens: 16384
       max_output_tokens: 8192
       roles: [chat]
       default_params:

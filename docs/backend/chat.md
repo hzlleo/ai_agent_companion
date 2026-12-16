@@ -106,7 +106,7 @@
 核心记忆块（⑨）的渲染语义（`render_core_memory_block`）：块记录由
 `CoreMemoryService.list_blocks` 提供（固定四块序），**仅非空块**进入注入；
 每块渲染为 `### 块名称` 标题行 + 正文，锁定块标题追加「（锁定）」标识，块间
-空行分隔，累计字符（含标题 / 换行 / 分隔）≤ 2400（键
+空行分隔，累计字符（含标题 / 换行 / 分隔）≤ 8192（键
 `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS`）——预算不足时截断当前块正文
 并停止追加后续块（块序即优先级）。四块全空时整块跳过。块文本模板
 （`CORE_MEMORY_BLOCK_TEMPLATE`）属 prompt Unit 文件 byte-lock 面（版本常量
@@ -456,7 +456,7 @@ COMPLIANCE_MAX_RETRIES=1
 |---|---|---|
 | `COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS` | `2000` | 长期指令块注入总字符上限（含列表符号与换行——渲染面截断） |
 | `COMPOSE_BLOCK_FACTS_MAX_CHARS` | `1500` | 人物事实块注入总字符上限（含类别标签与行符号——读取面裁剪） |
-| `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS` | `2400` | 核心记忆块注入总字符上限（含标题与分隔——渲染面截断） |
+| `COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS` | `8192` | 核心记忆块注入总字符上限（含标题与分隔——渲染面截断） |
 | `COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS` | `1200` | 关系进展块注入总字符上限（含标题与行符号——渲染面截断） |
 | `COMPOSE_BLOCK_SKILLS_MAX_CHARS` | `2000` | 相关技能块注入总字符上限（含标题与分隔——渲染面截断） |
 
@@ -465,7 +465,7 @@ COMPLIANCE_MAX_RETRIES=1
 ```
 COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS=2000
 COMPOSE_BLOCK_FACTS_MAX_CHARS=1500
-COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS=2400
+COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS=8192
 COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS=1200
 COMPOSE_BLOCK_SKILLS_MAX_CHARS=2000
 ```

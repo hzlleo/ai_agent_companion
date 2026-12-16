@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12466,
-    "raises": 941,
+    "asserts": 12469,
+    "raises": 943,
     "files": 260
   },
   "files": {
@@ -248,9 +248,9 @@
       "digest": "606b32685f2bd7578a20f08493e9018bfd97dde796d167e36381d7b2f61ae19f"
     },
     "backend/src/tests/unit/test_chat_service.py": {
-      "asserts": 158,
+      "asserts": 159,
       "raises": 7,
-      "digest": "46526c5c55767987112b5358ba3e1cddf01a21d87db4da490e48479aca0fe0db"
+      "digest": "b113886322352fe00a7cb6ede4b392a023a4b8f9383df6905896694d3c821b98"
     },
     "backend/src/tests/unit/test_chat_skills.py": {
       "asserts": 20,
@@ -333,9 +333,9 @@
       "digest": "68d2a49c865ad963c54c337d5a4aceb56a8e80e222c33fbfcee3aeb991df4a2f"
     },
     "backend/src/tests/unit/test_config_model_entry.py": {
-      "asserts": 130,
-      "raises": 35,
-      "digest": "da18eeb13b6b8ea9a3fb73bd9d90687657bed537cd8fb780955c2ccad383eb21"
+      "asserts": 132,
+      "raises": 37,
+      "digest": "121cb9d14f98d6f5f061fb70b2956d7a305bfcaa37763f8f5e5b6935b6d3eca0"
     },
     "backend/src/tests/unit/test_config_model_resolver.py": {
       "asserts": 35,
@@ -355,7 +355,7 @@
     "backend/src/tests/unit/test_config_settings.py": {
       "asserts": 114,
       "raises": 9,
-      "digest": "dcde629ad670aa9d33f1b51b197c5ff38d6a5be1a3ee729f4df5c03ef5692882"
+      "digest": "3bff933a0b4df00f947e034a5e15cf845ee092c2190f98ead4a042098fd6adbb"
     },
     "backend/src/tests/unit/test_config_validation_reason.py": {
       "asserts": 30,
@@ -365,7 +365,7 @@
     "backend/src/tests/unit/test_config_wizard.py": {
       "asserts": 637,
       "raises": 23,
-      "digest": "b3a9c390d3e9ae8a92ee73f00ad9ea2bd2ae04fe1b1b25097c0f42d8c156949d"
+      "digest": "f3e8c92293ca15c44d9c30a45895f9e18a531a79840e9207ae49aede143b9304"
     },
     "backend/src/tests/unit/test_conftest_env_hardening.py": {
       "asserts": 16,
@@ -645,7 +645,7 @@
     "backend/src/tests/unit/test_llm_limits.py": {
       "asserts": 101,
       "raises": 1,
-      "digest": "10985c796192a3e95b5e66c479bdb47cef803d9581a08e9f8167199531692b5e"
+      "digest": "4d87a5340f59a91032de1460d7a28bc45544e9f55c602006b1b5bed18bd542fc"
     },
     "backend/src/tests/unit/test_llm_logprobs.py": {
       "asserts": 74,
