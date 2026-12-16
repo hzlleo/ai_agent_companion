@@ -46,7 +46,7 @@ The shutdown chain still waits on four numbers written in code: the channel runn
 
 **Generated, never hand-edited.** `backend/.env.example`; the generated table of `docs/backend/config.md`.
 
-**Documents.** `docs/backend/config.md` (its hand-written paragraph); `docs/backend/duty.md`; `docs/backend/channels.md`; `docs/backend/core.md`; `docs/plans/hardcoded-limits-verdicts.md` (the one count of M15).
+**Documents.** `docs/backend/config.md` (its hand-written paragraph); `docs/backend/duty.md`; `docs/backend/channels.md`; `docs/backend/core.md`; `docs/backend/chat.md`; `docs/plans/hardcoded-limits-verdicts.md` (the one count of M15).
 
 **Tests.** `test_config_settings.py`; `test_duty_settings.py`; `test_app_main.py`; `test_app_channels_lifespan.py`; `test_scheduler.py`; `test_scheduler_once.py`; `test_core_background_tasks.py`; `tests/integration/test_core_wiring.py`; a test file that fails to import.
 
@@ -93,14 +93,14 @@ The shutdown chain still waits on four numbers written in code: the channel runn
 | S1 | `test_the_scheduler_requires_its_drain_timeout` | constructing without `drain_timeout_seconds` raises `TypeError` |
 | S2 | `test_shutdown_requires_its_timeout` | calling `shutdown()` without `timeout` raises `TypeError` |
 
-**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices.
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the measured one (§6); two rows differ from the list first written here, as the last paragraph of §6 says.
 
 | # | mutation | must turn red |
 |---|---|---|
-| 1 | the channel wait reads a literal 5.0 again | W2, V1 |
+| 1 | the channel wait reads a literal 5.0 again | W2 |
 | 2 | the scheduler wait reads a literal 10.0 again | W4 |
 | 3 | the background drain reads a literal 10.0 again | W1 |
-| 4 | the app constructs the scheduler without its drain | W3 |
+| 4 | the app passes a literal for the scheduler's drain instead of the key | W3 |
 | 5 | the scheduler's constructor default is restored | S1 |
 | 6 | `shutdown`'s default is restored | S2 |
 | 7 | the worker-drain check is gone | V1 |
@@ -115,4 +115,18 @@ The shutdown chain still waits on four numbers written in code: the channel runn
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `b8e557d` (`/tmp/opencode/s3-probe/probe_pre.log`).
+**Status.** Delivered on `2095f5c`; the review rounds are not begun. Measured before the fix on `b8e557d` (`/tmp/opencode/s3-probe/probe_pre.log`).
+
+**The delivery.** One implementer (deep-low); its report is kept in `.omo/handoff/s3/impl-report.md`. Nineteen files — five source, two generated, six documents, seven test files — one of them outside §3 as the book first listed it: `docs/backend/chat.md`, which §1.7 names and §3 did not; §3 now lists it. It confirmed the expected values of §4.1 by a command of its own — the four defaults and their env keys, the two checks at their boundaries — and found no discrepancy. It answered the question the brief asked: the shutdown path reads the keys through `_shutdown_settings(app)`, the expression the lifespan already uses, so no new global was added and the two traced wrappers in a lifespan test outside the whitelist kept working. It declared every assertion it changed — the three coupled tests and seventeen scheduler constructions — and where each behaviour is pinned now. Its gates: `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `conftest-env` (257 keys), `docs-truth`, `doc-counts`, `surface-check`, the nine touched test files — 131 passed; the sync-test ratchet and the root `gates`, both exit 0.
+
+**The intake.** The source diffs read against §2: the four fields (`config/models.py:253`, `:261`, `:269`, `:889`), the aggregate check (`:1900`, its condition at `:1921`) naming both keys and carrying the values; the two signatures made required (`scheduler.py:197`, `core/background_tasks.py:163`); the three constants gone and the three waits reading the keys (`app/main.py:404`, `:1309`, `:1646`), the check of PR #65 comparing the two keys (`:653`), the scheduler constructed with both keys (`:1446`). One line was corrected before the commit: the module docstring's usage example still showed `shutdown(timeout=10.0)` — a literal in prose where the app reads a key; it now shows the key's expression (`background_tasks.py:34`). The test diffs removed three assertion-level lines and re-formed seventeen scheduler constructions — each matched to a line of the report.
+
+**Where the delivered code stands**, on `2095f5c`: `config/models.py` — the three server keys at `:253`, `:261`, `:269`, the scheduler's drain at `:889`, the check at `:1900` (its condition `:1921`); `app/main.py` — the helper at `:371`, the drain at `:404`, the worker-drain check at `:653`, the channels wait at `:1309`, the scheduler's construction at `:1446`, the scheduler wait at `:1646`; `scheduler.py:197`; `core/background_tasks.py:163`; `backend/src/conftest.py:59-61`, `:301`.
+
+**The cases.** Eleven: `test_config_settings.py:266` (D1), `:296` (D3), `:318` (V2); `test_duty_settings.py:98` (D2); `test_app_channels_lifespan.py:327` (V1, reworked), `:390` (W2, reworked); `test_app_main.py:103` (W1, reworked), `:227` (W3), `:244` (W4); `test_scheduler.py:353` (S1); `test_core_background_tasks.py:223` (S2).
+
+**Verified by the main agent on the delivered tree** (`/tmp/opencode/s3-probe/gatesC/`): `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `docs-truth`, `doc-counts`, `conftest-env` (257 keys); the nine test files — 131 passed (`nine.log`); the whole suite with coverage — 4558 passed, 24 groups (`coverage.log`; main: 4550); the hash-roots closed set — 934 files; the assertion baseline refreshed to 260 files, asserts 12524 and raises 948 (was 12501 and 943); the root `gates` exit 0. The commit holds 20 files, 491 insertions and 102 deletions.
+
+**Measured after the fix** (`probe_post.py`, `probe_post.log`): `ServerConfig` nine fields and `SchedulerSettings` two; the defaults 5.0 / 10.0 / 10.0 and 5.0, each reading its env key; both parameters required and the four constants gone from their modules; the defaults pass both checks (3.0 below 5.0; 10.0 covering 1.0 + 5.0); the scheduler's wait refused at 5.9 with both keys named and the values carried, 6.0 constructed; the worst case of the chain computed from the keys — 25, 35 and 55 seconds — as before. One mechanism recorded: the aggregate's default sub-configs are built at import, so a value set in the environment after the import does not reach the check through `Settings()` alone — the cases build the sub-configs explicitly, and a deployment's environment and env file are read before the first construction.
+
+**The matrix.** `.omo/handoff/s3/rows_s3.py` through the executor of the earlier slices (`build_s3.py`, the sandbox `/tmp/opencode/s3`). Baseline, no mutation: 119 passed. One run (`/tmp/opencode/s3-probe/matrix-run1.log`): eight rows consistent, one red each. Two rows differ from the list first written in §4.3: row 1 names W2 only — the check V1 exercises compares the keys and stays green when the wait reads a literal; and row 4 is the app passing a literal for the drain rather than constructing without it — the parameter is required, and omitting it raises, which is not a silent failure.
