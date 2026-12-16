@@ -616,7 +616,7 @@ def render_core_memory_block(
 
     Args:
         blocks: 核心记忆块记录（服务层按固定块序返回——调用方保证顺序）。
-        max_chars: 总字符预算（含标题与分隔；缺省 2400）。
+        max_chars: 总字符预算（含标题与分隔；缺省 8192）。
 
     Returns:
         核心记忆块文本；无内容或预算容不下任何标题时返回空串。

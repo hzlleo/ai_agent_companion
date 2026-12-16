@@ -850,7 +850,7 @@ delete 修订的语句，块删除时由 `ON DELETE CASCADE` 随块清理。仅�
 工具循环结束即复位。
 
 **compose 注入面**：非空块按固定块序渲染【自我认知】块（`### 块名称` + 正文；
-锁定块标题追加「（锁定）」），总字符 2400 帽
+锁定块标题追加「（锁定）」），总字符 8192 帽
 （`COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS`，常量
 `CORE_MEMORY_COMPOSE_MAX_CHARS` 迁至 `packages.harness.llm.limits`，
 超出即截断停止）；链位置在【关于对方】之后、【相关技能】之前（见

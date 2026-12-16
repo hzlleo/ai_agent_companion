@@ -2405,7 +2405,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 12288\n"
+            "      max_input_tokens: 16384\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
@@ -2774,7 +2774,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 12288\n"
+            "      max_input_tokens: 16384\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
@@ -3252,7 +3252,7 @@ class TestBackFillModelLimits:
     async def test_back_fill_asks_plainly_when_the_endpoint_does_not_report(
         self, tmp_path: Path
     ) -> None:
-        """端点未报告：上下文字段恰好问一次、键入 16384 写入（无预填值提供）。"""
+        """端点未报告：上下文字段恰好问一次、键入 32768 写入（无预填值提供）。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -3262,7 +3262,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 12288\n"
+            "      max_input_tokens: 16384\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
@@ -3273,13 +3273,13 @@ class TestBackFillModelLimits:
             non_interactive=False,
             dry_run=False,
             input_fn=_read,
-            answers={"night.max_context_length": "16384"},
+            answers={"night.max_context_length": "32768"},
             probe=_no_report,
         )
         assert report.ok is True
         assert report.written is True
         doc = yaml.safe_load(config.read_text(encoding="utf-8"))
-        assert doc["llm"]["models"][0]["max_context_length"] == 16384
+        assert doc["llm"]["models"][0]["max_context_length"] == 32768
         context_prompts = [p for p in prompts if "max_context_length" in p]
         assert len(context_prompts) == 1
 
@@ -3414,8 +3414,8 @@ class TestBackFillModelLimits:
                 "pri.max_context_length": "",
                 "pri.max_input_tokens": "24576",
                 "pri.max_output_tokens": "8192",
-                "sec.max_context_length": "16384",
-                "sec.max_input_tokens": "14336",
+                "sec.max_context_length": "32768",
+                "sec.max_input_tokens": "16384",
                 "sec.max_output_tokens": "2048",
             },
             probe=probe,
@@ -3751,7 +3751,7 @@ class TestBackFillModelLimits:
     async def test_back_fill_asks_again_when_the_prefill_breaks_the_sum(
         self, tmp_path: Path
     ) -> None:
-        """预填 16384 与键入 I/O 触发和式违规：整条目重询、第二轮预填再次提供、写盘。"""
+        """预填 32768 与键入 I/O 触发和式违规：整条目重询、第二轮预填再次提供、写盘。"""
         from packages.harness.config.wizard_limits import back_fill_model_limits
 
         config = tmp_path / "config.yaml"
@@ -3788,11 +3788,11 @@ class TestBackFillModelLimits:
                 {},
                 {
                     "night.max_context_length": ["", ""],
-                    "night.max_input_tokens": ["32768", "12288"],
+                    "night.max_input_tokens": ["32768", "16384"],
                     "night.max_output_tokens": ["1024", "1024"],
                 },
             ),
-            probe=_reports(16384),
+            probe=_reports(32768),
         )
         assert report.ok is True
         assert report.written is True
@@ -3802,10 +3802,10 @@ class TestBackFillModelLimits:
             entry["max_context_length"],
             entry["max_input_tokens"],
             entry["max_output_tokens"],
-        ) == (16384, 12288, 1024)
+        ) == (32768, 16384, 1024)
         context_prompts = [p for p in prompts if "max_context_length" in p]
         assert len(context_prompts) == 2
-        assert "16384" in context_prompts[1]
+        assert "32768" in context_prompts[1]
 
     async def test_back_fill_reasks_an_empty_answer_when_nothing_is_reported(
         self, tmp_path: Path
@@ -3851,7 +3851,7 @@ class TestBackFillModelLimits:
     ) -> None:
         """预填只服务上下文长度：缺输出上限的条目空串应答不取预填、问满三轮中止。
 
-        输入上限取得足够大（12288，高于组装地板）——被误当作预填的 32768
+        输入上限取得足够大（16384，高于组装地板）——被误当作预填的 32768
         也能通过条目校验，中止只能来自「该字段没有预填」本身。
         """
         from packages.harness.config.wizard_limits import back_fill_model_limits
@@ -3864,7 +3864,7 @@ class TestBackFillModelLimits:
             "      base_url: http://solo/v1\n"
             "      model: sm\n"
             "      max_context_length: 131072\n"
-            "      max_input_tokens: 12288\n"
+            "      max_input_tokens: 16384\n"
             "      roles: [chat]\n",
             encoding="utf-8",
         )
@@ -3939,7 +3939,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 12288\n"
+            "      max_input_tokens: 16384\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",
@@ -4070,7 +4070,7 @@ class TestBackFillModelLimits:
             "    - name: night\n"
             "      base_url: http://n/v1\n"
             "      model: mn\n"
-            "      max_input_tokens: 12288\n"
+            "      max_input_tokens: 16384\n"
             "      max_output_tokens: 1024\n"
             "      roles: [chat]\n",
             encoding="utf-8",

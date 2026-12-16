@@ -150,7 +150,7 @@ async def test_compose_block_settings_defaults_env_and_bounds(monkeypatch: pytes
     settings = ComposeBlockSettings()
     assert settings.directives_max_chars == 2000
     assert settings.facts_max_chars == 1500
-    assert settings.core_memory_max_chars == 2400
+    assert settings.core_memory_max_chars == 8192
     assert settings.relationship_max_chars == 1200
     assert settings.skills_max_chars == 2000
 
@@ -173,9 +173,9 @@ async def test_compose_block_settings_defaults_env_and_bounds(monkeypatch: pytes
 
 
 async def test_chat_compose_floor_follows_the_block_settings() -> None:
-    """组装地板：缺省 9702（配置实例同值）；核心记忆帽 4400 时 11702；两份地板的进出裁决一致。"""
-    assert chat_compose_floor() == 9702
-    assert chat_compose_floor(ComposeBlockSettings()) == 9702
+    """组装地板：缺省 15494（配置实例同值）；核心记忆帽 4400 时 11702；两份地板的进出裁决一致。"""
+    assert chat_compose_floor() == 15494
+    assert chat_compose_floor(ComposeBlockSettings()) == 15494
     raised = ComposeBlockSettings(core_memory_max_chars=4400)
     assert chat_compose_floor(raised) == 11702
     assert affords_chat_compose(chat_compose_floor()) is False
@@ -269,7 +269,7 @@ def _brim_skills() -> list[SkillRecordDTO]:
 
 
 async def test_chat_compose_constants_match_the_chat_composition() -> None:
-    """五个字符帽常量之和构成地板的注入块份额；四个固定模板估算 602；满块组装 9665 token 落在地板之下。"""
+    """五个字符帽常量之和构成地板的注入块份额；四个固定模板估算 602；满块组装 15311 token 落在地板之下。"""
     assert chat_compose_floor() - CHAT_FIXED_TEMPLATE_TOKENS == (
         DIRECTIVES_MAX_CHARS
         + FACT_COMPOSE_MAX_CHARS
@@ -307,8 +307,8 @@ async def test_chat_compose_constants_match_the_chat_composition() -> None:
         relationship=_brim_relationship(),
         skills=_brim_skills(),
     )
-    assert full.estimated_system_tokens == 9665
-    assert len(full.system_prompt) == 9948
+    assert full.estimated_system_tokens == 15311
+    assert len(full.system_prompt) == 15605
     assert full.estimated_system_tokens < chat_compose_floor()
 
 

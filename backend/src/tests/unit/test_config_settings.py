@@ -445,7 +445,7 @@ async def test_the_block_keys_are_registered_and_claimed() -> None:
     defaults = {field.key: field.default for field in parse_env_template(wizard_paths.ENV_EXAMPLE)}
     assert defaults["COMPOSE_BLOCK_DIRECTIVES_MAX_CHARS"] == "2000"
     assert defaults["COMPOSE_BLOCK_FACTS_MAX_CHARS"] == "1500"
-    assert defaults["COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS"] == "2400"
+    assert defaults["COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS"] == "8192"
     assert defaults["COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS"] == "1200"
     assert defaults["COMPOSE_BLOCK_SKILLS_MAX_CHARS"] == "2000"
     assert any(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from packages.harness.config.loader import parse_llm_config_section
 from packages.harness.config.model_entry import (
     SUPPORTED_MODEL_ROLES,
     LlmModelEntry,
@@ -908,7 +909,7 @@ async def test_llm_model_entry_refuses_credentials_in_any_shape(base_url: str) -
 
 
 async def test_the_chat_rule_follows_the_block_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """容器规则随 COMPOSE_BLOCK_ env 变化：核心记忆帽 4400 时 9703 被拒且消息携带 11702、11703 通过；帽回缺省时 9703 通过。"""
+    """容器规则随 COMPOSE_BLOCK_ env 变化：核心记忆帽 4400 时 9703 被拒且消息携带 11702、11703 通过；帽回缺省时恰在缺省地板的输入帽被拒、地板加一通过。"""
     monkeypatch.setenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS", "4400")
     with pytest.raises(ValidationError) as exc_info:
         LlmConfig(models=[_chat_entry_named("raised-floor", 9703)], role_bindings={})
@@ -918,8 +919,10 @@ async def test_the_chat_rule_follows_the_block_settings(monkeypatch: pytest.Monk
     assert parsed.models[0].max_input_tokens == 11703
 
     monkeypatch.delenv("COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS")
-    default = LlmConfig(models=[_chat_entry_named("default-above", 9703)], role_bindings={})
-    assert default.models[0].max_input_tokens == 9703
+    with pytest.raises(ValidationError):
+        LlmConfig(models=[_chat_entry_named("default-at-floor", chat_compose_floor())], role_bindings={})
+    default = LlmConfig(models=[_chat_entry_named("default-above", chat_compose_floor() + 1)], role_bindings={})
+    assert default.models[0].max_input_tokens == chat_compose_floor() + 1
 
 
 async def test_a_refused_block_cap_is_refused_where_it_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -932,3 +935,28 @@ async def test_a_refused_block_cap_is_refused_where_it_is_read(monkeypatch: pyte
             error["loc"] == ("core_memory_max_chars",)
             for error in exc_info.value.errors()
         )
+
+
+async def test_a_chat_entry_with_a_small_input_cap_is_refused_under_the_default_floor() -> None:
+    """加载拒绝：缺省地板下 12288 输入帽的 chat 条目按 CONFIG_INVALID 拒绝且消息携带地板。"""
+    with pytest.raises(BusinessException) as exc_info:
+        parse_llm_config_section(
+            {
+                "llm": {
+                    "models": [
+                        {
+                            "name": "small-chat",
+                            "base_url": "http://h/v1",
+                            "model": "m",
+                            "max_context_length": 131072,
+                            "max_input_tokens": 12288,
+                            "max_output_tokens": 8192,
+                            "roles": ["chat"],
+                        }
+                    ]
+                }
+            },
+            source="config.yaml",
+        )
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    assert str(chat_compose_floor()) in exc_info.value.message

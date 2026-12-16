@@ -92,9 +92,10 @@ DIRECTIVES_MAX_CHARS: Final[int] = 2000
 FACT_COMPOSE_MAX_CHARS: Final[int] = 1500
 
 #: 核心记忆块（【自我认知】）的 compose 注入总字符上限（含标题与分隔——
-#: ``packages.harness.chat.prompts.render_core_memory_block`` 截断）。数值
-#: 在此声明的理由同上。
-CORE_MEMORY_COMPOSE_MAX_CHARS: Final[int] = 2400
+#: ``packages.harness.chat.prompts.render_core_memory_block`` 截断）。取
+#: 8192：固定块序四块满载（每块正文 2000 字符、标题带锁定标识）时渲染
+#: worst case 8057 字符，缺省帽须容其全量注入——数值在此声明的理由同上。
+CORE_MEMORY_COMPOSE_MAX_CHARS: Final[int] = 8192
 
 #: 关系进展块（【关系进展】）的 compose 注入总字符上限（含标题与行符号——
 #: ``packages.harness.chat.prompts.render_relationship_block`` 截断）。数值

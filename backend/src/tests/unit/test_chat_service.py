@@ -67,6 +67,7 @@ from packages.harness.persona.chara_card import (
 )
 from packages.harness.persona.core_memory import CoreMemoryService
 from packages.harness.persona.core_memory_models import (
+    CORE_BLOCK_ORDER,
     CoreBlockKey,
     CoreMemoryActor,
     CoreMemoryBlockDTO,
@@ -812,7 +813,7 @@ def _evented_relationship_summary() -> RelationshipSummaryModel:
 
 
 async def test_compose_core_memory_block_follows_the_block_settings() -> None:
-    """核心记忆帽：缺省 2400 首块全文、次块正文 380；帽 4400 两块全文。"""
+    """核心记忆帽：缺省 8192 两块全文；帽 2400 首块全文、次块正文 380。"""
     state = await _make_state()
     blocks = [
         _core_block(CoreBlockKey.SELF_IDENTITY, "甲" * 2000),
@@ -820,17 +821,27 @@ async def test_compose_core_memory_block_follows_the_block_settings() -> None:
     ]
     default = compose_messages(state, core_memory=blocks, wrap_current_message=False)
     assert "甲" * 2000 in default.system_prompt
-    assert "乙" * 380 in default.system_prompt
-    assert "乙" * 381 not in default.system_prompt
+    assert "乙" * 2000 in default.system_prompt
 
-    raised = compose_messages(
+    capped = compose_messages(
         state,
         core_memory=blocks,
-        block_settings=ComposeBlockSettings(core_memory_max_chars=4400),
+        block_settings=ComposeBlockSettings(core_memory_max_chars=2400),
         wrap_current_message=False,
     )
-    assert "甲" * 2000 in raised.system_prompt
-    assert "乙" * 2000 in raised.system_prompt
+    assert "甲" * 2000 in capped.system_prompt
+    assert "乙" * 380 in capped.system_prompt
+    assert "乙" * 381 not in capped.system_prompt
+
+
+async def test_four_full_blocks_fit_under_the_default_cap() -> None:
+    """缺省帽下固定块序四块满载：四块正文（各 2000 字符）全部注入 system 提示。"""
+    state = await _make_state()
+    bodies = ["甲" * 2000, "乙" * 2000, "丙" * 2000, "丁" * 2000]
+    blocks = [_core_block(key, body) for key, body in zip(CORE_BLOCK_ORDER, bodies, strict=True)]
+    full = compose_messages(state, core_memory=blocks, wrap_current_message=False)
+    for body in bodies:
+        assert body in full.system_prompt
 
 
 async def test_compose_directives_block_follows_the_block_settings() -> None:
@@ -931,7 +942,7 @@ async def test_reply_hands_its_block_settings_to_the_composition(
     reply_env: tuple[ChatSessionService, PersonaRecordDTO, AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """reply 组装帽跟随服务自己的配置：缺省环境下构造参数把帽抬到 4400 时两块全文；环境值取 4400 时不带参数的服务组装出相同 system 提示。"""
+    """reply 组装帽跟随服务自己的配置：缺省环境下构造参数把帽设为 4400 时两块全文；环境值取 4400 时不带参数的服务组装出相同 system 提示。"""
     session_service, persona, db_session = reply_env
     core_service = CoreMemoryService()
     async with bind_persona_context(persona.id):
