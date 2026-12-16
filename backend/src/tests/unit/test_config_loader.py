@@ -317,6 +317,47 @@ async def test_reset_clears_the_default_endpoint(
         assert resolver.resolve_optional(role) is None
 
 
+async def test_a_registry_entry_named_like_the_fallback_keeps_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """注册表条目占用兜底条目名：兜底不追加，按名查到的是注册表条目。"""
+    _set_default_endpoint_env(monkeypatch)
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {
+                "models": [
+                    _model_entry_raw("llm-default-endpoint", roles=["chat"], model="m1")
+                ]
+            }
+        },
+    )
+    load_config_yaml(config_dir=tmp_path)
+    resolver = get_model_resolver()
+    assert [entry.name for entry in resolver.models] == ["llm-default-endpoint"]
+    entry = resolver.get("llm-default-endpoint")
+    assert entry is not None
+    assert entry.model == "m1"
+
+
+async def test_a_missing_config_file_wires_the_intimate_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无 config.yaml + 默认端点配置齐全：传入的亲密通道配置随兜底条目一并写入。"""
+    _set_default_endpoint_env(monkeypatch)
+    reset_config_runtime_state()
+    load_config_yaml(
+        config_dir=tmp_path,
+        intimate_config=IntimateChannelConfig(
+            enabled=True, base_url="http://i/v1", api_key=SecretStr("k"), model="im"
+        ),
+    )
+    resolver = get_model_resolver()
+    assert resolver.resolve("chat").name == "llm-default-endpoint"
+    assert resolver.intimate_config is not None
+    assert resolver.resolve_route_target(INTIMATE_TARGET_ROLE) is not None
+
+
 async def test_load_config_yaml_malformed_yaml_raises(tmp_path: Path) -> None:
     """YAML 语法错误 → CONFIG_INVALID fail loud。"""
     _write_config(tmp_path, yaml_text="llm: [unclosed")

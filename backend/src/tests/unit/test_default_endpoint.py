@@ -4,31 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from packages.harness.config.models import LlmEndpointConfig
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.default_endpoint import (
     DEFAULT_ENDPOINT_ENTRY_NAME,
     build_default_endpoint_entry,
 )
 from packages.harness.llm.limits import chat_compose_floor
-
-
-def _endpoint(
-    *,
-    base_url: str = "http://127.0.0.1:9/v1",
-    model: str = "test-model",
-    max_context_length: int | None = 32768,
-    max_input_tokens: int | None = 30720,
-    max_output_tokens: int | None = 2048,
-) -> LlmEndpointConfig:
-    """构造默认端点配置（五必填项齐全为基底；显式参数覆盖环境值）。"""
-    return LlmEndpointConfig(
-        base_url=base_url,
-        model=model,
-        max_context_length=max_context_length,
-        max_input_tokens=max_input_tokens,
-        max_output_tokens=max_output_tokens,
-    )
+from tests.unit.test_config_settings import _endpoint
 
 
 async def test_build_default_endpoint_entry_builds_a_five_role_entry() -> None:

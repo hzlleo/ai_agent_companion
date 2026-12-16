@@ -338,23 +338,26 @@ async def test_default_endpoint_base_url_refuses_userinfo_and_non_http_urls() ->
         LlmEndpointConfig(base_url="  http://127.0.0.1:9/v1  ").base_url
         == "http://127.0.0.1:9/v1"
     )
-    refused = [
-        "https://user:password@api.example.com/v1",
-        "ftp://api.example.com/v1",
-        "https://",
-        "not a url at all",
-    ]
-    for value in refused:
+    refused = {
+        "https://alice:s3cret@api.example.com/v1": ("alice", "s3cret", "api.example.com"),
+        "ftp://api.example.com/v1": ("ftp", "api.example.com"),
+        "https://": (),
+        "not a url at all": ("not a url",),
+    }
+    for value, parts in refused.items():
         with pytest.raises(ValidationError) as exc_info:
             LlmEndpointConfig(base_url=value)
         rendered = "".join(
             str(error["msg"]) for error in exc_info.value.errors(include_url=False)
         )
         assert value not in rendered
+        for part in parts:
+            assert part not in rendered
 
 
 async def test_default_endpoint_is_configured_needs_the_url_the_model_and_the_limits() -> None:
-    """六项齐全 = 已配置；缺任一项即 missing_env_keys 按固定顺序点名对应键。"""
+    """五项必填齐全 = 已配置（`LLM_API_KEY` 不在必填之列）；缺任一必填项即
+    missing_env_keys 按固定顺序点名对应键。"""
     complete = _endpoint()
     assert complete.is_configured is True
     assert complete.missing_env_keys == ()

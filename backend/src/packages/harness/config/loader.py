@@ -73,6 +73,7 @@ from packages.harness.config.validation_reason import (
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging import setup_logging
 from packages.harness.llm.default_endpoint import (
+    DEFAULT_ENDPOINT_ENTRY_NAME,
     build_default_endpoint_entry,
     build_runtime_endpoint_config,
     is_partially_configured,
@@ -326,7 +327,8 @@ def load_config_yaml(
     状态（策略 + 内置亲密通道；配置齐全的默认端点 env 面在此追加兜底
     条目 ``llm-default-endpoint``——只承接注册表未绑定的角色）、记录
     多模态回退链。文件缺失为合法状态：默认端点配置齐全时以空注册表 +
-    兜底条目重建解析器，否则解析器保持原样。读取与结构检查、``llm`` 段
+    兜底条目重建解析器（亲密通道配置同样写入），否则解析器保持原样。
+    读取与结构检查、``llm`` 段
     解析分别委托给 :func:`load_config_structures` /
     :func:`parse_llm_config_section`（两者均零全局状态）；本函数只保留
     文件缺失分支、未知顶层键告警与运行时写回。
@@ -355,13 +357,21 @@ def load_config_yaml(
         # 首次部署（尚无 config.yaml）时经本路径创建该文件。
         _loaded_config_yaml_path = yaml_path
         # 无注册表文件的部署以默认端点 env 面兜底：配置齐全即以空注册表
-        # + 兜底条目重建解析器；未配置 / 半配置时解析器保持原样。
+        # + 兜底条目重建解析器（亲密通道配置随之写入，与有文件时同一
+        # 形态）；未配置 / 半配置时解析器保持原样。
         endpoint_config = build_runtime_endpoint_config()
         if is_partially_configured(endpoint_config):
             log_incomplete_default_endpoint_once(endpoint_config)
         default_entry = build_default_endpoint_entry(endpoint_config)
         if default_entry is not None:
-            rebuild_model_resolver([default_entry], {}, route_policies=())
+            rebuild_model_resolver(
+                [default_entry],
+                {},
+                route_policies=(),
+                intimate_config=(
+                    intimate_config if intimate_config is not None else IntimateChannelConfig()
+                ),
+            )
         return runtime_llm_config
 
     data = load_config_structures(yaml_path)
@@ -402,10 +412,12 @@ def _rebuild_runtime_resolver(
     默认端点 env 面配置齐全时构建兜底条目 ``llm-default-endpoint``，追加
     在注册表条目之后交给解析器——解析器先绑定显式角色绑定、再按条目顺序
     接受角色声明（先注册者胜出），兜底条目因此只承接注册表未绑定的角色，
-    注册表自己的条目与绑定恒优先；半配置只告警一次、视为未配置。
+    注册表自己的条目与绑定恒优先；半配置只告警一次、视为未配置；注册表
+    里已有条目占用兜底条目名时不追加兜底（告警一次）。
     策略声明的源 / 目标角色不属于五角色面，重建后再按绑定条目登记为路由
     别名（config.yaml 的显式绑定优先于内置通道别名，保持既往语义；未知
-    角色告警语义不变）。
+    角色告警语义不变）；指向兜底条目名的别名绑定同此——端点配置齐全即
+    登记为路由别名，否则按不存在的条目名告警。
 
     Args:
         config: llm 段配置。
@@ -427,6 +439,14 @@ def _rebuild_runtime_resolver(
     if is_partially_configured(endpoint_config):
         log_incomplete_default_endpoint_once(endpoint_config)
     default_entry = build_default_endpoint_entry(endpoint_config)
+    if default_entry is not None and any(
+        entry.name == DEFAULT_ENDPOINT_ENTRY_NAME for entry in config.models
+    ):
+        logger.warning(
+            "模型注册表已有条目占用兜底条目名，默认端点兜底条目不再追加: name={}",
+            DEFAULT_ENDPOINT_ENTRY_NAME,
+        )
+        default_entry = None
     models = list(config.models)
     if default_entry is not None:
         models.append(default_entry)
