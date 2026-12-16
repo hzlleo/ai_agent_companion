@@ -44,6 +44,8 @@ The dream job's merge stage renders the selected candidates and up to fifty exis
 
 **Documents.** `docs/backend/memory.md`.
 
+**Generated, never hand-edited.** `frontend/src/test/contract/dtoSchemas.json` — by `pixi run export-dto-schemas` from `backend/`; the docstring of D1 is carried into the contract fixture.
+
 **Tests.** `backend/src/tests/unit/test_dreaming_prompts.py`; `backend/src/tests/unit/test_dreaming.py`.
 
 **Not allowed.** `llm/limits.py`. Any new constant. The frontend. Any baseline. Git.
@@ -54,8 +56,8 @@ The dream job's merge stage renders the selected candidates and up to fifty exis
 
 - With 22 candidates and an input budget of 12,288: no topic fits (the prompt beside no topic is 11,783 tokens; the room is 12,288 − 615); 50 cut.
 - With 22 candidates and an input budget of 32,768: all 50 topics of 200 characters fit; 0 cut.
-- With 22 candidates and an input budget of 16,384: the count is to be measured by the search of §2.1 (the probe's figure without the reserve was 17).
-- The diary with 200 events of 500 characters and an input budget of 12,288: the count is to be measured (the probe's figure without the reserve was 24).
+- With 22 candidates and an input budget of 16,384: 17 topics of 200 characters kept, 33 cut (measured at the delivery — the same count the probe found without the reserve).
+- The diary with 200 events of 500 characters and an input budget of 12,288: 22 kept, 178 cut (measured at the delivery; the probe's 24 was taken without the reserve).
 
 **4.2 Cases.** Each asserts structure and machine values; no test name or docstring carries a slice identifier or a case code; a test's docstring says what it pins in one Chinese sentence.
 
@@ -80,15 +82,16 @@ The dream job's merge stage renders the selected candidates and up to fifty exis
 |---|---|---|
 | D1 | `test_skipped_decision_reasons_name_the_budget` | the `SKIPPED` docstring names the budget reason beside the others |
 
-**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices.
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the measured one (§6): the fifth row first written here was split in two for the executor, one anchor per function, and rows 2 and 5 gained a case each from the first run.
 
 | # | mutation | must turn red |
 |---|---|---|
-| 1 | the merge stage receives the topics unfitted | P1, E1 |
-| 2 | the topics fit keeps the oldest instead of the most recent | P2 |
-| 3 | the diary stage receives the events unfitted | P3, E1 |
+| 1 | the merge stage receives the topics unfitted | P1, P2, E1 — its small instance |
+| 2 | the topics fit keeps the oldest instead of the most recent | P2, P1 |
+| 3 | the diary stage receives the events unfitted | P3, P4, E1 — its small instance |
 | 4 | the diary fit keeps the latest instead of the first | P3 |
-| 5 | the fits do not subtract the reserve | P2, P3 |
+| 5 | the topics fit does not subtract the reserve | P1, P2, E1 — its small instance |
+| 6 | the diary fit does not subtract the reserve | P3, P4 |
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `docs-truth`, `doc-counts`, then the two test files. From the root: `python3 scripts/count_sync_tests.py --enforce`, `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 
@@ -100,4 +103,18 @@ The dream job's merge stage renders the selected candidates and up to fifty exis
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `f373b0d` (`/tmp/opencode/t62-probe/probe_pre.log`).
+**Status.** Delivered on `67b1ef5`; the review rounds are not begun. Measured before the fix on `f373b0d` (`/tmp/opencode/t62-probe/probe_pre.log`).
+
+**The delivery.** One implementer (deep-low); its report is kept in `.omo/handoff/t62/impl-report.md`. Six files inside §3 — three source, one document, two test files — and no assertion removed or changed. It reproduced every figure of §1 by a command of its own and measured the two counts §4.1 had left open: 17 topics beside 22 candidates at an input budget of 16,384, and 22 diary events at 12,288 (the probe's 24 was taken without the reserve). It read the docstring of D1 through `__doc__` and asserted its five-character core, because a longer phrase from a docstring would have raised the prose-pin ratchet. Its gates: `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `docs-truth`, `doc-counts`, the two test files — 82 passed; the sync-test ratchet and the root `gates`, both exit 0. The precedent test stayed green with its numbers (22 candidates and 28 budget decisions for the small entry).
+
+**The intake.** The source diffs read against §2: the two fits (`memory/dreaming_prompts.py:514-544`, `:547-576`) walk the prefix of the list they are given and stop when the rendered prompt exceeds the input budget minus its reserve; the wiring (`memory/dreaming.py:1138-1143` the merge, `:1172` the hand-over, `:1187-1198` the diary with its skip and cut logs); the docstring of D1 (`memory/dreaming_models.py:115`). The two test diffs removed two import lines only. One consequence the book had not listed: the docstring of D1 is carried into the frontend's contract fixture, and the whole suite went red once on `test_dto_schema_fixture_freshness`; the main agent regenerated the fixture with `pixi run export-dto-schemas` (one file, the two occurrences of the description) and added it to §3.
+
+**Where the delivered code stands**, on `67b1ef5`: `memory/dreaming_prompts.py` — the helper at `:500-511`, `fit_merge_topics_to_budget` at `:514` (its room at `:537`, its return at `:544`), `fit_diary_episodes_to_budget` at `:547` (its room at `:569`, its return at `:576`); `memory/dreaming.py:1138`, `:1172`, `:1187`; `memory/dreaming_models.py:115`; `frontend/src/test/contract/dtoSchemas.json:2776`, `:2946`; `docs/backend/memory.md:690`, `:726`, `:854`.
+
+**The cases.** Six: `test_dreaming_prompts.py:416` (P1), `:430` (P2), `:448` (P3), `:463` (P4), `:471` (D1); `test_dreaming.py:1734` (E1, two instances — small and large).
+
+**Verified by the main agent on the delivered tree** (`/tmp/opencode/t62-probe/gatesC/`): `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `docs-truth`, `doc-counts`; the two test files — 82 passed; the whole suite with coverage — 4550 passed, 24 groups (`coverage2.log`; main: 4543) after one red on the contract fixture, closed by the regeneration; the hash-roots closed set — 933 files; the assertion baseline refreshed to 260 files, asserts 12501 and raises 943 (was 12469 and 943); the root `gates` exit 0. The commit holds 8 files, 334 insertions and 22 deletions.
+
+**Measured after the fix** (`probe_post.py`, `probe_post.log`): the same prompts as before, fitted. The small entry: the merge prompt keeps no topic (11,783 tokens) and is sent; the diary prompt keeps 22 of the sampler's 120 events (11,269 tokens) and is sent — before the fix both were refused with no request. The large entry with 22 candidates: all 50 topics (22,389 tokens) and 120 events (60,979 tokens), both sent. The topics kept at an input budget of 16,384 are the seventeen most recently updated; the diary events kept at 12,288 are the day's first twenty-two.
+
+**The matrix.** `.omo/handoff/t62/rows_t62.py` through the executor of the earlier slices (`build_t62.py`, the sandbox `/tmp/opencode/t62`). Baseline, no mutation: 82 passed. The first run (`/tmp/opencode/t62-probe/matrix-run1.log`): rows 1, 3, 4 and 6 consistent; row 2 red also in P1, which pins that the kept topics are the most recent; row 5 red also in the small instance of E1, since without the reserve a topic or two fits beside the candidates. The lists completed by what the run showed (`matrix-run2.log`: both consistent). The counts of red, rows 1 to 6: 3 / 2 / 3 / 1 / 3 / 2.
