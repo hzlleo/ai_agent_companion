@@ -235,6 +235,88 @@ async def test_load_config_yaml_missing_file_keeps_defaults(tmp_path: Path) -> N
     assert config.role_bindings == {}
 
 
+def _set_default_endpoint_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """注入配置齐全的默认端点 env（conftest 留空的三个能力键覆盖为测试值）。"""
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_MODEL", "test-model")
+    monkeypatch.setenv("LLM_MAX_CONTEXT_LENGTH", "32768")
+    monkeypatch.setenv("LLM_MAX_INPUT_TOKENS", "30720")
+    monkeypatch.setenv("LLM_MAX_OUTPUT_TOKENS", "2048")
+
+
+async def test_the_default_endpoint_fills_only_the_unbound_roles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """注册表已有 chat 条目且默认端点配置齐全：chat 归注册表条目，其余四角色归兜底。"""
+    _set_default_endpoint_env(monkeypatch)
+    _write_config(
+        tmp_path,
+        yaml_payload={
+            "llm": {"models": [_model_entry_raw("main", roles=["chat"], model="m1")]}
+        },
+    )
+    load_config_yaml(config_dir=tmp_path)
+    resolver = get_model_resolver()
+    assert resolver.resolve("chat").name == "main"
+    for role in ("duty", "dream", "look_at", "embed"):
+        assert resolver.resolve(role).name == "llm-default-endpoint"
+    assert resolver.bound_roles == ["chat", "dream", "duty", "embed", "look_at"]
+
+
+async def test_an_empty_registry_with_the_default_endpoint_resolves_every_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """空注册表 + 默认端点配置齐全：五角色全部由兜底条目承接。"""
+    _set_default_endpoint_env(monkeypatch)
+    _write_config(tmp_path, yaml_payload={"llm": {"models": []}})
+    load_config_yaml(config_dir=tmp_path)
+    resolver = get_model_resolver()
+    for role in ("chat", "duty", "dream", "look_at", "embed"):
+        assert resolver.resolve(role).name == "llm-default-endpoint"
+
+
+async def test_a_missing_config_file_with_the_default_endpoint_rebuilds_the_resolver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无 config.yaml + 默认端点配置齐全：解析器仍被重建并持有兜底条目。"""
+    _set_default_endpoint_env(monkeypatch)
+    reset_config_runtime_state()
+    config = load_config_yaml(config_dir=tmp_path)
+    assert config.models == []
+    resolver = get_model_resolver()
+    for role in ("chat", "duty", "dream", "look_at", "embed"):
+        assert resolver.resolve(role).name == "llm-default-endpoint"
+
+
+async def test_a_missing_config_file_without_the_default_endpoint_leaves_the_resolver_untouched(
+    tmp_path: Path,
+) -> None:
+    """无 config.yaml 且默认端点未配置：解析器保持原样（对象与角色面均不动）。"""
+    reset_config_runtime_state()
+    resolver_before = get_model_resolver()
+    assert resolver_before.resolve_optional("chat") is None
+
+    config = load_config_yaml(config_dir=tmp_path)
+    assert config.models == []
+    assert get_model_resolver() is resolver_before
+    assert resolver_before.resolve_optional("chat") is None
+    assert resolver_before.resolve_optional("embed") is None
+
+
+async def test_reset_clears_the_default_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """复位清空兜底条目：配置齐全的端点加载后 reset，五角色无一可解析。"""
+    _set_default_endpoint_env(monkeypatch)
+    load_config_yaml(config_dir=tmp_path)
+    resolver = get_model_resolver()
+    assert resolver.resolve("chat").name == "llm-default-endpoint"
+
+    reset_config_runtime_state()
+    for role in ("chat", "duty", "dream", "look_at", "embed"):
+        assert resolver.resolve_optional(role) is None
+
+
 async def test_load_config_yaml_malformed_yaml_raises(tmp_path: Path) -> None:
     """YAML 语法错误 → CONFIG_INVALID fail loud。"""
     _write_config(tmp_path, yaml_text="llm: [unclosed")

@@ -214,6 +214,18 @@ evaluate_route(role, policies, intimacy_level, now_ms, has_summary, purpose, res
 关闭或半配置内置通道时，热重建即清空其策略与条目（半配置 warning 每进程
 只记一次）。
 
+`LLM_` env 面是**默认端点兜底条目**的来源：`LLM_BASE_URL` / `LLM_MODEL`
+与三个能力键 `LLM_MAX_CONTEXT_LENGTH` / `LLM_MAX_INPUT_TOKENS` /
+`LLM_MAX_OUTPUT_TOKENS` 全部就绪时，loader 构建兜底条目
+`llm-default-endpoint`（`provider="openai_compatible"`、密钥经
+`LLM_API_KEY` 解析——非必填，本地免鉴权端点可留空），追加在注册表条目
+之后交给解析器——解析序为显式绑定最先、注册表条目按声明序、兜底只承接
+未绑定角色，注册表自己的条目与绑定恒优先；半配置（部分键已设）只告警
+一次并视为未配置，能力字段不一致（如输入 + 输出超过上下文、输入帽不高于
+组装地板）与非法 `LLM_BASE_URL`（须 http/https 且含主机名、拒绝 userinfo）
+启动即 `CONFIG_INVALID` 拒绝。`reset_config_runtime_state` 复位后兜底条目
+随之清空。
+
 **手改 `route_policies` 后须重启生效。** 策略增删改没有管理 API，只能手改
 文件；而注册表写（条目增删改）以内存中的 `llm` 段为基底整体回写——含
 `route_policies` 与 `role_bindings`——再重读磁盘，尚未加载的手改内容会在

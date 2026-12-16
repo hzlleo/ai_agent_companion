@@ -58,6 +58,22 @@ async def test_env_example_parses_to_fields() -> None:
         assert must_have in keys, f".env.example 缺少 {must_have}"
 
 
+async def test_the_template_lists_the_three_limit_keys_as_unset() -> None:
+    """默认端点三个能力键在模板与生成的文档分节表都携带空缺省（未配置 = 兜底关闭）。"""
+    from generate_examples_env import render_env_sections_markdown
+
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    limit_keys = ("LLM_MAX_CONTEXT_LENGTH", "LLM_MAX_INPUT_TOKENS", "LLM_MAX_OUTPUT_TOKENS")
+    template_text = (_BACKEND_DIR / ".env.example").read_text(encoding="utf-8")
+    fields = {f.key: f.default for f in parse_env_template(_BACKEND_DIR / ".env.example")}
+    docs_table = render_env_sections_markdown()
+    for key in limit_keys:
+        assert fields.get(key) == "", f"{key} 模板缺省不是空"
+        assert f"{key}=" in template_text, f"{key} 模板行缺失"
+        assert f"`{key}`(空)" in docs_table, f"{key} 文档分节表缺省不是空"
+
+
 async def test_template_keeps_env_name_defaults() -> None:
     """七个必填名字键在模板与生成的文档分节表都携带声明默认值（名字不是密钥）。"""
     from generate_examples_env import render_env_sections_markdown

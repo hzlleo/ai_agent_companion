@@ -424,13 +424,23 @@ class LlmEndpointConfig(BaseSettings):
 
     陪伴智能体的主对话端点为远程 OpenAI 兼容端点；此 env 面承载
     「未配置 config.yaml 模型注册表时的兜底端点」——base_url / api_key /
-    model 三键。模型注册表（多端点 + 角色绑定）经 config.yaml ``llm`` 段
-    配置（见 :class:`LlmConfig`），与本 env 面互补。
+    model 三键寻址，三个能力字段（max_context_length / max_input_tokens /
+    max_output_tokens）声明条目能力。五项全部就绪时 loader 构建兜底条目
+    ``llm-default-endpoint``（声明全部五角色），追加在 config.yaml 注册表
+    条目之后交给解析器——注册表自己的条目与显式绑定恒优先，兜底只承接
+    未绑定角色。模型注册表（多端点 + 角色绑定）经 config.yaml ``llm`` 段
+    配置（见 :class:`LlmConfig`），与本 env 面互补；``LLM_API_KEY`` 非必填
+    （本地端点可免鉴权），兜底条目以它作密钥变量。
 
      Attributes:
-        base_url: 默认端点 API 基础 URL（如 ``https://api.example.com/v1``）。
+        base_url: 默认端点 API 基础 URL（如 ``https://api.example.com/v1``；
+            须为 http/https 且含主机名，携带 userinfo 即拒绝；空 = 未配置）。
         api_key: 默认端点 API Key（SecretStr 存储，repr 不泄露）。
         model: 默认端点模型名（传给 provider 的 model 参数）。
+        max_context_length: 默认端点模型上下文总长（token；≥1；空 = 未
+            配置——兜底条目按半配置处理）。
+        max_input_tokens: 默认端点模型最大输入 token 数（≥1；空 = 未配置）。
+        max_output_tokens: 默认端点模型最大输出 token 数（≥1；空 = 未配置）。
         top_logprobs: 每次生成位置回传的前 N 候选数（≥1；None = 省略
             该字段——旧端点兼容）。
         prompt_logprobs: 提示词 token logprobs 数（≥1；None = 省略该
@@ -446,6 +456,15 @@ class LlmEndpointConfig(BaseSettings):
     base_url: str = Field(default="", description="默认端点 API 基础 URL")
     api_key: SecretStr = Field(default=SecretStr(""), description="默认端点 API Key")
     model: str = Field(default="", description="默认端点模型名")
+    max_context_length: int | None = Field(
+        default=None, ge=1, description="默认端点模型上下文总长（token；留空 = 未配置）"
+    )
+    max_input_tokens: int | None = Field(
+        default=None, ge=1, description="默认端点模型最大输入 token 数（留空 = 未配置）"
+    )
+    max_output_tokens: int | None = Field(
+        default=None, ge=1, description="默认端点模型最大输出 token 数（留空 = 未配置）"
+    )
     top_logprobs: int | None = Field(
         default=20,
         ge=1,
@@ -475,6 +494,59 @@ class LlmEndpointConfig(BaseSettings):
         ),
     )
 
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str) -> str:
+        """校验默认端点 URL（http/https + 主机名，拒绝 userinfo；空 = 未配置）。
+
+        空串 / 纯空白按「未配置」放行（归一为空串）；非空值去除首尾空白后
+        携带 userinfo 即拒绝（密钥只经 ``LLM_API_KEY`` 环境变量提供），scheme
+        不是 http/https 或主机名为空同样拒绝。拒绝信息只陈述规则、永不携带
+        提交值（URL 可携带凭据，而该信息会到达终端与日志）。与亲密通道
+        不同，本字段的规则在构造期即裁决——非法 ``LLM_BASE_URL`` 启动即拒。
+
+        Args:
+            value: 原始字段值（env 面为字符串；显式构造可为任意字符串）。
+
+        Returns:
+            去除首尾空白后的值（空白输入归一为空串 = 未配置语义）。
+
+        Raises:
+            ValueError: URL 携带 userinfo，或 scheme 非 http/https，或
+                主机名为空。
+        """
+        stripped = value.strip()
+        if not stripped:
+            return stripped
+        if url_has_userinfo(stripped):
+            raise ValueError(BASE_URL_USERINFO_MESSAGE)
+        parsed = urlparse(stripped)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("默认端点 base_url 必须是 http/https 协议且包含主机名")
+        return stripped
+
+    @field_validator("max_context_length", "max_input_tokens", "max_output_tokens", mode="before")
+    @classmethod
+    def _blank_limit_env_to_none(cls, value: object) -> object:
+        """留空的 env 值归一为 None（``.env`` 中留空即「未配置」）。
+
+        与亲密通道能力字段同一形态（``IntimateChannelConfig.
+        _blank_numeric_env_to_none``）：三个能力字段经 ``.env`` / 进程环境
+        变量注入时为字符串形态，空白字符串会因 int 解析失败在启动路径抛
+        裸 ``ValidationError``——与「空 = 未配置」的契约相悖。本校验器只把
+        strip 后为空的字符串归一为 None（缺省语义），其余值原样放行交由
+        pydantic 类型校验（非整数仍拒绝）。
+
+        Args:
+            value: 原始输入（env 面为字符串；显式构造可为 None / 数值）。
+
+        Returns:
+            None（strip 后为空的字符串）或原值不变。
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("top_logprobs", "prompt_logprobs", mode="before")
     @classmethod
     def _blank_logprobs_to_none(cls, value: Any) -> Any:
@@ -491,6 +563,40 @@ class LlmEndpointConfig(BaseSettings):
             if not text or text.lower() in {"none", "null"}:
                 return None
         return value
+
+    @property
+    def is_configured(self) -> bool:
+        """默认端点必填项是否齐全（base_url / model 与三个能力字段全部就绪）。
+
+        ``LLM_API_KEY`` 不在必填之列——本地端点可免鉴权，兜底条目以它作
+        密钥环境变量名（本值可留空）。
+
+        Returns:
+            True 表示配置齐全（loader 据此构建兜底条目）。
+        """
+        return not self.missing_env_keys
+
+    @property
+    def missing_env_keys(self) -> tuple[str, ...]:
+        """缺失的必填环境变量名（半配置排障面——warning 与文档同源）。
+
+        Returns:
+            缺失项对应的 ``LLM_*`` 变量名元组（按 base_url / model /
+            max_context_length / max_input_tokens / max_output_tokens 固定
+            顺序；空元组 = 配置齐全）。
+        """
+        missing: list[str] = []
+        if not self.base_url:
+            missing.append("LLM_BASE_URL")
+        if not self.model:
+            missing.append("LLM_MODEL")
+        if self.max_context_length is None:
+            missing.append("LLM_MAX_CONTEXT_LENGTH")
+        if self.max_input_tokens is None:
+            missing.append("LLM_MAX_INPUT_TOKENS")
+        if self.max_output_tokens is None:
+            missing.append("LLM_MAX_OUTPUT_TOKENS")
+        return tuple(missing)
 
     model_config = SettingsConfigDict(
         env_prefix="LLM_",

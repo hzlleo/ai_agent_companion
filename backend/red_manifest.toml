@@ -800,3 +800,18 @@ symbol = "packages.harness.llm.limits:request_max_tokens"
 tests = [
     "tests/unit/test_llm_limits.py::test_request_max_tokens_derives_from_the_output_cap",
 ]
+
+[[probes]]
+name = "default-endpoint-entry-removal"
+symbol = "packages.harness.llm.default_endpoint:build_default_endpoint_entry"
+tests = [
+    "tests/unit/test_default_endpoint.py::test_build_default_endpoint_entry_builds_a_five_role_entry",
+    "tests/unit/test_default_endpoint.py::test_build_default_endpoint_entry_is_none_when_unconfigured",
+    "tests/unit/test_default_endpoint.py::test_an_input_cap_at_the_compose_floor_is_refused_naming_the_key",
+    "tests/unit/test_default_endpoint.py::test_limits_that_disagree_are_refused",
+    "tests/unit/test_config_loader.py::test_the_default_endpoint_fills_only_the_unbound_roles",
+    "tests/unit/test_config_loader.py::test_an_empty_registry_with_the_default_endpoint_resolves_every_role",
+    "tests/unit/test_config_loader.py::test_a_missing_config_file_with_the_default_endpoint_rebuilds_the_resolver",
+    "tests/unit/test_config_loader.py::test_reset_clears_the_default_endpoint",
+    "tests/unit/test_config_model_resolver.py::test_an_explicit_binding_wins_over_the_default_endpoint",
+]
