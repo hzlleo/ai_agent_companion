@@ -212,8 +212,8 @@ class ServerConfig(BaseSettings):
             ——见类 docstring 取舍）。
         shutdown_channel_worker_drain_seconds: 企微 / QQ / WhatsApp 通道 runner
             停机时等待在途入站消息收尾的上限秒数（须小于通道停机等待
-            ``shutdown_channels_timeout_seconds``——装配期跨值校验；0 = 不等待，
-            直接取消）。
+            ``shutdown_channels_timeout_seconds``——装配期跨值校验，等待为 0 时
+            不校验；0 = 不等待，直接取消）。
         shutdown_channels_timeout_seconds: 通道 runner 停机 bounded 等待秒数
             （七通道串行逐个等待；超时 cancel 兜底；0 = 不等待）。
         shutdown_scheduler_timeout_seconds: 中央调度器停机 bounded 等待秒数
@@ -248,8 +248,8 @@ class ServerConfig(BaseSettings):
         ge=0.0,
         description=(
             "企微 / QQ / WhatsApp 通道 runner 停机时等待在途入站消息收尾的上限秒数"
-            "（须小于通道停机等待 SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS，默认 5 秒；"
-            "0 = 不等待）"
+            "（须小于通道停机等待 SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS，默认 5 秒"
+            "——等待为 0 时不校验；0 = 不等待）"
         ),
     )
     shutdown_channels_timeout_seconds: float = Field(
@@ -257,7 +257,7 @@ class ServerConfig(BaseSettings):
         ge=0.0,
         description=(
             "通道 runner 停机 bounded 等待秒数（七通道串行逐个等待；"
-            "须大于通道排水上限；0 = 不等待）"
+            "须大于通道排水上限，等待为 0 时不校验；0 = 不等待）"
         ),
     )
     shutdown_scheduler_timeout_seconds: float = Field(
