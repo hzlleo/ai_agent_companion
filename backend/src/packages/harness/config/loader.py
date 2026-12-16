@@ -345,7 +345,8 @@ def load_config_yaml(
 
     Raises:
         BusinessException: 文件存在但 YAML 解析失败 / 结构非法 / 模型
-            条目校验失败（``CONFIG_INVALID``）。
+            条目校验失败，或默认端点 env 面非法 / 能力字段不一致（无文件
+            时同样裁决）——``CONFIG_INVALID``。
     """
     global runtime_llm_config, _loaded_config_yaml_path
 
@@ -699,7 +700,8 @@ def load_all_config(
         ``(llm 段配置, 工具清单)`` 二元组。
 
     Raises:
-        BusinessException: 任一文件存在但解析失败（``CONFIG_INVALID``）。
+        BusinessException: 任一文件存在但解析失败，或默认端点 env 面非法 /
+            能力字段不一致（无文件时同样裁决）——``CONFIG_INVALID``。
     """
     llm = load_config_yaml(config_dir=config_dir, intimate_config=intimate_config)
     extensions = load_extensions_config(config_dir=config_dir)
