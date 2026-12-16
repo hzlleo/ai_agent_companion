@@ -15,6 +15,7 @@ from packages.harness.config.model_entry import (
 )
 from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import LlmConfig, MultimodalFallbackConfig
+from packages.harness.config.validation_reason import format_validation_reason
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.limits import chat_compose_floor
 from packages.harness.llm.route_policy_models import RouteConditionModel, RoutePolicyModel
@@ -420,8 +421,60 @@ async def test_parse_model_entry_non_dict_rejected() -> None:
     """条目非 mapping → CONFIG_INVALID。"""
     raw: object = "not-a-dict"
     with pytest.raises(BusinessException) as exc_info:
-        parse_model_entry(raw)  # type: ignore[arg-type]
+        parse_model_entry(raw)
     assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    assert exc_info.value.message == "模型条目必须是 mapping（got=str）"
+
+
+async def test_a_missing_capability_field_says_it_is_missing() -> None:
+    """缺写的能力字段按缺失拒绝（Field required）；显式 null 仍按整数类型拒绝。"""
+    raw = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    del raw["max_output_tokens"]
+    with pytest.raises(ValidationError) as missing_info:
+        parse_model_entry(raw)
+    assert (
+        format_validation_reason(missing_info.value, 200)
+        == "max_output_tokens: Field required"
+    )
+
+    nulled = {"name": "n", "base_url": "http://h/v1", "model": "m", **_limits()}
+    nulled["max_output_tokens"] = None
+    with pytest.raises(ValidationError) as null_info:
+        parse_model_entry(nulled)
+    assert format_validation_reason(null_info.value, 200) == (
+        "max_output_tokens: Input should be a valid integer"
+    )
+
+
+async def test_entry_role_refusals_name_the_entry() -> None:
+    """roles 形态与未知角色的拒绝：消息点名条目（规则加定位键），details 保持原样。"""
+    with pytest.raises(BusinessException) as shape_info:
+        parse_model_entry(
+            {"name": "bad-roles", "base_url": "http://h/v1", "model": "m", "roles": "chat"}
+        )
+    assert shape_info.value.code == ErrorCode.CONFIG_INVALID
+    assert shape_info.value.details["entry"] == "bad-roles"
+    assert set(shape_info.value.details) == {"reason", "entry"}
+    assert shape_info.value.message == f"{shape_info.value.details['reason']}（entry=bad-roles）"
+
+    with pytest.raises(BusinessException) as unknown_info:
+        parse_model_entry(
+            {
+                "name": "bad-roles",
+                "base_url": "http://h/v1",
+                "model": "m",
+                "roles": ["chat", "wizard"],
+            }
+        )
+    assert unknown_info.value.code == ErrorCode.CONFIG_INVALID
+    details = unknown_info.value.details
+    assert details["entry"] == "bad-roles"
+    assert details["invalid_roles"] == ["wizard"]
+    assert details["valid_roles"] == sorted(SUPPORTED_MODEL_ROLES)
+    assert set(details) == {"reason", "entry", "invalid_roles", "valid_roles"}
+    assert unknown_info.value.message == (
+        f"{details['reason']}（entry=bad-roles; invalid_roles=['wizard']）"
+    )
 
 
 async def test_resolve_api_key_bare_and_interpolated(monkeypatch: pytest.MonkeyPatch) -> None:

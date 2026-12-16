@@ -33,11 +33,12 @@ from __future__ import annotations
 
 import os
 from enum import StrEnum
-from typing import Any, Final, cast
+from typing import Any, Final
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from packages.harness.config.validation_reason import compose_refusal
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatRequestParams
 
@@ -270,7 +271,7 @@ def binding_target(value: str) -> str:
 
 
 def parse_model_entry(
-    raw: dict[str, Any],
+    raw: object,
 ) -> LlmModelEntry:
     """将单个模型条目原始 dict 归一化为 :class:`LlmModelEntry`。
 
@@ -292,42 +293,56 @@ def parse_model_entry(
           model / max_context_length / max_input_tokens / max_output_tokens /
           roles / concurrency / multimodal），无历史别名；三个能力字段
           （max_context_length / max_input_tokens / max_output_tokens）必填，
-          缺失即在模型校验处 ``ValidationError``（location 为字段名）。
+          条目缺写的键不透传（pydantic 以 missing——Field required 拒绝，
+          location 为字段名），显式 ``null`` 原值透传（pydantic 以
+          int_type——Input should be a valid integer 拒绝）。
 
     Args:
-        raw: 模型条目 dict（来源：config.yaml 解析 / 配置推送通道）。
+        raw: 模型条目原始值（config.yaml 解析 / 配置推送通道的解码产物；
+            非 mapping 原值在入口即拒）。
 
     Returns:
         归一化后的 :class:`LlmModelEntry`。
 
     Raises:
-        BusinessException: 键类型非法（``CONFIG_INVALID``）。pydantic 字段
-            校验失败（空值 / 越界）原样上抛 ``ValidationError``，由调用方
-            （loader）统一包装为 ``CONFIG_INVALID``。
+        BusinessException: 键类型非法（``CONFIG_INVALID``——消息由
+            :func:`compose_refusal` 在拒绝点合成，点名条目 / 类型；非 mapping
+            成员的下标由 loader 补入后重拼）。
+            pydantic 字段校验失败（空值 / 越界）原样上抛 ``ValidationError``，
+            由调用方（loader）统一包装为 ``CONFIG_INVALID``。
     """
     if not isinstance(raw, dict):
+        rule = "模型条目必须是 mapping"
+        details: dict[str, object] = {"reason": rule, "got": type(raw).__name__}
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            details={"reason": "模型条目必须是 mapping", "got": type(raw).__name__},
+            message=compose_refusal(rule, details),
+            details=details,
         )
 
     roles_raw = raw.get("roles", [])
     if not isinstance(roles_raw, list):
+        rule = "roles 必须是列表"
+        details = {"reason": rule, "entry": str(raw.get("name", ""))}
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            details={"reason": "roles 必须是列表", "entry": str(raw.get("name", ""))},
+            message=compose_refusal(rule, details),
+            details=details,
         )
     roles: list[str] = [str(role) for role in roles_raw]
     invalid = [role for role in roles if role not in SUPPORTED_MODEL_ROLES]
     if invalid:
+        rule = "模型条目含未知角色"
+        details = {
+            "reason": rule,
+            "entry": str(raw.get("name", "")),
+            "invalid_roles": invalid,
+            "valid_roles": sorted(SUPPORTED_MODEL_ROLES),
+        }
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
-            details={
-                "reason": "模型条目含未知角色",
-                "entry": str(raw.get("name", "")),
-                "invalid_roles": invalid,
-                "valid_roles": sorted(SUPPORTED_MODEL_ROLES),
-            },
+            message=compose_refusal(rule, details),
+            details=details,
         )
 
     default_params_raw = raw.get("default_params")
@@ -337,19 +352,20 @@ def parse_model_entry(
         else None
     )
 
-    return LlmModelEntry(
-        name=raw.get("name", ""),
-        provider=raw.get("provider", "openai_compatible"),
-        base_url=raw.get("base_url", ""),
-        api_key_env=raw.get("api_key_env", ""),
-        model=raw.get("model", ""),
-        # 三个能力字段原值透传（缺失 / None 由声明约束拒绝，数字字符串由
-        # pydantic 收敛——cast 仅为类型标注，运行时零干预）。
-        max_context_length=cast(int, raw.get("max_context_length")),
-        max_input_tokens=cast(int, raw.get("max_input_tokens")),
-        max_output_tokens=cast(int, raw.get("max_output_tokens")),
-        roles=[ModelRole(role) for role in roles],
-        concurrency=raw.get("concurrency"),
-        multimodal=raw.get("multimodal", False),
-        default_params=default_params,
-    )
+    entry_input: dict[str, Any] = {
+        "name": raw.get("name", ""),
+        "provider": raw.get("provider", "openai_compatible"),
+        "base_url": raw.get("base_url", ""),
+        "api_key_env": raw.get("api_key_env", ""),
+        "model": raw.get("model", ""),
+        "roles": [ModelRole(role) for role in roles],
+        "concurrency": raw.get("concurrency"),
+        "multimodal": raw.get("multimodal", False),
+        "default_params": default_params,
+    }
+    # 三个能力字段只在条目写了该键时原值透传：缺写读作缺失（pydantic
+    # missing——Field required），显式 null 仍交模型按整数类型拒绝。
+    for limit_key in ("max_context_length", "max_input_tokens", "max_output_tokens"):
+        if limit_key in raw:
+            entry_input[limit_key] = raw[limit_key]
+    return LlmModelEntry(**entry_input)

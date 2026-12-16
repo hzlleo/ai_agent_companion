@@ -97,6 +97,7 @@ from packages.harness.config.models import (
     LlmEndpointConfig,
     chat_bound_entry_names,
 )
+from packages.harness.config.validation_reason import compose_refusal
 from packages.harness.config.wizard_ui import _print_info
 from packages.harness.core.errors import BusinessException
 from packages.harness.core.time_utils import now_ms
@@ -355,53 +356,26 @@ _IN_PLACE_CONTEXT_PLACEHOLDER: Final[int] = 2**31
 _INT: Final = TypeAdapter(int)
 
 
-#: ``_describe_rejection`` 以 ``<key>=<value>`` 形态逐项附入括号的结构键
-#: （loader 合并异常与 :func:`parse_model_entry` 结构拒绝共有的定位键）。
-_DETAIL_RENDER_KEYS: Final[tuple[str, ...]] = ("reason", "entry", "index", "invalid_roles", "got")
-
-
 def _describe_rejection(exc: BusinessException) -> str:
-    """把拒绝异常渲染为运维可读文本（message + ``details`` 摘要）。
+    """把拒绝异常渲染为运维可读文本（带可重映射定位键的拒绝重新合成，其余原样）。
 
-    ``BusinessException`` 未显式给 ``message`` 时回退为错误码字符串，真正
-    的违规定位（哪个条目 / 哪条规则）在 ``details``——直接打印 message 只见
-    ``CONFIG_INVALID`` 裸码。渲染规则：``entries`` 逐条以
-    ``#<index> <name>: <reason>`` 拼接；``multimodal_fallback`` 取其
-    ``reason``；其余结构键以 ``<key>=<value>`` 附入括号；``reason`` 已被
-    message 嵌入时（loader 包装形态的 message 以同一 reason 文本收尾）不再
-    重复。
+    带条目清单或单一下标的拒绝（``details`` 的 ``entries`` / ``index``——
+    :func:`_remap_rejection_indices` 改写的两类键）：下标改成文件位置后
+    消息里的旧下标不再成立，故从规则句 ``details["reason"]`` 与重映射后的
+    ``details`` 取 :func:`compose_refusal` 重新合成——同一段拒绝只渲染一次。
+    其余拒绝（结构类规则句、带来源路径的解析失败消息）的消息已由各自的
+    拒绝点写定，原样返回。
 
     Args:
         exc: loader / :func:`parse_model_entry` 产出的拒绝异常。
 
     Returns:
-        可直接附在报告 message 中的拒绝描述（``details`` 为空时即 message）。
+        可直接附在报告 message 中的拒绝描述。
     """
-    if not exc.details:
-        return exc.message
-    parts: list[str] = []
-    entries = exc.details.get("entries")
-    if isinstance(entries, list):
-        rendered = [
-            f"#{item.get('index')} {item.get('name')}: {item.get('reason')}"
-            for item in entries
-            if isinstance(item, dict)
-        ]
-        if rendered:
-            parts.append("entries: " + "; ".join(rendered))
-    fallback = exc.details.get("multimodal_fallback")
-    if isinstance(fallback, dict) and fallback.get("reason"):
-        parts.append(f"multimodal_fallback: {fallback.get('reason')}")
-    for key in _DETAIL_RENDER_KEYS:
-        value = exc.details.get(key)
-        if value is None:
-            continue
-        if key == "reason" and str(value) in exc.message:
-            continue
-        parts.append(f"{key}={value}")
-    if not parts:
-        return exc.message
-    return f"{exc.message}（{'; '.join(parts)}）"
+    details = exc.details or {}
+    if "entries" in details or "index" in details:
+        return compose_refusal(str(details.get("reason", exc.message)), details)
+    return exc.message
 
 
 def _remap_rejection_indices(exc: BusinessException, file_positions: list[int]) -> None:

@@ -4,7 +4,8 @@
 的「解析器原话 + 标记位置」渲染（七个误写形态与五个点名 token 的短语逐一
 对照 pyyaml 字段构造的确切文本——短语不带解析器读出的名字）；
 ``yaml_failure_reason`` 对解析器抛出的一切的分类规则；``rejection_reason``
-/ ``rejection_cause`` 按异常类别的分治规则。
+/ ``rejection_cause`` 按异常类别的分治规则；``compose_refusal`` 的拒绝
+消息合成（固定部件次序 / 条目点名上限 / 键值对缺席规则）。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pydantic import ValidationError
 
 from packages.harness.config.models import LlmConfig
 from packages.harness.config.validation_reason import (
+    compose_refusal,
     format_validation_reason,
     format_yaml_error,
     rejection_cause,
@@ -154,6 +156,37 @@ async def test_format_validation_reason_names_every_location_and_cuts() -> None:
     limited = format_validation_reason(exc, 20)
     assert len(limited) <= 20
     assert len(full) > 20
+
+
+async def test_compose_refusal_renders_the_wizard_form() -> None:
+    """拒绝消息合成：entries 清单、回退链原因与键值对按固定次序入括号；
+    空部件只剩规则句；点名至多十条、超出以计数句收尾；值为 None 的键不渲染。"""
+    rendered = compose_refusal(
+        "规则",
+        {
+            "entries": [{"index": 1, "name": "a", "reason": "x"}],
+            "multimodal_fallback": {"reason": "r"},
+            "index": 2,
+            "got": "int",
+        },
+    )
+    assert (
+        rendered
+        == "规则（entries: #1 a: x; multimodal_fallback: r; index=2; got=int）"
+    )
+    assert compose_refusal("规则", {}) == "规则"
+
+    twelve = [
+        {"index": index, "name": f"e{index}", "reason": "x"} for index in range(12)
+    ]
+    capped = compose_refusal("规则", {"entries": twelve})
+    assert capped.count("#") == 10
+    assert "#0 e0: x" in capped
+    assert "#9 e9: x" in capped
+    assert "#10" not in capped
+    assert capped.endswith("; 另有 2 个条目未列出）")
+
+    assert compose_refusal("规则", {"entry": None, "index": 0}) == "规则（index=0）"
 
 
 @pytest.mark.parametrize(("text", "expected"), _T60_YAML_SHAPES)

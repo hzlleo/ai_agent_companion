@@ -11,7 +11,10 @@
 loader 包装面的拒绝文案与其 cause——pydantic 校验异常的文本即全部信息（文案
 不复读校验器的输入、异常链不再复读原文），其余异常保留 ``str(exc)`` 与原
 cause（YAML 解析异常不再经过此二者——各解析点经 ``yaml_failure_reason``
-以上报并截断 cause）。消费方：loader 自身的 ``details`` 渲染、配置聚合器
+以上报并截断 cause）。``compose_refusal`` 把规则句与 ``details`` 定位键合成
+一条拒绝消息（entries 点名清单 + 回退链原因 + 键值对）——loader 的 ``llm``
+段拒绝点与配置向导的拒绝渲染共用同一合成器，终端一行即完整诊断、向导不再
+重复渲染。消费方：loader 自身的 ``details`` 渲染、配置聚合器
 构造期的启动拒绝（``models`` 的单例守卫）与配置向导的能力字段回填
 （中止 / 重询原因面）——models 不能反向导入 loader（loader 导入 models），
 故物理定义落在本模块，loader 经导入转出保持既有
@@ -20,12 +23,14 @@ cause（YAML 解析异常不再经过此二者——各解析点经 ``yaml_failu
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Final
 
 import yaml
 from pydantic import ValidationError
 
 __all__ = [
+    "compose_refusal",
     "format_validation_reason",
     "format_yaml_error",
     "rejection_cause",
@@ -35,6 +40,14 @@ __all__ = [
 
 #: pydantic 校验异常原因文本的字符上限（loader 包装既有口径——保持不变）。
 _VALIDATION_REASON_LIMIT: Final[int] = 2000
+
+#: ``compose_refusal`` 以 ``<key>=<value>`` 形态逐项附入括号的结构键
+#: （:func:`parse_model_entry` 结构拒绝的定位键，``index`` 由 loader 在
+#: re-raise 前补入；规则句本身经 ``details["reason"]`` 进入消息，不在键值对之列）。
+_DETAIL_RENDER_KEYS: Final[tuple[str, ...]] = ("entry", "index", "invalid_roles", "got")
+
+#: ``entries`` 点名清单随拒绝消息列出的条目上限（超出的部分以计数句收尾）。
+_ENTRY_RENDER_LIMIT: Final[int] = 10
 
 #: 五个以「固定原话 + 空格 + 引号内 token」构造的 pyyaml 短语 → 原话收尾的
 #: 固定尾巴（无尾为 ``None``）。pyyaml 以 ``repr`` 拼接 token（单引号或双引号
@@ -72,6 +85,52 @@ def format_validation_reason(exc: ValidationError, limit: int) -> str:
         f"{'.'.join(str(part) for part in error['loc']) or '条目'}: {error['msg']}"
         for error in exc.errors()
     )[:limit]
+
+
+def compose_refusal(rule: str, details: Mapping[str, object]) -> str:
+    """把规则句与 ``details`` 定位键合成一条拒绝消息（纯函数——只读这些键）。
+
+    部件按固定次序：``entries`` 逐条 ``#<index> <name>: <reason>``（至多
+    :data:`_ENTRY_RENDER_LIMIT` 条，超出的以「另有 N 个条目未列出」收尾）；
+    ``multimodal_fallback`` 的 ``reason``；:data:`_DETAIL_RENDER_KEYS` 各键
+    以 ``<key>=<value>`` 附入（缺席或值为 ``None`` 的键跳过）。无任何部件时
+    即规则句本身；否则 ``rule（parts）``。只读条目名、下标、类型名与角色名
+    ——提交值（URL、密钥、采样参数等）永不进入消息。loader 的 ``llm`` 段
+    拒绝点与配置向导的拒绝渲染共用本函数：两处文案同源不漂移，同一段拒绝
+    只渲染一次。
+
+    Args:
+        rule: 规则句（``details["reason"]`` 的字面）。
+        details: 拒绝异常携带的定位键（缺失或为空 mapping 时即规则句）。
+
+    Returns:
+        可直接上屏 / 落报告的拒绝消息。
+    """
+    parts: list[str] = []
+    entries = details.get("entries")
+    if isinstance(entries, list):
+        rendered = [
+            f"#{item.get('index')} {item.get('name')}: {item.get('reason')}"
+            for item in entries
+            if isinstance(item, dict)
+        ]
+        if rendered:
+            overflow = len(rendered) - _ENTRY_RENDER_LIMIT
+            listed = rendered[:_ENTRY_RENDER_LIMIT]
+            if overflow > 0:
+                listed.append(f"另有 {overflow} 个条目未列出")
+            parts.append("entries: " + "; ".join(listed))
+    fallback = details.get("multimodal_fallback")
+    if isinstance(fallback, dict) and fallback.get("reason"):
+        parts.append(f"multimodal_fallback: {fallback.get('reason')}")
+    for key in _DETAIL_RENDER_KEYS:
+        value = details.get(key)
+        if value is None:
+            continue
+        parts.append(f"{key}={value}")
+    if not parts:
+        return rule
+    return f"{rule}（{'; '.join(parts)}）"
 
 
 def _mark_place(mark: yaml.error.Mark) -> str:

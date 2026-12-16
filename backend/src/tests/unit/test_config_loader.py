@@ -1180,3 +1180,168 @@ async def test_a_chat_entry_at_the_compose_floor_is_config_invalid(tmp_path: Pat
     assert isinstance(reason, str)
     assert "main" in reason
     assert str(chat_compose_floor()) in reason
+
+
+#: 两个坏条目夹在两个好条目之间的 config.yaml（坏条目在下标 1 与 3）。
+_SCENARIO_C_YAML = """llm:
+  models:
+    - name: good
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: ""
+      model: m
+      max_context_length: 8192
+      max_input_tokens: 7168
+      max_output_tokens: 1024
+    - name: missing-output
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: ""
+      model: m
+      max_context_length: 8192
+      max_input_tokens: 7168
+    - name: good-two
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: ""
+      model: m
+      max_context_length: 8192
+      max_input_tokens: 7168
+      max_output_tokens: 1024
+    - name: conflict
+      provider: openai_compatible
+      base_url: https://api.example.com/v1
+      api_key_env: ""
+      model: m
+      max_context_length: 8192
+      max_input_tokens: 8000
+      max_output_tokens: 1024
+"""
+
+#: 合并拒绝的规则句（loader 与消息合成器同源——断言只引用字面常量）。
+_SCENARIO_C_RULE = (
+    "llm.models 中 2 个条目未通过模型校验（常见原因：能力字段缺失或不一致）"
+)
+
+
+async def test_invalid_entries_are_named_in_the_refusal_message(tmp_path: Path) -> None:
+    """两个坏条目夹在好条目中：拒绝消息点名两个下标与名字并各带原因，details 携带规则句。"""
+    _write_config(tmp_path, yaml_text=_SCENARIO_C_YAML)
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.message == (
+        "llm.models 中 2 个条目未通过模型校验（常见原因：能力字段缺失或不一致）"
+        "（entries: #1 missing-output: max_output_tokens: Field required; "
+        "#3 conflict: 条目: Value error, max_input_tokens + max_output_tokens"
+        " 不得超过 max_context_length）"
+    )
+    assert exc.details["reason"] == _SCENARIO_C_RULE
+    entries = exc.details["entries"]
+    assert isinstance(entries, list)
+    assert [entry["name"] for entry in entries] == ["missing-output", "conflict"]
+    assert [entry["index"] for entry in entries] == [1, 3]
+
+
+async def test_the_refusal_message_lists_at_most_ten_entries(tmp_path: Path) -> None:
+    """十二个坏条目：消息只点名前十个、以计数句收尾，details 仍收全十二个。"""
+    models = [
+        {
+            "name": f"bad-{index}",
+            "base_url": "http://h/v1",
+            "model": "m",
+            "max_context_length": 8192,
+            "max_input_tokens": 7168,
+        }
+        for index in range(12)
+    ]
+    _write_config(tmp_path, yaml_payload={"llm": {"models": models}})
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.message.count("#") == 10
+    assert "#0 bad-0: max_output_tokens: Field required" in exc.message
+    assert "#9 bad-9: max_output_tokens: Field required" in exc.message
+    assert "#10" not in exc.message
+    assert exc.message.count("另有 2 个条目未列出") == 1
+    assert exc.details["reason"] == (
+        "llm.models 中 12 个条目未通过模型校验（常见原因：能力字段缺失或不一致）"
+    )
+    entries = exc.details["entries"]
+    assert isinstance(entries, list)
+    assert len(entries) == 12
+
+
+@pytest.mark.parametrize(
+    ("llm_section", "rule"),
+    [
+        pytest.param({"models": {"name": "x"}}, "llm.models 必须是列表", id="models-not-list"),
+        pytest.param(
+            {"models": [], "role_bindings": ["chat"]},
+            "llm.role_bindings 必须是 mapping",
+            id="bindings-not-mapping",
+        ),
+        pytest.param(
+            {"models": [], "multimodal_fallback": ["lv"]},
+            "llm.multimodal_fallback 必须是 mapping",
+            id="fallback-not-mapping",
+        ),
+        pytest.param(
+            {
+                "models": [_model_entry_raw("probe")],
+                "multimodal_fallback": {},
+                "route_policies": {"name": "p"},
+            },
+            "llm.route_policies 必须是列表",
+            id="policies-not-list",
+        ),
+    ],
+)
+async def test_structural_refusals_state_their_rule_in_the_message(
+    llm_section: dict[str, object], rule: str
+) -> None:
+    """四处容器形态拒绝：消息即规则句本身，details 保持仅 reason 一键。"""
+    with pytest.raises(BusinessException) as exc_info:
+        parse_llm_config_section({"llm": llm_section}, source="config.yaml")
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.message == rule
+    assert exc.details == {"reason": rule}
+
+
+async def test_a_non_mapping_member_is_located_in_the_message(tmp_path: Path) -> None:
+    """非 mapping 成员：消息点名成员下标与类型名，details 保持规则句、类型名与下标。"""
+    _write_config(tmp_path, yaml_text="llm:\n  models:\n    - 42\n")
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    assert exc.details["got"] == "int"
+    assert exc.details["index"] == 0
+    assert set(exc.details) == {"reason", "got", "index"}
+    assert exc.message == f"{exc.details['reason']}（index=0; got=int）"
+
+
+async def test_the_fallback_refusal_names_its_reason(tmp_path: Path) -> None:
+    """仅回退链条目违规：消息点名 multimodal_fallback 段及其原因，details 携带规则句。"""
+    payload = _sample_llm_payload()
+    fallback = payload["llm"]["multimodal_fallback"]
+    assert isinstance(fallback, dict)
+    fallback["local"] = {"name": "lv", "base_url": "http://lv/v1", "model": "lmv"}
+    _write_config(tmp_path, yaml_payload=payload)
+    with pytest.raises(BusinessException) as exc_info:
+        load_config_yaml(config_dir=tmp_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    details = exc.details
+    fallback_detail = details["multimodal_fallback"]
+    assert isinstance(fallback_detail, dict)
+    reason = fallback_detail["reason"]
+    assert isinstance(reason, str)
+    assert f"multimodal_fallback: {reason}" in exc.message
+    rule = details["reason"]
+    assert isinstance(rule, str)
+    assert rule == "llm.multimodal_fallback 条目未通过模型校验（常见原因：能力字段缺失或不一致）"
+    assert exc.message.startswith(rule)
