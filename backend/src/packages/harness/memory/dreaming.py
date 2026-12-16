@@ -1135,15 +1135,6 @@ class DreamService:
         decisions.extend(gate_decisions)
         decisions.extend(budget_decisions)
         decided_ids = {decision.episode_id for decision in decisions}
-        merge_topics, merge_topics_cut = fit_merge_topics_to_budget(
-            selected, prompt_topics, input_budget_tokens=budget.input_budget_tokens
-        )
-        if merge_topics_cut:
-            logger.info(
-                "合并 prompt 主题超出预算上限，按最近更新优先截断: kept={}, cut={}",
-                len(merge_topics),
-                merge_topics_cut,
-            )
 
         if selected:
             await self._extract_facts(
@@ -1164,6 +1155,15 @@ class DreamService:
                 decisions=decisions,
                 decided_ids=decided_ids,
             )
+            merge_topics, merge_topics_cut = fit_merge_topics_to_budget(
+                selected, prompt_topics, input_budget_tokens=budget.input_budget_tokens
+            )
+            if merge_topics_cut:
+                logger.info(
+                    "合并 prompt 主题超出预算上限，按最近更新优先截断: kept={}, cut={}",
+                    len(merge_topics),
+                    merge_topics_cut,
+                )
             stats.failed += await self._merge_and_promote(
                 session,
                 gateway=gateway,
