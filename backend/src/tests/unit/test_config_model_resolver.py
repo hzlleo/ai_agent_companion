@@ -10,7 +10,12 @@ from packages.harness.config.model_resolver import (
     get_model_resolver,
     rebuild_model_resolver,
 )
+from packages.harness.config.models import LlmEndpointConfig
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.llm.default_endpoint import (
+    DEFAULT_ENDPOINT_ENTRY_NAME,
+    build_default_endpoint_entry,
+)
 
 
 def _entry(name: str, roles: list[str], **kwargs: object) -> LlmModelEntry:
@@ -68,6 +73,24 @@ async def test_resolve_accepts_enum_member() -> None:
     resolver = ModelResolver([_entry("a", ["chat"])])
     assert resolver.resolve(ModelRole.CHAT).name == "a"
     assert resolver.resolve_optional(ModelRole.DREAM) is None
+
+
+async def test_an_explicit_binding_wins_over_the_default_endpoint() -> None:
+    """显式绑定压过兜底条目：绑定命名的注册表条目承接该角色，兜底只补其余四角色。"""
+    endpoint = LlmEndpointConfig(
+        base_url="http://127.0.0.1:9/v1",
+        model="test-model",
+        max_context_length=32768,
+        max_input_tokens=30720,
+        max_output_tokens=2048,
+    )
+    fallback = build_default_endpoint_entry(endpoint)
+    assert fallback is not None
+    resolver = ModelResolver([_entry("main", ["chat"]), fallback], {"chat": "main"})
+    assert resolver.resolve("chat").name == "main"
+    for role in ("duty", "dream", "look_at", "embed"):
+        assert resolver.resolve(role).name == DEFAULT_ENDPOINT_ENTRY_NAME
+    assert resolver.bound_roles == ["chat", "dream", "duty", "embed", "look_at"]
 
 
 async def test_duplicate_entry_name_last_wins() -> None:

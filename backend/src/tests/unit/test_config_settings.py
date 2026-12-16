@@ -274,6 +274,118 @@ async def test_llm_logprobs_env_surface_and_validation() -> None:
         LlmEndpointConfig(prompt_logprobs=0)
 
 
+#: 能力字段 env 键 → 配置字段名（空串归一断言的映射载体）。
+_LIMIT_FIELD_BY_ENV_KEY = {
+    "LLM_MAX_CONTEXT_LENGTH": "max_context_length",
+    "LLM_MAX_INPUT_TOKENS": "max_input_tokens",
+    "LLM_MAX_OUTPUT_TOKENS": "max_output_tokens",
+}
+
+
+def _endpoint(
+    *,
+    base_url: str = "http://127.0.0.1:9/v1",
+    model: str = "test-model",
+    max_context_length: int | None = 32768,
+    max_input_tokens: int | None = 30720,
+    max_output_tokens: int | None = 2048,
+) -> LlmEndpointConfig:
+    """构造默认端点配置（五必填项齐全为基底；显式参数覆盖环境值）。"""
+    return LlmEndpointConfig(
+        base_url=base_url,
+        model=model,
+        max_context_length=max_context_length,
+        max_input_tokens=max_input_tokens,
+        max_output_tokens=max_output_tokens,
+    )
+
+
+async def test_default_endpoint_limits_default_to_unset_and_map_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """默认端点三个能力字段：缺省未配置；env 键逐键映射；空串读作未配置；0 拒绝。"""
+    limit_keys = ("LLM_MAX_CONTEXT_LENGTH", "LLM_MAX_INPUT_TOKENS", "LLM_MAX_OUTPUT_TOKENS")
+    for key in limit_keys:
+        monkeypatch.delenv(key, raising=False)
+    default = LlmEndpointConfig(env_file=None)
+    assert default.max_context_length is None
+    assert default.max_input_tokens is None
+    assert default.max_output_tokens is None
+
+    monkeypatch.setenv("LLM_MAX_CONTEXT_LENGTH", "32768")
+    monkeypatch.setenv("LLM_MAX_INPUT_TOKENS", "30720")
+    monkeypatch.setenv("LLM_MAX_OUTPUT_TOKENS", "2048")
+    mapped = LlmEndpointConfig(env_file=None)
+    assert mapped.max_context_length == 32768
+    assert mapped.max_input_tokens == 30720
+    assert mapped.max_output_tokens == 2048
+
+    for key in limit_keys:
+        monkeypatch.setenv(key, "")
+        assert getattr(LlmEndpointConfig(env_file=None), _LIMIT_FIELD_BY_ENV_KEY[key]) is None
+
+    for key in limit_keys:
+        monkeypatch.setenv(key, "0")
+        with pytest.raises(ValidationError):
+            LlmEndpointConfig(env_file=None)
+
+
+async def test_default_endpoint_base_url_refuses_userinfo_and_non_http_urls() -> None:
+    """默认端点 base_url 规则：空串未配置；合法 URL 去首尾空白；
+    userinfo 与非 http(s) / 无主机一律拒绝，拒绝信息不携带提交值。"""
+    assert LlmEndpointConfig(base_url="").base_url == ""
+    assert (
+        LlmEndpointConfig(base_url="  http://127.0.0.1:9/v1  ").base_url
+        == "http://127.0.0.1:9/v1"
+    )
+    refused = {
+        "https://alice:s3cret@api.example.com/v1": ("alice", "s3cret", "api.example.com"),
+        "ftp://api.example.com/v1": ("ftp", "api.example.com"),
+        "https://": (),
+        "not a url at all": ("not a url",),
+    }
+    for value, parts in refused.items():
+        with pytest.raises(ValidationError) as exc_info:
+            LlmEndpointConfig(base_url=value)
+        rendered = "".join(
+            str(error["msg"]) for error in exc_info.value.errors(include_url=False)
+        )
+        assert value not in rendered
+        for part in parts:
+            assert part not in rendered
+
+
+async def test_default_endpoint_is_configured_needs_the_url_the_model_and_the_limits() -> None:
+    """五项必填齐全 = 已配置（`LLM_API_KEY` 不在必填之列）；缺任一必填项即
+    missing_env_keys 按固定顺序点名对应键。"""
+    complete = _endpoint()
+    assert complete.is_configured is True
+    assert complete.missing_env_keys == ()
+
+    cases: list[tuple[LlmEndpointConfig, tuple[str, ...]]] = [
+        (_endpoint(base_url=""), ("LLM_BASE_URL",)),
+        (_endpoint(model=""), ("LLM_MODEL",)),
+        (_endpoint(max_context_length=None), ("LLM_MAX_CONTEXT_LENGTH",)),
+        (_endpoint(max_input_tokens=None), ("LLM_MAX_INPUT_TOKENS",)),
+        (_endpoint(max_output_tokens=None), ("LLM_MAX_OUTPUT_TOKENS",)),
+        (
+            _endpoint(base_url="", max_output_tokens=None),
+            ("LLM_BASE_URL", "LLM_MAX_OUTPUT_TOKENS"),
+        ),
+        (
+            _endpoint(max_context_length=None, max_input_tokens=None, max_output_tokens=None),
+            (
+                "LLM_MAX_CONTEXT_LENGTH",
+                "LLM_MAX_INPUT_TOKENS",
+                "LLM_MAX_OUTPUT_TOKENS",
+            ),
+        ),
+    ]
+    for partial, expected_missing in cases:
+        assert partial.is_configured is False
+        assert partial.missing_env_keys == expected_missing
+
+
 async def test_llm_daily_budget_effective_ceiling_validation() -> None:
     """LLM 日预算上限：单源常量通过，常量 + 1 拒绝。"""
     assert (

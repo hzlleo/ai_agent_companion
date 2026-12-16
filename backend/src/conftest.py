@@ -121,6 +121,12 @@ os.environ["LLM_TOP_LOGPROBS"] = "20"
 os.environ["LLM_PROMPT_LOGPROBS"] = "20"
 os.environ["LLM_DAILY_BUDGET_GLOBAL"] = "0"
 os.environ["LLM_DAILY_BUDGET_PERSONA"] = "0"
+# 兜底条目三个能力字段（LLM_MAX_*）——空串 = 未配置（兜底条目在测试下
+# 关闭：注册表角色无条目的既有语义不变；需要端点配置的用例经 monkeypatch
+# 注入自己的值）
+os.environ["LLM_MAX_CONTEXT_LENGTH"] = ""
+os.environ["LLM_MAX_INPUT_TOKENS"] = ""
+os.environ["LLM_MAX_OUTPUT_TOKENS"] = ""
 
 # --- 亲密回复独立通道（LLM_INTIMATE_ 前缀 → IntimateChannelConfig；默认关闭
 #     → 测试零行为变更；S3 硬覆盖模式——裸构造 IntimateChannelConfig() 与

@@ -72,6 +72,13 @@ from packages.harness.config.validation_reason import (
 )
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.logging import setup_logging
+from packages.harness.llm.default_endpoint import (
+    DEFAULT_ENDPOINT_ENTRY_NAME,
+    build_default_endpoint_entry,
+    build_runtime_endpoint_config,
+    is_partially_configured,
+    log_incomplete_default_endpoint_once,
+)
 from packages.harness.llm.intimate_models import IntimateChannelConfig
 from packages.harness.llm.route_policy_models import RoutePolicyModel
 
@@ -317,11 +324,14 @@ def load_config_yaml(
     """加载 config.yaml，解析 ``llm`` 段并更新运行时状态。
 
     解析成功后：更新 ``runtime_llm_config``、重建模型解析器索引与路由
-    状态（策略 + 内置亲密通道）、记录多模态回退链。文件缺失为合法状态
-    （保持默认值）。读取与结构检查、``llm`` 段解析分别委托给
-    :func:`load_config_structures` / :func:`parse_llm_config_section`
-    （两者均零全局状态）；本函数只保留文件缺失分支、未知顶层键告警与
-    运行时写回。
+    状态（策略 + 内置亲密通道；配置齐全的默认端点 env 面在此追加兜底
+    条目 ``llm-default-endpoint``——只承接注册表未绑定的角色）、记录
+    多模态回退链。文件缺失为合法状态：默认端点配置齐全时以空注册表 +
+    兜底条目重建解析器（亲密通道配置同样写入），否则解析器保持原样。
+    读取与结构检查、``llm`` 段
+    解析分别委托给 :func:`load_config_structures` /
+    :func:`parse_llm_config_section`（两者均零全局状态）；本函数只保留
+    文件缺失分支、未知顶层键告警与运行时写回。
 
     Args:
         path: 显式文件路径（优先）。
@@ -335,7 +345,8 @@ def load_config_yaml(
 
     Raises:
         BusinessException: 文件存在但 YAML 解析失败 / 结构非法 / 模型
-            条目校验失败（``CONFIG_INVALID``）。
+            条目校验失败，或默认端点 env 面非法 / 能力字段不一致（无文件
+            时同样裁决）——``CONFIG_INVALID``。
     """
     global runtime_llm_config, _loaded_config_yaml_path
 
@@ -346,6 +357,22 @@ def load_config_yaml(
         # （``registry_admin``）在
         # 首次部署（尚无 config.yaml）时经本路径创建该文件。
         _loaded_config_yaml_path = yaml_path
+        # 无注册表文件的部署以默认端点 env 面兜底：配置齐全即以空注册表
+        # + 兜底条目重建解析器（亲密通道配置随之写入，与有文件时同一
+        # 形态）；未配置 / 半配置时解析器保持原样。
+        endpoint_config = build_runtime_endpoint_config()
+        if is_partially_configured(endpoint_config):
+            log_incomplete_default_endpoint_once(endpoint_config)
+        default_entry = build_default_endpoint_entry(endpoint_config)
+        if default_entry is not None:
+            rebuild_model_resolver(
+                [default_entry],
+                {},
+                route_policies=(),
+                intimate_config=(
+                    intimate_config if intimate_config is not None else IntimateChannelConfig()
+                ),
+            )
         return runtime_llm_config
 
     data = load_config_structures(yaml_path)
@@ -383,13 +410,23 @@ def _rebuild_runtime_resolver(
 
     注册表五角色经 ``role_bindings`` 正常进入索引；条件路由策略与内置
     亲密通道由 ``rebuild_model_resolver`` 一并写入（关闭 / 半配置即清空）。
+    默认端点 env 面配置齐全时构建兜底条目 ``llm-default-endpoint``，追加
+    在注册表条目之后交给解析器——解析器先绑定显式角色绑定、再按条目顺序
+    接受角色声明（先注册者胜出），兜底条目因此只承接注册表未绑定的角色，
+    注册表自己的条目与绑定恒优先；半配置只告警一次、视为未配置；注册表
+    里已有条目占用兜底条目名时不追加兜底（告警一次）。
     策略声明的源 / 目标角色不属于五角色面，重建后再按绑定条目登记为路由
     别名（config.yaml 的显式绑定优先于内置通道别名，保持既往语义；未知
-    角色告警语义不变）。
+    角色告警语义不变）；指向兜底条目名的别名绑定同此——端点配置齐全即
+    登记为路由别名，否则按不存在的条目名告警。
 
     Args:
         config: llm 段配置。
         intimate_config: 内置亲密通道配置（None = 按 env 现场构造）。
+
+    Raises:
+        BusinessException: 默认端点 env 面非法 / 能力字段不一致
+            （``CONFIG_INVALID``——fail loud，启动与热重建路径同规则）。
     """
     supported = {
         role: entry_name
@@ -399,13 +436,28 @@ def _rebuild_runtime_resolver(
     resolved_intimate = (
         intimate_config if intimate_config is not None else IntimateChannelConfig()
     )
+    endpoint_config = build_runtime_endpoint_config()
+    if is_partially_configured(endpoint_config):
+        log_incomplete_default_endpoint_once(endpoint_config)
+    default_entry = build_default_endpoint_entry(endpoint_config)
+    if default_entry is not None and any(
+        entry.name == DEFAULT_ENDPOINT_ENTRY_NAME for entry in config.models
+    ):
+        logger.warning(
+            "模型注册表已有条目占用兜底条目名，默认端点兜底条目不再追加: name={}",
+            DEFAULT_ENDPOINT_ENTRY_NAME,
+        )
+        default_entry = None
+    models = list(config.models)
+    if default_entry is not None:
+        models.append(default_entry)
     resolver = rebuild_model_resolver(
-        config.models,
+        models,
         supported,
         route_policies=config.route_policies,
         intimate_config=resolved_intimate,
     )
-    known_entries = {entry.name for entry in config.models}
+    known_entries = {entry.name for entry in models}
     for role, entry_name in config.role_bindings.items():
         if role in SUPPORTED_MODEL_ROLES:
             continue
@@ -648,7 +700,8 @@ def load_all_config(
         ``(llm 段配置, 工具清单)`` 二元组。
 
     Raises:
-        BusinessException: 任一文件存在但解析失败（``CONFIG_INVALID``）。
+        BusinessException: 任一文件存在但解析失败，或默认端点 env 面非法 /
+            能力字段不一致（无文件时同样裁决）——``CONFIG_INVALID``。
     """
     llm = load_config_yaml(config_dir=config_dir, intimate_config=intimate_config)
     extensions = load_extensions_config(config_dir=config_dir)
