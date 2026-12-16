@@ -1,0 +1,118 @@
+# The shutdown path's remaining numbers become configuration (audit S3)
+
+## 0. Summary
+
+The shutdown chain still waits on four numbers written in code: the channel runners' stop wait (5 s), the scheduler's stop wait (10 s), the background tasks' drain (10 s) — three constants in `app/main.py` — and the scheduler's own drain (5 s), a constructor default. `BackgroundTaskManager.shutdown` carries a default of 30 s that no caller uses (the app passes 10). The audit settled the keys and the defaults (verdicts `docs/plans/hardcoded-limits-verdicts.md:986-993`); the defaults equal the current values, so no deployment changes behaviour. One assembly-time check written against the constant (PR #65) is turned against the new key, and one check the audit named is added: the scheduler's stop wait must cover its tick plus its drain.
+
+## 1. Measured before the fix (main agent; tree `b8e557d`)
+
+`probe_pre.py` (`/tmp/opencode/s3-probe/probe_pre.log`). The pin sites by the exploration (`/tmp/opencode/s3-probe/pins.md`).
+
+**1.1 The settings classes today.** `ServerConfig` has six fields; its one shutdown key is `shutdown_channel_worker_drain_seconds` (`config/models.py:235-242`, default 3.0, `ge=0.0`). `SchedulerSettings` has one field, `tick_seconds` (`:850`, default 1.0, `gt=0`).
+
+**1.2 The constants and their readers.** `_CHANNELS_STOP_TIMEOUT_SECONDS = 5.0` (`app/main.py:260`), read at `:639` — `:651` (the check of PR #65) and `:1324` (the wait in `_stop_managed_channel_task`); `_SCHEDULER_STOP_TIMEOUT_SECONDS = 10.0` (`:262`), read at `:1608`; `_BACKGROUND_DRAIN_TIMEOUT_SECONDS = 10.0` (`:265`), read at `:393`.
+
+**1.3 The two constructor defaults.** `Scheduler.__init__` (`scheduler.py:191-198`) takes `drain_timeout_seconds: float = 5.0` (`:197`); the app constructs the scheduler without it (`main.py:1412`), so 5.0 is the live value. `BackgroundTaskManager.shutdown` (`core/background_tasks.py:167-168`) takes `timeout: float = _DEFAULT_SHUTDOWN_TIMEOUT`, the constant 30.0 (`:55-57`); its only source caller passes 10 (`main.py:393`); its docstring says 「默认 30s」 (`:181`) and the module docstring shows `shutdown(timeout=30.0)` (`:34`).
+
+**1.4 The check PR #65 left.** At the top of `_startup_channels` (`main.py:639-653`): the worker-drain key is refused with `CONFIG_INVALID` when it is not below `_CHANNELS_STOP_TIMEOUT_SECONDS`; the message and the details carry the constant. The hand-off to the three runners is at `:900`, `:944`, `:1049`. Its book says why the check sits at assembly (`docs/plans/stop-path-t30a.md:159-173`) and names this slice's inheritance (`:59`).
+
+**1.5 The worst case of the chain.** Serial: the scheduler's wait, then each enabled channel's wait, then the background drain — 10 + 5 × enabled + 10 seconds: 25 s with one channel, 35 s with three, 55 s with seven.
+
+**1.6 The registration surfaces.** The test environment's overrides (`backend/src/conftest.py:58` for the one key, `:296-297` for the scheduler block); the gate that requires one per generated key (`scripts/conftest_env_check.py:78`); the template's sections (`scripts/generate_examples_env.py:69`, `:85`); the wizard's two rows, routed by prefix (`config/wizard_generators.py:55`, `:73`); the generated rows of `docs/backend/config.md` (`:46`, `:62`) and its hand-written paragraph on the one key (`:120-123`); the scheduler key's table row in `docs/backend/duty.md:199`.
+
+**1.7 The documents that state the numbers.** `docs/backend/channels.md:122` (the channel wait, 5 s), `:881`; `docs/backend/duty.md:255` (the drain cap 5 s and the bounded wait 10 s); `docs/backend/core.md:259` (`shutdown(timeout)`); `docs/backend/chat.md:833` (the chain's order). The audit's M15 row says 「三份」 compose files; two exist today (`docker/docker-compose.yml`, `docker/docker-compose.wechat-gui.yml`), neither with `stop_grace_period`.
+
+**1.8 The tests coupled to the numbers.** Defaults asserted: `test_config_settings.py:252-261` (the one key, 3.0, and the runner layer's twin), `test_duty_settings.py:94-96` (the tick). Arrangements that depend on the constant: `test_app_channels_lifespan.py:323-335` (worker drain 5.0 refused against the constant 5.0) and `:362-379` (the constant monkeypatched to 0.05); `test_app_main.py:92-147` (a stub whose own default is 30.0, and the assertion that the drain passes the constant). Explicit timeouts that already suit a required parameter: `test_scheduler.py:332-350`, the six shutdown cases of `test_core_background_tasks.py`, `tests/integration/test_core_wiring.py:84-85`. No test pins the scheduler's wait, the channel wait's value, or the 30.0.
+
+## 2. Design
+
+**2.1 Four keys, defaults equal to the current values.** `ServerConfig` gains `shutdown_channels_timeout_seconds` (5.0), `shutdown_scheduler_timeout_seconds` (10.0) and `shutdown_background_drain_timeout_seconds` (10.0); `SchedulerSettings` gains `drain_timeout_seconds` (5.0). Each `ge=0.0` — zero waits for nothing, as the sibling key reads.
+
+**2.2 The readers take the values from the settings.** The three constants leave `app/main.py`; the three waits read the keys. `_stop_managed_channel_task` takes its timeout as a parameter; the scheduler's wait and the background drain read the keys where they run.
+
+**2.3 The two defaults leave their signatures.** `Scheduler.__init__` takes `drain_timeout_seconds` as a required keyword and the app passes the key; `BackgroundTaskManager.shutdown` takes `timeout` as a required parameter and `_DEFAULT_SHUTDOWN_TIMEOUT` goes; the docstrings that said 「默认 30s」 and `timeout=30.0` are made true.
+
+**2.4 Two checks.** The check of PR #65 now compares the two keys — the worker drain must be below the channels wait — where it stands, its message and details carrying the key's value. A second check, on the `Settings` aggregate (the config layer, as `_require_env_names` stands): the scheduler's wait must cover its tick plus its drain; the defaults do (10 against 1 + 5), so no deployment on defaults is refused; the refusal names both keys.
+
+**2.5 The tests coupled to the numbers** arrange through the keys: the worker-drain refusal sets both keys; the bounded-wait case sets the channels wait to 0.05; the LIFO case asserts the drain passes the key's value. The scheduler constructions in the tests pass the drain explicitly.
+
+**2.6 The registration.** Four overrides in `backend/src/conftest.py`; the template and the two generated rows regenerate; the hand-written paragraph of `config.md` covers the three keys and the two checks; `duty.md` gains the drain key's row; the four sentences of §1.7 name the keys beside their numbers; the audit's M15 row says two compose files.
+
+**2.7 Not in this slice.** `stop_grace_period` in the compose files (M15) is a deployment-side field: the PR puts three choices to the user. The chain's order and its serial waits.
+
+## 3. Whitelist
+
+**Source.** `backend/src/packages/harness/config/models.py`; `backend/src/app/main.py`; `backend/src/packages/harness/scheduler.py`; `backend/src/packages/harness/core/background_tasks.py`; `backend/src/conftest.py`.
+
+**Generated, never hand-edited.** `backend/.env.example`; the generated table of `docs/backend/config.md`.
+
+**Documents.** `docs/backend/config.md` (its hand-written paragraph); `docs/backend/duty.md`; `docs/backend/channels.md`; `docs/backend/core.md`; `docs/plans/hardcoded-limits-verdicts.md` (the one count of M15).
+
+**Tests.** `test_config_settings.py`; `test_duty_settings.py`; `test_app_main.py`; `test_app_channels_lifespan.py`; `test_scheduler.py`; `test_scheduler_once.py`; `test_core_background_tasks.py`; `tests/integration/test_core_wiring.py`; a test file that fails to import.
+
+**Not allowed.** The chain's order. The runners and `inbound_workers.py`. The frontend. The compose files. Any baseline. Git.
+
+## 4. Cases, matrix, gates
+
+**4.1 The expected values, by hand.** **The implementer checks each against the tree before pinning it and reports every discrepancy with the rule that decides it.**
+
+- The four defaults: 5.0, 10.0, 10.0 and 5.0; each reads its env key.
+- The defaults pass both checks: 3.0 is below 5.0; 10.0 covers 1.0 + 5.0.
+- The scheduler's wait is refused at 5.9 (below 1.0 + 5.0) and passes at 6.0.
+
+**4.2 Cases.** Each asserts structure and machine values; no test name or docstring carries a slice identifier or a case code; a number that appears verbatim in the implementation is not asserted as a literal unless it is the default the case exists for.
+
+*D — `test_config_settings.py` and `test_duty_settings.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| D1 | `test_server_shutdown_timeout_defaults_and_env` | the three keys: defaults 5.0 / 10.0 / 10.0 with the overrides removed; each reads its env key; a negative value is refused |
+| D2 | `TestSchedulerSettings.test_drain_timeout_default_and_env` | the drain key: default 5.0; reads its env key; a negative value is refused |
+| D3 | `test_the_shutdown_keys_are_registered_and_claimed` | the template and the generated rows carry the four keys with their defaults |
+
+*V — the two checks, `test_app_channels_lifespan.py` and `test_config_settings.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| V1 | `test_worker_drain_bound_not_below_the_channel_stop_wait_is_rejected` (reworked) | both keys at 5.0: `CONFIG_INVALID`, the message names the worker-drain key and carries the channels wait's value; 4.9 against 5.0 passes |
+| V2 | `test_scheduler_wait_below_tick_plus_drain_is_refused` | tick 1.0, drain 5.0, wait 5.9: refused at the aggregate, both keys in the message; wait 6.0 passes |
+
+*W — the wiring, `test_app_main.py`, `test_app_channels_lifespan.py`, `test_app_duty_lifespan.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| W1 | `test_shutdown_app_state_lifo_order` (reworked) | the drain passes the background key's value; the order unchanged |
+| W2 | `test_hanging_task_cancelled_after_bounded_wait` (reworked) | the channels wait set to 0.05 through the key; the hanging task is cancelled |
+| W3 | `test_the_scheduler_receives_the_configured_drain` | the scheduler the app starts carries the drain key's value |
+| W4 | `test_a_hanging_scheduler_task_is_cancelled_after_the_configured_wait` | the scheduler wait set to 0.05 through the key: the task is cancelled and the warning logged |
+
+*S — the signatures, `test_scheduler.py` and `test_core_background_tasks.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| S1 | `test_the_scheduler_requires_its_drain_timeout` | constructing without `drain_timeout_seconds` raises `TypeError` |
+| S2 | `test_shutdown_requires_its_timeout` | calling `shutdown()` without `timeout` raises `TypeError` |
+
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices.
+
+| # | mutation | must turn red |
+|---|---|---|
+| 1 | the channel wait reads a literal 5.0 again | W2, V1 |
+| 2 | the scheduler wait reads a literal 10.0 again | W4 |
+| 3 | the background drain reads a literal 10.0 again | W1 |
+| 4 | the app constructs the scheduler without its drain | W3 |
+| 5 | the scheduler's constructor default is restored | S1 |
+| 6 | `shutdown`'s default is restored | S2 |
+| 7 | the worker-drain check is gone | V1 |
+| 8 | the scheduler's check is gone | V2 |
+
+**4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `python3 scripts/count_sync_tests.py --enforce`, `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
+
+## 5. Not in this slice
+
+- **`stop_grace_period`** in the two compose files — three choices go to the user in the PR: a fixed value covering the worst case; one value per compose file by its enabled channels; none, with the worst case written into the deployment document.
+- **The chain's serial waits.** Channels stop one after another; the worst case stays the sum.
+
+## 6. Record of the work and the review rounds
+
+**Status.** The book is written; nothing is implemented. Measured before the fix on `b8e557d` (`/tmp/opencode/s3-probe/probe_pre.log`).
