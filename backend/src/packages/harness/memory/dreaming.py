@@ -168,6 +168,8 @@ from packages.harness.memory.dreaming_models import (
 from packages.harness.memory.dreaming_orm import DreamRunRow
 from packages.harness.memory.dreaming_prompts import (
     count_truncated_events,
+    fit_diary_episodes_to_budget,
+    fit_merge_topics_to_budget,
     render_diary_prompt,
     render_facts_prompt,
     render_merge_prompt,
@@ -1153,12 +1155,21 @@ class DreamService:
                 decisions=decisions,
                 decided_ids=decided_ids,
             )
+            merge_topics, merge_topics_cut = fit_merge_topics_to_budget(
+                selected, prompt_topics, input_budget_tokens=budget.input_budget_tokens
+            )
+            if merge_topics_cut:
+                logger.info(
+                    "合并 prompt 主题超出预算上限，按最近更新优先截断: kept={}, cut={}",
+                    len(merge_topics),
+                    merge_topics_cut,
+                )
             stats.failed += await self._merge_and_promote(
                 session,
                 gateway=gateway,
                 persona_scope=persona_scope,
                 selected=selected,
-                active_topics=prompt_topics,
+                active_topics=merge_topics,
                 frozen_keys=frozen_keys,
                 stats=stats,
                 decisions=decisions,
@@ -1173,16 +1184,31 @@ class DreamService:
                     len(diary_episodes),
                     diary_dropped,
                 )
-            row.diary_episode_id = await self._write_diary(
-                session,
-                gateway=gateway,
-                persona_scope=persona_scope,
-                persona_name=persona_name,
-                day_episodes=diary_episodes,
-                run_now=run_now,
-                cfg=cfg,
-                row_id=row.id,
+            diary_episodes, diary_cut = fit_diary_episodes_to_budget(
+                persona_name, diary_episodes, input_budget_tokens=budget.input_budget_tokens
             )
+            if not diary_episodes:
+                logger.info(
+                    "日记 prompt 超出预算上限，无可保留事件，跳过日记阶段: cut={}",
+                    diary_cut,
+                )
+            else:
+                if diary_cut:
+                    logger.info(
+                        "日记 prompt 事件超出预算上限，按时间序截断: kept={}, cut={}",
+                        len(diary_episodes),
+                        diary_cut,
+                    )
+                row.diary_episode_id = await self._write_diary(
+                    session,
+                    gateway=gateway,
+                    persona_scope=persona_scope,
+                    persona_name=persona_name,
+                    day_episodes=diary_episodes,
+                    run_now=run_now,
+                    cfg=cfg,
+                    row_id=row.id,
+                )
         await self._archive_pass(
             session, run_now=run_now, active_topics=active_topics, stats=stats, decisions=decisions
         )

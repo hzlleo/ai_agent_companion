@@ -27,8 +27,8 @@ import packages.harness.memory.dreaming_orm as dreaming_orm  # noqa: F401  模�
 import packages.harness.memory.orm as memory_orm  # noqa: F401  模型注册副作用导入（共享建表）
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.errors import BusinessException
-from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
-from packages.harness.llm.llm_models import ChatResponseModel
+from packages.harness.llm.limits import ContextBudgetModel, limits_for_request, prompt_text_tokens
+from packages.harness.llm.llm_models import ChatMessageModel, ChatMessageRole, ChatResponseModel
 from packages.harness.memory.dreaming import (
     DREAM_BUDGET_SKIP_REASON,
     FACTS_PROPOSAL_CAP,
@@ -49,6 +49,10 @@ from packages.harness.memory.dreaming_models import (
     DreamRunQueryDTO,
 )
 from packages.harness.memory.dreaming_orm import DreamRunRow
+from packages.harness.memory.dreaming_prompts import (
+    fit_diary_episodes_to_budget,
+    select_diary_episodes,
+)
 from packages.harness.memory.dtos import (
     CuratedQueryDTO,
     CuratedUpsertDTO,
@@ -1713,3 +1717,84 @@ async def test_run_dream_caps_candidates_to_the_dream_entry_budget(
     assert len(gateway.calls) == 4
     facts_prompt = gateway.calls[0]["messages"][0].content
     assert facts_prompt.count("事件 #") == expected_gated
+
+
+def _prompt_tokens(text: str) -> int:
+    """渲染文本按单条 system 消息估算 token（与编排层同一读法）。"""
+    return prompt_text_tokens([ChatMessageModel(role=ChatMessageRole.SYSTEM, content=text)])
+
+
+@pytest.mark.parametrize(
+    ("limits", "expected_gated", "expected_budget_decisions", "expect_diary_all_kept"),
+    [
+        pytest.param((16384, 12288, 2048), 22, 28, False, id="small-entry"),
+        pytest.param((131072, 122880, 8192), 50, 0, True, id="large-entry"),
+    ],
+)
+async def test_run_dream_trims_the_merge_topics_and_the_diary_to_the_budget(
+    db_session: AsyncSession,
+    limits: tuple[int, int, int],
+    expected_gated: int,
+    expected_budget_decisions: int,
+    expect_diary_all_kept: bool,
+) -> None:
+    """合并主题与日记事件按梦境条目输入预算裁进 prompt：小条目合并主题
+    裁空、日记只留装得下的前缀，大条目全量保留，门控决策与既有预算
+    截断面不变。"""
+    async with bind_persona_context(PERSONA_A):
+        for index in range(1, 51):
+            await memory_service.upsert_curated(
+                db_session,
+                CuratedUpsertDTO(
+                    kind=CuratedKind.MEMORY,
+                    topic=f"记忆主题{index}",
+                    content="忆" * 200,
+                    importance=5,
+                    provenance=MemoryProvenance.OWNER,
+                ),
+            )
+        for index in range(200):
+            await memory_service.append_episode(
+                db_session,
+                _chat_dto(
+                    user=f"事件正文{index}" + "事" * 600,
+                    ts_ms=NOW - (index + 1) * 1_000,
+                    importance=5,
+                ),
+            )
+        gateway = FakeDreamGateway([_FACTS_EMPTY, "[]", "[]", "今天很平静。"], limits=limits)
+        run = await dream_service.run_dream(
+            db_session, gateway=gateway, persona_name="大肥鱼", clock_ms=lambda: NOW
+        )
+        day_episodes = await memory_service.fetch_day_episodes(
+            db_session, start_ms=NOW - DAY_MS, end_ms=NOW
+        )
+    assert run.status == "success"
+    assert run.stats.gated == expected_gated
+    budget_decisions = [
+        decision
+        for decision in run.decisions
+        if decision.reason == DREAM_BUDGET_SKIP_REASON
+    ]
+    assert len(budget_decisions) == expected_budget_decisions
+    assert len(gateway.calls) == 4
+    budget, _ = limits_for_request(*limits, None)
+    input_budget = budget.input_budget_tokens
+    merge_prompt = gateway.calls[2]["messages"][0].content
+    diary_prompt = gateway.calls[3]["messages"][0].content
+    assert _prompt_tokens(merge_prompt) <= input_budget
+    assert _prompt_tokens(diary_prompt) <= input_budget
+    sampled, _ = select_diary_episodes(day_episodes)
+    diary_kept, diary_cut = fit_diary_episodes_to_budget(
+        "大肥鱼", sampled, input_budget_tokens=input_budget
+    )
+    diary_lines = diary_prompt.count("- [kind=chat")
+    if expect_diary_all_kept:
+        assert diary_lines == len(sampled) == 120
+        assert diary_cut == 0
+        assert merge_prompt.count("（kind=") == 50
+    else:
+        assert diary_lines == len(diary_kept)
+        assert 0 < len(diary_kept) < len(sampled)
+        assert diary_cut == len(sampled) - len(diary_kept)
+        assert "【既有记忆主题】\n（无）" in merge_prompt
