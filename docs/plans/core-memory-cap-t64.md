@@ -80,6 +80,7 @@ The core memory block (【自我认知】) composes at most 2400 characters by d
 | id | case | what it pins |
 |---|---|---|
 | E1 | `test_the_chat_rule_follows_the_block_settings` | under the test environment 15495 passes and 15494 is refused; the 4400 legs unchanged |
+| E2 | `test_a_chat_entry_with_a_small_input_cap_is_refused_under_the_default_floor` | a chat entry with input cap 12288: `CONFIG_INVALID`, the floor in the message |
 
 *S — `test_chat_service.py`*
 
@@ -87,7 +88,6 @@ The core memory block (【自我认知】) composes at most 2400 characters by d
 |---|---|---|
 | S1 | `test_compose_core_memory_block_follows_the_block_settings` | under the default both blocks are whole; under a cap of 2400 the first is whole and the second renders 380 characters |
 | S2 | `test_four_full_blocks_fit_under_the_default_cap` | four 2000-character bodies in the system prompt, under the default settings |
-| S3 | `test_a_chat_entry_with_a_small_input_cap_is_refused_under_the_default_floor` | a chat entry with input cap 12288: `CONFIG_INVALID`, the floor in the message |
 
 *F — the fixtures raised (named by their line in §1.7)*
 
@@ -99,9 +99,9 @@ The core memory block (【自我认知】) composes at most 2400 characters by d
 
 | # | mutation | must turn red |
 |---|---|---|
-| 1 | the constant is left at 2400 | L1, L2, L3, S2, S3 |
+| 1 | the constant is left at 2400 | L1, L2, L3, S2, E2 |
 | 2 | the no-settings fallback of `compose_block_caps` is left at 2400 | L2, S2 |
-| 3 | the test environment's override is left at 2400 | L1, E1, S3 |
+| 3 | the test environment's override is left at 2400 | L1, E1, E2 |
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the six test files. From the root: `python3 scripts/count_sync_tests.py --enforce`, `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 
