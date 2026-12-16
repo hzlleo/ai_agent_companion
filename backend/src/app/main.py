@@ -645,7 +645,8 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
         BusinessException: telegram token 环境变量缺失 / 为空
             （``CHANNEL_TOKEN_MISSING``——fail loud）；公共池未启动
             （``INTERNAL_ERROR``——调用顺序契约破坏面）；通道停机排水上限
-            不小于通道停机等待（``CONFIG_INVALID``——达到等待上限会让 app
+            不小于通道停机等待且等待大于 0（等待为 0 不校验——runner 立即
+            取消）（``CONFIG_INVALID``——达到等待上限会让 app
             在 runner 排水途中强制取消任务，跨值校验 fail loud）。
     """
     channels_stop = settings.server.shutdown_channels_timeout_seconds
