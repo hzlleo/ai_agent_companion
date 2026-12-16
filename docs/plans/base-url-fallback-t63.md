@@ -109,16 +109,17 @@ The user's choice, 2026-12-15 evening (甲): wire the default endpoint as a real
 
 | # | mutation | must turn red |
 |---|---|---|
-| 1 | the loader does not append the entry | R1, R2, R3, S1 |
-| 2 | the missing-file branch is left as it was | R3, S1 |
-| 3 | the entry is placed before the registry's entries | R1, R6 |
-| 4 | the reset keeps the entry | R5, and `test_reset_config_runtime_state_full_reset` |
-| 5 | the builder returns an entry whatever the configuration | B2, R4 |
-| 6 | the userinfo rule is dropped from the validator | C2 — its userinfo instance; S2 |
-| 7 | the scheme-and-host rule is dropped | C2 — its three other instances |
+| 1 | the loader does not append the entry | R1, R2 |
+| 2 | the missing-file branch is left as it was | R3, S1, R5 — the reset case fetches the entry back through that branch |
+| 3 | the entry is placed before the registry's entries | R1 |
+| 4 | the reset keeps the entry | R5, S2 — the refused-URL startup builds the endpoint in its cleanup |
+| 5 | the builder returns an entry whatever the configuration | B2, R4, and the thirteen loader cases that go through the builder with no limit set |
+| 6 | the userinfo rule is dropped from the validator | C2, S2 |
+| 7 | the scheme-and-host rule is dropped | C2 |
 | 8 | the floor check is gone from the builder | B3 |
-| 9 | the blank-to-`None` validator is gone | C1 — its blank instance |
-| 10 | `is_configured` ignores the limits | C3 — its three limit instances; B2 |
+| 9 | `is_configured` ignores the output cap | C3 |
+
+A tenth mutation was tried and withdrawn: the blank-to-`None` validator removed from the three limits kills import under the test environment — the three blank overrides make it load-bearing at import — so the suite cannot start and no case can turn red; C1's blank assertion and the import itself are its guards.
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, `red-probe-gate`, then the touched test files. From the root: `python3 scripts/count_sync_tests.py --enforce`, `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 
@@ -131,4 +132,16 @@ The user's choice, 2026-12-15 evening (甲): wire the default endpoint as a real
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `bbffa8c` (`/tmp/opencode/t63-probe/probe_pre.log`, `probe_pre2.log`).
+**Status.** Delivered on `a1ca4ce`; the review rounds are not begun. Measured before the fix on `bbffa8c` (`/tmp/opencode/t63-probe/probe_pre.log`, `probe_pre2.log`).
+
+**The delivery.** One implementer (deep-low), about a quarter of an hour by the main agent's clock; its report is kept in `.omo/handoff/t63/impl-report.md`. Fifteen files, all inside §3 — seven source and generated files, two documents, four test files changed and two new. It confirmed the expected values of §4.1 against the tree — the compose floor printed from the tree before pinning — and found no discrepancy. It pointed out that the brief sent to it said eighteen cases while the book's tables define sixteen; the book is right (the eighteen of §1.8 is the count of `MODEL_NOT_FOUND` in the tests, not of cases). Its red probe, `default-endpoint-entry-removal`, turned nine cases red with no import-caused red. Its own gates: `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `conftest-env` (253 keys), `docs-truth`, `doc-counts`, `surface-check`, `red-probe-gate` (68 probes), the eight touched test files — 329 passed; the root `gates` stopped at the assertion freeze, two new test files outside the baseline, and at the hash-roots gate, three untracked files — both the main agent's to settle.
+
+**The intake.** The source diffs read against §2: the validator (`config/models.py:499-527`) lets the empty string through, strips, refuses userinfo with the earlier slice's message and refuses a scheme that is not http or https or an empty host, neither message carrying the value; the three limits (`:459-476`) carry the blank-to-`None` validator (`:530`); `build_default_endpoint_entry` (`llm/default_endpoint.py:147`) builds the five-role entry and checks the compose floor with the block settings read from the environment, line for line as the intimate builder does (`:175-176`). No test file lost a line; nothing added carries a slice identifier or a case code.
+
+**Where the delivered code stands**, on `a1ca4ce`: `config/models.py` — `LlmEndpointConfig` at `:422`, the three limits from `:459`, `_validate_base_url` at `:499` (the userinfo rule `:521-522`, the scheme-and-host rule `:524-525`), `_blank_limit_env_to_none` at `:530`, `is_configured` at `:568`, `missing_env_keys` at `:580`; `llm/default_endpoint.py` — `DEFAULT_ENDPOINT_ENTRY_NAME` at `:53`, the five roles at `:56`, the key variable at `:65`, `build_runtime_endpoint_config` at `:81`, `is_partially_configured` at `:108`, `log_incomplete_default_endpoint_once` at `:129`, `build_default_endpoint_entry` at `:147`; `config/loader.py` — the missing-file branch's rebuild at `:359-364`, `_rebuild_runtime_resolver` at `:395` with the append at `:430-432`, the reset at `:690` untouched; `backend/src/conftest.py:127-129` (three blank overrides); `backend/red_manifest.toml:805-806` (the probe); `backend/.env.example:137-143` and `docs/backend/config.md:50` (generated).
+
+**The cases.** Sixteen: `test_config_settings.py:303` (C1), `:333` (C2), `:356` (C3); `test_default_endpoint.py:34` (B1), `:57` (B2), `:63` (B3), `:79` (B4); `test_config_loader.py:247` (R1), `:266` (R2), `:278` (R3), `:291` (R4), `:306` (R5); `test_config_model_resolver.py:78` (R6); `test_app_default_endpoint_startup.py:32` (S1), `:64` (S2); `test_config_examples_generation.py:61` (G1).
+
+**Verified by the main agent on the delivered tree** (`/tmp/opencode/t63-probe/gatesD/`): the new files staged, the hash-roots closed set holds — 931 files; `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `conftest-env`, `red-probe-gate`; the ten touched and adjacent test files — 376 passed (`ten.log`); the whole suite with coverage — 4539 passed, 24 groups (`coverage.log`; main: 4523); the assertion baseline refreshed to 260 files, asserts 12459 and raises 941 (was 258 files, 12401 and 937); the root `gates` exit 0. The commit holds 16 files, 832 insertions and 24 deletions.
+
+**The matrix.** `.omo/handoff/t63/rows_t63.py` through the executor of the earlier slices (`build_t63.py`, the sandbox `/tmp/opencode/t63`). Baseline, no mutation: 113 passed. The first run (`/tmp/opencode/t63-probe/matrix-run1.log`): rows 1, 3, 6, 7 and 8 consistent; five not. Two for collateral the table had not named — R5 fetches its entry back through the missing-file branch (row 2), and the refused-URL startup builds the endpoint in its own cleanup (row 4); one for collateral inherent to the mutation — with the entry built whatever the configuration, every loader case that passes through the builder crashes, thirteen of them (row 5); one that kills import outright and was withdrawn (the tenth mutation of the paragraph under the table); one narrowed to the output cap (row 9). The lists completed by what the runs showed (`matrix-run2.log`: rows 2, 4, 5 and 9 consistent). The counts of red, rows 1 to 9: 2 / 3 / 1 / 2 / 15 / 2 / 1 / 1 / 1.
