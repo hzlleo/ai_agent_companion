@@ -127,7 +127,7 @@ The YAML-parse sites (`loader.py:187`, `:212`) carry their reason already and ar
 
 ## 6. Record of the work and the review rounds
 
-**Status.** Delivered on `e8b38aa`, after four corrections at the intake; four corrections of the first review on `038cb6f`; the second round is not begun. Measured before the fix on `be873a4` (`/tmp/opencode/t61-probe/probe_pre.log`, `startup-A.stderr.txt`).
+**Status.** Delivered on `e8b38aa`, after four corrections at the intake; four corrections of the first review on `038cb6f`; the second round returned no report; the third is not begun. Measured before the fix on `be873a4` (`/tmp/opencode/t61-probe/probe_pre.log`, `startup-A.stderr.txt`).
 
 **The delivery.** One implementer (deep-low), about a quarter of an hour by the main agent's clock; its report is kept in `.omo/handoff/t61/impl-report.md`. Nine files, all inside §3 — four source files and five test files, one of them new. It confirmed the expected strings of §4.1 against the tree and found the one the book had wrong: the unknown-roles message carries no `valid_roles`, the key list never having had it; §4.1 now says so. Its own gates: `lint`, `typecheck` (238 files), `comment-gates`, `docs-truth`, `doc-counts`, the seven touched and adjacent test files — 453 passed; the sync-test ratchet; the root `gates` with the assertion freeze reporting, not blocking.
 
@@ -160,3 +160,5 @@ The first full run failed twice in `test_check_hash_roots.py` — the new test f
 8. **P3 — the record named only `README.md:78` among the documents made false.** *Corrected:* the intake's item 4 names the two left as historical records.
 
 Verified after the corrections, on `038cb6f` (`/tmp/opencode/t61-probe/gatesC/`): the five case files — 396 passed (`five.log`); `lint`, `typecheck` (238 files), `comment-gates` (0 violations), `docs-truth`, `doc-counts`; the prose-pin gate green; the whole suite with coverage — 4523 passed, 24 groups (`coverage.log`); the root `gates` exit 0 with the baseline unchanged, asserts 12401 and raises 937 (`gates.log`). The matrix was not run again: comments and documents were all that changed.
+
+**Review round 2 — no report (tree `02eaae2`; 15 tool parts in 2 tool-bearing messages by the export, 3 messages in all (`/tmp/opencode/t61-probe/recount-r2.log`); its brief allowed 24 calls).** The session ended inside its reasoning: the last message is one reasoning block of 576 lines, cut in the middle of a sentence, with no verdict and no findings — kept as exported in `.omo/handoff/t61/oracle-round-2.md`, byte-identical with it (`reports-identical.log`). Before the cut it had re-read the eight restatements of the first round and found each true; it named no finding. No code and no sentence changed after it; the round was dispatched again, with a narrower brief.
