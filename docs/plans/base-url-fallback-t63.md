@@ -1,0 +1,134 @@
+# The default endpoint becomes a real fallback entry with a validated URL (T63)
+
+## 0. Summary
+
+`LlmEndpointConfig` — the `LLM_` env face, three keys `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` — has been documented since the first commit as 「未配置 config.yaml 模型注册表时的兜底端点」. It never was: nothing in the backend reads its `base_url` or its `model`, so a deployment without a registry has no entry at all and fails at its first request. And its `base_url` has no rule of any kind.
+
+The user's choice, 2026-12-15 evening (甲): wire the default endpoint as a real fallback entry and validate its URL. Three new keys carry the entry's capability limits, as the intimate channel's do; the entry is built only when the endpoint is configured; the loader hands it to the resolver after the registry's entries, so it takes every role the registry leaves unbound and nothing else; and `base_url` refuses a URL with userinfo (the earlier slice's rule) or without an http(s) scheme and host.
+
+## 1. Measured before the fix (main agent; tree `bbffa8c`)
+
+**1.1 The URL has no rule.** `probe_pre.py` (`/tmp/opencode/t63-probe/probe_pre.log`): `LlmEndpointConfig(base_url=…)` accepts 「https://user:password@api.example.com/v1」, 「ftp://api.example.com/v1」, 「not a url at all」 and 「https://」 — and the empty string.
+
+**1.2 The endpoint has no reader.** The same probe: a `git grep` over `backend/src` and `scripts` for reads of the default endpoint's fields finds 「llm\.base_url: 0 hit(s)」 and 「llm\.model\b: 0 hit(s)」; the fields that are read are the key (「fallback_key = settings.llm.api_key.get_secret_value() or None」, `llm/gateway.py:931`), the two logprobs knobs (`app/main.py:309-310`) and the daily budgets. `git log -Sllm.base_url` under `backend/src` names one commit only — the first (`067848d`, 2026-11-12): the field was declared and never read.
+
+**1.3 A deployment without a registry.** `probe_pre2.py` (`probe_pre2.log`): with the three keys and the three limits set in the environment and no `config.yaml`, `load_config_yaml` returns at its missing-file branch (`config/loader.py:343-349`) without touching the resolver; `get_model_resolver().resolve(ModelRole.CHAT)` raises `MODEL_NOT_FOUND`, reason 「角色未绑定模型条目」, `known_entries = []`. The class has seven fields today, none a capability limit.
+
+**1.4 Where the promise is written.** The class docstring (`config/models.py:422-428`; the sentence at `:426`); the generated section title of the template and of `docs/backend/config.md:50` (「LLM — 默认端点 env 面（模型注册表经 config.yaml 配置）」, `scripts/generate_examples_env.py:73`); `config/wizard_limits.py:525-527`, which describes the key fallback only.
+
+**1.5 The precedent.** `IntimateChannelConfig` (`llm/intimate_models.py:57-199`): six required items — base_url, api_key, model and three capability limits, each `int | None` with a blank-string-to-`None` before-validator (`:145-166`), `is_configured` (`:168-175`) and `missing_env_keys` (`:177-199`). `build_intimate_entry` (`llm/intimate_router.py:44-106`) turns it into an `LlmModelEntry`, refusing `CONFIG_INVALID` when the limits disagree or the input cap does not clear the compose floor. The resolver injects that entry as a route target that only fills a gap (`config/model_resolver.py:158-161`).
+
+**1.6 The resolver's rules and the loader's paths.** `ModelResolver.rebuild` (`config/model_resolver.py:88-175`) binds explicit role bindings first (`:119-133`), then each entry's declared roles, the first registered winning (`:135-147`); `resolve` raises `MODEL_NOT_FOUND` for an unbound role (`:190-201`). The loader rebuilds the resolver on three paths: `load_config_yaml` through `_rebuild_runtime_resolver` (`config/loader.py:365`, the call at `:402-407`), `apply_llm_config_to_runtime` (`:687-705`), and `reset_config_runtime_state` (`:659-668`).
+
+**1.7 The registration surfaces of a new `LLM_` key.** The test environment's overrides (`backend/src/conftest.py:114-123`; the intimate limits at `:139-141` are the shape for blank-to-unset values); the template generator's section (`scripts/generate_examples_env.py:73`); the wizard's step table, where the `LLM_INTIMATE_` step must stay before the `LLM_` step (`config/wizard_generators.py:61-62`); the generated row (`docs/backend/config.md:50`); and the tests that enumerate the keys: `test_config_settings.py:68`, `:264`, `:293`, `:322`; `test_config_examples_generation.py:42`, `:61`; `test_config_wizard.py:240`; `test_conftest_env_hardening.py:72`, `:77`. No README names `LLM_MODEL` or `LLM_BASE_URL`.
+
+**1.8 Who assumes a role without an entry fails.** Eighteen `MODEL_NOT_FOUND` in seven test files; the representative cases build a resolver directly (`test_config_model_resolver.py:47` `test_resolve_missing_role_raises_model_not_found`, `:58` `test_resolve_optional_returns_none`) or go through the loader (`test_llm_gateway.py:304`, `test_llm_embeddings.py:328`) with no limit set in the environment. The root conftest sets the three keys (`backend/src/conftest.py:115-117`) and no limit; the only other writer is `test_config_wizard.py:4175`, which sets `LLM_API_KEY` alone.
+
+**1.9 The rule for a new source file.** `backend/red_manifest.toml:3-5`: a new implementation must register a probe — `symbol = "<module>:<attr>"` and the test node ids expected to turn red — and may not join the grandfathered list.
+
+## 2. Design
+
+**2.1 Three capability limits on the default endpoint.** `LlmEndpointConfig` gains `max_context_length`, `max_input_tokens` and `max_output_tokens` — `int | None`, `ge=1`, a blank string read as `None` by the same before-validator the intimate config uses — under the keys `LLM_MAX_CONTEXT_LENGTH`, `LLM_MAX_INPUT_TOKENS` and `LLM_MAX_OUTPUT_TOKENS`. Two properties beside them: `is_configured` — base_url, model and the three limits all set; `LLM_API_KEY` is not required, a local endpoint may need no key, and the entry names `LLM_API_KEY` as its key variable — and `missing_env_keys`, in the fixed order base_url, model, context, input, output.
+
+**2.2 The URL rule.** A field validator on `base_url`: the empty string passes (unset); anything else is stripped, refused with the earlier slice's message `BASE_URL_USERINFO_MESSAGE` (`config/model_entry.py:228`) when `url_has_userinfo` holds, and refused unless the scheme is `http` or `https` and the host is not empty — the extension tools' rule (`config/models.py:2447`). The messages state the rule and never carry the value. The validator runs at construction, so a bad `LLM_BASE_URL` refuses startup as `CONFIG_INVALID`, the settings builder naming the field.
+
+**2.3 The builder.** A new module, `backend/src/packages/harness/llm/default_endpoint.py`: `DEFAULT_ENDPOINT_ENTRY_NAME = "llm-default-endpoint"` and `build_default_endpoint_entry(config: LlmEndpointConfig) -> LlmModelEntry | None`. `None` when the endpoint is not configured; otherwise an entry with all five registry roles, `provider="openai_compatible"`, `api_key_env="LLM_API_KEY"` and the three limits. The entry model's own rules decide the rest — the input cap must clear the compose floor, input plus output must not exceed the context — and the builder turns their failure into `CONFIG_INVALID` naming the env key, as the intimate builder does. The module is registered in `backend/red_manifest.toml` with a probe.
+
+**2.4 The injection.** `_rebuild_runtime_resolver` appends the built entry after `config.models` before it calls `rebuild_model_resolver`. Nothing in the resolver changes: its rules bind the registry's entries and the explicit bindings first, and the appended entry takes only the roles they left unbound. `load_config_yaml`'s missing-file branch rebuilds the resolver with no models and the entry when the endpoint is configured — and, when it is not, leaves the resolver untouched, as today. `apply_llm_config_to_runtime` goes through the same function. `reset_config_runtime_state` stays a pure reset: no entry. A half-configured endpoint — limits set, the URL or the model blank — builds nothing and logs one warning per process naming the missing keys.
+
+**2.5 The registration.** Three overrides in `backend/src/conftest.py`, set to the empty string: the fallback is off under the tests, and every test of §1.8 keeps its meaning. The template and the config document regenerate from the class; the wizard's `LLM_` step takes the three keys without a new step.
+
+**2.6 The documents.** The class docstring says when the fallback holds: the three limits set, the registry's own entries and bindings winning. `docs/backend/llm.md` names the entry and the order; `README.md`'s model bullet names the fallback in one sentence.
+
+**2.7 What does not change.** The key fallback of `llm/gateway.py:931`. The intimate channel and its step. The registry entries' validation. The behaviour of every deployment that does not set the three limits.
+
+## 3. Whitelist
+
+**Source.** `backend/src/packages/harness/config/models.py`; `config/loader.py`; `backend/src/packages/harness/llm/default_endpoint.py` (new); `backend/red_manifest.toml`; `backend/src/conftest.py`; `scripts/generate_examples_env.py` and `config/wizard_generators.py` only if a line must move.
+
+**Generated, never hand-edited.** `backend/.env.example`; the generated table of `docs/backend/config.md`.
+
+**Documents.** `docs/backend/llm.md`; `README.md`.
+
+**Tests.** `test_config_settings.py`; `test_config_model_resolver.py`; `test_config_loader.py`; `test_config_examples_generation.py`; `test_config_wizard.py`; `test_conftest_env_hardening.py`; a new `test_default_endpoint.py`; a new `test_app_default_endpoint_startup.py`; and a test file that fails to import.
+
+**Not allowed.** Any baseline. Git. The frontend. The resolver's own module except for a docstring made false. The wizard's other modules. Anything under `app/`.
+
+## 4. Cases, matrix, gates
+
+**4.1 The expected values, by hand.** **The implementer checks each against the tree before pinning it and reports every discrepancy with the rule that decides it.**
+
+- A configured endpoint with context 32768, input 30720 and output 2048 builds an entry named `llm-default-endpoint`, roles chat, duty, dream, look_at and embed, `api_key_env` `LLM_API_KEY`.
+- An input cap of 9702 — the compose floor — is refused with a message naming `LLM_MAX_INPUT_TOKENS`; input 31000 with context 32768 and output 2048 (33048 over 32768) is refused by the limits' rule.
+- With the registry declaring a chat entry and the endpoint configured, `resolve(CHAT)` returns the registry's entry and `resolve(EMBED)` the fallback's; `bound_roles` lists all five.
+
+**4.2 Cases.** Each asserts structure and machine values. Every fixture row carries its own name; no test name or docstring carries a slice identifier or a case code. A rule sentence that appears verbatim in the implementation is not asserted as a literal inside an `assert` (the prose-pin ratchet, §1.9 of the previous book); the located values are pinned on the exception's `details`.
+
+*C — `test_config_settings.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| C1 | `test_default_endpoint_limits_default_to_unset_and_map_from_env` | the three defaults are `None`; the three env keys map; a blank value reads as `None`; `0` is refused on each |
+| C2 | `test_default_endpoint_base_url_refuses_userinfo_and_non_http_urls` | the empty string passes; `http://127.0.0.1:9/v1` passes stripped; a URL with userinfo, `ftp://…`, `https://` and a non-URL are each refused, and the refused value is in none of the messages |
+| C3 | `test_default_endpoint_is_configured_needs_the_url_the_model_and_the_limits` | six set → configured; each one missing → its key in `missing_env_keys`, in the fixed order |
+
+*B — `test_default_endpoint.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| B1 | `test_build_default_endpoint_entry_builds_a_five_role_entry` | the entry of §4.1: name, five roles, provider, key variable, the three limits |
+| B2 | `test_build_default_endpoint_entry_is_none_when_unconfigured` | no limits → `None`; limits but no model → `None` |
+| B3 | `test_an_input_cap_at_the_compose_floor_is_refused_naming_the_key` | `CONFIG_INVALID`; `LLM_MAX_INPUT_TOKENS` in the details; the numbers nowhere they need not be |
+| B4 | `test_limits_that_disagree_are_refused` | input plus output over the context → `CONFIG_INVALID` |
+
+*R — `test_config_model_resolver.py` and `test_config_loader.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| R1 | `test_the_default_endpoint_fills_only_the_unbound_roles` | a registry with a chat entry and the endpoint configured: chat is the registry's entry, the other four the fallback's |
+| R2 | `test_an_empty_registry_with_the_default_endpoint_resolves_every_role` | `load_config_yaml` on a file with no models and the endpoint configured: all five resolve to the fallback |
+| R3 | `test_a_missing_config_file_with_the_default_endpoint_rebuilds_the_resolver` | the branch of §1.3: no file, the endpoint configured → the resolver holds the fallback |
+| R4 | `test_a_missing_config_file_without_the_default_endpoint_leaves_the_resolver_untouched` | no file, no limits → the resolver is as it was |
+| R5 | `test_reset_clears_the_default_endpoint` | after `reset_config_runtime_state` no role resolves, with the endpoint configured |
+| R6 | `test_an_explicit_binding_wins_over_the_default_endpoint` | `role_bindings` naming a registry entry for a role the fallback also declares |
+
+*S — the real startup, `test_app_default_endpoint_startup.py` (new)*
+
+| id | case | what it pins |
+|---|---|---|
+| S1 | `test_startup_without_a_config_file_resolves_chat_from_the_default_endpoint` | the real `create_app()` through uvicorn's `LifespanOn` from an empty scratch directory with the endpoint configured: startup succeeds and the resolver's chat entry is the fallback |
+| S2 | `test_a_refused_base_url_refuses_startup` | the same with `LLM_BASE_URL` carrying userinfo: startup fails and the terminal text names the field, not the value |
+
+*G — registration, `test_config_examples_generation.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| G1 | `test_the_template_lists_the_three_limit_keys_as_unset` | the three keys in `.env.example` with empty defaults, and in the generated row of `config.md` |
+
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices.
+
+| # | mutation | must turn red |
+|---|---|---|
+| 1 | the loader does not append the entry | R1, R2, R3, S1 |
+| 2 | the missing-file branch is left as it was | R3, S1 |
+| 3 | the entry is placed before the registry's entries | R1, R6 |
+| 4 | the reset keeps the entry | R5, and `test_reset_config_runtime_state_full_reset` |
+| 5 | the builder returns an entry whatever the configuration | B2, R4 |
+| 6 | the userinfo rule is dropped from the validator | C2 — its userinfo instance; S2 |
+| 7 | the scheme-and-host rule is dropped | C2 — its three other instances |
+| 8 | the floor check is gone from the builder | B3 |
+| 9 | the blank-to-`None` validator is gone | C1 — its blank instance |
+| 10 | `is_configured` ignores the limits | C3 — its three limit instances; B2 |
+
+**4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, `red-probe-gate`, then the touched test files. From the root: `python3 scripts/count_sync_tests.py --enforce`, `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
+
+## 5. Not in this slice
+
+- **Choosing which roles the fallback takes.** It takes every unbound role; an operator who wants it for one role only leaves the registry to cover the rest.
+- **Requiring the key.** `LLM_API_KEY` stays optional for the fallback; the intimate channel keeps requiring its own.
+- **The wizard's probe.** The back-fill reads the key the way it did; it does not read the fallback's limits.
+- **Other env faces' URLs.** The search providers and the tool extensions have their rules; whether every env face that carries a URL has one was not looked at beyond the default endpoint.
+
+## 6. Record of the work and the review rounds
+
+**Status.** The book is written; nothing is implemented. Measured before the fix on `bbffa8c` (`/tmp/opencode/t63-probe/probe_pre.log`, `probe_pre2.log`).
