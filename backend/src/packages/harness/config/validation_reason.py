@@ -41,9 +41,9 @@ __all__ = [
 #: pydantic 校验异常原因文本的字符上限（loader 包装既有口径——保持不变）。
 _VALIDATION_REASON_LIMIT: Final[int] = 2000
 
-#: ``compose_refusal`` 以 ``<key>=<value>`` 形态逐项附入括号的结构键（loader
-#: 合并异常与 :func:`parse_model_entry` 结构拒绝共有的定位键；规则句本身
-#: 经 ``details["reason"]`` 进入消息，不在键值对之列）。
+#: ``compose_refusal`` 以 ``<key>=<value>`` 形态逐项附入括号的结构键
+#: （:func:`parse_model_entry` 结构拒绝的定位键，``index`` 由 loader 在
+#: re-raise 前补入；规则句本身经 ``details["reason"]`` 进入消息，不在键值对之列）。
 _DETAIL_RENDER_KEYS: Final[tuple[str, ...]] = ("entry", "index", "invalid_roles", "got")
 
 #: ``entries`` 点名清单随拒绝消息列出的条目上限（超出的部分以计数句收尾）。

@@ -306,7 +306,8 @@ def parse_model_entry(
 
     Raises:
         BusinessException: 键类型非法（``CONFIG_INVALID``——消息由
-            :func:`compose_refusal` 在拒绝点合成，点名条目 / 下标 / 类型）。
+            :func:`compose_refusal` 在拒绝点合成，点名条目 / 类型；非 mapping
+            成员的下标由 loader 补入后重拼）。
             pydantic 字段校验失败（空值 / 越界）原样上抛 ``ValidationError``，
             由调用方（loader）统一包装为 ``CONFIG_INVALID``。
     """

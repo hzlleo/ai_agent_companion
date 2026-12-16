@@ -434,8 +434,8 @@ def _parse_llm_section(llm_section: dict[str, object], *, source: str | None = N
     ``CONFIG_INVALID`` 上抛（``details`` 携带来源与全部违规位置——运维
     手工修文件与向导回填一轮拿全清单；``details["reason"]`` 携带规则句，
     消息经 :func:`compose_refusal` 点名条目下标、名字与各自原因——终端
-    一行即完整诊断）；两者之外的错误（结构非法 / 角色绑定 / 路由策略）
-    保持各自的既有上抛时机与形态（消息即规则句）。
+    一行即完整诊断）；两者之外的错误保持各自的既有上抛时机与形态（结构
+    非法者消息即规则句；角色绑定与路由策略由 pydantic 拒绝，消息是它的文案）。
 
     Args:
         llm_section: ``llm`` 段原始 dict。
