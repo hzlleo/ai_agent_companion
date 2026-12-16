@@ -36,6 +36,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.llm.limits import input_reserve_tokens, prompt_text_tokens
+from packages.harness.llm.llm_models import ChatMessageModel, ChatMessageRole
 from packages.harness.memory.dreaming_models import (
     DREAM_DIARY_MAX_CHARS,
     DREAM_DIARY_MAX_EPISODES,
@@ -64,6 +66,8 @@ __all__ = [
     "render_facts_prompt",
     "render_skills_prompt",
     "render_diary_prompt",
+    "fit_merge_topics_to_budget",
+    "fit_diary_episodes_to_budget",
 ]
 
 #: 梦境 prompt 套件总版本（任一模板变更时同步上调）。
@@ -486,3 +490,87 @@ def render_diary_prompt(
         persona_name=persona_name,
         episodes_block=_format_diary_episodes(selected),
     )
+
+
+# ---------------------------------------------------------------------------
+# 预算适配（最长前缀——按调用方给定顺序；与编排层同一估算口径）
+# ---------------------------------------------------------------------------
+
+
+def _prompt_message_tokens(prompt_text: str) -> int:
+    """单条 system 消息形态的 prompt 估算 token 数（与编排层同一读法）。
+
+    Args:
+        prompt_text: 渲染后的 prompt 文本。
+
+    Returns:
+        估算 token 数（:func:`prompt_text_tokens` 对消息序列的折叠读数）。
+    """
+    return prompt_text_tokens(
+        [ChatMessageModel(role=ChatMessageRole.SYSTEM, content=prompt_text)]
+    )
+
+
+def fit_merge_topics_to_budget(
+    candidates: Sequence[EpisodeRecordDTO],
+    topics: Sequence[CuratedRecordDTO],
+    *,
+    input_budget_tokens: int,
+) -> tuple[list[CuratedRecordDTO], int]:
+    """合并 prompt 既有主题的预算适配（保留最长前缀——按调用方给定顺序）。
+
+    沿调用方给定顺序（:func:`select_prompt_topics` 的输出——最近更新
+    优先）逐个扩展前缀，保留使 ``render_merge_prompt(candidates, prefix)``
+    的估算不超出「输入预算 − 5% 保留」（:func:`input_reserve_tokens`）的
+    最长前缀；一个主题都容不下时返回空前缀（0 是合法答案）。纯函数——
+    不改写输入、不再取样；主题正文无字符上限，只有渲染后的估算能给
+    得出边界。
+
+    Args:
+        candidates: 过门候选事件（分数降序——与合并阶段同一批）。
+        topics: 既有主题（已按保留序排列的列表——前缀即保留序）。
+        input_budget_tokens: 梦境条目的输入预算（A-2 派生值）。
+
+    Returns:
+        ``(kept, cut)``——保留的前缀（新列表）与被裁的主题数。
+    """
+    room = input_budget_tokens - input_reserve_tokens(input_budget_tokens)
+    kept: list[CuratedRecordDTO] = []
+    for topic in topics:
+        prefix = [*kept, topic]
+        if _prompt_message_tokens(render_merge_prompt(candidates, prefix)) > room:
+            break
+        kept = prefix
+    return kept, len(topics) - len(kept)
+
+
+def fit_diary_episodes_to_budget(
+    persona_name: str,
+    day_episodes: Sequence[EpisodeRecordDTO],
+    *,
+    input_budget_tokens: int,
+) -> tuple[list[EpisodeRecordDTO], int]:
+    """日记 prompt 当日事件的预算适配（保留最长前缀——按调用方给定顺序）。
+
+    沿调用方给定顺序（时间升序——当天的最先事件优先）逐个扩展前缀，
+    保留使 ``render_diary_prompt(persona_name, prefix)`` 的估算不超出
+    「输入预算 − 5% 保留」的最长前缀；一个事件都容不下时返回空前缀
+    （0 是合法答案——调用方据此跳过日记阶段）。纯函数——不改写输入、
+    不再取样。
+
+    Args:
+        persona_name: 人格展示名（日记声线变量，原样透传渲染器）。
+        day_episodes: 当日可信事件（已按保留序排列的列表——前缀即保留序）。
+        input_budget_tokens: 梦境条目的输入预算（A-2 派生值）。
+
+    Returns:
+        ``(kept, cut)``——保留的前缀（新列表）与被裁的事件数。
+    """
+    room = input_budget_tokens - input_reserve_tokens(input_budget_tokens)
+    kept: list[EpisodeRecordDTO] = []
+    for episode in day_episodes:
+        prefix = [*kept, episode]
+        if _prompt_message_tokens(render_diary_prompt(persona_name, prefix)) > room:
+            break
+        kept = prefix
+    return kept, len(day_episodes) - len(kept)

@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12469,
+    "asserts": 12501,
     "raises": 943,
     "files": 260
   },
@@ -503,14 +503,14 @@
       "digest": "5ba1b681242336fb74d34e86eb99a43f338a901bb0deee831d3f73ec1a8da845"
     },
     "backend/src/tests/unit/test_dreaming.py": {
-      "asserts": 269,
+      "asserts": 282,
       "raises": 7,
-      "digest": "69df5d154c5fc022240f39fefc29440944d6d67d030a7c0f219e0df6f2085680"
+      "digest": "2b3cb9cd21bb880ca5797dbe8820f965605f214589425b382e7785f803833c47"
     },
     "backend/src/tests/unit/test_dreaming_prompts.py": {
-      "asserts": 63,
+      "asserts": 82,
       "raises": 1,
-      "digest": "208a68aaa5e2dd9bd9bc3f2828270ad55b1dc432a70faecdec7e50407a818ee1"
+      "digest": "c644d1966a677e1b4b5d9db72bbf55d84dd2224c674a6da2c826dcc36ff21d6d"
     },
     "backend/src/tests/unit/test_dreaming_skills.py": {
       "asserts": 45,

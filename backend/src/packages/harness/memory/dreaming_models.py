@@ -112,7 +112,8 @@ class DreamDecisionAction(StrEnum):
     - ``merged``：事件内容并入**既有 active 主题**（upsert 推进
       supersede 链，version > 1——事件并入既有记忆）；
     - ``skipped``：未参与晋升（低于分数线 / 既往已晋升 / 超出候选
-      上限 / 提案未收录或被丢弃 / 目标主题已冻结）；
+      上限 / 超出梦境模型的上下文预算 / 提案未收录或被丢弃 / 目标
+      主题已冻结）；
     - ``archived``：**策展记忆**归档（生命周期阶段产物——决策主体是
       ``curated_id`` 指向的策展行，不是情景事件；``episode_id`` 为 0，
       理由 = ``strength_below_threshold``）。

@@ -687,7 +687,7 @@ dream_score(episode, now, cfg, topic_hits)
 | 2 | `episode_id ∈ 既往成功运行晋升集` | skipped 决策（理由「既往梦境运行已晋升」）——既往集 = 回溯窗（`promoted_lookback_ms`）内 success 运行 decisions 中 promoted/merged 的 episode_id 并集 |
 | 3 | `dream_score < cfg.min_score` | skipped 决策（理由含分数值） |
 | 4 | 过门事件按分数降序（同分按 id 升序）截断至 `cfg.max_candidates` | 溢出 skipped 决策（理由「超出单次候选上限」） |
-| 5 | 门控后再按梦境条目预算截断：`resolve_limits(DREAM)` → `budget_candidate_cap`（固定段 = facts / skills 两空模板估算的较大者，单事件 = `DREAM_EVENT_TEXT_MAX_CHARS` 个 CJK 字的估算） | 溢出（最低分尾部）skipped 决策（理由「分数达标但超出梦境模型的上下文预算」）；`stats.gated` 计截断后余量 |
+| 5 | 门控后再按梦境条目预算截断：`resolve_limits(DREAM)` → `budget_candidate_cap`（固定段 = facts / skills 两空模板估算的较大者，单事件 = `DREAM_EVENT_TEXT_MAX_CHARS` 个 CJK 字的估算） | 溢出（最低分尾部）skipped 决策（理由「分数达标但超出梦境模型的上下文预算」）；`stats.gated` 计截断后余量；同一预算还约束两个 prompt 面——合并主题与日记事件（见「梦境输入上限」的预算适配行），只截本次输入、不产生决策 |
 
 决策覆盖口径：**全部可信候选事件每人一条决策**（无论过门与否）；untrusted 不可见、不产生决策。窗口 `[now - window_hours, now)` **左闭右开**（与情景事件查询约定一致）。
 
@@ -723,6 +723,7 @@ dream_score(episode, now, cfg, topic_hits)
 | 日记事件条数 | `DREAM_DIARY_MAX_EPISODES` = 200 条 | 按时间序取样，超出部分丢弃并记 debug 计数（不打印原文） |
 | 日记正文总字符 | `DREAM_DIARY_MAX_CHARS` = 60000 字符 | 按时间序累加，达到上限即截止并记 debug 计数（不打印原文） |
 | 合并 prompt 既有主题 | `DREAM_MERGE_TOPIC_LIMIT` = 50 条 | 按 `updated_at` 降序、同刻 `id` 降序确定性取样（冻结主题先排除） |
+| 合并 / 日记的预算适配 | 梦境条目输入预算 − 5% 保留（`input_reserve_tokens`——按渲染后 prompt 估算） | 取样帽之后的第二道界：合并保留最近更新的主题前缀、日记保留当日最先的事件前缀（逐前缀渲染估算，全装不下时空前缀合法——日记阶段整体跳过并记日志）；主题正文无字符上限，只有渲染后的估算能给出边界 |
 | 重入窗 | `DREAM_REENTRY_WINDOW_MS` = 3600000 毫秒 | 入口发现窗内 running 行即返回该运行记录（单飞辅助快路径；权威防线是不依赖窗宽的 DB 运行标记唯一键） |
 
 上限是模块常量而非 env 键（不新增运行期配置面）；超限只影响本次 prompt / 日记输入，不修改已落库事件。`clock_ms` 是可调用的注入时钟：开始与结束各读取一次，`started_ms` / `finished_ms` 分别为两次读数（结束时刻语义），不读系统时钟；窗内复用与唯一键冲突的提前返回只读取开始读数。
@@ -850,7 +851,7 @@ GET  /api/v1/memories/dream/runs/{id}   query: persona_id?
 
 ## 测试与门禁（梦境面增量）
 
-- `tests/unit/test_dreaming_prompts.py`——byte-lock + 渲染契约（人格中立 / persona_name 替换 / 覆写语义 / 空块占位 / 单事件截断 / 日记条数与总字符双帽 / 主题上限与确定性取样）；
+- `tests/unit/test_dreaming_prompts.py`——byte-lock + 渲染契约（人格中立 / persona_name 替换 / 覆写语义 / 空块占位 / 单事件截断 / 日记条数与总字符双帽 / 主题上限与确定性取样 / 合并主题与日记事件的预算适配——最长前缀、两端与零保留合法 / SKIPPED 理由面含预算原因）；
 - `tests/unit/test_dreaming.py`——纯函数精确数学（半衰期边界 0.5 / 单调 / 加成）/ 规则门矩阵（untrusted / peer 硬排除含 prompt 缺席 / 分数门 / 上限 / 既往晋升）/ run_dream 全链（happy path 晋升 + supersede 链 / fail-closed 零晋升 / 提案丢弃 / 日记失败保留晋升 / 存储命中与降级 / 生命周期行态 / 读面 + 隔离）；
 - `tests/unit/test_dreaming_skills.py`——技能挖矿阶段：提案解析（围栏 / 逐条校验 / 结构失败）/ mined 落库与统计 / 同 slug 元数据合并（置信度最大值 + 触发短语并集、版本与状态不变）/ 逐条丢弃（置信度下限 / 未知证据 / 单次上限）/ 结构失败零合并零日记 + 决策补齐（技能提取中断）/ 阶段序与人格中立 / 人格隔离；
 - `tests/unit/test_dream_api.py`——ASGITransport 触发 + 运行日志分页 / 详情 / 人格解析 / 处理器直调契约面；

@@ -2773,7 +2773,7 @@
           "type": "string"
         },
         "DreamDecisionAction": {
-          "description": "逐事件决策动作值域（DreamDecisionModel.action）。\n\n- ``promoted``：事件内容经 LLM 蒸馏进入**新起链**的策展主题\n  （upsert 落 version=1——事件被晋升为记忆）；\n- ``merged``：事件内容并入**既有 active 主题**（upsert 推进\n  supersede 链，version > 1——事件并入既有记忆）；\n- ``skipped``：未参与晋升（低于分数线 / 既往已晋升 / 超出候选\n  上限 / 提案未收录或被丢弃 / 目标主题已冻结）；\n- ``archived``：**策展记忆**归档（生命周期阶段产物——决策主体是\n  ``curated_id`` 指向的策展行，不是情景事件；``episode_id`` 为 0，\n  理由 = ``strength_below_threshold``）。",
+          "description": "逐事件决策动作值域（DreamDecisionModel.action）。\n\n- ``promoted``：事件内容经 LLM 蒸馏进入**新起链**的策展主题\n  （upsert 落 version=1——事件被晋升为记忆）；\n- ``merged``：事件内容并入**既有 active 主题**（upsert 推进\n  supersede 链，version > 1——事件并入既有记忆）；\n- ``skipped``：未参与晋升（低于分数线 / 既往已晋升 / 超出候选\n  上限 / 超出梦境模型的上下文预算 / 提案未收录或被丢弃 / 目标\n  主题已冻结）；\n- ``archived``：**策展记忆**归档（生命周期阶段产物——决策主体是\n  ``curated_id`` 指向的策展行，不是情景事件；``episode_id`` 为 0，\n  理由 = ``strength_below_threshold``）。",
           "enum": [
             "promoted",
             "skipped",
@@ -2943,7 +2943,7 @@
           "type": "string"
         },
         "DreamDecisionAction": {
-          "description": "逐事件决策动作值域（DreamDecisionModel.action）。\n\n- ``promoted``：事件内容经 LLM 蒸馏进入**新起链**的策展主题\n  （upsert 落 version=1——事件被晋升为记忆）；\n- ``merged``：事件内容并入**既有 active 主题**（upsert 推进\n  supersede 链，version > 1——事件并入既有记忆）；\n- ``skipped``：未参与晋升（低于分数线 / 既往已晋升 / 超出候选\n  上限 / 提案未收录或被丢弃 / 目标主题已冻结）；\n- ``archived``：**策展记忆**归档（生命周期阶段产物——决策主体是\n  ``curated_id`` 指向的策展行，不是情景事件；``episode_id`` 为 0，\n  理由 = ``strength_below_threshold``）。",
+          "description": "逐事件决策动作值域（DreamDecisionModel.action）。\n\n- ``promoted``：事件内容经 LLM 蒸馏进入**新起链**的策展主题\n  （upsert 落 version=1——事件被晋升为记忆）；\n- ``merged``：事件内容并入**既有 active 主题**（upsert 推进\n  supersede 链，version > 1——事件并入既有记忆）；\n- ``skipped``：未参与晋升（低于分数线 / 既往已晋升 / 超出候选\n  上限 / 超出梦境模型的上下文预算 / 提案未收录或被丢弃 / 目标\n  主题已冻结）；\n- ``archived``：**策展记忆**归档（生命周期阶段产物——决策主体是\n  ``curated_id`` 指向的策展行，不是情景事件；``episode_id`` 为 0，\n  理由 = ``strength_below_threshold``）。",
           "enum": [
             "promoted",
             "skipped",
