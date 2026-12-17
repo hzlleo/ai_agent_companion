@@ -38,7 +38,7 @@ The shutdown chain still waits on four numbers written in code: the channel runn
 
 **2.6 The registration.** Four overrides in `backend/src/conftest.py`; the template and the two generated rows regenerate; the hand-written paragraph of `config.md` covers the three keys and the two checks; `duty.md` gains the drain key's row; the four sentences of §1.7 name the keys beside their numbers; the audit's M15 row says two compose files.
 
-**2.7 Not in this slice.** `stop_grace_period` in the compose files (M15) is a deployment-side field: the PR puts three choices to the user. The chain's order and its serial waits.
+**2.7 Not in this slice.** `stop_grace_period` in the compose files (M15) is a deployment-side field: the PR put three choices to the user. The chain's order and its serial waits. (2026-12-17: the three choices were withdrawn — the backend has no container in those two files, so the field cannot reach its shutdown chain; the corrected plan is in the ledger's decision list.)
 
 ## 3. Whitelist
 
@@ -112,7 +112,7 @@ The shutdown chain still waits on four numbers written in code: the channel runn
 
 ## 5. Not in this slice
 
-- **`stop_grace_period`** in the two compose files — three choices go to the user in the PR: a fixed value covering the worst case; one value per compose file by its enabled channels; none, with the worst case written into the deployment document.
+- **`stop_grace_period`** in the two compose files — three choices went to the user in the PR: a fixed value covering the worst case; one value per compose file by its enabled channels; none, with the worst case written into the deployment document. (2026-12-17: withdrawn — see §2.7.)
 - **The chain's serial waits.** Channels stop one after another; the worst case stays the sum.
 
 ## 6. Record of the work and the review rounds
