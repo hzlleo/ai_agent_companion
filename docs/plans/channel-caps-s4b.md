@@ -105,34 +105,38 @@ Ten numbers are written into the channel code as constants: three webhook body c
 | W2 | `test_the_sms_forwarder_webhook_cap_comes_from_settings` | `test_channels_sms_forwarder_api.py` | the same for SmsForwarder |
 | W3 | `test_the_whatsapp_webhook_cap_comes_from_settings` | `test_channels_whatsapp_api.py` | the same for WhatsApp |
 | W4 | `test_the_content_dedup_window_comes_from_settings` | `test_sms_forwarder_runner.py` | a window of 0 routes the duplicate twice; a wide window absorbs it once |
-| W5 | `test_the_content_dedup_window_comes_from_settings_on_the_direct_path` | `test_sms_forwarder_models.py` or the API's file | the same through the direct path |
-| W6 | `test_the_whatsapp_client_carries_the_configured_request_timeout` | `test_whatsapp_client.py` or the adapter's file | the client's timeout equals the configured one |
-| W7 | `test_the_douyin_client_passes_the_configured_evaluate_limits` | `test_douyin_client.py` | the invoke arguments carry the configured cap and timeout |
-| W8 | `test_the_telegram_client_clamps_to_the_configured_retry_after_bounds` | `test_tg_client.py` | a floor of 2.0 and a ceiling of 5.0: 1 → 2.0, 120 → 5.0 |
-| W9 | `test_the_wechat_gui_runner_disables_after_the_configured_streak` | `test_wechat_gui_runner.py` | a threshold of 2 disables the target after two mismatches |
-| W10 | `test_the_startup_passes_the_channel_caps_to_every_consumer` | the app's lifespan file | through startup with distinctive values: the clients and runners carry them |
+| W5 | `test_the_content_dedup_window_comes_from_settings_on_the_direct_path` | `test_sms_forwarder_models.py` | the same through the harness's direct function |
+| W6 | `test_the_direct_path_takes_the_content_window_from_settings` | `test_channels_sms_forwarder_api.py` | the same through the endpoint's direct path, no runner mounted — added by the main agent on `35de7c0` (§6) |
+| W7 | `test_the_whatsapp_client_carries_the_configured_request_timeout` | `test_whatsapp_adapter.py` | the client's timeout equals the configured one |
+| W8 | `test_the_douyin_client_passes_the_configured_evaluate_limits` | `test_douyin_client.py` | the invoke arguments carry the configured cap and timeout |
+| W9 | `test_retry_after_clamps_to_configured_bounds` | `test_tg_client.py` | a floor of 2.0 and a ceiling of 5.0: 1 → 2.0, 120 → 5.0 |
+| W10 | `test_the_wechat_gui_runner_disables_after_the_configured_streak` | `test_wechat_gui_runner.py` | a threshold of 2 disables the target after two mismatches |
+| W11 | `test_the_startup_passes_the_channel_caps_to_every_consumer` | `test_app_channels_lifespan.py` | through startup with distinctive values: the clients and runners carry them — for Telegram, the values a stand-in client recorded |
 
-*X — the boundaries*: the existing cap-boundary cases of §1.6, re-pointed to a configured cap; the window-expiry case at a configured window.
+*P — the existing pins, re-pointed*: P1 `test_sms_payload_routes_with_normalized_chat_key` (the parsed window at a configured 55,555); P2 `test_content_dedup_within_window_then_expires` (the expiry at a configured 90,000 ms); P3 `test_fetch_snapshot_passes_script_and_limits` (the two invoke arguments at configured limits); the Telegram clamp cases build their client with the default bounds explicitly; the GUI threshold cases through their helper; no test imports one of the ten constants.
 
-*P — the existing pins, re-pointed*: the Telegram clamp cases build their client with the default bounds explicitly; the GUI threshold cases through their helper; the Douyin client cases with explicit limits; no test imports one of the ten constants.
-
-**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the plan; the measured one is §6's.
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the measured one (§6). The first draft gave the startup case to rows it cannot reach — for Telegram that case asserts the values a stand-in recorded, not the real client's — and gave the default row the registration case, which compares the static generated files; and it had no row for the endpoint's direct path, which no case reached before `35de7c0`.
 
 | # | mutation | must turn red |
 |---|---|---|
 | 1 | the QQ endpoint passes a literal cap again | W1 |
 | 2 | the SmsForwarder endpoint passes a literal cap again | W2 |
 | 3 | the WhatsApp endpoint passes a literal cap again | W3 |
-| 4 | the parser ignores its window argument | W4, W5 |
-| 5 | the WhatsApp client ignores its timeout argument | W6, W10 |
-| 6 | the Douyin client ignores its character cap | W7, W10 |
-| 7 | the Douyin client ignores its timeout argument | W7, W10 |
-| 8 | the Telegram clamp keeps literal bounds | W8, W10 |
-| 9 | the GUI runner keeps a literal threshold | W9, W10 |
-| 10 | a startup site passes a literal | W10 |
-| 11 | the Telegram cross-value check is removed | D3 |
-| 12 | a Douyin bound is moved off the wire's | D2 |
-| 13 | a default is changed on a class | D1, D4 |
+| 4 | the SmsForwarder endpoint passes a literal window into its direct path again | W6 |
+| 5 | the parser ignores its window argument | W4, W5, W6, P1, P2 |
+| 6 | the WhatsApp client ignores its timeout argument | W7, W11 |
+| 7 | the Douyin client ignores its character cap | W8, P3 |
+| 8 | the Douyin client ignores its timeout argument | W8, P3 |
+| 9 | the Telegram client ignores its floor argument | W9 |
+| 10 | the Telegram clamp reads a literal floor | W9 |
+| 11 | the GUI runner ignores its threshold argument | W10, W11 |
+| 12 | the startup passes a literal for the Douyin character cap | W11 |
+| 13 | the startup passes a literal for the GUI threshold | W11 |
+| 14 | the SMS runner ignores its window argument | W4, W11, P2 |
+| 15 | the Telegram cross-value check is removed | D3 |
+| 16 | a Douyin bound is moved off the wire's | D2 |
+| 17 | a default is changed on a class | D1 |
+| 18 | the startup passes a literal for the Telegram floor | W11 |
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 
@@ -144,4 +148,18 @@ Ten numbers are written into the channel code as constants: three webhook body c
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `745e440` (`/tmp/opencode/s4b-probe/probe_pre.log`).
+**Status.** Delivered on `3002303`; the endpoint's direct path pinned on `35de7c0`; the matrix measured; the first review round is not begun. Measured before the fix on `745e440` (`/tmp/opencode/s4b-probe/probe_pre.log`).
+
+**The delivery.** The implementer (category deep; dispatched at 14:41, its report exported at 15:14) left the tree uncommitted — thirty-two files, 1091 insertions and 197 deletions by the main agent's `git diff --stat` — with a report that declares every assertion it changed. Its report is kept as exported from the last message of its session in `.omo/handoff/s4b/impl-report.md` (109 lines; a reasoning block of eleven lines stands above the report, which begins at its line 13; the hundred-and-fortieth message holds the first version). The export holds no acknowledgement of a refused call: nothing was blocked this time and nothing was worked around. The main agent's probe, run by the implementer, stopped at a tuple the main agent had written without its comma; the implementer left it alone and said so.
+
+**The intake**, on the working tree before the commit. The probe (`/tmp/opencode/s4b-probe/probe_post.log`, its comma restored): ten fields with the defaults and bounds of §2.1; eleven refusals — 0 on each cap, on the threshold and on the two Telegram keys; 0.0 on the WhatsApp timeout; 1023 and 1048577 on the Douyin cap; 99 and 120001 on its timeout; the window of 0 accepted; a floor of 31.0 above the ceiling of 30.0 refused, 30.0 with 30.0 accepted; the two Douyin bounds equal to the wire model's; the keys read from the environment with distinctive values; thirteen old names looked up on nine modules, none standing; seven parameters required; the seven passes in `app/main.py`; the three endpoints passing their caps; ten keys in the template, ten overrides in `conftest.py`, ten keys in `config.md`. The source diffs read against §2: the six classes, the validator beside `_verify_backoff_bounds`, the three endpoints still through the shared reader, the parser and its two callers, the four constructors, the clamp, the three readers of the threshold, the seven passes; the GUI runner's guard of its threshold matches the three guards its constructor already kept. The tests: no slice identifier or case code; six annotations added — three on the settings file's tables, three on helper defaults — and one `sleep(0)` yield in a fake. `channels.md`: the nine places of §1.7 name the key beside the default, and a sweep for the ten numbers finds no line that states one without a key.
+
+**Two corrections by the main agent.** (1) Before the commit: one sentence of `inbound_body.py`'s module docstring still named the outbound attachment cap by a bare number; it names `CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES` now. (2) After it: the SmsForwarder endpoint passes the content window into its direct path (`channels_sms_forwarder.py:212`), and no case went through that path — the direct-path case of §4.2 calls the harness function itself. On `35de7c0` a case sends two identical payloads without `msgid` through the endpoint with no runner mounted: a window of 0 routes both, a wide window routes one.
+
+**Where the delivered code stands**, on `35de7c0`: `config/models.py` — `TelegramSettings`' two fields at `:1037-1046` and its validator at `:1091-1109`; `QqChannelSettings.max_body_bytes` at `:1164-1168`; `DouyinChannelSettings`'s two at `:1330-1341`; `SmsForwarderChannelSettings`'s two at `:1446-1455`; `WhatsAppChannelSettings`'s two at `:1530-1537`; `wechat_gui_models.py:404-408`. `app/api/channels_qq.py:141`; `channels_sms_forwarder.py:190` and `:212`; `channels_whatsapp.py:248`; `sms_models.py:476`; `sms_runner.py:86`; `whatsapp_client.py:87`; `douyin_client.py:93`, `:183`, `:184`; `tg_client.py:214`, `:608`; `wechat_gui_runner.py:140`; `app/main.py:887`, `:888`, `:940`, `:966`, `:1142`, `:1143`, `:1239`. The registration: `conftest.py:218`, `:287`, `:288`, `:303`, `:304`, `:255`, `:256`, `:200`, `:201`, `:276`; the template's ten keys at `:302`, `:428`, `:431`, `:461`, `:464`, `:362`, `:365`, `:275`, `:278`, `:410`.
+
+**The cases.** Fifteen new: `test_channels_settings.py:243` (D1), `:293` (D2), `:305` (D3), `:318` (D4); `test_channels_qq_api.py:413` (W1); `test_channels_sms_forwarder_api.py:525` (W2), `:573` (W6); `test_channels_whatsapp_api.py:589` (W3); `test_sms_forwarder_runner.py:393` (W4); `test_sms_forwarder_models.py:627` (W5); `test_whatsapp_adapter.py:92` (W7); `test_douyin_client.py:87` (W8); `test_tg_client.py:644` (W9, delivered under a shorter name than §4.2 first gave); `test_wechat_gui_runner.py:287` (W10); `test_app_channels_lifespan.py:727` (W11, in `TestChannelCapsWiring` at `:726`). Three re-pointed: `test_sms_forwarder_models.py:94` (P1), `test_sms_forwarder_runner.py:182` (P2), `test_douyin_client.py:69` (P3).
+
+**Verified.** On the tree of `3002303` (`/tmp/opencode/s4b-probe/gatesC/`, its thirteen exit codes in `gatesC/rc.log`, every one 0): `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`; the fifteen changed test files and four neighbours — 344 passed; the whole suite with coverage — 4584 passed, 24 groups (main: 4570); the todo freeze; the prose pins (71); the assertion baseline refreshed to 260 files, asserts 12707 and raises 960 (main: 12649 and 949); the root `gates` exit 0; the commit `3002303` — 33 files, 1123 insertions, 228 deletions, the baseline among them. With the direct-path case (`gatesD/`, four exit codes): its file — 28 passed; `lint`, `typecheck`, `comment-gates`; the commit `35de7c0` — 1 file, 33 insertions, 1 deletion. The whole suite was not run again after that commit; it runs at the slice's verification. The assertion baseline was refreshed with this record for the added case's assertions.
+
+**The matrix**, on `35de7c0` (`.omo/handoff/s4b/rows_s4b.py`, eighteen rows; the sandbox `/tmp/opencode/s4b`; the anchors each occurring once — `anchor-check.log`, eighteen of eighteen). A first run of seventeen rows (`matrix-run1.log`) came out with fourteen consistent and three not: row 9 expected the startup case red when the Telegram client ignores its floor, but for Telegram that case asserts the values a stand-in client recorded — the real client's attribute is the clamp case's to pin; row 14 turned a third case red, `test_content_dedup_within_window_then_expires`, an existing case that builds its runner with a window of 90000 ms — the same fact's other pin, listed since; row 17 expected the registration case red when a default changes — that case compares the static generated files with literals, the previous slice's lesson learned again. A row for the Telegram pass at startup was added. The second run (`matrix-run2.log`, after a baseline of 256 passed in `matrix-baseline.log`): eighteen rows consistent — rows 1 to 4, 9, 10, 12, 13 and 15 to 18 one red each; row 5 five (W4, W5, W6, P1, P2); rows 6, 7, 8 and 11 two each; row 14 three (W4, W11, P2). The real tree untouched by every row.
