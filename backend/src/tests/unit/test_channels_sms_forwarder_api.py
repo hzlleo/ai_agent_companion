@@ -83,8 +83,9 @@ def _settings(
     owner_numbers: str = "",
     enabled: bool = True,
     max_body_bytes: int = 65_536,
+    content_dedup_window_ms: int = 120_000,
 ) -> Settings:
-    """构造隔离 Settings（SmsForwarder 配置显式值，体帽可调）。"""
+    """构造隔离 Settings（SmsForwarder 配置显式值，体帽与内容窗口可调）。"""
     return build_isolated_settings(
         channels=ChannelsSettings(
             sms_forwarder=SmsForwarderChannelSettings(
@@ -93,6 +94,7 @@ def _settings(
                 notifications_enabled=notifications_enabled,
                 owner_numbers=owner_numbers,
                 max_body_bytes=max_body_bytes,
+                content_dedup_window_ms=content_dedup_window_ms,
             )
         )
     )
@@ -565,6 +567,36 @@ class TestConfiguredWebhookCap:
             await receive_sms_forwarder_webhook(over_request)
         assert exc_info.value.code is ErrorCode.BAD_REQUEST
         assert reads == []
+
+
+class TestDirectPathWindow:
+    async def test_the_direct_path_takes_the_content_window_from_settings(self) -> None:
+        """直调路径（未挂 runner）的内容窗口来自隔离 Settings：0 = 重投重路由；宽窗口吸收一次。"""
+        zero_router = FakeChannelRouter()
+        app = _app(_settings(content_dedup_window_ms=0), router=zero_router)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            for _ in range(2):
+                response = await client.post(
+                    "/api/v1/channels/sms-forwarder",
+                    json=_payload(msgid="", content="窗口零重投"),
+                    headers=_auth_headers(),
+                )
+                assert response.status_code == 200
+        assert len(zero_router.handled) == 2
+
+        wide_router = FakeChannelRouter()
+        app = _app(_settings(content_dedup_window_ms=90_000), router=wide_router)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            for _ in range(2):
+                response = await client.post(
+                    "/api/v1/channels/sms-forwarder",
+                    json=_payload(msgid="", content="宽窗口吸收"),
+                    headers=_auth_headers(),
+                )
+                assert response.status_code == 200
+        assert len(wide_router.handled) == 1
 
 
 class TestRouterNotAssembled:
