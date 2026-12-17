@@ -289,71 +289,75 @@ class TestWebhookDirectSingletons:
             whatsapp_models as whatsapp_models_module,
         )
 
-        with monkeypatch.context() as patched:
-            patched.setenv("CHANNEL_DEDUP_WINDOW_SIZE", "3")
-            fresh_qq = _executed_fresh("packages.harness.channels.qq.qq_webhook")
-            fresh_whatsapp = _executed_fresh(
-                "packages.harness.channels.whatsapp.whatsapp_models"
-            )
-            fresh_sms = _executed_fresh(
-                "packages.harness.channels.sms_forwarder.sms_models"
-            )
-            import_base_ms = 1_732_000_000_000
-            for index in range(1, 5):
-                assert fresh_qq._DEDUP_WINDOW.remember(30 + index) is True
-                assert fresh_whatsapp._DEDUP_WINDOW.remember(f"wa-import:{index}") is True
-                assert (
-                    fresh_sms._DEDUP_WINDOW.remember(f"sms-import:{index}", import_base_ms)
-                    is True
+        try:
+            with monkeypatch.context() as patched:
+                patched.setenv("CHANNEL_DEDUP_WINDOW_SIZE", "3")
+                fresh_qq = _executed_fresh("packages.harness.channels.qq.qq_webhook")
+                fresh_whatsapp = _executed_fresh(
+                    "packages.harness.channels.whatsapp.whatsapp_models"
                 )
-            assert len(fresh_qq._DEDUP_WINDOW) == 3
-            assert len(fresh_whatsapp._DEDUP_WINDOW) == 3
-            assert len(fresh_sms._DEDUP_WINDOW) == 3
-            assert fresh_qq._DEDUP_WINDOW.contains(31) is False
-            assert fresh_whatsapp._DEDUP_WINDOW.contains("wa-import:1") is False
-            assert fresh_sms._DEDUP_WINDOW.contains("sms-import:1", import_base_ms) is False
+                fresh_sms = _executed_fresh(
+                    "packages.harness.channels.sms_forwarder.sms_models"
+                )
+                import_base_ms = 1_732_000_000_000
+                for index in range(1, 5):
+                    assert fresh_qq._DEDUP_WINDOW.remember(30 + index) is True
+                    assert fresh_whatsapp._DEDUP_WINDOW.remember(f"wa-import:{index}") is True
+                    assert (
+                        fresh_sms._DEDUP_WINDOW.remember(
+                            f"sms-import:{index}", import_base_ms
+                        )
+                        is True
+                    )
+                assert len(fresh_qq._DEDUP_WINDOW) == 3
+                assert len(fresh_whatsapp._DEDUP_WINDOW) == 3
+                assert len(fresh_sms._DEDUP_WINDOW) == 3
+                assert fresh_qq._DEDUP_WINDOW.contains(31) is False
+                assert fresh_whatsapp._DEDUP_WINDOW.contains("wa-import:1") is False
+                assert fresh_sms._DEDUP_WINDOW.contains("sms-import:1", import_base_ms) is False
+                qq_webhook_module.reset_qq_webhook_state()
+                whatsapp_models_module.reset_whatsapp_state()
+                sms_models_module.reset_sms_forwarder_state()
+                qq_window = qq_webhook_module._DEDUP_WINDOW
+                whatsapp_window = whatsapp_models_module._DEDUP_WINDOW
+                sms_window = sms_models_module._DEDUP_WINDOW
+
+                for index in range(1, 5):
+                    assert qq_window.remember(index) is True
+                assert len(qq_window) == 3
+                assert qq_window.contains(1) is False
+                assert qq_window.contains(4) is True
+
+                for index in range(1, 5):
+                    assert whatsapp_window.remember(f"wamid:{index}") is True
+                assert len(whatsapp_window) == 3
+                assert whatsapp_window.contains("wamid:1") is False
+                assert whatsapp_window.contains("wamid:4") is True
+
+                base_ms = 1_731_000_000_000
+                for index in range(1, 5):
+                    assert sms_window.remember(f"key-{index}", base_ms) is True
+                assert len(sms_window) == 3
+                assert sms_window.contains("key-1", base_ms) is False
+                assert sms_window.contains("key-4", base_ms) is True
+
+                qq_webhook_module.reset_qq_webhook_state()
+                whatsapp_models_module.reset_whatsapp_state()
+                sms_models_module.reset_sms_forwarder_state()
+                for index in range(1, 5):
+                    assert qq_webhook_module._DEDUP_WINDOW.remember(20 + index) is True
+                    assert whatsapp_models_module._DEDUP_WINDOW.remember(f"wa:{index}") is True
+                    assert (
+                        sms_models_module._DEDUP_WINDOW.remember(f"sms:{index}", base_ms)
+                        is True
+                    )
+                assert len(qq_webhook_module._DEDUP_WINDOW) == 3
+                assert len(whatsapp_models_module._DEDUP_WINDOW) == 3
+                assert len(sms_models_module._DEDUP_WINDOW) == 3
+        finally:
             qq_webhook_module.reset_qq_webhook_state()
             whatsapp_models_module.reset_whatsapp_state()
             sms_models_module.reset_sms_forwarder_state()
-            qq_window = qq_webhook_module._DEDUP_WINDOW
-            whatsapp_window = whatsapp_models_module._DEDUP_WINDOW
-            sms_window = sms_models_module._DEDUP_WINDOW
-
-            for index in range(1, 5):
-                assert qq_window.remember(index) is True
-            assert len(qq_window) == 3
-            assert qq_window.contains(1) is False
-            assert qq_window.contains(4) is True
-
-            for index in range(1, 5):
-                assert whatsapp_window.remember(f"wamid:{index}") is True
-            assert len(whatsapp_window) == 3
-            assert whatsapp_window.contains("wamid:1") is False
-            assert whatsapp_window.contains("wamid:4") is True
-
-            base_ms = 1_731_000_000_000
-            for index in range(1, 5):
-                assert sms_window.remember(f"key-{index}", base_ms) is True
-            assert len(sms_window) == 3
-            assert sms_window.contains("key-1", base_ms) is False
-            assert sms_window.contains("key-4", base_ms) is True
-
-            qq_webhook_module.reset_qq_webhook_state()
-            whatsapp_models_module.reset_whatsapp_state()
-            sms_models_module.reset_sms_forwarder_state()
-            for index in range(1, 5):
-                assert qq_webhook_module._DEDUP_WINDOW.remember(20 + index) is True
-                assert whatsapp_models_module._DEDUP_WINDOW.remember(f"wa:{index}") is True
-                assert (
-                    sms_models_module._DEDUP_WINDOW.remember(f"sms:{index}", base_ms)
-                    is True
-                )
-            assert len(qq_webhook_module._DEDUP_WINDOW) == 3
-            assert len(whatsapp_models_module._DEDUP_WINDOW) == 3
-            assert len(sms_models_module._DEDUP_WINDOW) == 3
-        qq_webhook_module.reset_qq_webhook_state()
-        whatsapp_models_module.reset_whatsapp_state()
-        sms_models_module.reset_sms_forwarder_state()
 
 
 class TestIgnoreAndIsolation:
