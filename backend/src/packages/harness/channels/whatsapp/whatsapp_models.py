@@ -47,10 +47,10 @@ from packages.harness.channels.channel_models import (
 )
 from packages.harness.channels.inbound_timestamp import resolve_epoch_ms_timestamp
 from packages.harness.channels.phone_numbers import normalize_whatsapp_wa_id
+from packages.harness.config.models import ChannelCommonSettings
 from packages.harness.core import time_utils
 
 __all__ = [
-    "WHATSAPP_DEDUP_WINDOW_SIZE",
     "WHATSAPP_SERVICE_WINDOW_MS",
     "WhatsAppButtonModel",
     "WhatsAppContactModel",
@@ -76,9 +76,6 @@ __all__ = [
     "reset_whatsapp_state",
     "resolve_whatsapp_timestamp_ms",
 ]
-
-#: wamid 去重窗口容量（已见键上限——超出按 FIFO 淘汰；进程重启清零）。
-WHATSAPP_DEDUP_WINDOW_SIZE: Final[int] = 1024
 
 #: 24 小时客户服务窗毫秒（Cloud API 官方：用户最后一条消息起 24 小时内可
 #: 发送自由格式消息；超出必须使用模板消息——本通道暂未实现模板发送）。
@@ -484,11 +481,11 @@ class WhatsAppDedupWindow:
     容量上限内常驻（wamid 全局唯一，无需时间窗）。
     """
 
-    def __init__(self, cap: int = WHATSAPP_DEDUP_WINDOW_SIZE) -> None:
+    def __init__(self, cap: int) -> None:
         """初始化去重窗口。
 
         Args:
-            cap: 窗口容量（默认 1024；须 ≥ 1）。
+            cap: 窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``；须 ≥ 1）。
 
         Raises:
             ValueError: ``cap < 1``（零容量令新登记键即刻淘汰——去重静默失效）。
@@ -800,14 +797,16 @@ def parse_whatsapp_webhook_payload(
 
 
 #: 进程级去重窗口单例（webhook 直调路径与 runner 各自独立——本单例只服务
-#: 未装配 runner 的嵌入形态；测试经 :func:`reset_whatsapp_state` 复位）。
-_DEDUP_WINDOW = WhatsAppDedupWindow()
+#: 未装配 runner 的嵌入形态；容量取导入时刻 ``CHANNEL_DEDUP_WINDOW_SIZE``
+#: 的生效值；测试经 :func:`reset_whatsapp_state` 复位）。
+_DEDUP_WINDOW = WhatsAppDedupWindow(ChannelCommonSettings().dedup_window_size)
 
 
 def reset_whatsapp_state() -> None:
-    """复位 webhook 直调路径的进程内去重窗口（测试隔离面）。"""
+    """复位 webhook 直调路径的进程内去重窗口（测试隔离面；容量仍按
+    ``CHANNEL_DEDUP_WINDOW_SIZE`` 当前生效值）。"""
     global _DEDUP_WINDOW
-    _DEDUP_WINDOW = WhatsAppDedupWindow()
+    _DEDUP_WINDOW = WhatsAppDedupWindow(ChannelCommonSettings().dedup_window_size)
 
 
 async def process_whatsapp_webhook_payload(

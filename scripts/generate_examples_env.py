@@ -33,6 +33,7 @@ from packages.harness.chat.persona_rotation_models import GroupPersonaSettings
 from packages.harness.config.env_names import is_env_name_field
 from packages.harness.config.models import (
     AsrSettings,
+    ChannelCommonSettings,
     DatabaseConfig,
     DouyinChannelSettings,
     DreamScheduleSettings,
@@ -73,6 +74,7 @@ _ENV_SECTIONS: list[tuple[str, list[type[BaseSettings]]]] = [
     ("LLM — 默认端点 env 面（模型注册表经 config.yaml 配置）", [LlmEndpointConfig]),
     ("LLM.INTIMATE — 亲密回复独立通道（默认关闭；base_url / api_key / model 与三个能力字段 max_context_length / max_input_tokens / max_output_tokens 六项齐全且开关开启才生效）", [IntimateChannelConfig]),
     ("SEEKDB — 检索池配置（单栈：留空字段继承权威库；enabled=False 走 SQLite 回退）", [SeekDBSettings]),
+    ("CHANNELS.COMMON — 通道公共容量配置（各通道按自身机制共用：去重窗 / 入站队列 / worker / 观测间隔 / 重定向跳数 / 附件字节帽）", [ChannelCommonSettings]),
     ("CHANNELS.TELEGRAM — Telegram 通道配置（机器人令牌经 TELEGRAM_BOT_TOKEN 间接）", [TelegramSettings]),
     ("CHANNELS.QQ — QQ 通道配置（NapCat OneBot v11；令牌经 QQ_ACCESS_TOKEN / QQ_WEBHOOK_TOKEN 间接）", [QqChannelSettings]),
     ("CHANNELS.WECOM — 企业微信智能机器人长连接配置（默认关闭；订阅凭据 = BotID + Secret，密钥经 WECOM_SECRET 间接）", [WecomChannelSettings]),

@@ -638,8 +638,8 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             投递面复用 + QQ webhook 端点入站消费）。
         settings: 生效 Settings（``settings.channels.telegram`` /
             ``settings.channels.qq`` / ``settings.channels.sms_forwarder`` /
-            ``settings.channels.whatsapp`` / ``settings.rhythm`` /
-            ``settings.intent`` 分节）。
+            ``settings.channels.whatsapp`` / ``settings.channels.common`` /
+            ``settings.rhythm`` / ``settings.intent`` 分节）。
 
     Raises:
         BusinessException: telegram token 环境变量缺失 / 为空
@@ -691,6 +691,7 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
     wechat_gui = settings.channels.wechat_gui
     sms_forwarder = settings.channels.sms_forwarder
     whatsapp = settings.channels.whatsapp
+    common = settings.channels.common
     if (
         not telegram.enabled
         and not qq.enabled
@@ -890,6 +891,7 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             backoff_base_seconds=telegram.backoff_base_seconds,
             backoff_max_seconds=telegram.backoff_max_seconds,
             state_dir=telegram.state_dir,
+            seen_update_cap=common.dedup_window_size,
         )
         router.register_adapter(ChannelType.TELEGRAM, runner)
         task = asyncio.create_task(runner.run(), name="telegram-channel-runner")
@@ -912,6 +914,10 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
         await _validate_qq_startup(qq_client)
         qq_runner = QqWebhookRunner(
             router=router,
+            dedup_capacity=common.dedup_window_size,
+            inbound_queue_size=common.inbound_queue_size,
+            worker_count=common.inbound_worker_count,
+            stats_interval_ms=common.stats_interval_ms,
             worker_drain_timeout_seconds=settings.server.shutdown_channel_worker_drain_seconds,
         )
         qq_task = asyncio.create_task(qq_runner.run(), name="qq-channel-runner")
@@ -929,6 +935,10 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             router=router,
             notifications_enabled=sms_forwarder.notifications_enabled,
             owner_numbers=owner_numbers,
+            dedup_capacity=common.dedup_window_size,
+            inbound_queue_size=common.inbound_queue_size,
+            worker_count=common.inbound_worker_count,
+            stats_interval_ms=common.stats_interval_ms,
         )
         sms_task = asyncio.create_task(
             sms_runner.run(), name="sms-forwarder-channel-runner"
@@ -956,6 +966,10 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             router=router,
             service_window=whatsapp_window,
             owner_numbers=whatsapp_owner_numbers,
+            dedup_capacity=common.dedup_window_size,
+            inbound_queue_size=common.inbound_queue_size,
+            worker_count=common.inbound_worker_count,
+            stats_interval_ms=common.stats_interval_ms,
             worker_drain_timeout_seconds=settings.server.shutdown_channel_worker_drain_seconds,
         )
         router.register_adapter(
@@ -1033,11 +1047,13 @@ async def _startup_wecom_channel(
     Args:
         app: 待装配的 FastAPI 应用（``channels_wecom_runner`` /
             ``channels_wecom_task`` 槽位上挂）。
-        settings: 生效 Settings（读取 ``settings.channels.wecom`` 分节）。
+        settings: 生效 Settings（读取 ``settings.channels.wecom`` 与
+            ``settings.channels.common`` 分节）。
         router: 通道路由器（注册企微适配器发送面）。
         http_client: 共享 HTTP 客户端（出站附件 ``url`` 源下载——不私建连接）。
     """
     wecom = settings.channels.wecom
+    common = settings.channels.common
     try:
         client = WeComLongConnectionClient(
             bot_id=wecom.bot_id,
@@ -1061,6 +1077,12 @@ async def _startup_wecom_channel(
         router=router,
         reply_window_seconds=wecom.reply_window_seconds,
         http_client=http_client,
+        dedup_capacity=common.dedup_window_size,
+        inbound_queue_size=common.inbound_queue_size,
+        worker_count=common.inbound_worker_count,
+        stats_interval_ms=common.stats_interval_ms,
+        media_max_redirects=common.media_max_redirects,
+        outbound_attachment_max_bytes=common.outbound_attachment_max_bytes,
         worker_drain_timeout_seconds=settings.server.shutdown_channel_worker_drain_seconds,
     )
     router.register_adapter(ChannelType.WECOM, runner)
@@ -1096,10 +1118,12 @@ async def _startup_douyin_channel(
     Args:
         app: 待装配的 FastAPI 应用（``channels_douyin_runner`` /
             ``channels_douyin_task`` 槽位上挂）。
-        settings: 生效 Settings（读取 ``settings.channels.douyin`` 分节）。
+        settings: 生效 Settings（读取 ``settings.channels.douyin`` 与
+            ``settings.channels.common`` 分节）。
         router: 通道路由器（注册抖音适配器发送面）。
     """
     douyin = settings.channels.douyin
+    common = settings.channels.common
     sidecar_client = getattr(app.state, "browser_sidecar_client", None)
     if sidecar_client is None:
         logger.error(
@@ -1120,6 +1144,7 @@ async def _startup_douyin_channel(
             backoff_base_seconds=douyin.backoff_base_seconds,
             backoff_max_seconds=douyin.backoff_max_seconds,
             max_messages_per_poll=douyin.max_messages_per_poll,
+            dedup_capacity=common.dedup_window_size,
         )
     except ValueError as exc:
         logger.error(

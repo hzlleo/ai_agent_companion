@@ -605,6 +605,10 @@ class TestQueuedAck:
             router=router,
             service_window=WhatsAppServiceWindow(),
             owner_numbers=frozenset(),
+            dedup_capacity=8,
+            inbound_queue_size=4,
+            worker_count=1,
+            stats_interval_ms=1_000,
         )
         app = _app(_settings(), runner=runner)
         task = asyncio.create_task(runner.run())

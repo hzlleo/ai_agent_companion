@@ -103,10 +103,6 @@ TG_FILE_PSEUDO_SCHEME: str = "tg-file://"
 #: multipart 上传缺省 MIME（附件未携带 media_type 线索时）。
 _UPLOAD_DEFAULT_CONTENT_TYPE: str = "application/octet-stream"
 
-#: 去重窗口容量（update_id 已见集合上限——超出按 FIFO 淘汰；offset 游标
-#: 已在服务端去重，本集合只兜底「确认前重投」窗口）。
-_SEEN_UPDATE_CAP: int = 1024
-
 #: 可注入休眠契约（测试注入 fake 记录退避节奏）。
 SleepFn = Callable[[float], Awaitable[None]]
 
@@ -262,6 +258,7 @@ class TelegramChannelRunner:
         backoff_base_seconds: float = 1.0,
         backoff_max_seconds: float = 60.0,
         state_dir: str = "data/channels",
+        seen_update_cap: int,
         sleep: SleepFn = asyncio.sleep,
     ) -> None:
         """初始化 runner（未启动——``run()`` 由装配方驱动）。
@@ -272,6 +269,9 @@ class TelegramChannelRunner:
             backoff_base_seconds: 轮询失败退避基数秒（指数退避起点）。
             backoff_max_seconds: 退避封顶秒数。
             state_dir: 通道状态目录（offset 持久化文件落此）。
+            seen_update_cap: update_id 去重窗口容量
+                （``CHANNEL_DEDUP_WINDOW_SIZE``——超出按 FIFO 淘汰；
+                offset 游标已在服务端去重，本集合只兜底「确认前重投」窗口）。
             sleep: 休眠函数（缺省 ``asyncio.sleep``；测试注入 fake 断言
                 退避节奏——不真实等待）。
         """
@@ -280,6 +280,7 @@ class TelegramChannelRunner:
         self._backoff_base_seconds = backoff_base_seconds
         self._backoff_max_seconds = backoff_max_seconds
         self._state_dir = Path(state_dir)
+        self._seen_update_cap = seen_update_cap
         self._sleep = sleep
         self._stop_event = asyncio.Event()
         self._offset: int | None = None
@@ -527,7 +528,7 @@ class TelegramChannelRunner:
             return False
         self._seen_update_ids.add(update_id)
         self._seen_order.append(update_id)
-        while len(self._seen_order) > _SEEN_UPDATE_CAP:
+        while len(self._seen_order) > self._seen_update_cap:
             self._seen_update_ids.discard(self._seen_order.popleft())
         return True
 

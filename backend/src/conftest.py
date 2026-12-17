@@ -176,6 +176,16 @@ os.environ["SEEKDB_PASSWORD"] = "test-only-seekdb-password"
 if "SEEKDB_TEST_URL" not in os.environ:
     os.environ["SEEKDB_TEST_PASSWORD"] = "test-only-seekdb-password"
 
+# --- 通道公共容量（CHANNEL_ 前缀 → ChannelCommonSettings；默认值硬覆盖——
+#     测试构造的 runner / 去重窗 / 附件帽与开发者 shell 导出的同名真实配置
+#     无关；单测构造面显式传值，默认值面由本块锁定） ---
+os.environ["CHANNEL_DEDUP_WINDOW_SIZE"] = "1024"
+os.environ["CHANNEL_INBOUND_QUEUE_SIZE"] = "64"
+os.environ["CHANNEL_INBOUND_WORKER_COUNT"] = "2"
+os.environ["CHANNEL_STATS_INTERVAL_MS"] = "60000"
+os.environ["CHANNEL_MEDIA_MAX_REDIRECTS"] = "3"
+os.environ["CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES"] = "8388608"
+
 # --- Telegram 通道（TELEGRAM_ 前缀 → TelegramSettings；默认关闭 → 测试零
 #     真实连接；S3 硬覆盖模式——开发者 shell 导出的同名真实配置不得泄入
 #     测试。bot token 经 TELEGRAM_TEST_BOT_TOKEN 间接——测试专用值，

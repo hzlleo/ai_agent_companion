@@ -288,6 +288,10 @@ async def test_runner_inbound_updates_window_used_by_adapter() -> None:
         router=_RecordingRouter(),
         service_window=window,
         owner_numbers=frozenset(),
+        dedup_capacity=8,
+        inbound_queue_size=4,
+        worker_count=1,
+        stats_interval_ms=1_000,
         clock=clock,
     )
     payload = {

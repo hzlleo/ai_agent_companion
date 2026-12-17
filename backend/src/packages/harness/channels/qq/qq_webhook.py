@@ -56,6 +56,7 @@ from packages.harness.channels.channel_models import (
 )
 from packages.harness.channels.channel_service import ChannelRouter
 from packages.harness.channels.qq.qq_models import Ob11EventModel, Ob11MessageSegmentModel
+from packages.harness.config.models import ChannelCommonSettings
 from packages.harness.core.time_utils import now_ms
 
 __all__ = [
@@ -66,10 +67,6 @@ __all__ = [
     "process_webhook_event",
     "reset_qq_webhook_state",
 ]
-
-#: 去重窗口容量（message_id 已见集合上限——超出按 FIFO 淘汰；tg_runner
-#: 同语义同容量：只兜底「NapCat 重启 / 网络重试」窗口内的重投）。
-_SEEN_MESSAGE_CAP: Final[int] = 1024
 
 #: 非文本消息段 → 占位符映射表（常见 OneBot v11 段类型；人格可见文本
 #: 面的非文本内容降级形态——文档化决策）。
@@ -104,11 +101,11 @@ class QqMessageDedupWindow:
         cap: 窗口容量（已见 ID 上限；超出按 FIFO 淘汰最旧）。
     """
 
-    def __init__(self, cap: int = _SEEN_MESSAGE_CAP) -> None:
+    def __init__(self, cap: int) -> None:
         """初始化去重窗口。
 
         Args:
-            cap: 窗口容量（默认 1024；须 ≥ 1）。
+            cap: 窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``；须 ≥ 1）。
 
         Raises:
             ValueError: ``cap < 1``（零容量会令新登记的 ID 即刻淘汰——
@@ -153,18 +150,20 @@ class QqMessageDedupWindow:
         return len(self._seen)
 
 
-#: 进程级去重窗口单例（QQ 通道无 runner 实例可挂载——模块级承载；
-#: 测试经 :func:`reset_qq_webhook_state` 复位）。
-_DEDUP_WINDOW = QqMessageDedupWindow()
+#: 进程级去重窗口单例（QQ 通道无 runner 实例可挂载——模块级承载；容量取
+#: 导入时刻 ``CHANNEL_DEDUP_WINDOW_SIZE`` 的生效值；测试经
+#: :func:`reset_qq_webhook_state` 复位）。
+_DEDUP_WINDOW = QqMessageDedupWindow(ChannelCommonSettings().dedup_window_size)
 
 
 def reset_qq_webhook_state() -> None:
     """复位 webhook 处理器进程内状态（测试隔离面——逐测试调用）。
 
-    重建去重窗口单例（清空已见 message_id 集合）。
+    重建去重窗口单例（清空已见 message_id 集合；容量仍按
+    ``CHANNEL_DEDUP_WINDOW_SIZE`` 当前生效值）。
     """
     global _DEDUP_WINDOW
-    _DEDUP_WINDOW = QqMessageDedupWindow()
+    _DEDUP_WINDOW = QqMessageDedupWindow(ChannelCommonSettings().dedup_window_size)
 
 
 def _placeholder_for(segment_type: str) -> str:

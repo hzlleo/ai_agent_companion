@@ -34,7 +34,6 @@ from packages.harness.channels.inbound_workers import (
     INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
 )
 from packages.harness.channels.outbound_guard import (
-    OUTBOUND_ATTACHMENT_MAX_BYTES,
     HostAddressResolver,
 )
 from packages.harness.channels.wecom.wecom_client import (
@@ -115,7 +114,10 @@ def _runner(
     reply_window_seconds: float = 86400.0,
     inbound_queue_size: int = 16,
     worker_count: int = 1,
-    dedup_capacity: int = 1024,
+    dedup_capacity: int = 8,
+    stats_interval_ms: int = 1_000,
+    media_max_redirects: int = 3,
+    outbound_attachment_max_bytes: int = 4096,
     worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
 ) -> WeComChannelRunner:
     """构造测试 runner（fake 客户端 / 路由器——零真实连接）。
@@ -130,6 +132,9 @@ def _runner(
         inbound_queue_size: 入站队列容量。
         worker_count: 入站 worker 数。
         dedup_capacity: msgid 去重窗口容量。
+        stats_interval_ms: 队列观测 INFO 节流间隔毫秒。
+        media_max_redirects: 附件 url 源重定向跟随上限（跳）。
+        outbound_attachment_max_bytes: 附件字节上限。
         worker_drain_timeout_seconds: 停机等待入站 worker 收尾的上限秒数。
 
     Returns:
@@ -144,6 +149,9 @@ def _runner(
         inbound_queue_size=inbound_queue_size,
         worker_count=worker_count,
         dedup_capacity=dedup_capacity,
+        stats_interval_ms=stats_interval_ms,
+        media_max_redirects=media_max_redirects,
+        outbound_attachment_max_bytes=outbound_attachment_max_bytes,
         clock=clock if clock is not None else _Clock(),
         worker_drain_timeout_seconds=worker_drain_timeout_seconds,
     )
@@ -1265,17 +1273,19 @@ class TestAttachmentFailureSurfaces:
         assert "读取失败" in (result.attachment_results[0].error or "")
 
     async def test_url_response_over_size_cap_fails_per_attachment(self) -> None:
-        """url 响应超 8MB：逐附件受控失败（不阻断文本投递）。"""
+        """url 响应超配置字节帽：逐附件受控失败（不阻断文本投递）。"""
+        cap = 16
 
         def _handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(
-                status_code=200, content=b"x" * (OUTBOUND_ATTACHMENT_MAX_BYTES + 1)
-            )
+            return httpx.Response(status_code=200, content=b"x" * (cap + 1))
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as http_client:
             client = FakeWeComClient()
             runner = _runner(
-                client=client, http_client=http_client, host_resolver=_resolver({"cdn.example.com": ("93.184.216.34",)})
+                client=client,
+                http_client=http_client,
+                host_resolver=_resolver({"cdn.example.com": ("93.184.216.34",)}),
+                outbound_attachment_max_bytes=cap,
             )
             attachment = ChannelMessageAttachment(
                 kind=ChannelAttachmentKind.IMAGE, url="https://cdn.example.com/big.png"
@@ -1289,11 +1299,12 @@ class TestAttachmentFailureSurfaces:
         assert len(client.markdown_pushes) == 1
 
     async def test_local_file_over_size_cap_fails_per_attachment(self, tmp_path: Path) -> None:
-        """本地 path 文件超 8MB：逐附件受控失败。"""
+        """本地 path 文件超配置字节帽：逐附件受控失败。"""
+        cap = 16
         big_file = tmp_path / "big.bin"
-        big_file.write_bytes(b"y" * (OUTBOUND_ATTACHMENT_MAX_BYTES + 1))
+        big_file.write_bytes(b"y" * (cap + 1))
         client = FakeWeComClient()
-        runner = _runner(client=client)
+        runner = _runner(client=client, outbound_attachment_max_bytes=cap)
         attachment = ChannelMessageAttachment(
             kind=ChannelAttachmentKind.FILE, path=str(big_file)
         )
@@ -1329,37 +1340,147 @@ class TestPeriodicObservation:
     """队列观测 INFO（伪时钟驱动；仅积压或丢弃增量时输出）。"""
 
     async def test_stats_logged_after_interval_with_backlog(self) -> None:
-        """推进到间隔点且有积压：INFO 含深度与丢弃增量。"""
-        from packages.harness.channels.wecom.wecom_runner import WECOM_STATS_INTERVAL_MS
-
+        """推进到间隔点且有积压：999 毫秒静默、1000 毫秒落 INFO（深度与增量）。"""
         clock = _Clock()
-        runner = _runner(client=FakeWeComClient(), router=FakeRouter(), clock=clock)
+        runner = _runner(
+            client=FakeWeComClient(),
+            router=FakeRouter(),
+            clock=clock,
+            stats_interval_ms=1_000,
+        )
         await runner._handle_callback(_text_frame(msgid="obs-1"))
         captured: list[str] = []
         handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
         try:
-            clock.advance_ms(WECOM_STATS_INTERVAL_MS)
+            clock.advance_ms(999)
+            await runner._handle_callback(_text_frame(msgid="obs-1b"))
+            assert not any("企微入站队列观测" in message for message in captured)
+            clock.advance_ms(1)
             await runner._handle_callback(_text_frame(msgid="obs-2"))
         finally:
             logger.remove(handler_id)
         assert any(
             "企微入站队列观测" in message
-            and "pending=2" in message
+            and "pending=3" in message
             and "dropped_delta=0" in message
             for message in captured
         )
 
     async def test_stats_silent_without_backlog_or_drop(self) -> None:
         """空队列且无丢弃：间隔到达也静默。"""
-        from packages.harness.channels.wecom.wecom_runner import WECOM_STATS_INTERVAL_MS
-
         clock = _Clock()
-        runner = _runner(client=FakeWeComClient(), router=FakeRouter(), clock=clock)
+        runner = _runner(
+            client=FakeWeComClient(),
+            router=FakeRouter(),
+            clock=clock,
+            stats_interval_ms=1_000,
+        )
         captured: list[str] = []
         handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
         try:
-            clock.advance_ms(WECOM_STATS_INTERVAL_MS)
+            clock.advance_ms(1_000)
             runner._maybe_log_stats()
         finally:
             logger.remove(handler_id)
         assert not any("企微入站队列观测" in message for message in captured)
+
+
+class TestConfiguredCommonCaps:
+    async def test_the_wecom_runner_carries_the_configured_common_caps(self) -> None:
+        """构造参数逐项落位；附件字节帽经 url 下载面真实生效（恰帽过、超帽拒）。"""
+        cap = 4096
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(status_code=200, content=b"z" * cap)
+
+        transport = httpx.MockTransport(_handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = FakeWeComClient()
+            runner = _runner(
+                client=client,
+                router=FakeRouter(),
+                clock=_Clock(),
+                http_client=http_client,
+                host_resolver=_resolver({"cdn.example.com": ("93.184.216.34",)}),
+                dedup_capacity=5,
+                inbound_queue_size=7,
+                worker_count=3,
+                stats_interval_ms=1_000,
+                media_max_redirects=1,
+                outbound_attachment_max_bytes=cap,
+            )
+            assert runner._dedup._capacity == 5
+            assert runner._inbound_queue.maxsize == 7
+            assert runner._worker_count == 3
+            assert runner._stats_interval_ms == 1_000
+            assert runner._media_max_redirects == 1
+            assert runner._outbound_attachment_max_bytes == cap
+            ok_attachment = ChannelMessageAttachment(
+                kind=ChannelAttachmentKind.IMAGE, url="https://cdn.example.com/a.png"
+            )
+            ok_result = await runner.send_message(
+                OutboundMessageModel(chat_id="single:u1", text="恰帽", attachments=[ok_attachment])
+            )
+            assert ok_result.attachment_results[0].ok is True
+            assert client.uploaded_content == [b"z" * cap]
+
+        over_client = FakeWeComClient()
+
+        def _over_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(status_code=200, content=b"z" * (cap + 1))
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(_over_handler)
+        ) as http_client:
+            over_runner = _runner(
+                client=over_client,
+                router=FakeRouter(),
+                clock=_Clock(),
+                http_client=http_client,
+                host_resolver=_resolver({"cdn.example.com": ("93.184.216.34",)}),
+                outbound_attachment_max_bytes=cap,
+            )
+            over_attachment = ChannelMessageAttachment(
+                kind=ChannelAttachmentKind.IMAGE, url="https://cdn.example.com/big.png"
+            )
+            over_result = await over_runner.send_message(
+                OutboundMessageModel(
+                    chat_id="single:u1", text="超帽", attachments=[over_attachment]
+                )
+            )
+        assert over_result.attachment_results[0].ok is False
+        assert "超过大小上限" in (over_result.attachment_results[0].error or "")
+
+    async def test_redirect_hops_capped_at_the_configured_value(self) -> None:
+        """配置重定向上限 1 跳：跟随一跳后第二个 3xx 受控失败（共 2 次请求）。"""
+        requests: list[str] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            requests.append(str(request.url))
+            return httpx.Response(status_code=302, headers={"location": "/next.png"})
+
+        resolver = _resolver({"cdn.example.com": ("93.184.216.34",)})
+        transport = httpx.MockTransport(_handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = FakeWeComClient()
+            runner = _runner(
+                client=client,
+                http_client=http_client,
+                host_resolver=resolver,
+                media_max_redirects=1,
+            )
+            result = await runner.send_message(
+                OutboundMessageModel(
+                    chat_id="single:u1",
+                    text="远程图",
+                    attachments=[
+                        ChannelMessageAttachment(
+                            kind=ChannelAttachmentKind.IMAGE,
+                            url="https://cdn.example.com/a.png",
+                        )
+                    ],
+                )
+            )
+        assert len(requests) == 2
+        assert result.attachment_results[0].ok is False
+        assert "重定向超过" in (result.attachment_results[0].error or "")

@@ -43,6 +43,7 @@ from packages.harness.channels.phone_numbers import (
     normalize_phone_identifier,
     parse_phone_owner_numbers,
 )
+from packages.harness.config.models import ChannelCommonSettings
 from packages.harness.core import time_utils
 
 __all__ = [
@@ -65,9 +66,6 @@ __all__ = [
 #: 无 msgid 时的内容去重窗口毫秒（同发送者 + 同正文在该窗口内只路由一次；
 #: 窗口按到达时刻计算，吸收手机端重投 / 网络重试）。
 SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS: Final[int] = 120_000
-
-#: 去重窗口容量（已见键上限——超出按 FIFO 淘汰；进程重启清零）。
-SMS_FORWARDER_DEDUP_WINDOW_SIZE: Final[int] = 1024
 
 
 class SmsForwarderKind(StrEnum):
@@ -218,11 +216,11 @@ class SmsForwarderDedupWindow:
     FIFO 淘汰最旧键（与 QQ / 企微去重窗同容量语义），进程重启清零。
     """
 
-    def __init__(self, cap: int = SMS_FORWARDER_DEDUP_WINDOW_SIZE) -> None:
+    def __init__(self, cap: int) -> None:
         """初始化去重窗口。
 
         Args:
-            cap: 窗口容量（默认 1024；须 ≥ 1）。
+            cap: 窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``；须 ≥ 1）。
 
         Raises:
             ValueError: ``cap < 1``（零容量令新登记的键即刻淘汰——去重静默
@@ -497,19 +495,21 @@ def parse_sms_forwarder_payload(
 _PACKAGE_SENDER_WITHOUT_KIND_WARNED: bool = False
 
 #: 进程级去重窗口单例（webhook 直调路径与 runner 各自独立——本单例只服务
-#: 未装配 runner 的嵌入形态；测试经 :func:`reset_sms_forwarder_state` 复位）。
-_DEDUP_WINDOW = SmsForwarderDedupWindow()
+#: 未装配 runner 的嵌入形态；容量取导入时刻 ``CHANNEL_DEDUP_WINDOW_SIZE``
+#: 的生效值；测试经 :func:`reset_sms_forwarder_state` 复位）。
+_DEDUP_WINDOW = SmsForwarderDedupWindow(ChannelCommonSettings().dedup_window_size)
 
 
 def reset_sms_forwarder_state() -> None:
     """复位 webhook 直调路径的进程内状态（去重窗口与缺 kind 告警标记）。
 
-    测试隔离面：窗口单例整体重建，告警标记回到未告警态（下一条缺
-    ``kind`` 的包名形态载荷会再次告警）。
+    测试隔离面：窗口单例整体重建（容量仍按 ``CHANNEL_DEDUP_WINDOW_SIZE``
+    当前生效值），告警标记回到未告警态（下一条缺 ``kind`` 的包名形态载荷
+    会再次告警）。
     """
     global _DEDUP_WINDOW
     global _PACKAGE_SENDER_WITHOUT_KIND_WARNED
-    _DEDUP_WINDOW = SmsForwarderDedupWindow()
+    _DEDUP_WINDOW = SmsForwarderDedupWindow(ChannelCommonSettings().dedup_window_size)
     _PACKAGE_SENDER_WITHOUT_KIND_WARNED = False
 
 

@@ -17,7 +17,7 @@
 | `qq/qq_client.py` | 手写 NapCat OneBot v11 HTTP API 客户端（共享 httpx client 注入；单一动作对象包裹；v2 段数组发送） | `NapCatOneBotClient` |
 | `qq/qq_adapter.py` | QQ 适配器发送面（chat_id grammar 解析 → NapCat 动作 → 投递映射；无 runner；v2 附件段数组出站） | `NapCatQQAdapter` |
 | `qq/qq_webhook.py` | webhook 事件解析面（容错解析 / 大类过滤 / 消息展平 / v2 附件提取）与单事件直调路径（去重 + 路由；恒不抛） | `parse_webhook_event` / `process_webhook_event` / `flatten_message_text` / `extract_message_attachments` / `QqMessageDedupWindow` / `reset_qq_webhook_state` |
-| `qq/qq_runner.py` | webhook 入站 runner（有界队列 + 固定 worker / message_id 去重 / 过载丢弃计数 / 周期观测 / 生命周期收尾）——端点立即确认，LLM 回合在后台消费 | `QqWebhookRunner` / `QQ_INBOUND_QUEUE_SIZE` / `QQ_INBOUND_WORKER_COUNT` / `QQ_STATS_INTERVAL_MS` |
+| `qq/qq_runner.py` | webhook 入站 runner（有界队列 + 固定 worker / message_id 去重 / 过载丢弃计数 / 周期观测 / 生命周期收尾）——端点立即确认，LLM 回合在后台消费 | `QqWebhookRunner`（容量经 `CHANNEL_INBOUND_QUEUE_SIZE` / `CHANNEL_INBOUND_WORKER_COUNT` / `CHANNEL_STATS_INTERVAL_MS` 配置） |
 | `wecom/wecom_models.py` | 智能机器人长连接 wire 模型（Unit 文件）：订阅 / 心跳 / 回调 / 应答 / 回复 / 推送 / 素材上传命令 + 入站映射 + markdown 分段 | `WeComCallbackFrameModel` / `WeComCommandModel` / `map_wecom_callback_to_inbound` / `parse_wecom_chat_id` / `split_wecom_markdown_text` |
 | `wecom/wecom_client.py` | 长连接客户端（订阅 / req_id 应答关联 / 应用层心跳 / 指数退避重连 + 抖动 / 单连接不变式 / 被踢下线 / 优雅停机 / 素材分片上传） | `WeComLongConnectionClient` / `WeComConnectionState` / `WeComConnectionProtocol` |
 | `wecom/wecom_runner.py` | 企微 runner（回调去重 / 回复上下文 / 有界入站队列 + worker / 出站文本分段与附件投递 / 逐附件失败承载） | `WeComChannelRunner` / `WeComMessageDedupWindow` |
@@ -34,12 +34,12 @@
 | `wechat_gui/wechat_gui_runner.py` | GUI 微信 runner（轮询 / 截图变化检测 / P4 标题校验 / 会话水位 / 单窗口锁 / 逐消息路由隔离 / 退避） | `WechatGuiChannelRunner` |
 | `wechat_gui/wechat_gui_adapter.py` | GUI 微信出站适配器（单窗口锁内标题校验后输入并回车；附件不支持） | `WechatGuiChannelAdapter` |
 | `sms_forwarder/sms_models.py` | SmsForwarder 转发载荷归一（Unit 文件）：字段别名 / kind 过滤 / 正文与发送者归一 / 时间戳解析 / 属主清单 / msgid 与内容时间窗去重 / 直调路径 | `SmsForwarderPayloadModel` / `parse_sms_forwarder_payload` / `SmsForwarderDedupWindow` / `parse_owner_numbers` / `process_sms_forwarder_payload` |
-| `sms_forwarder/sms_runner.py` | SmsForwarder webhook 入站 runner（有界队列 + 固定 worker / 去重 / 过载丢弃计数 / 周期观测 / 生命周期收尾） | `SmsForwarderWebhookRunner` / `SMS_FORWARDER_INBOUND_QUEUE_SIZE` / `SMS_FORWARDER_INBOUND_WORKER_COUNT` |
+| `sms_forwarder/sms_runner.py` | SmsForwarder webhook 入站 runner（有界队列 + 固定 worker / 去重 / 过载丢弃计数 / 周期观测 / 生命周期收尾） | `SmsForwarderWebhookRunner`（容量经 `CHANNEL_INBOUND_QUEUE_SIZE` / `CHANNEL_INBOUND_WORKER_COUNT` 配置） |
 | `sms_forwarder/sms_adapter.py` | SmsForwarder 仅入站适配器（出站恒丢弃——空投递结果，不发起平台调用） | `SmsForwarderAdapter` |
 | `whatsapp/whatsapp_models.py` | WhatsApp Cloud API webhook 载荷归一（Unit 文件）：entry/changes/value 模型化 / 文本与媒体 caption 回退 / 位置与按钮与交互回复回退 / 状态回执计数 / wamid 去重窗 / 24 小时服务窗状态 / 直调路径 | `WhatsAppWebhookPayloadModel` / `parse_whatsapp_webhook_payload` / `WhatsAppDedupWindow` / `WhatsAppServiceWindow` / `process_whatsapp_webhook_payload` |
 | `whatsapp/whatsapp_client.py` | Graph API 文本发送客户端（共享 httpx 注入；`/messages` wire 形状；错误映射） | `WhatsAppCloudClient` / `WHATSAPP_API_TIMEOUT_SECONDS` |
 | `whatsapp/whatsapp_adapter.py` | WhatsApp 文本出站适配器（`wa:<wa_id>` grammar / 24 小时客户服务窗闸 / 附件忽略） | `WhatsAppAdapter` / `WHATSAPP_CHAT_ID_PREFIX` |
-| `whatsapp/whatsapp_runner.py` | WhatsApp webhook 入站 runner（有界队列 + 固定 worker / wamid 去重 / 服务窗入站登记 / 过载丢弃计数 / 周期观测 / 生命周期收尾） | `WhatsAppWebhookRunner` / `WHATSAPP_INBOUND_QUEUE_SIZE` / `WHATSAPP_INBOUND_WORKER_COUNT` |
+| `whatsapp/whatsapp_runner.py` | WhatsApp webhook 入站 runner（有界队列 + 固定 worker / wamid 去重 / 服务窗入站登记 / 过载丢弃计数 / 周期观测 / 生命周期收尾） | `WhatsAppWebhookRunner`（容量经 `CHANNEL_INBOUND_QUEUE_SIZE` / `CHANNEL_INBOUND_WORKER_COUNT` 配置） |
 
 依赖方向：channels → chat（ChatService）+ persona（bind_persona_context）+ config（Settings.channels）+ core（errors / time_utils）；HTTP 出站一律经 pools 共享 `httpx.AsyncClient`（硬规则：无私建连接）。锁定设计决策：**不引入 aiogram / python-telegram-bot / 任何 OneBot SDK**——按平台协议手写（与 llm 域「不引入 openai SDK」同约定）。
 
@@ -428,7 +428,7 @@ v2 只交付 **wire**（模型 + 适配器 + 测试）。**表情包收发桥**�
 
 ## 去重与退避
 
-- **去重**：在途 `update_id` 已见集合（FIFO 窗口 1024 条）兜底「确认前重投」（服务端 offset 确认是主去重面——集合只覆盖确认间隙的双投）；
+- **去重**：在途 `update_id` 已见集合（FIFO 窗口，容量 `CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024 条）兜底「确认前重投」（服务端 offset 确认是主去重面——集合只覆盖确认间隙的双投）；
 - **退避**：连续失败按 `backoff_base_seconds × 2^(n-1)` 指数增长、`backoff_max_seconds` 封顶；成功即复位。仅覆盖 getUpdates 链路（发送失败在路由器层兜底隔离，不进退避）。
 
 ## 启动校验与 token 间接
@@ -485,11 +485,11 @@ QqWebhookRunner.submit（qq/qq_runner.py——同步、恒不抛）
     ① Ob11EventModel 容错解析（非法载荷 = 忽略且不登记去重）
     ② 大类过滤（仅 post_type=message 进路由；notice / request /
        meta_event 忽略且不登记去重）
-    ③ message_id 去重（进程内有界 FIFO 窗口 1024）
+    ③ message_id 去重（进程内有界 FIFO 窗口——`CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024）
     ④ 消息展平（段数组 / CQ 码字符串 → 纯文本；非文本段占位符化）
     ⑤ InboundMessageModel（chat_id grammar + epoch 秒 ×1000 归一）
-    ⑥ 有界入站队列（容量 64；满 = 丢弃 + 计数 + ERROR，不登记去重）
-固定 worker（2；跨聊天并行）
+    ⑥ 有界入站队列（容量 `CHANNEL_INBOUND_QUEUE_SIZE`，默认 64；满 = 丢弃 + 计数 + ERROR，不登记去重）
+固定 worker（`CHANNEL_INBOUND_WORKER_COUNT`，默认 2；跨聊天并行）
 ChannelRouter.handle_inbound（channel_service.py——与 telegram 共用）
     ↓ ①-⑤ 同 telegram（会话懒建 / 人格绑定 / ChatService.reply）
 NapCatQQAdapter.send_message（发送面适配）
@@ -536,10 +536,10 @@ OneBot v11 `message` 字段双形态：段数组（`[{"type": "text", "data": {.
 
 ### 去重与顺序（文档化边界）
 
-- **去重**：`message_id` 进程内有界 FIFO 窗口（1024——tg_runner 同语义同容量）；兜底「NapCat 重启 / 网络重试」窗口内的重投。进程重启清零（重启窗口内的重投可能重消费——QQ 无 offset 持久化等价物，OneBot v11 HTTP POST 上报无确认游标；NapCat 侧重试窗口短，影响面小）；
+- **去重**：`message_id` 进程内有界 FIFO 窗口（容量 `CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024——tg_runner 同语义同配置键）；兜底「NapCat 重启 / 网络重试」窗口内的重投。进程重启清零（重启窗口内的重投可能重消费——QQ 无 offset 持久化等价物，OneBot v11 HTTP POST 上报无确认游标；NapCat 侧重试窗口短，影响面小）；
 - **顺序**：HTTP POST 上报不保证事件顺序（群消息并发上报可能乱序到达）——路由器以 per-chat `asyncio.Lock` 串行消费**到达序**（同聊天全链路串行：会话懒建 + 回复 + 兜底回发；不同聊天互不阻塞；并发首消息不重复建会话行）；到达序非平台发送序；
 - **message_id 负值**：NapCat 实现下常见——合法形态（去重键与入站 `message_id` 字符串化承载）。
-- **过载**：入站队列容量 64 / worker 2（**代码常量非 env**——与企微 runner 同风格）；队列满即丢弃并计 `dropped_inbound`，ERROR 含 `message_id` / 队列深度 / 累计丢弃。端点恒 200（上报方仅非 200 重试）→ 满队丢弃即最终丢失；不登记去重仅吸收偶发重复，已入队消息的重投由去重窗吸收。周期观测 INFO 每 60s gate 一次（注入时钟），仅在 `pending>0` 或丢弃有增量时输出深度 / 增量（常量 `QQ_STATS_INTERVAL_MS`，不可配置）。
+- **过载**：入站队列容量 `CHANNEL_INBOUND_QUEUE_SIZE`（默认 64）/ worker `CHANNEL_INBOUND_WORKER_COUNT`（默认 2）——两键与企微 runner 共用同一配置面；队列满即丢弃并计 `dropped_inbound`，ERROR 含 `message_id` / 队列深度 / 累计丢弃。端点恒 200（上报方仅非 200 重试）→ 满队丢弃即最终丢失；不登记去重仅吸收偶发重复，已入队消息的重投由去重窗吸收。周期观测 INFO 每 `CHANNEL_STATS_INTERVAL_MS`（默认 60000 毫秒 = 60 秒）gate 一次（注入时钟），仅在 `pending>0` 或丢弃有增量时输出深度 / 增量。
 
 ### webhook 确认语义（铁律）
 
@@ -549,7 +549,8 @@ OneBot v11 `message` 字段双形态：段数组（`[{"type": "text", "data": {.
   `app/api/inbound_body.py` 的有界读取器读取请求体——声明 Content-Length 超限即
   400（零读取）；无 Content-Length 的 chunked 请求逐块累计、超限即停（后续块不再
   读取）。QQ 上限为 **8 MiB**（OneBot 段数组可内联 `base64://` 媒体载荷；按出站
-  附件 8 MiB 帽与表情单文件 5 MiB 的 base64 膨胀留出余量），SmsForwarder /
+  附件字节帽 `CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`（默认 8388608 = 8 MiB）与
+  表情单文件 5 MiB 的 base64 膨胀留出余量），SmsForwarder /
   WhatsApp 为 64 KiB。
 
 ### 启动校验：warn-and-continue（与 telegram 的差异）
@@ -678,15 +679,15 @@ WeComChannelRunner._handle_callback
     ① 事件帧分流（aibot_event_callback 不产出人类回合：enter_chat /
        template_card_event / feedback_event 仅记日志；disconnected_event 由
        客户端状态机消费并停止重连）
-    ② msgid 去重（官方指定排重键；进程内有界 FIFO 窗口 1024，超容淘汰最旧；
+    ② msgid 去重（官方指定排重键；进程内有界 FIFO 窗口——`CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024，超容淘汰最旧；
        仅在入队成功后登记）
     ③ 回复上下文登记（req_id + 到达时刻——出站 aibot_respond_msg 的寻址原料）
     ④ map_wecom_callback_to_inbound（会话键 / 文本归一 / 附件 / 群聊标记 /
        compat_info → synthetic）
-    ⑤ 有界入站队列（容量 64；满则丢弃并记 ERROR——回调即时确认（平台仅
+    ⑤ 有界入站队列（容量 `CHANNEL_INBOUND_QUEUE_SIZE`，默认 64；满则丢弃并记 ERROR——回调即时确认（平台仅
        对失败回调重试），故满队丢弃即最终丢失；不登记去重仅吸收平台偶发
        重复，已入队消息的重投由 msgid 去重保证不二次消费）
-    ⑥ 固定 worker（默认 2）→ ChannelRouter.handle_inbound
+    ⑥ 固定 worker（`CHANNEL_INBOUND_WORKER_COUNT`，默认 2）→ ChannelRouter.handle_inbound
        （per-chat 锁 / 心流门控 / 群聊多人格 / 人格绑定 / ChatService.reply /
         兜底回发——与 telegram、QQ 完全同一套路由语义）
 ```
@@ -856,8 +857,9 @@ OutboundMessageModel
 出站 URL 源（`url`）过通道出站守卫：主机去空白 / 尾点 / 方括号 / 大小写归一后
 经 `socket.getaddrinfo` 解析，**全部地址**须为公网（loopback / link-local /
 private / reserved / multicast / unspecified 与 v4-mapped IPv6 均拒绝；解析
-失败 fail-closed）；重定向由 runner 手动跟随 ≤3 跳，每跳重新校验目标，3xx
-缺少 `Location` / 超跳数受控失败；响应流式限读保持 8 MiB 帽。
+失败 fail-closed）；重定向由 runner 手动跟随 ≤ `CHANNEL_MEDIA_MAX_REDIRECTS` 跳
+（默认 3），每跳重新校验目标，3xx 缺少 `Location` / 超跳数受控失败；响应
+流式限读保持 `CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES` 字节帽（默认 8388608 = 8 MiB）。
 
 ### 连接生命周期（订阅 / 心跳 / 重连 / 停机）
 
@@ -1023,7 +1025,7 @@ DOUYIN_ENABLED=false（缺省）：no-op——零轮询任务 / 零页面操作
       ④ 图片 URL → 通道附件（kind=image；data: 内联图剔除）
       ⑤ 纯图片消息归一占位文本 [图片] + has_user_text=False（路由器跳过生成）
       ⑥ 上限截断（保留时间序末尾——最新优先）
-    ↓ 去重窗口登记（message_id 有界 FIFO 1024——与 QQ / 企微同语义）
+    ↓ 去重窗口登记（message_id 有界 FIFO——`CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024；与 QQ / 企微同语义）
 ChannelRouter.handle_inbound（per-chat 锁 / 心流门控 / 群聊多人格 /
     人格绑定 / ChatService.reply / 兜底回发——与其余通道完全同一套语义）
 ```
@@ -1121,7 +1123,8 @@ OutboundMessageModel
 ### 去重与退避
 
 - **去重是正确性前提**（而非防重投优化）：采集是页面快照的重复读取，同一
-  消息会在每次轮询再次出现。窗口为 `message_id` 有界 FIFO 1024，超容淘汰
+  消息会在每次轮询再次出现。窗口为 `message_id` 有界 FIFO（容量
+  `CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024），超容淘汰
   最旧；重启清零——页面仍停留在旧消息时会把最近一屏重消费一次（与 QQ /
   企微的重启窗口语义一致）。
 - **退避**：连续失败按 `DOUYIN_BACKOFF_BASE_SECONDS × 2^(n-1)` 指数增长、
@@ -1444,7 +1447,7 @@ SmsForwarderWebhookRunner.submit（sms_forwarder/sms_runner.py——同步、恒
            队列深度 / 累计丢弃）；端点恒 200（上报方仅非 200 重试）→ 满队丢弃即最终丢失；
            不登记去重仅吸收偶发重复
     200 {"status": "ok"}
-        ↓ 固定 worker（2；跨会话并行、同会话由路由器 per-chat 锁串行）
+        ↓ 固定 worker（`CHANNEL_INBOUND_WORKER_COUNT`，默认 2；跨会话并行、同会话由路由器 per-chat 锁串行）
 ChannelRouter.handle_inbound（会话懒建 / 人格绑定 / ChatService）
     ↓ 入站 provenance：默认 peer；命中 SMS_FORWARDER_OWNER_NUMBERS 时 owner
 SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发起平台调用）
@@ -1530,17 +1533,20 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
 
 ### 去重 / 队列 / 丢弃（文档化边界）
 
-- **幂等**：带 `msgid` 的载荷按消息号在进程内有界 FIFO 窗口（1024）内吸收；
+- **幂等**：带 `msgid` 的载荷按消息号在进程内有界 FIFO 窗口（容量
+  `CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024）内吸收；
   无 `msgid` 的载荷按「发送者 + 正文」内容哈希在 120 秒窗口内吸收（手机端
   模板未带消息号时的重投 / 网络重试防线；同发送者同正文在窗口内真实重复
   到达会被视为重投——需要区分时请让模板携带 `msgid`）；通知的发送者键取
   包名原串——不带 `msgid` 时不同 App 的同文通知不再互相吸收；
-- **队列**：入站队列容量 64 / worker 2（**代码常量非 env**——与 QQ / 企微
-  runner 同风格）。队列满即丢弃并计 `dropped_inbound`，ERROR 含去重键 /
+- **队列**：入站队列容量 `CHANNEL_INBOUND_QUEUE_SIZE`（默认 64）/ worker
+  `CHANNEL_INBOUND_WORKER_COUNT`（默认 2）——两键与 QQ / 企微 runner 共用
+  同一配置面。队列满即丢弃并计 `dropped_inbound`，ERROR 含去重键 /
   chat_id / message_id / 队列深度 / 累计丢弃；
 - **丢弃不登记去重**：端点恒 200（上报方仅非 200 重试）→ 队列满丢弃即最终
   丢失；不登记去重仅吸收偶发重复，已入队载荷的重投由去重窗吸收。周期观测
-  INFO 每 60 秒 gate 一次（注入时钟），仅
+  INFO 每 `CHANNEL_STATS_INTERVAL_MS`（默认 60000 毫秒 = 60 秒）gate 一次
+  （注入时钟），仅
   在 `pending>0` 或丢弃有增量时输出深度 / 增量；
 - **停机**：`request_stop` → 取消 worker → 清空待处理队列（会话级资源零残留）；
 - **进程边界**：去重窗是进程内状态（多 worker 部署各自独立——负载均衡把
@@ -1664,7 +1670,7 @@ WhatsAppWebhookRunner.submit（whatsapp/whatsapp_runner.py——同步、恒不�
            再次投递）；不登记去重仅为吸收 Meta 偶发重复推送
     ④ 去重登记 + 服务窗登记（每会话最近入站毫秒——出站 24h 判定原料）
     200 {"status": "ok"}
-        ↓ 固定 worker（2；跨会话并行、同会话由路由器 per-chat 锁串行）
+        ↓ 固定 worker（`CHANNEL_INBOUND_WORKER_COUNT`，默认 2；跨会话并行、同会话由路由器 per-chat 锁串行）
 ChannelRouter.handle_inbound（会话懒建 / 人格绑定 / ChatService）
     ↓ 入站 provenance：默认 peer；命中 WHATSAPP_OWNER_NUMBERS 时 owner
 WhatsAppAdapter.send_message（wa:<wa_id> grammar → 24h 服务窗判定）
@@ -1844,16 +1850,19 @@ runner 与适配器共享同一服务窗实例；`app.state.channels_whatsapp_ru
 
 ### 去重 / 队列 / 丢弃（文档化边界）
 
-- **幂等**：按 wamid 在进程内有界 FIFO 窗口（1024）内吸收重复推送（Meta
+- **幂等**：按 wamid 在进程内有界 FIFO 窗口（容量 `CHANNEL_DEDUP_WINDOW_SIZE`，
+  默认 1024）内吸收重复推送（Meta
   偶发重复投递同一 wamid）；窗口满按 FIFO 淘汰最旧键。去重是进程内状态
   （多 worker / 多实例部署各自独立，重启清零）——需要严格幂等时保持单实例
   或接受跨实例重复消费；
-- **队列**：入站队列容量 64 / worker 2（**代码常量非 env**——与 QQ / 企微 /
-  SmsForwarder runner 同风格）。队列满即丢弃并计 `dropped_inbound`，ERROR
+- **队列**：入站队列容量 `CHANNEL_INBOUND_QUEUE_SIZE`（默认 64）/ worker
+  `CHANNEL_INBOUND_WORKER_COUNT`（默认 2）——两键与 QQ / 企微 /
+  SmsForwarder runner 共用同一配置面。队列满即丢弃并计 `dropped_inbound`，ERROR
   含 wamid / chat_id / 队列深度 / 累计丢弃；
 - **丢弃即最终丢失**：端点恒 200（Meta 仅对非 2xx 重投），队列满丢弃的
   消息不会被 Meta 再次投递；不登记去重仅为吸收 Meta 偶发重复推送（不是
-  恢复通道）。周期观测 INFO 每 60 秒 gate 一次（注入时钟），仅在
+  恢复通道）。周期观测 INFO 每 `CHANNEL_STATS_INTERVAL_MS`（默认 60000
+  毫秒 = 60 秒）gate 一次（注入时钟），仅在
   `pending>0` 或丢弃有增量时输出；
 - **停机**：`request_stop` → 在途消息有界做完（上限
   `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`）、未开始的丢弃并计数（一条

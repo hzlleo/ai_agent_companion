@@ -108,6 +108,7 @@ class FakeDouyinRunner:
         backoff_base_seconds: float,
         backoff_max_seconds: float,
         max_messages_per_poll: int,
+        dedup_capacity: int = 1024,
     ) -> None:
         self.client = client
         self.router = router
@@ -116,6 +117,7 @@ class FakeDouyinRunner:
         self.backoff_base_seconds = backoff_base_seconds
         self.backoff_max_seconds = backoff_max_seconds
         self.max_messages_per_poll = max_messages_per_poll
+        self.dedup_capacity = dedup_capacity
         self.stop_event = asyncio.Event()
         self.stop_requested = False
         self.ran = False

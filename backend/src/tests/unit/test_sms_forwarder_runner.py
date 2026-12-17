@@ -19,11 +19,8 @@ from packages.harness.channels.channel_models import (
 from packages.harness.channels.sms_forwarder.sms_models import (
     SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS,
 )
-from packages.harness.channels.sms_forwarder.sms_runner import (
-    SMS_FORWARDER_INBOUND_QUEUE_SIZE,
-    SMS_FORWARDER_STATS_INTERVAL_MS,
-    SmsForwarderWebhookRunner,
-)
+from packages.harness.channels.sms_forwarder.sms_runner import SmsForwarderWebhookRunner
+from packages.harness.config.models import ChannelCommonSettings
 from tests.async_wait import wait_until
 
 _WAIT_TIMEOUT: float = 5.0
@@ -104,8 +101,10 @@ def _runner(
     *,
     router: Any,
     clock: _Clock,
+    dedup_capacity: int = 8,
     inbound_queue_size: int = 4,
     worker_count: int = 1,
+    stats_interval_ms: int = 1_000,
     notifications_enabled: bool = False,
     owner_numbers: frozenset[str] = frozenset(),
 ) -> SmsForwarderWebhookRunner:
@@ -114,16 +113,29 @@ def _runner(
         router=router,
         notifications_enabled=notifications_enabled,
         owner_numbers=owner_numbers,
+        dedup_capacity=dedup_capacity,
         inbound_queue_size=inbound_queue_size,
         worker_count=worker_count,
+        stats_interval_ms=stats_interval_ms,
         clock=clock,
     )
 
 
 class TestQueueBackpressure:
     async def test_default_queue_capacity_matches_qq_style(self) -> None:
-        """默认队列容量与 QQ / 企微同风格（64）。"""
-        assert SMS_FORWARDER_INBOUND_QUEUE_SIZE == 64
+        """Settings 默认值构造：队列容量 64（四 runner 同面）。"""
+        default = ChannelCommonSettings(env_file=None)
+        runner = _runner(
+            router=RecordingRouter(),
+            clock=_Clock(),
+            dedup_capacity=default.dedup_window_size,
+            inbound_queue_size=default.inbound_queue_size,
+            worker_count=default.inbound_worker_count,
+            stats_interval_ms=default.stats_interval_ms,
+        )
+        assert runner._inbound_queue.maxsize == 64
+        assert runner._worker_count == 2
+        assert runner._dedup.cap == 1024
 
     async def test_queue_overflow_drops_counts_and_logs(self) -> None:
         """队列满：丢弃 + 计数 + ERROR 含键 / 深度；不登记去重。"""
@@ -300,14 +312,19 @@ class TestLifecycle:
 
 class TestPeriodicObservation:
     async def test_stats_logged_after_interval_with_backlog(self) -> None:
-        """推进到间隔点且有积压时输出 INFO（深度 / 增量）。"""
+        """推进到间隔点且有积压时输出 INFO（999 毫秒静默、1000 毫秒落一条）。"""
         clock = _Clock()
-        runner = _runner(router=RecordingRouter(), clock=clock)
+        runner = _runner(
+            router=RecordingRouter(), clock=clock, stats_interval_ms=1_000
+        )
         assert runner.submit(_payload(msgid="80")) is True
         captured: list[str] = []
         handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
         try:
-            clock.advance_ms(SMS_FORWARDER_STATS_INTERVAL_MS)
+            clock.advance_ms(999)
+            runner._maybe_log_stats()
+            assert not any("SmsForwarder 入站队列观测" in message for message in captured)
+            clock.advance_ms(1)
             runner._maybe_log_stats()
         finally:
             logger.remove(handler_id)
@@ -321,11 +338,13 @@ class TestPeriodicObservation:
     async def test_stats_silent_without_backlog_or_drop(self) -> None:
         """无积压且无丢弃时不输出（间隔到达也静默）。"""
         clock = _Clock()
-        runner = _runner(router=RecordingRouter(), clock=clock)
+        runner = _runner(
+            router=RecordingRouter(), clock=clock, stats_interval_ms=1_000
+        )
         captured: list[str] = []
         handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
         try:
-            clock.advance_ms(SMS_FORWARDER_STATS_INTERVAL_MS)
+            clock.advance_ms(1_000)
             runner._maybe_log_stats()
         finally:
             logger.remove(handler_id)
@@ -334,7 +353,9 @@ class TestPeriodicObservation:
     async def test_stats_throttled_before_interval(self) -> None:
         """未到间隔点即使有积压也不输出。"""
         clock = _Clock()
-        runner = _runner(router=RecordingRouter(), clock=clock)
+        runner = _runner(
+            router=RecordingRouter(), clock=clock, stats_interval_ms=1_000
+        )
         captured: list[str] = []
         handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
         try:
@@ -342,3 +363,20 @@ class TestPeriodicObservation:
         finally:
             logger.remove(handler_id)
         assert not any("SmsForwarder 入站队列观测" in message for message in captured)
+
+
+class TestConfiguredCommonCaps:
+    async def test_the_sms_forwarder_runner_carries_the_configured_common_caps(self) -> None:
+        """构造参数逐项落位：去重窗 / 队列 / worker / 观测间隔各自承载配置值。"""
+        runner = _runner(
+            router=RecordingRouter(),
+            clock=_Clock(),
+            dedup_capacity=5,
+            inbound_queue_size=7,
+            worker_count=3,
+            stats_interval_ms=1_000,
+        )
+        assert runner._dedup.cap == 5
+        assert runner._inbound_queue.maxsize == 7
+        assert runner._worker_count == 3
+        assert runner._stats_interval_ms == 1_000

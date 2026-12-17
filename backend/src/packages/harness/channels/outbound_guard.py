@@ -12,7 +12,9 @@
       loopback / link-local / private / reserved / multicast /
       unspecified（含 IPv6 与 v4-mapped IPv6）即拒绝。解析失败 / 空结果
       fail-closed（拒绝而不是放行）；
-    - **附件字节上限**：8 MiB（与企微素材上传的常见限制留出余量）。
+    - **附件字节上限**：由调用方传入（生产 =
+      ``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES``——与企微素材上传的常见限制
+      留出余量的缺省值）。
 
 适配器只做 I/O 与受控失败映射，判定本身无隐式网络；默认 resolver 经
 ``asyncio`` 事件循环的 ``socket.getaddrinfo`` 执行（测试注入 fake）。
@@ -24,7 +26,6 @@ import asyncio
 import ipaddress
 import socket
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Final
 from urllib.parse import urlparse
 
 from loguru import logger
@@ -32,7 +33,6 @@ from loguru import logger
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = [
-    "OUTBOUND_ATTACHMENT_MAX_BYTES",
     "HostAddressResolver",
     "is_private_ip_literal",
     "is_public_address",
@@ -41,9 +41,6 @@ __all__ = [
     "validate_attachment_size",
     "validate_http_url",
 ]
-
-#: 出站附件字节上限（8MB——与企微素材上传的常见限制留出余量）。
-OUTBOUND_ATTACHMENT_MAX_BYTES: Final[int] = 8 * 1024 * 1024
 
 #: 允许的出站 URL 协议面。
 _ALLOWED_SCHEMES: tuple[str, ...] = ("http", "https")
@@ -208,23 +205,25 @@ async def validate_http_url(
     return host
 
 
-def validate_attachment_size(size: int, *, source: str) -> None:
+def validate_attachment_size(size: int, *, source: str, max_bytes: int) -> None:
     """校验附件字节数上限（受控失败——错误面携带来源标签）。
 
     Args:
         size: 实际读取到的字节数。
         source: 来源标签（``url`` / ``path``——错误文案的定位面）。
+        max_bytes: 字节上限（``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`` 的
+            生效值——调用方从配置面传入）。
 
     Raises:
-        BusinessException: 字节数超过 :data:`OUTBOUND_ATTACHMENT_MAX_BYTES`
+        BusinessException: 字节数超过 ``max_bytes``
             （``CHANNEL_API_ERROR``——逐附件失败承载）。
     """
-    if size > OUTBOUND_ATTACHMENT_MAX_BYTES:
+    if size > max_bytes:
         raise BusinessException(
             code=ErrorCode.CHANNEL_API_ERROR,
             message=(
                 f"企微出站附件（{source}）超过大小上限 "
-                f"{OUTBOUND_ATTACHMENT_MAX_BYTES} 字节"
+                f"{max_bytes} 字节"
             ),
             details={"source": source, "size_bytes": size},
         )

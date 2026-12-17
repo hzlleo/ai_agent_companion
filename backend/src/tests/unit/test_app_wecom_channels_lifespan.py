@@ -99,12 +99,26 @@ class FakeWeComRunner:
         reply_window_seconds: float,
         http_client: Any,
         worker_drain_timeout_seconds: float = 3.0,
+        dedup_capacity: int = 1024,
+        inbound_queue_size: int = 64,
+        worker_count: int = 2,
+        stats_interval_ms: int = 60_000,
+        media_max_redirects: int = 3,
+        outbound_attachment_max_bytes: int = 8 * 1024 * 1024,
     ) -> None:
         self.client = client
         self.router = router
         self.reply_window_seconds = reply_window_seconds
         self.http_client = http_client
         self.worker_drain_timeout_seconds = worker_drain_timeout_seconds
+        self.common_caps = {
+            "dedup_capacity": dedup_capacity,
+            "inbound_queue_size": inbound_queue_size,
+            "worker_count": worker_count,
+            "stats_interval_ms": stats_interval_ms,
+            "media_max_redirects": media_max_redirects,
+            "outbound_attachment_max_bytes": outbound_attachment_max_bytes,
+        }
         self.stop_event = asyncio.Event()
         self.stop_requested = False
         self.ran = False

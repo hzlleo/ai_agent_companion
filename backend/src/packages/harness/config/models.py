@@ -1457,12 +1457,66 @@ class WhatsAppChannelSettings(BaseSettings):
     )
 
 
+class ChannelCommonSettings(BaseSettings):
+    """通道公共容量配置（env_prefix=``CHANNEL_``——channels 域各通道共享）。
+
+    各通道按自身具备的机制共用其中的值：去重窗口六个通道都读（telegram /
+    QQ / 企微 / 抖音 / SmsForwarder / WhatsApp——含 QQ / 短信 / WhatsApp
+    的 webhook 直调窗口）；入站队列 / worker / 观测节流只有四个 webhook
+    runner（QQ / 企微 / SmsForwarder / WhatsApp）读；附件 url 源重定向跳数
+    与出站附件字节帽只有企微 runner 读。装配面（``app/main.py``）从
+    ``settings.channels.common`` 读取并把值作为**必填**构造参数传给各
+    runner——runner 侧不再持有同名常量兜底，直构造方一律显式给值。
+
+    Attributes:
+        dedup_window_size: 入站去重窗口容量（条——message_id / msgid /
+            wamid 已见键上限，超出按 FIFO 淘汰最旧）。
+        inbound_queue_size: 有界入站队列容量（条——队列满即丢弃该消息并计数）。
+        inbound_worker_count: 入站 worker 数（个——多 worker 只提升跨聊天
+            并行度，同聊天由路由器 per-chat 锁串行）。
+        stats_interval_ms: 入站队列观测 INFO 节流间隔（毫秒——仅队列深度
+            > 0 或丢弃有增量时输出）。
+        media_max_redirects: 出站附件 ``url`` 源手动重定向跟随上限（跳——
+            每跳重新校验目标防跳转私网）。
+        outbound_attachment_max_bytes: 出站附件字节上限（字节——base64 /
+            url / path 三种媒体源统一封顶，超限逐附件受控失败）。
+    """
+
+    dedup_window_size: int = Field(
+        default=1024, ge=1, description="入站去重窗口容量（条——已见键上限，超容 FIFO 淘汰）"
+    )
+    inbound_queue_size: int = Field(
+        default=64, ge=1, description="有界入站队列容量（条——队列满即丢弃并计数）"
+    )
+    inbound_worker_count: int = Field(
+        default=2, ge=1, description="入站 worker 数（个——多 worker 只提升跨聊天并行度）"
+    )
+    stats_interval_ms: int = Field(
+        default=60_000, ge=1, description="入站队列观测 INFO 节流间隔（毫秒）"
+    )
+    media_max_redirects: int = Field(
+        default=3, ge=1, description="出站附件 url 源重定向跟随上限（跳——每跳重新校验）"
+    )
+    outbound_attachment_max_bytes: int = Field(
+        default=8 * 1024 * 1024, ge=1, description="出站附件字节上限（字节——三种媒体源统一封顶）"
+    )
+
+    model_config = SettingsConfigDict(
+        env_prefix="CHANNEL_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
 class ChannelsSettings(BaseModel):
     """通道域配置分节（``Settings.channels``——多平台通道聚合容器）。
 
     当前含 telegram、qq（NapCat / OneBot v11）、企业微信智能机器人长连接、
     抖音 web、GUI 微信实验轨、SmsForwarder 短信 / 通知转发与 WhatsApp Cloud
-    API 七个子模型；
+    API 七个子模型；七个子模型之外另有 ``common`` 公共容量分节
+    （``CHANNEL_`` env 面——各通道按自身机制共用的去重窗 / 队列 / worker /
+    观测间隔 / 重定向跳数 / 附件字节帽，见 :class:`ChannelCommonSettings`）；
     多通道扩展（B站等）在此追加同级子模型（各自独立 env_prefix 的
     ``BaseSettings``——本工程约定：env 面子配置为 BaseSettings，聚合容器为
     普通 BaseModel）。
@@ -1475,6 +1529,8 @@ class ChannelsSettings(BaseModel):
         wechat_gui: GUI 微信实验轨配置（默认关闭——沙盒截图 + 键鼠注入）。
         sms_forwarder: SmsForwarder 短信 / 通知转发配置（默认关闭；仅入站）。
         whatsapp: WhatsApp Cloud API 配置（默认关闭；webhook 入站 + 文本出站）。
+        common: 通道公共容量配置（各通道按自身机制共用的容量旋钮——
+            ``CHANNEL_`` env 面）。
     """
 
     telegram: TelegramSettings = Field(
@@ -1497,6 +1553,10 @@ class ChannelsSettings(BaseModel):
     whatsapp: WhatsAppChannelSettings = Field(
         default_factory=WhatsAppChannelSettings,
         description="WhatsApp Cloud API 配置（webhook 入站 + 文本出站）",
+    )
+    common: ChannelCommonSettings = Field(
+        default_factory=ChannelCommonSettings,
+        description="通道公共容量配置（去重窗 / 队列 / worker / 观测间隔 / 重定向 / 附件帽）",
     )
 
 

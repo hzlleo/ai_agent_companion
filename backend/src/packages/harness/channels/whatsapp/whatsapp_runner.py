@@ -19,8 +19,9 @@
         ↓ 固定 worker（后台任务，跨聊天并行、同聊天由路由器 per-chat 锁串行）
     ChannelRouter.handle_inbound（会话懒建 / 人格绑定 / ChatService）
 
-容量与 worker 数为**代码常量非 env**（与 QQ / 企微 / SmsForwarder 一致）：
-部署形态由通道开关决定，过载丢弃是既定降级策略，不暴露成运营旋钮。关闭时
+容量与 worker 数由 ``CHANNEL_*`` env 面（``ChannelCommonSettings``）承载：
+装配面从 ``settings.channels.common`` 读取后以必填构造参数传入；过载丢弃
+是既定降级策略（队列满不阻塞上报方）。关闭时
 在途消息有界做完、未开始的丢弃并计数，队列清空（会话级资源零残留）。服务窗
 状态随 runner 实例存活
 （进程内、单实例限制——文档化于 channels.md 与 WhatsAppServiceWindow）。
@@ -30,7 +31,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Any, Final
+from typing import Any
 
 from loguru import logger
 
@@ -50,19 +51,8 @@ from packages.harness.channels.whatsapp.whatsapp_models import (
 from packages.harness.core import time_utils
 
 __all__ = [
-    "WHATSAPP_INBOUND_QUEUE_SIZE",
-    "WHATSAPP_INBOUND_WORKER_COUNT",
-    "WHATSAPP_STATS_INTERVAL_MS",
     "WhatsAppWebhookRunner",
 ]
-
-#: 入站待处理队列容量（过载即丢弃并告警——端点恒 200，丢弃即最终丢失；
-#: 不登记去重只为吸收 Meta 偶发重复推送）。
-WHATSAPP_INBOUND_QUEUE_SIZE: Final[int] = 64
-#: 入站 worker 数（同聊天由路由器 per-chat 锁串行；多 worker 只提升跨聊天并行度）。
-WHATSAPP_INBOUND_WORKER_COUNT: Final[int] = 2
-#: 队列观测 INFO 间隔毫秒（仅深度 > 0 或丢弃有增量时输出）。
-WHATSAPP_STATS_INTERVAL_MS: Final[int] = 60_000
 
 
 class WhatsAppWebhookRunner:
@@ -74,9 +64,10 @@ class WhatsAppWebhookRunner:
         router: WhatsAppInboundRouterFace,
         service_window: WhatsAppServiceWindow,
         owner_numbers: frozenset[str],
-        dedup_capacity: int = 1024,
-        inbound_queue_size: int = WHATSAPP_INBOUND_QUEUE_SIZE,
-        worker_count: int = WHATSAPP_INBOUND_WORKER_COUNT,
+        dedup_capacity: int,
+        inbound_queue_size: int,
+        worker_count: int,
+        stats_interval_ms: int,
         clock: Callable[[], int] = time_utils.now_ms,
         worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
     ) -> None:
@@ -86,9 +77,13 @@ class WhatsAppWebhookRunner:
             router: 通道路由器（入站消费面）。
             service_window: 24 小时服务窗状态（与出站适配器共享同一实例）。
             owner_numbers: 属主号码归一集合（命中按 owner 落档）。
-            dedup_capacity: wamid 去重窗口容量。
-            inbound_queue_size: 入站队列容量（≤0 视为 1）。
-            worker_count: 入站 worker 数（≤0 视为 1）。
+            dedup_capacity: wamid 去重窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``）。
+            inbound_queue_size: 入站队列容量（``CHANNEL_INBOUND_QUEUE_SIZE``；
+                ≤0 视为 1）。
+            worker_count: 入站 worker 数（``CHANNEL_INBOUND_WORKER_COUNT``；
+                ≤0 视为 1）。
+            stats_interval_ms: 队列观测 INFO 节流间隔毫秒
+                （``CHANNEL_STATS_INTERVAL_MS``）。
             clock: 时钟（epoch 毫秒——时间戳回落 / 观测节流）。
             worker_drain_timeout_seconds: 停机等待入站 worker 收尾的上限秒数
                 （在途消息有界做完，超时才取消——须小于 app 层通道停机等待；
@@ -102,6 +97,7 @@ class WhatsAppWebhookRunner:
             maxsize=max(1, inbound_queue_size)
         )
         self._worker_count = max(1, worker_count)
+        self._stats_interval_ms = stats_interval_ms
         self._worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self._clock = clock
         self._stop = InboundStop()
@@ -263,7 +259,7 @@ class WhatsAppWebhookRunner:
     def _maybe_log_stats(self) -> None:
         """按注入时钟节流输出队列深度 / 丢弃增量（仅在有积压或丢弃时）。"""
         now = self._clock()
-        if now - self._last_stats_ms < WHATSAPP_STATS_INTERVAL_MS:
+        if now - self._last_stats_ms < self._stats_interval_ms:
             return
         self._last_stats_ms = now
         dropped_delta = self._dropped_inbound - self._last_dropped_at_stats

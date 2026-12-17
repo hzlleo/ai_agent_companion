@@ -12,7 +12,6 @@ from collections.abc import Mapping, Sequence
 import pytest
 
 from packages.harness.channels.outbound_guard import (
-    OUTBOUND_ATTACHMENT_MAX_BYTES,
     HostAddressResolver,
     is_private_ip_literal,
     normalize_host,
@@ -226,10 +225,12 @@ async def test_is_private_ip_literal_false_for_public_or_non_literal(host: str) 
     assert is_private_ip_literal(host) is False
 
 
-async def test_size_cap_boundary() -> None:
-    """字节上限边界：恰好上限通过，超出 1 字节拒绝。"""
-    validate_attachment_size(OUTBOUND_ATTACHMENT_MAX_BYTES, source="url")
+async def test_attachment_size_cap_boundary() -> None:
+    """字节上限边界：传入帽值时恰好通过，帽值 + 1 拒绝（帽是必填参数）。"""
+    cap = 4096
+    validate_attachment_size(cap, source="url", max_bytes=cap)
     with pytest.raises(BusinessException) as exc_info:
-        validate_attachment_size(OUTBOUND_ATTACHMENT_MAX_BYTES + 1, source="path")
+        validate_attachment_size(cap + 1, source="path", max_bytes=cap)
     assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
     assert "超过大小上限" in exc_info.value.message
+    assert str(cap) in exc_info.value.message

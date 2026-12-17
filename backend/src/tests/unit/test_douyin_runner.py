@@ -47,6 +47,7 @@ def _runner(
     sleep: Any = None,
     conversation_id: str = "",
     backoff_max_seconds: float = 60.0,
+    dedup_capacity: int = 8,
 ) -> DouyinChannelRunner:
     """构造测试 runner（显式参数 + fake 路由器——不读全局 Settings）。"""
     return DouyinChannelRunner(
@@ -57,6 +58,7 @@ def _runner(
         backoff_base_seconds=2.0,
         backoff_max_seconds=backoff_max_seconds,
         max_messages_per_poll=20,
+        dedup_capacity=dedup_capacity,
         sleep=sleep,
     )
 
@@ -237,6 +239,7 @@ async def test_runner_rejects_invalid_bounds() -> None:
             client=client,
             router=fake_router,
             poll_interval_seconds=0.0,
+            dedup_capacity=8,
         )
     with pytest.raises(ValueError):
         DouyinChannelRunner(
@@ -244,6 +247,7 @@ async def test_runner_rejects_invalid_bounds() -> None:
             router=fake_router,
             backoff_base_seconds=10.0,
             backoff_max_seconds=5.0,
+            dedup_capacity=8,
         )
 
 
@@ -259,3 +263,16 @@ async def test_dedup_window_evicts_oldest() -> None:
     assert window.seen("m-3") is True
     window.remember("m-3")
     assert window.size == 2
+
+
+async def test_the_douyin_runner_carries_the_configured_dedup_window() -> None:
+    """构造容量落位：runner 持有的去重窗口按配置容量淘汰（容量 5 容 5 条）。"""
+    invoker = FakeDouyinBrowserInvoker()
+    router = FakeDouyinRouter()
+    runner = _runner(invoker=invoker, router=router, dedup_capacity=5)
+    window = runner._dedup
+    for index in range(6):
+        window.remember(f"m-{index}")
+    assert window.size == 5
+    assert window.seen("m-0") is False
+    assert window.seen("m-5") is True
