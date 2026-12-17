@@ -31,13 +31,28 @@ from packages.harness.channels.channel_models import (
     OutboundMessageModel,
 )
 from packages.harness.channels.channel_service import ChannelRouter
+from packages.harness.channels.douyin.douyin_runner import DouyinChannelRunner
+from packages.harness.channels.qq.qq_models import Ob11LoginInfoModel
+from packages.harness.channels.qq.qq_runner import QqWebhookRunner
+from packages.harness.channels.sms_forwarder.sms_runner import SmsForwarderWebhookRunner
 from packages.harness.channels.telegram.tg_client import TelegramClient
+from packages.harness.channels.telegram.tg_models import TgBotInfoModel
+from packages.harness.channels.telegram.tg_runner import TelegramChannelRunner
+from packages.harness.channels.wecom.wecom_runner import WeComChannelRunner
+from packages.harness.channels.whatsapp.whatsapp_runner import WhatsAppWebhookRunner
 from packages.harness.config.models import (
+    ChannelCommonSettings,
     ChannelsSettings,
     DatabaseConfig,
+    DouyinChannelSettings,
+    QqChannelSettings,
     ServerConfig,
     Settings,
+    SmsForwarderChannelSettings,
     TelegramSettings,
+    ToolsBrowserSidecarSettings,
+    WecomChannelSettings,
+    WhatsAppChannelSettings,
 )
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.background_tasks import background_task_manager
@@ -45,6 +60,7 @@ from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.intent.intent_models import IntentSettings
 from packages.harness.intent.service import IntentShortcutService
 from packages.harness.rhythm.service import RhythmService
+from packages.harness.tools.tool_models import ToolResultModel
 from tests.async_wait import drain_loop, wait_until
 from tests.log_capture import capture_log_records
 
@@ -86,6 +102,7 @@ class FakeRunner:
         backoff_base_seconds: float,
         backoff_max_seconds: float,
         state_dir: str,
+        seen_update_cap: int,
     ) -> None:
         self.client = client
         self.router = router
@@ -93,6 +110,7 @@ class FakeRunner:
             "backoff_base_seconds": backoff_base_seconds,
             "backoff_max_seconds": backoff_max_seconds,
             "state_dir": state_dir,
+            "seen_update_cap": seen_update_cap,
         }
         self.stop_event = asyncio.Event()
         self.stop_requested = False
@@ -478,5 +496,195 @@ class TestRhythmIntentSlots:
         try:
             assert isinstance(app.state.rhythm_service, RhythmService)
             assert app.state.intent_shortcut is None
+        finally:
+            await shutdown_app_state(app)
+
+
+class _CommonCapsTelegramClient:
+    """fake TelegramClient——getMe / getUpdates 全本地（装配真实 runner 用）。"""
+
+    def __init__(
+        self,
+        http_client: Any,
+        *,
+        bot_token_env: str = "TELEGRAM_TEST_BOT_TOKEN",
+        api_base: str = "https://api.telegram.org",
+        poll_timeout_seconds: float = 25.0,
+    ) -> None:
+        self.bot_token_env = bot_token_env
+        self.api_base = api_base
+        self.polls: list[int | None] = []
+
+    async def get_me(self) -> TgBotInfoModel:
+        """fake 启动校验（恒通过——真实 runner 的 run() 可进入轮询）。"""
+        return TgBotInfoModel(id=1, is_bot=True, username="common_caps_bot")
+
+    async def get_updates(self, offset: int | None = None) -> list[Any]:
+        """fake 长轮询（空批 + 让出控制点——runner 循环可被停机请求收口）。"""
+        await asyncio.sleep(0)
+        self.polls.append(offset)
+        return []
+
+
+class _CommonCapsNapCatClient:
+    """fake NapCatOneBotClient——get_login_info 全本地（QQ 启动校验用）。"""
+
+    def __init__(self, http_client: Any, **kwargs: Any) -> None:
+        self.login_calls = 0
+
+    async def get_login_info(self) -> Ob11LoginInfoModel:
+        """fake 登录校验（恒通过——warn-and-continue 面不触发）。"""
+        self.login_calls += 1
+        return Ob11LoginInfoModel(user_id=10086, nickname="公共容量装配")
+
+
+class _CommonCapsWeComClient:
+    """fake WeComLongConnectionClient——run 等待停机（真实 runner 装配用）。"""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+        self.stop_event = asyncio.Event()
+
+    def set_callback_handler(self, handler: Any) -> None:
+        """fake 回调登记（真实 runner run() 第一步）。"""
+
+    def request_stop(self) -> None:
+        """fake 停机请求（放行 run）。"""
+        self.stop_event.set()
+
+    async def run(self) -> None:
+        """fake supervisor 循环（await 停机事件）。"""
+        await self.stop_event.wait()
+
+
+class _CommonCapsSidecarClient:
+    """fake 浏览器 sidecar 客户端——探测 / invoke 全本地（抖音底座注入）。"""
+
+    @property
+    def has_token(self) -> bool:
+        """fake 持有 token（装配前判据）。"""
+        return True
+
+    async def probe_health(self) -> bool:
+        """fake 健康探测（恒 True）。"""
+        return True
+
+    async def invoke(self, tool: str, arguments: dict[str, Any]) -> ToolResultModel:
+        """fake 工具调用（evaluate → 空快照；navigate → ok）。"""
+        return ToolResultModel(tool=tool, ok=True, result={"result": {"messages": []}})
+
+
+class TestCommonCapsWiring:
+    """公共容量配置面：六通道装配逐 runner 携带 settings.channels.common。"""
+
+    async def test_the_startup_passes_the_common_caps_to_every_runner(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """全通道启用 + 公共容量独特值：app state 持有的每个 runner 逐项承载。"""
+        monkeypatch.setattr(app_main, "TelegramClient", _CommonCapsTelegramClient)
+        monkeypatch.setattr(app_main, "NapCatOneBotClient", _CommonCapsNapCatClient)
+        monkeypatch.setattr(app_main, "WeComLongConnectionClient", _CommonCapsWeComClient)
+        monkeypatch.setattr(
+            app_main,
+            "build_browser_sidecar_client",
+            lambda http_client, settings_face: _CommonCapsSidecarClient(),
+        )
+        app = create_app()
+        settings = build_isolated_settings(
+            database=DatabaseConfig(
+                type="sqlite", name=str(tmp_path / "app-common-caps.db")
+            ),
+            server=ServerConfig(
+                shutdown_channel_worker_drain_seconds=3.0,
+                shutdown_channels_timeout_seconds=5.0,
+            ),
+            channels=ChannelsSettings(
+                telegram=TelegramSettings(
+                    enabled=True,
+                    bot_token_env="TELEGRAM_TEST_BOT_TOKEN",
+                    state_dir=str(tmp_path / "channels-state"),
+                ),
+                qq=QqChannelSettings(
+                    enabled=True,
+                    access_token_env="QQ_TEST_ACCESS_TOKEN",
+                    webhook_token_env="QQ_TEST_WEBHOOK_TOKEN",
+                ),
+                sms_forwarder=SmsForwarderChannelSettings(
+                    enabled=True,
+                    token="test-only-sms-forwarder-token",
+                ),
+                whatsapp=WhatsAppChannelSettings(
+                    enabled=True,
+                    verify_token="test-only-verify-token",
+                    app_secret="test-only-app-secret",
+                    access_token="test-only-access-token",
+                    phone_number_id="123456",
+                    api_base="http://127.0.0.1:9",
+                ),
+                wecom=WecomChannelSettings(
+                    enabled=True,
+                    bot_id="bot-common-caps",
+                    secret_env="WECOM_TEST_SECRET",
+                ),
+                douyin=DouyinChannelSettings(
+                    enabled=True,
+                    chat_url="",
+                    conversation_id="c-common",
+                    poll_interval_seconds=0.5,
+                ),
+                common=ChannelCommonSettings(
+                    dedup_window_size=5,
+                    inbound_queue_size=7,
+                    inbound_worker_count=3,
+                    stats_interval_ms=1_000,
+                    media_max_redirects=1,
+                    outbound_attachment_max_bytes=4096,
+                ),
+            ),
+            tools_browser_sidecar=ToolsBrowserSidecarSettings(
+                enabled=True,
+                token_env="BROWSER_SIDECAR_TEST_TOKEN",
+            ),
+        )
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        try:
+            telegram_runner = app.state.channels_runner
+            assert isinstance(telegram_runner, TelegramChannelRunner)
+            assert telegram_runner._seen_update_cap == 5
+
+            qq_runner = app.state.channels_qq_runner
+            assert isinstance(qq_runner, QqWebhookRunner)
+            assert qq_runner._dedup.cap == 5
+            assert qq_runner._inbound_queue.maxsize == 7
+            assert qq_runner._worker_count == 3
+            assert qq_runner._stats_interval_ms == 1_000
+
+            sms_runner = app.state.channels_sms_forwarder_runner
+            assert isinstance(sms_runner, SmsForwarderWebhookRunner)
+            assert sms_runner._dedup.cap == 5
+            assert sms_runner._inbound_queue.maxsize == 7
+            assert sms_runner._worker_count == 3
+            assert sms_runner._stats_interval_ms == 1_000
+
+            whatsapp_runner = app.state.channels_whatsapp_runner
+            assert isinstance(whatsapp_runner, WhatsAppWebhookRunner)
+            assert whatsapp_runner._dedup.cap == 5
+            assert whatsapp_runner._inbound_queue.maxsize == 7
+            assert whatsapp_runner._worker_count == 3
+            assert whatsapp_runner._stats_interval_ms == 1_000
+
+            wecom_runner = app.state.channels_wecom_runner
+            assert isinstance(wecom_runner, WeComChannelRunner)
+            assert wecom_runner._dedup._capacity == 5
+            assert wecom_runner._inbound_queue.maxsize == 7
+            assert wecom_runner._worker_count == 3
+            assert wecom_runner._stats_interval_ms == 1_000
+            assert wecom_runner._media_max_redirects == 1
+            assert wecom_runner._outbound_attachment_max_bytes == 4096
+
+            douyin_runner = app.state.channels_douyin_runner
+            assert isinstance(douyin_runner, DouyinChannelRunner)
+            assert douyin_runner._dedup.size == 0
+            assert douyin_runner._dedup._capacity == 5
         finally:
             await shutdown_app_state(app)

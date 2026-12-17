@@ -61,6 +61,9 @@ _STEP_DEFINITIONS: list[tuple[str, list[str]]] = [
     ("亲密回复通道配置", ["LLM_INTIMATE_"]),
     ("LLM 端点配置", ["LLM_"]),
     ("SeekDB 检索配置", ["SEEKDB_"]),
+    # 通道公共容量步骤先于各通道步骤：CHANNEL_ 前缀不与任何通道前缀重叠，
+    # 但按 .env.example 分节顺序放在通道组首位（分节顺序 = _ENV_SECTIONS）。
+    ("通道公共配置", ["CHANNEL_"]),
     ("Telegram 通道配置", ["TELEGRAM_"]),
     ("QQ 通道配置", ["QQ_"]),
     ("企业微信智能机器人通道配置", ["WECOM_"]),

@@ -268,6 +268,7 @@ def _runner(
     sleep: RecordingSleep | None = None,
     backoff_base_seconds: float = 1.0,
     backoff_max_seconds: float = 60.0,
+    seen_update_cap: int = 8,
 ) -> TelegramChannelRunner:
     """构造被测 runner（fake client / fake router / 注入休眠）。"""
     return TelegramChannelRunner(
@@ -276,6 +277,7 @@ def _runner(
         backoff_base_seconds=backoff_base_seconds,
         backoff_max_seconds=backoff_max_seconds,
         state_dir=str(state_dir),
+        seen_update_cap=seen_update_cap,
         sleep=sleep if sleep is not None else RecordingSleep(),
     )
 
@@ -459,6 +461,21 @@ class TestUpdateProcessing:
         finally:
             runner.request_stop()
             await asyncio.wait_for(task, timeout=5.0)
+
+
+class TestConfiguredDedupWindow:
+    async def test_the_telegram_runner_carries_the_configured_dedup_window(
+        self, tmp_path: Path
+    ) -> None:
+        """配置容量 5 的已见集合：登记 6 个后最旧者被淘汰、其余保留。"""
+        client = FakeTgClient()
+        router = FakeRouter()
+        runner = _runner(client, router, state_dir=tmp_path, seen_update_cap=5)
+        for update_id in range(101, 107):
+            assert runner._remember_update(update_id) is True
+        assert len(runner._seen_update_ids) == 5
+        assert runner._remember_update(101) is True
+        assert runner._remember_update(106) is False
 
 
 class TestBackoff:

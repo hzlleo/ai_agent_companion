@@ -267,6 +267,56 @@ class TestDedup:
                 QqMessageDedupWindow(cap=invalid)
 
 
+class TestWebhookDirectSingletons:
+    async def test_the_webhook_direct_dedup_windows_honour_the_env(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """env 容量 3：三个进程级直调窗口按 3 淘汰；复位函数重建后保持同容量。"""
+        from packages.harness.channels.qq import qq_webhook as qq_webhook_module
+        from packages.harness.channels.sms_forwarder import sms_models as sms_models_module
+        from packages.harness.channels.whatsapp import (
+            whatsapp_models as whatsapp_models_module,
+        )
+
+        monkeypatch.setenv("CHANNEL_DEDUP_WINDOW_SIZE", "3")
+        qq_webhook_module.reset_qq_webhook_state()
+        whatsapp_models_module.reset_whatsapp_state()
+        sms_models_module.reset_sms_forwarder_state()
+        qq_window = qq_webhook_module._DEDUP_WINDOW
+        whatsapp_window = whatsapp_models_module._DEDUP_WINDOW
+        sms_window = sms_models_module._DEDUP_WINDOW
+
+        for index in range(1, 5):
+            assert qq_window.remember(index) is True
+        assert len(qq_window) == 3
+        assert qq_window.contains(1) is False
+        assert qq_window.contains(4) is True
+
+        for index in range(1, 5):
+            assert whatsapp_window.remember(f"wamid:{index}") is True
+        assert len(whatsapp_window) == 3
+        assert whatsapp_window.contains("wamid:1") is False
+        assert whatsapp_window.contains("wamid:4") is True
+
+        base_ms = 1_731_000_000_000
+        for index in range(1, 5):
+            assert sms_window.remember(f"key-{index}", base_ms) is True
+        assert len(sms_window) == 3
+        assert sms_window.contains("key-1", base_ms) is False
+        assert sms_window.contains("key-4", base_ms) is True
+
+        qq_webhook_module.reset_qq_webhook_state()
+        whatsapp_models_module.reset_whatsapp_state()
+        sms_models_module.reset_sms_forwarder_state()
+        for index in range(1, 5):
+            assert qq_webhook_module._DEDUP_WINDOW.remember(20 + index) is True
+            assert whatsapp_models_module._DEDUP_WINDOW.remember(f"wa:{index}") is True
+            assert sms_models_module._DEDUP_WINDOW.remember(f"sms:{index}", base_ms) is True
+        assert len(qq_webhook_module._DEDUP_WINDOW) == 3
+        assert len(whatsapp_models_module._DEDUP_WINDOW) == 3
+        assert len(sms_models_module._DEDUP_WINDOW) == 3
+
+
 class TestIgnoreAndIsolation:
     async def test_notice_event_acknowledged_and_ignored(self) -> None:
         """notice 事件：确认并忽略（不进路由——HTTP 200 防重投语义）。"""

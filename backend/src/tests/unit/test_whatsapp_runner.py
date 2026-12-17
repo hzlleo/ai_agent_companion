@@ -17,12 +17,8 @@ from packages.harness.channels.channel_models import (
     InboundMessageModel,
 )
 from packages.harness.channels.whatsapp.whatsapp_models import WhatsAppServiceWindow
-from packages.harness.channels.whatsapp.whatsapp_runner import (
-    WHATSAPP_INBOUND_QUEUE_SIZE,
-    WHATSAPP_INBOUND_WORKER_COUNT,
-    WHATSAPP_STATS_INTERVAL_MS,
-    WhatsAppWebhookRunner,
-)
+from packages.harness.channels.whatsapp.whatsapp_runner import WhatsAppWebhookRunner
+from packages.harness.config.models import ChannelCommonSettings
 from tests.async_wait import drain_loop, wait_until
 from tests.log_capture import capture_log_records
 
@@ -132,8 +128,10 @@ def _runner(
     router: Any,
     clock: _Clock,
     service_window: WhatsAppServiceWindow | None = None,
+    dedup_capacity: int = 8,
     inbound_queue_size: int = 4,
     worker_count: int = 1,
+    stats_interval_ms: int = 1_000,
     owner_numbers: frozenset[str] = frozenset(),
     worker_drain_timeout_seconds: float = 3.0,
 ) -> WhatsAppWebhookRunner:
@@ -142,8 +140,10 @@ def _runner(
         router=router,
         service_window=service_window or WhatsAppServiceWindow(),
         owner_numbers=owner_numbers,
+        dedup_capacity=dedup_capacity,
         inbound_queue_size=inbound_queue_size,
         worker_count=worker_count,
+        stats_interval_ms=stats_interval_ms,
         clock=clock,
         worker_drain_timeout_seconds=worker_drain_timeout_seconds,
     )
@@ -151,9 +151,19 @@ def _runner(
 
 class TestQueueBackpressure:
     async def test_default_queue_and_worker_constants(self) -> None:
-        """默认队列容量 64 / worker 2（与 QQ / 企微 / SmsForwarder 同风格）。"""
-        assert WHATSAPP_INBOUND_QUEUE_SIZE == 64
-        assert WHATSAPP_INBOUND_WORKER_COUNT == 2
+        """Settings 默认值构造：队列容量 64 / worker 2（四 runner 同面）。"""
+        default = ChannelCommonSettings(env_file=None)
+        runner = _runner(
+            router=RecordingRouter(),
+            clock=_Clock(),
+            dedup_capacity=default.dedup_window_size,
+            inbound_queue_size=default.inbound_queue_size,
+            worker_count=default.inbound_worker_count,
+            stats_interval_ms=default.stats_interval_ms,
+        )
+        assert runner._inbound_queue.maxsize == 64
+        assert runner._worker_count == 2
+        assert runner._dedup.cap == 1024
 
     async def test_queue_overflow_drops_counts_and_logs(self) -> None:
         """队列满：丢弃 + 计数 + ERROR 含 wamid / 深度；不登记去重。"""
@@ -412,14 +422,19 @@ class TestLifecycle:
 
 class TestPeriodicObservation:
     async def test_stats_logged_after_interval_with_backlog(self) -> None:
-        """推进到间隔点且有积压时输出 INFO（深度 / 增量）。"""
+        """推进到间隔点且有积压时输出 INFO（999 毫秒静默、1000 毫秒落一条）。"""
         clock = _Clock()
-        runner = _runner(router=RecordingRouter(), clock=clock)
+        runner = _runner(
+            router=RecordingRouter(), clock=clock, stats_interval_ms=1_000
+        )
         assert runner.submit(_payload(wamid="wamid.80")) is True
         captured: list[str] = []
         handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
         try:
-            clock.advance_ms(WHATSAPP_STATS_INTERVAL_MS)
+            clock.advance_ms(999)
+            runner._maybe_log_stats()
+            assert not any("WhatsApp 入站队列观测" in message for message in captured)
+            clock.advance_ms(1)
             runner._maybe_log_stats()
         finally:
             logger.remove(handler_id)
@@ -433,12 +448,31 @@ class TestPeriodicObservation:
     async def test_stats_silent_without_backlog_or_drop(self) -> None:
         """无积压且无丢弃时不输出（间隔到达也静默）。"""
         clock = _Clock()
-        runner = _runner(router=RecordingRouter(), clock=clock)
+        runner = _runner(
+            router=RecordingRouter(), clock=clock, stats_interval_ms=1_000
+        )
         captured: list[str] = []
         handler_id = logger.add(lambda message: captured.append(str(message)), level="INFO")
         try:
-            clock.advance_ms(WHATSAPP_STATS_INTERVAL_MS)
+            clock.advance_ms(1_000)
             runner._maybe_log_stats()
         finally:
             logger.remove(handler_id)
         assert not any("WhatsApp 入站队列观测" in message for message in captured)
+
+
+class TestConfiguredCommonCaps:
+    async def test_the_whatsapp_runner_carries_the_configured_common_caps(self) -> None:
+        """构造参数逐项落位：去重窗 / 队列 / worker / 观测间隔各自承载配置值。"""
+        runner = _runner(
+            router=RecordingRouter(),
+            clock=_Clock(),
+            dedup_capacity=5,
+            inbound_queue_size=7,
+            worker_count=3,
+            stats_interval_ms=1_000,
+        )
+        assert runner._dedup.cap == 5
+        assert runner._inbound_queue.maxsize == 7
+        assert runner._worker_count == 3
+        assert runner._stats_interval_ms == 1_000

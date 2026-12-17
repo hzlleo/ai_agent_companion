@@ -67,13 +67,9 @@ from packages.harness.core import time_utils
 
 __all__ = [
     "DOUYIN_ATTACHMENT_UNSUPPORTED_ERROR",
-    "DOUYIN_DEDUP_WINDOW_SIZE",
     "DouyinChannelRunner",
     "DouyinMessageDedupWindow",
 ]
-
-#: message_id 去重窗口容量（进程内有界 FIFO——重启清零，与 QQ / 企微同语义）。
-DOUYIN_DEDUP_WINDOW_SIZE: Final[int] = 1024
 
 #: 附件不支持的错误文案（底座只支持文本出站——逐附件结果承载）。
 DOUYIN_ATTACHMENT_UNSUPPORTED_ERROR: Final[str] = (
@@ -90,11 +86,11 @@ class DouyinMessageDedupWindow:
     QQ / 企微的重启窗口语义一致，文档化）。
     """
 
-    def __init__(self, capacity: int = DOUYIN_DEDUP_WINDOW_SIZE) -> None:
+    def __init__(self, capacity: int) -> None:
         """初始化去重窗口。
 
         Args:
-            capacity: 窗口容量（≤0 视为 1）。
+            capacity: 窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``；≤0 视为 1）。
         """
         self._capacity = max(1, capacity)
         self._order: deque[str] = deque()
@@ -153,7 +149,7 @@ class DouyinChannelRunner:
         backoff_base_seconds: float = 2.0,
         backoff_max_seconds: float = 60.0,
         max_messages_per_poll: int = 20,
-        dedup_capacity: int = DOUYIN_DEDUP_WINDOW_SIZE,
+        dedup_capacity: int,
         clock: Callable[[], int] = time_utils.now_ms,
         sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
@@ -169,7 +165,7 @@ class DouyinChannelRunner:
             backoff_base_seconds: 轮询失败退避基数秒。
             backoff_max_seconds: 退避封顶秒数（≥ 基数）。
             max_messages_per_poll: 单次采集消息上限（1-100）。
-            dedup_capacity: 去重窗口容量。
+            dedup_capacity: 去重窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``）。
             clock: 时钟（epoch 毫秒——缺失消息时间的兜底与观测面）。
             sleep: 休眠注入（None = 停机可打断的默认实现；测试注入记录式
                 fake 以便零真实等待）。

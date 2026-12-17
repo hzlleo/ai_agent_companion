@@ -30,8 +30,9 @@
         ↓ ④ 附件：解析字节（base64 直接 / url 经共享 HTTP 池下载 / path 本地读）
         │    出站守卫：url 仅 http/https；主机归一后解析，全部地址须为公网
         │    （私网 / loopback / link-local / 保留 / 组播 / v4-mapped 均拒绝）；
-        │    重定向手动跟随 ≤3 跳且每跳重新校验；三种源统一 8MB 字节上限
-        │    （超限逐附件受控失败，不阻断文本）
+        │    重定向手动跟随（上限 ``CHANNEL_MEDIA_MAX_REDIRECTS`` 跳且每跳
+        │    重新校验）；三种源统一 ``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES``
+        │    字节上限（超限逐附件受控失败，不阻断文本）
         │    → 分片上传取 media_id → aibot_send_msg（image / voice / file）
         ↓ ChannelDeliveryResultModel（message_ids 恒空——平台应答不含消息 ID；
               attachment_results 逐附件结局）
@@ -80,7 +81,6 @@ from packages.harness.channels.inbound_workers import (
     stop_inbound_workers,
 )
 from packages.harness.channels.outbound_guard import (
-    OUTBOUND_ATTACHMENT_MAX_BYTES,
     HostAddressResolver,
     validate_attachment_size,
     validate_http_url,
@@ -108,25 +108,10 @@ from packages.harness.core.thread_pool import run_blocking_ops
 __all__ = [
     "WeComChannelRunner",
     "WeComMessageDedupWindow",
-    "WECOM_DEDUP_WINDOW_SIZE",
-    "WECOM_INBOUND_QUEUE_SIZE",
-    "WECOM_INBOUND_WORKER_COUNT",
-    "WECOM_STATS_INTERVAL_MS",
 ]
 
-#: msgid 去重窗口容量（官方文档：msgid 用于事件排重；窗口超容按 FIFO 淘汰）。
-WECOM_DEDUP_WINDOW_SIZE: Final[int] = 1024
-#: 入站待处理队列容量（过载即丢弃并告警——丢弃不登记去重；回调即时确认，
-#: 满队丢弃即最终丢失，不登记仅吸收平台偶发重复）。
-WECOM_INBOUND_QUEUE_SIZE: Final[int] = 64
-#: 入站 worker 数（同聊天由路由器 per-chat 锁串行；多 worker 只提升跨聊天并行度）。
-WECOM_INBOUND_WORKER_COUNT: Final[int] = 2
-#: 队列观测 INFO 间隔毫秒（仅深度 > 0 或丢弃有增量时输出——常量非 env）。
-WECOM_STATS_INTERVAL_MS: Final[int] = 60_000
 #: 附件上传缺省 MIME 子类型（media_type 缺线索时的文件名后缀）。
 _UPLOAD_DEFAULT_SUBTYPE: Final[str] = "bin"
-#: 附件 url 源允许的最大重定向跳数（每跳重新校验目标——防跳转到私网）。
-_MAX_REDIRECTS: Final[int] = 3
 #: 视为重定向的 HTTP 状态码（3xx 无 Location 受控失败）。
 _REDIRECT_STATUS_CODES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
 
@@ -138,11 +123,11 @@ class WeComMessageDedupWindow:
     会重消费（重启后尤其如此——企微无等价 offset 游标）。
     """
 
-    def __init__(self, capacity: int = WECOM_DEDUP_WINDOW_SIZE) -> None:
+    def __init__(self, capacity: int) -> None:
         """初始化去重窗口。
 
         Args:
-            capacity: 窗口容量（≤0 视为 1）。
+            capacity: 窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``；≤0 视为 1）。
         """
         self._capacity = max(1, capacity)
         self._seen: set[str] = set()
@@ -199,9 +184,12 @@ class WeComChannelRunner:
         reply_window_seconds: float = 86400.0,
         http_client: httpx.AsyncClient | None = None,
         host_resolver: HostAddressResolver | None = None,
-        dedup_capacity: int = WECOM_DEDUP_WINDOW_SIZE,
-        inbound_queue_size: int = WECOM_INBOUND_QUEUE_SIZE,
-        worker_count: int = WECOM_INBOUND_WORKER_COUNT,
+        dedup_capacity: int,
+        inbound_queue_size: int,
+        worker_count: int,
+        stats_interval_ms: int,
+        media_max_redirects: int,
+        outbound_attachment_max_bytes: int,
         clock: Callable[[], int] = time_utils.now_ms,
         worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
     ) -> None:
@@ -216,9 +204,16 @@ class WeComChannelRunner:
                 url 源——逐附件失败承载）。
             host_resolver: 出站附件 URL 的主机解析面（None = 系统
                 ``socket.getaddrinfo``；测试注入 fake——逐跳重定向同样使用）。
-            dedup_capacity: msgid 去重窗口容量。
-            inbound_queue_size: 入站队列容量（过载丢弃）。
-            worker_count: 入站 worker 数（≤0 视为 1）。
+            dedup_capacity: msgid 去重窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``）。
+            inbound_queue_size: 入站队列容量（``CHANNEL_INBOUND_QUEUE_SIZE``）。
+            worker_count: 入站 worker 数（``CHANNEL_INBOUND_WORKER_COUNT``；
+                ≤0 视为 1）。
+            stats_interval_ms: 队列观测 INFO 节流间隔毫秒
+                （``CHANNEL_STATS_INTERVAL_MS``）。
+            media_max_redirects: 附件 ``url`` 源重定向跟随上限
+                （``CHANNEL_MEDIA_MAX_REDIRECTS``）。
+            outbound_attachment_max_bytes: 附件字节上限
+                （``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES``）。
             clock: 时钟（epoch 毫秒——回复窗口判定，测试注入固定值）。
             worker_drain_timeout_seconds: 停机等待入站 worker 收尾的上限秒数
                 （在途回复有界做完，超时才取消——须小于 app 层通道停机等待；
@@ -234,6 +229,9 @@ class WeComChannelRunner:
             maxsize=max(1, inbound_queue_size)
         )
         self._worker_count = max(1, worker_count)
+        self._stats_interval_ms = stats_interval_ms
+        self._media_max_redirects = media_max_redirects
+        self._outbound_attachment_max_bytes = outbound_attachment_max_bytes
         self._worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self._clock = clock
         self._reply_contexts: dict[str, WeComReplyContextModel] = {}
@@ -418,7 +416,7 @@ class WeComChannelRunner:
     def _maybe_log_stats(self) -> None:
         """按注入时钟节流输出队列深度 / 丢弃增量（仅在有积压或丢弃时）。"""
         now = self._clock()
-        if now - self._last_stats_ms < WECOM_STATS_INTERVAL_MS:
+        if now - self._last_stats_ms < self._stats_interval_ms:
             return
         self._last_stats_ms = now
         dropped_delta = self._dropped_inbound - self._last_dropped_at_stats
@@ -628,17 +626,20 @@ class WeComChannelRunner:
                 code=ErrorCode.VALIDATION_ERROR,
                 message="企微附件缺少媒体源（url / base64 / path 恰其一）",
             )
-        return await run_blocking_ops(lambda: _read_local_file(path))
+        return await run_blocking_ops(
+            lambda: _read_local_file(path, max_bytes=self._outbound_attachment_max_bytes)
+        )
 
     async def _fetch_url(self, url: str) -> bytes:
         """经共享 HTTP 客户端下载附件内容（无私有连接、手动重定向循环）。
 
         每一跳都先过出站守卫（http/https + 主机归一 + 解析后全地址私网
-        拒绝）；重定向由本方法手动跟随（≤ :data:`_MAX_REDIRECTS` 跳），
+        拒绝）；重定向由本方法手动跟随（上限为构造期配置的
+        ``media_max_redirects``——``CHANNEL_MEDIA_MAX_REDIRECTS``），
         客户端侧自动跟随关闭——避免第一跳校验后由 httpx 直接跳到私网。
         3xx 缺少 ``Location`` / 超过跳数上限均受控失败；响应按字节流累积
-        并在超过 :data:`OUTBOUND_ATTACHMENT_MAX_BYTES` 时立即受控失败
-        （不把超大响应完整读入内存）。
+        并在超过 ``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`` 的配置值时立即
+        受控失败（不把超大响应完整读入内存）。
 
         Args:
             url: 媒体 URL（外部载荷来源）。
@@ -679,12 +680,12 @@ class WeComChannelRunner:
                                     "status_code": response.status_code,
                                 },
                             )
-                        if redirects >= _MAX_REDIRECTS:
+                        if redirects >= self._media_max_redirects:
                             raise BusinessException(
                                 code=ErrorCode.CHANNEL_API_ERROR,
                                 message=(
                                     "企微附件下载失败（重定向超过 "
-                                    f"{_MAX_REDIRECTS} 跳）: {url}"
+                                    f"{self._media_max_redirects} 跳）: {url}"
                                 ),
                                 details={"url": url, "redirects": redirects},
                             )
@@ -707,7 +708,11 @@ class WeComChannelRunner:
                     total = 0
                     async for chunk in response.aiter_bytes():
                         total += len(chunk)
-                        validate_attachment_size(total, source="url")
+                        validate_attachment_size(
+                            total,
+                            source="url",
+                            max_bytes=self._outbound_attachment_max_bytes,
+                        )
                         chunks.append(chunk)
                     return b"".join(chunks)
         except httpx.HTTPError as exc:
@@ -733,7 +738,7 @@ class WeComChannelRunner:
         return f"{media_kind.value}.{extension}"
 
 
-def _read_local_file(path: str) -> bytes:
+def _read_local_file(path: str, *, max_bytes: int) -> bytes:
     """读取本地附件文件（阻塞 I/O——经共享线程池下沉调用）。
 
     ``path`` 源仅由**内部生产者**构造（调度器报告 / 工具产物等），不是
@@ -742,9 +747,10 @@ def _read_local_file(path: str) -> bytes:
 
     Args:
         path: 本地文件路径（内部生产者来源）。
+        max_bytes: 字节上限（``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES``）。
 
     Returns:
-        文件字节（不超过 :data:`OUTBOUND_ATTACHMENT_MAX_BYTES`）。
+        文件字节（不超过该上限）。
 
     Raises:
         BusinessException: 文件不存在 / 不可读（``CHANNEL_API_ERROR``）；
@@ -752,13 +758,13 @@ def _read_local_file(path: str) -> bytes:
     """
     try:
         with Path(path).open("rb") as handle:
-            content = handle.read(OUTBOUND_ATTACHMENT_MAX_BYTES + 1)
+            content = handle.read(max_bytes + 1)
     except OSError as exc:
         raise BusinessException(
             code=ErrorCode.CHANNEL_API_ERROR,
             message=f"企微附件本地路径读取失败: {path}",
             details={"path": path, "error": str(exc)},
         ) from exc
-    validate_attachment_size(len(content), source="path")
+    validate_attachment_size(len(content), source="path", max_bytes=max_bytes)
     return content
 

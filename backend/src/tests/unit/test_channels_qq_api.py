@@ -262,7 +262,13 @@ class TestQueueFullAck:
 
     async def test_queue_full_drop_still_returns_ok(self) -> None:
         """队列满丢弃：端点仍 200 + dropped_inbound 计数。"""
-        runner = QqWebhookRunner(router=FakeChannelRouter(), inbound_queue_size=1)
+        runner = QqWebhookRunner(
+            router=FakeChannelRouter(),
+            dedup_capacity=8,
+            inbound_queue_size=1,
+            worker_count=1,
+            stats_interval_ms=1_000,
+        )
         app = FastAPI(docs_url=None, redoc_url=None)
         app.include_router(qq_channels_router)
         register_exception_handlers(app)
@@ -421,7 +427,13 @@ class TestQueuedAck:
         from packages.harness.channels.qq.qq_runner import QqWebhookRunner
 
         router = _BlockingRouter()
-        runner = QqWebhookRunner(router=router)
+        runner = QqWebhookRunner(
+            router=router,
+            dedup_capacity=8,
+            inbound_queue_size=4,
+            worker_count=1,
+            stats_interval_ms=1_000,
+        )
         app = FastAPI(docs_url=None, redoc_url=None)
         app.include_router(qq_channels_router)
         register_exception_handlers(app)

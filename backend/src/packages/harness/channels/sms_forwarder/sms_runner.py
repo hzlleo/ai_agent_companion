@@ -17,8 +17,9 @@
         ↓ 固定 worker（后台任务，跨聊天并行、同聊天由路由器 per-chat 锁串行）
     ChannelRouter.handle_inbound（会话懒建 / 人格绑定 / ChatService）
 
-容量与 worker 数为**代码常量非 env**（与 QQ / 企微一致）：部署形态由通道
-开关决定，过载丢弃是既定降级策略，不暴露成运营旋钮。关闭时取消 worker 并
+容量与 worker 数由 ``CHANNEL_*`` env 面（``ChannelCommonSettings``）承载，
+装配面从 ``settings.channels.common`` 读取后以必填构造参数传入；过载丢弃
+是既定降级策略（队列满不阻塞上报方）。关闭时取消 worker 并
 清空队列（会话级资源零残留）。仓库没有可复用的通用有界 runner 基类——
 QQ / 企微各自持有同范式实现（队列元素与解析面不同），本模块沿用同一范式
 而不抽象共享基类，避免为一个消费者改公共面。
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Any, Final
+from typing import Any
 
 from loguru import logger
 
@@ -41,22 +42,8 @@ from packages.harness.channels.sms_forwarder.sms_models import (
 from packages.harness.core import time_utils
 
 __all__ = [
-    "SMS_FORWARDER_DEDUP_WINDOW_SIZE",
-    "SMS_FORWARDER_INBOUND_QUEUE_SIZE",
-    "SMS_FORWARDER_INBOUND_WORKER_COUNT",
-    "SMS_FORWARDER_STATS_INTERVAL_MS",
     "SmsForwarderWebhookRunner",
 ]
-
-#: 去重窗口容量（与直调路径同容量——同语义）。
-SMS_FORWARDER_DEDUP_WINDOW_SIZE: Final[int] = 1024
-#: 入站待处理队列容量（过载即丢弃并告警——端点恒 200，满队丢弃即最终丢失；
-#: 不登记去重仅吸收偶发重复）。
-SMS_FORWARDER_INBOUND_QUEUE_SIZE: Final[int] = 64
-#: 入站 worker 数（同聊天由路由器 per-chat 锁串行；多 worker 只提升跨聊天并行度）。
-SMS_FORWARDER_INBOUND_WORKER_COUNT: Final[int] = 2
-#: 队列观测 INFO 间隔毫秒（仅深度 > 0 或丢弃有增量时输出）。
-SMS_FORWARDER_STATS_INTERVAL_MS: Final[int] = 60_000
 
 
 class SmsForwarderWebhookRunner:
@@ -68,9 +55,10 @@ class SmsForwarderWebhookRunner:
         router: SmsForwarderInboundRouterFace,
         notifications_enabled: bool,
         owner_numbers: frozenset[str],
-        dedup_capacity: int = SMS_FORWARDER_DEDUP_WINDOW_SIZE,
-        inbound_queue_size: int = SMS_FORWARDER_INBOUND_QUEUE_SIZE,
-        worker_count: int = SMS_FORWARDER_INBOUND_WORKER_COUNT,
+        dedup_capacity: int,
+        inbound_queue_size: int,
+        worker_count: int,
+        stats_interval_ms: int,
         clock: Callable[[], int] = time_utils.now_ms,
     ) -> None:
         """初始化 runner（未启动——``run()`` 由装配方以后台任务驱动）。
@@ -79,9 +67,13 @@ class SmsForwarderWebhookRunner:
             router: 通道路由器（入站消费面）。
             notifications_enabled: 是否接收 ``kind=notification`` 转发。
             owner_numbers: 属主号码 / 联系名归一集合（命中按 owner 落档）。
-            dedup_capacity: 去重窗口容量。
-            inbound_queue_size: 入站队列容量（≤0 视为 1）。
-            worker_count: 入站 worker 数（≤0 视为 1）。
+            dedup_capacity: 去重窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``）。
+            inbound_queue_size: 入站队列容量（``CHANNEL_INBOUND_QUEUE_SIZE``；
+                ≤0 视为 1）。
+            worker_count: 入站 worker 数（``CHANNEL_INBOUND_WORKER_COUNT``；
+                ≤0 视为 1）。
+            stats_interval_ms: 队列观测 INFO 节流间隔毫秒
+                （``CHANNEL_STATS_INTERVAL_MS``）。
             clock: 时钟（epoch 毫秒——时间戳回落 / 去重窗口 / 观测节流）。
         """
         self._router = router
@@ -92,6 +84,7 @@ class SmsForwarderWebhookRunner:
             maxsize=max(1, inbound_queue_size)
         )
         self._worker_count = max(1, worker_count)
+        self._stats_interval_ms = stats_interval_ms
         self._clock = clock
         self._stop_event = asyncio.Event()
         self._workers: list[asyncio.Task[None]] = []
@@ -216,7 +209,7 @@ class SmsForwarderWebhookRunner:
     def _maybe_log_stats(self) -> None:
         """按注入时钟节流输出队列深度 / 丢弃增量（仅在有积压或丢弃时）。"""
         now = self._clock()
-        if now - self._last_stats_ms < SMS_FORWARDER_STATS_INTERVAL_MS:
+        if now - self._last_stats_ms < self._stats_interval_ms:
             return
         self._last_stats_ms = now
         dropped_delta = self._dropped_inbound - self._last_dropped_at_stats

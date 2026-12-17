@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12527,
-    "raises": 948,
+    "asserts": 12633,
+    "raises": 949,
     "files": 260
   },
   "files": {
@@ -18,9 +18,9 @@
       "digest": "7c5d1828cc65e878d34524b55a732ec1bfa7ff95686db1d23d942b9f7f13a811"
     },
     "backend/src/tests/unit/test_app_channels_lifespan.py": {
-      "asserts": 57,
+      "asserts": 84,
       "raises": 3,
-      "digest": "d0419e33d4ea5d82c7bda83acd6bd74cbd0b431176e1cf669acee43f4e59df74"
+      "digest": "623b1d5a284ad79ade81f8243f489399f73290851e7cead2faeccea1ef58aa45"
     },
     "backend/src/tests/unit/test_app_cors.py": {
       "asserts": 14,
@@ -178,9 +178,9 @@
       "digest": "5994e4dffda6eeb403484d6ccf8c774f37feaa424915bccaf2a5f3a54cab9f44"
     },
     "backend/src/tests/unit/test_channels_settings.py": {
-      "asserts": 28,
-      "raises": 3,
-      "digest": "7ded1af7cec237c7f8a08a73aebe798b5d56d819f33df2da6f3b984aa81e1cb0"
+      "asserts": 47,
+      "raises": 4,
+      "digest": "2cce32e250976be5ca1a367bdd2b4ebd6c7ade668ffccd5a9ade36c17e05f3d3"
     },
     "backend/src/tests/unit/test_channels_sms_forwarder_api.py": {
       "asserts": 64,
@@ -488,9 +488,9 @@
       "digest": "19af7ecb3d9deb9f45cbc537b6793499c0848308bcef3e2c491fb375899d49ba"
     },
     "backend/src/tests/unit/test_douyin_runner.py": {
-      "asserts": 25,
+      "asserts": 28,
       "raises": 4,
-      "digest": "3ae304e02128c9bacb650ffe29f5147ab69db420ebd1935267f16750042d79ae"
+      "digest": "bf6fdf3a5a6732ce6f094262389a88ef038625df86bb11efc8cc940032cafea0"
     },
     "backend/src/tests/unit/test_douyin_settings.py": {
       "asserts": 26,
@@ -813,9 +813,9 @@
       "digest": "79fa953901d14a96e24ca69ba014994a81f22018ade8de96fcda24190c7c09da"
     },
     "backend/src/tests/unit/test_outbound_guard.py": {
-      "asserts": 25,
+      "asserts": 26,
       "raises": 9,
-      "digest": "b3db8d5fc5fee9b8ccfeec3f4c522d8e8efd4f7d97bc49710c41ad6e19d4dabe"
+      "digest": "776000d9926ba0ff935b5d80bb0bd8e2903a11c989c78b2064d501ae07a5a7fa"
     },
     "backend/src/tests/unit/test_output_protocol.py": {
       "asserts": 52,
@@ -908,9 +908,9 @@
       "digest": "6c1cff848ca9c75d150b1e448fbb7f3afacb460c7f0c7d0aad45e221a4a6ab0f"
     },
     "backend/src/tests/unit/test_qq_runner.py": {
-      "asserts": 47,
+      "asserts": 54,
       "raises": 0,
-      "digest": "6f542973ea8b359d5ef84acf828cb1a43132cbda59a61d66cd15e5c5145c38cd"
+      "digest": "84bab8f25eaa77c34ce32ac9ff3d452c1db6f571d4e191926b97e22454b4efd6"
     },
     "backend/src/tests/unit/test_qq_settings.py": {
       "asserts": 21,
@@ -918,9 +918,9 @@
       "digest": "43dc02b68c2946ba215ae49f7834b53a8af2ad00260e52b7673ee15c0f339e44"
     },
     "backend/src/tests/unit/test_qq_webhook.py": {
-      "asserts": 76,
+      "asserts": 94,
       "raises": 1,
-      "digest": "72e286f62c24ca72b030677d66551583c75083402e5c61284a1c8e3da9c44866"
+      "digest": "1ab7e2ad745870d7af248ac1867fdab91710c504eed6fe31f6a9a688d9cfe688"
     },
     "backend/src/tests/unit/test_realtime_audio.py": {
       "asserts": 16,
@@ -1058,9 +1058,9 @@
       "digest": "ff6089c4ee8b170ff4c2c5785b8ee16041b0918e6ecc3873da12ea928603bb2f"
     },
     "backend/src/tests/unit/test_sms_forwarder_runner.py": {
-      "asserts": 55,
+      "asserts": 62,
       "raises": 0,
-      "digest": "15957fc1ce5ce04cd3085882b4b1826d4dbedbc6b5413010c3506ff278c6b532"
+      "digest": "f8573006d2703aebac5e1696da3b3329d7a6855f19f052b50206f873a7650628"
     },
     "backend/src/tests/unit/test_sms_forwarder_settings.py": {
       "asserts": 16,
@@ -1093,9 +1093,9 @@
       "digest": "c66306f6b84ce128fb0a32ee40efa957cc573fb89d9d1c72414b136dd6773e55"
     },
     "backend/src/tests/unit/test_tg_runner.py": {
-      "asserts": 103,
+      "asserts": 107,
       "raises": 2,
-      "digest": "71fadf4a851d819fecf833c567841707b573f28b46687da28c76fd3e32e57458"
+      "digest": "bebb002a34e05d204c359fc8e09a4caaff92502fd45e354cb6d74b2a10ac163a"
     },
     "backend/src/tests/unit/test_todo_freeze_check.py": {
       "asserts": 13,
@@ -1278,9 +1278,9 @@
       "digest": "8b1c1c9f1053d6c4b62afd899faf8a517c0efb1509c66c70da062628b8b1d798"
     },
     "backend/src/tests/unit/test_wecom_runner.py": {
-      "asserts": 130,
+      "asserts": 144,
       "raises": 5,
-      "digest": "d90663c0961a778326c10a375a840ec7238d38d7539513d08cac0ddea7287b45"
+      "digest": "b5ea4669cf92abe12560ab7665793357a7b0665f94c68416ed022063bd53f8dc"
     },
     "backend/src/tests/unit/test_wecom_settings.py": {
       "asserts": 31,
@@ -1298,9 +1298,9 @@
       "digest": "a31e2382f4db2cd8cc574485f457b3239b217e1577095901aab1d0c4da2b95c5"
     },
     "backend/src/tests/unit/test_whatsapp_runner.py": {
-      "asserts": 58,
+      "asserts": 64,
       "raises": 0,
-      "digest": "2d47b38dbe21131d422f2b19e5b16b4e932fba1a4c2e57de338cb9d16e5302c8"
+      "digest": "45b2c665ebd3de55bc08539bc996f1f04c9a5bd87f56ba6a21ca7f01086ed3d9"
     },
     "backend/src/tests/unit/test_whatsapp_settings.py": {
       "asserts": 22,
