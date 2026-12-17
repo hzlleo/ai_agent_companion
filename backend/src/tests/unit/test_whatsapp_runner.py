@@ -150,7 +150,7 @@ def _runner(
 
 
 class TestQueueBackpressure:
-    async def test_default_queue_and_worker_constants(self) -> None:
+    async def test_default_queue_and_worker_come_from_settings(self) -> None:
         """Settings 默认值构造：队列容量 64 / worker 2（四 runner 同面）。"""
         default = ChannelCommonSettings(env_file=None)
         runner = _runner(

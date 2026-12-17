@@ -187,5 +187,11 @@ async def test_the_common_keys_are_registered_and_claimed() -> None:
     assert "CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES=8388608" in template
     config_doc = (_REPO_ROOT / "docs" / "backend" / "config.md").read_text(encoding="utf-8")
     assert "CHANNELS.COMMON" in config_doc
+    assert "`CHANNEL_DEDUP_WINDOW_SIZE`(1024)" in config_doc
+    assert "`CHANNEL_INBOUND_QUEUE_SIZE`(64)" in config_doc
+    assert "`CHANNEL_INBOUND_WORKER_COUNT`(2)" in config_doc
+    assert "`CHANNEL_STATS_INTERVAL_MS`(60000)" in config_doc
+    assert "`CHANNEL_MEDIA_MAX_REDIRECTS`(3)" in config_doc
+    assert "`CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`(8388608)" in config_doc
     for env_key, _field_name, _value in _COMMON_ENV_KEYS:
         assert f"`{env_key}`" in config_doc

@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12633,
+    "asserts": 12649,
     "raises": 949,
     "files": 260
   },
@@ -178,9 +178,9 @@
       "digest": "5994e4dffda6eeb403484d6ccf8c774f37feaa424915bccaf2a5f3a54cab9f44"
     },
     "backend/src/tests/unit/test_channels_settings.py": {
-      "asserts": 47,
+      "asserts": 53,
       "raises": 4,
-      "digest": "2cce32e250976be5ca1a367bdd2b4ebd6c7ade668ffccd5a9ade36c17e05f3d3"
+      "digest": "a6b405818bcdf1e4900474c933e32a2c00ab7e4db65a070b39137363dd79d7b7"
     },
     "backend/src/tests/unit/test_channels_sms_forwarder_api.py": {
       "asserts": 64,
@@ -918,9 +918,9 @@
       "digest": "43dc02b68c2946ba215ae49f7834b53a8af2ad00260e52b7673ee15c0f339e44"
     },
     "backend/src/tests/unit/test_qq_webhook.py": {
-      "asserts": 94,
+      "asserts": 104,
       "raises": 1,
-      "digest": "1ab7e2ad745870d7af248ac1867fdab91710c504eed6fe31f6a9a688d9cfe688"
+      "digest": "c51cee6d33bd448e53fce532508bde25554e800af71bde9687fe439e131b92ca"
     },
     "backend/src/tests/unit/test_realtime_audio.py": {
       "asserts": 16,

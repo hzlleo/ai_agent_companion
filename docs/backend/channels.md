@@ -1447,7 +1447,7 @@ SmsForwarderWebhookRunner.submit（sms_forwarder/sms_runner.py——同步、恒
            队列深度 / 累计丢弃）；端点恒 200（上报方仅非 200 重试）→ 满队丢弃即最终丢失；
            不登记去重仅吸收偶发重复
     200 {"status": "ok"}
-        ↓ 固定 worker（2；跨会话并行、同会话由路由器 per-chat 锁串行）
+        ↓ 固定 worker（`CHANNEL_INBOUND_WORKER_COUNT`，默认 2；跨会话并行、同会话由路由器 per-chat 锁串行）
 ChannelRouter.handle_inbound（会话懒建 / 人格绑定 / ChatService）
     ↓ 入站 provenance：默认 peer；命中 SMS_FORWARDER_OWNER_NUMBERS 时 owner
 SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发起平台调用）
@@ -1670,7 +1670,7 @@ WhatsAppWebhookRunner.submit（whatsapp/whatsapp_runner.py——同步、恒不�
            再次投递）；不登记去重仅为吸收 Meta 偶发重复推送
     ④ 去重登记 + 服务窗登记（每会话最近入站毫秒——出站 24h 判定原料）
     200 {"status": "ok"}
-        ↓ 固定 worker（2；跨会话并行、同会话由路由器 per-chat 锁串行）
+        ↓ 固定 worker（`CHANNEL_INBOUND_WORKER_COUNT`，默认 2；跨会话并行、同会话由路由器 per-chat 锁串行）
 ChannelRouter.handle_inbound（会话懒建 / 人格绑定 / ChatService）
     ↓ 入站 provenance：默认 peer；命中 WHATSAPP_OWNER_NUMBERS 时 owner
 WhatsAppAdapter.send_message（wa:<wa_id> grammar → 24h 服务窗判定）
