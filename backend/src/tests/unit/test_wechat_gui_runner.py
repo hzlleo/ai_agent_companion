@@ -45,6 +45,7 @@ def _runner(
     sleep: Any = None,
     contacts: dict[str, WechatGuiContactModel] | None = None,
     title_mismatch_action: TitleMismatchAction = TitleMismatchAction.SKIP,
+    title_mismatch_disable_after: int = 3,
     backoff_max_seconds: float = 60.0,
     window_state: WechatGuiWindowState | None = None,
 ) -> WechatGuiChannelRunner:
@@ -59,6 +60,7 @@ def _runner(
         backoff_max_seconds=backoff_max_seconds,
         max_messages_per_poll=20,
         title_mismatch_action=title_mismatch_action,
+        title_mismatch_disable_after=title_mismatch_disable_after,
         clock=lambda: _NOW_MS,
         sleep=sleep,
         window_state=window_state,
@@ -282,6 +284,31 @@ async def test_title_mismatch_fail_disables_target_after_threshold() -> None:
     assert router.inbound == []
 
 
+async def test_the_wechat_gui_runner_disables_after_the_configured_streak() -> None:
+    """停采阈值来自构造入参：连续 2 轮不一致即停采，第 3 轮不再 open / 截图 / 解析。"""
+    client = _client(hashes=["sha-1", "sha-2", "sha-3"])
+    reader = FakeWechatGuiReader(
+        [make_read_result(title="别人", messages=[make_message()]) for _ in range(3)]
+    )
+    router = FakeWechatGuiRouter()
+    gate = SleepGate(stop_after=3)
+    runner = _runner(
+        client=client,
+        reader=reader,
+        router=router,
+        sleep=gate,
+        title_mismatch_disable_after=2,
+    )
+    gate.runner = runner
+    await runner.run()
+    assert gate.delays == [2.0, 4.0, 0.5]
+    assert runner.disabled_targets == ("小林",)
+    assert client.open_calls == ["小林", "小林"]
+    assert client.screenshot_calls == 2
+    assert len(reader.calls) == 2
+    assert router.inbound == []
+
+
 async def test_shared_window_state_from_outbound_forces_reopen() -> None:
     """出站已切换过窗口：runner 不得按旧记忆跳过 open_chat。"""
     client = _client(hashes=["sha-1", "sha-2"])
@@ -415,7 +442,7 @@ async def test_run_is_single_instance() -> None:
 
 
 async def test_runner_rejects_invalid_bounds() -> None:
-    """构造不变式：轮询间隔 / 退避封顶 / 消息上限。"""
+    """构造不变式：轮询间隔 / 退避封顶 / 消息上限 / 停采阈值。"""
     client = _client(hashes=["sha-1"])
     reader = FakeWechatGuiReader([])
     router: Any = FakeWechatGuiRouter()
@@ -427,6 +454,7 @@ async def test_runner_rejects_invalid_bounds() -> None:
             router=router,
             contacts=contacts,
             poll_interval_seconds=0.0,
+            title_mismatch_disable_after=3,
         )
     with pytest.raises(ValueError):
         WechatGuiChannelRunner(
@@ -436,6 +464,7 @@ async def test_runner_rejects_invalid_bounds() -> None:
             contacts=contacts,
             backoff_base_seconds=10.0,
             backoff_max_seconds=5.0,
+            title_mismatch_disable_after=3,
         )
     with pytest.raises(ValueError):
         WechatGuiChannelRunner(
@@ -444,4 +473,13 @@ async def test_runner_rejects_invalid_bounds() -> None:
             router=router,
             contacts=contacts,
             max_messages_per_poll=0,
+            title_mismatch_disable_after=3,
+        )
+    with pytest.raises(ValueError):
+        WechatGuiChannelRunner(
+            client=client,
+            reader=reader,
+            router=router,
+            contacts=contacts,
+            title_mismatch_disable_after=0,
         )

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
 from typing import Any
 
@@ -16,10 +17,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 import app.api.channels_sms_forwarder as sms_forwarder_api
-from app.api.channels_sms_forwarder import (
-    SMS_FORWARDER_MAX_BODY_BYTES,
-    receive_sms_forwarder_webhook,
-)
+from app.api.channels_sms_forwarder import receive_sms_forwarder_webhook
 from app.api.channels_sms_forwarder import (
     router as sms_forwarder_channels_router,
 )
@@ -84,8 +82,9 @@ def _settings(
     notifications_enabled: bool = False,
     owner_numbers: str = "",
     enabled: bool = True,
+    max_body_bytes: int = 65_536,
 ) -> Settings:
-    """构造隔离 Settings（SmsForwarder 配置显式值）。"""
+    """构造隔离 Settings（SmsForwarder 配置显式值，体帽可调）。"""
     return build_isolated_settings(
         channels=ChannelsSettings(
             sms_forwarder=SmsForwarderChannelSettings(
@@ -93,6 +92,7 @@ def _settings(
                 token=token,
                 notifications_enabled=notifications_enabled,
                 owner_numbers=owner_numbers,
+                max_body_bytes=max_body_bytes,
             )
         )
     )
@@ -402,10 +402,11 @@ class TestBodyValidation:
         assert fake_router.handled == []
 
     async def test_oversized_body_400(self) -> None:
-        """请求体超过上限：400（短文本转发载荷——64 KiB 足够）。"""
+        """请求体超过配置体帽：400（帽内短文本转发载荷畅通）。"""
+        cap = _settings().channels.sms_forwarder.max_body_bytes
         app = _app(_settings(), router=FakeChannelRouter())
         transport = ASGITransport(app=app)
-        oversized = {"from": "1", "content": "x" * (SMS_FORWARDER_MAX_BODY_BYTES + 1024)}
+        oversized = {"from": "1", "content": "x" * (cap + 1024)}
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.post(
                 "/api/v1/channels/sms-forwarder",
@@ -438,6 +439,7 @@ class TestQueueFullAck:
             router=FakeChannelRouter(),
             notifications_enabled=False,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=120_000,
             dedup_capacity=8,
             inbound_queue_size=1,
             worker_count=1,
@@ -492,6 +494,7 @@ class TestBoundedBodyRead:
 
     async def test_declared_oversize_rejected_without_reading_stream(self) -> None:
         """声明 Content-Length 超限：400 且 ASGI 流一次都不读。"""
+        cap = _settings().channels.sms_forwarder.max_body_bytes
         app = FastAPI(docs_url=None, redoc_url=None)
         app.state.settings = _settings()
         reads: list[str] = []
@@ -505,16 +508,61 @@ class TestBoundedBodyRead:
             headers=[
                 (b"content-type", b"application/json"),
                 (b"authorization", _auth_headers()["Authorization"].encode("ascii")),
-                (
-                    b"content-length",
-                    str(SMS_FORWARDER_MAX_BODY_BYTES + 1).encode("ascii"),
-                ),
+                (b"content-length", str(cap + 1).encode("ascii")),
             ],
             path="/api/v1/channels/sms-forwarder",
             app=app,
         )
         with pytest.raises(BusinessException) as exc_info:
             await receive_sms_forwarder_webhook(request)
+        assert exc_info.value.code is ErrorCode.BAD_REQUEST
+        assert reads == []
+
+
+class TestConfiguredWebhookCap:
+    async def test_the_sms_forwarder_webhook_cap_comes_from_settings(self) -> None:
+        """体帽来自隔离 Settings：帽内体通过；声明超帽一个字节即拒（零读取）。"""
+        cap = 4096
+        app = FastAPI(docs_url=None, redoc_url=None)
+        app.state.settings = _settings(max_body_bytes=cap)
+        payload: dict[str, Any] = {"from": "13800138000", "content": "", "pad": ""}
+        payload["content"] = "正文"
+        payload["pad"] = "a" * (cap - len(json.dumps(payload)))
+        body = json.dumps(payload).encode("utf-8")
+        assert len(body) == cap
+        receive = ReceiveRecorder(
+            [({"type": "http.request", "body": body, "more_body": False})]
+        )
+        request = raw_request(
+            receive=receive,
+            headers=[
+                (b"content-type", b"application/json"),
+                (b"authorization", _auth_headers()["Authorization"].encode("ascii")),
+            ],
+            path="/api/v1/channels/sms-forwarder",
+            app=app,
+        )
+        ack = await receive_sms_forwarder_webhook(request)
+        assert ack.status == "ok"
+
+        reads: list[str] = []
+
+        async def refuse_receive() -> dict[str, Any]:
+            reads.append("read")
+            raise AssertionError("声明超限时不应读取请求体")
+
+        over_request = raw_request(
+            receive=refuse_receive,
+            headers=[
+                (b"content-type", b"application/json"),
+                (b"authorization", _auth_headers()["Authorization"].encode("ascii")),
+                (b"content-length", str(cap + 1).encode("ascii")),
+            ],
+            path="/api/v1/channels/sms-forwarder",
+            app=app,
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await receive_sms_forwarder_webhook(over_request)
         assert exc_info.value.code is ErrorCode.BAD_REQUEST
         assert reads == []
 
@@ -544,6 +592,7 @@ class TestQueuedAck:
             router=router,
             notifications_enabled=False,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=120_000,
             dedup_capacity=8,
             inbound_queue_size=4,
             worker_count=1,

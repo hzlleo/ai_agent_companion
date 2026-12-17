@@ -16,14 +16,14 @@ from packages.harness.channels.channel_models import (
     ChannelType,
     InboundMessageModel,
 )
-from packages.harness.channels.sms_forwarder.sms_models import (
-    SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS,
-)
 from packages.harness.channels.sms_forwarder.sms_runner import SmsForwarderWebhookRunner
 from packages.harness.config.models import ChannelCommonSettings
 from tests.async_wait import wait_until
 
 _WAIT_TIMEOUT: float = 5.0
+
+#: 内容去重窗口的显式缺省（与设置类默认值同形——非断言面用例统一显式传值）。
+_WINDOW_MS = 120_000
 
 
 class _Clock:
@@ -101,6 +101,7 @@ def _runner(
     *,
     router: Any,
     clock: _Clock,
+    content_dedup_window_ms: int = _WINDOW_MS,
     dedup_capacity: int = 8,
     inbound_queue_size: int = 4,
     worker_count: int = 1,
@@ -108,11 +109,12 @@ def _runner(
     notifications_enabled: bool = False,
     owner_numbers: frozenset[str] = frozenset(),
 ) -> SmsForwarderWebhookRunner:
-    """构造被测 runner（小容量队列——过载用例）。"""
+    """构造被测 runner（小容量队列——过载用例；内容窗口显式传值）。"""
     return SmsForwarderWebhookRunner(
         router=router,
         notifications_enabled=notifications_enabled,
         owner_numbers=owner_numbers,
+        content_dedup_window_ms=content_dedup_window_ms,
         dedup_capacity=dedup_capacity,
         inbound_queue_size=inbound_queue_size,
         worker_count=worker_count,
@@ -178,14 +180,19 @@ class TestQueueBackpressure:
         assert runner.pending_inbound == 1
 
     async def test_content_dedup_within_window_then_expires(self) -> None:
-        """无 msgid：同发送者 + 同正文在窗口内只入队一次，窗口过期后重新接受。"""
+        """无 msgid：同发送者 + 同正文在配置窗口内只入队一次，窗口过期后重新接受。"""
         clock = _Clock()
-        runner = _runner(router=RecordingRouter(), clock=clock, inbound_queue_size=4)
+        runner = _runner(
+            router=RecordingRouter(),
+            clock=clock,
+            inbound_queue_size=4,
+            content_dedup_window_ms=90_000,
+        )
         payload = {"from": "13800138000", "content": "重复短信", "kind": "SMS"}
         assert runner.submit(payload) is True
         assert runner.submit(payload) is True
         assert runner.pending_inbound == 1
-        clock.advance_ms(SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS)
+        clock.advance_ms(90_000)
         assert runner.submit(payload) is True
         assert runner.pending_inbound == 2
 
@@ -380,3 +387,31 @@ class TestConfiguredCommonCaps:
         assert runner._inbound_queue.maxsize == 7
         assert runner._worker_count == 3
         assert runner._stats_interval_ms == 1_000
+
+
+class TestConfiguredContentWindow:
+    async def test_the_content_dedup_window_comes_from_settings(self) -> None:
+        """内容窗口来自构造入参：0 = 同载荷重投两次都入队；宽窗口吸收一次。"""
+        zero_clock = _Clock()
+        zero_runner = _runner(
+            router=RecordingRouter(),
+            clock=zero_clock,
+            inbound_queue_size=4,
+            content_dedup_window_ms=0,
+        )
+        zero_payload = {"from": "13800138000", "content": "窗口零重投", "kind": "SMS"}
+        assert zero_runner.submit(zero_payload) is True
+        assert zero_runner.submit(zero_payload) is True
+        assert zero_runner.pending_inbound == 2
+
+        wide_clock = _Clock()
+        wide_runner = _runner(
+            router=RecordingRouter(),
+            clock=wide_clock,
+            inbound_queue_size=4,
+            content_dedup_window_ms=90_000,
+        )
+        wide_payload = {"from": "13800138000", "content": "宽窗口吸收", "kind": "SMS"}
+        assert wide_runner.submit(wide_payload) is True
+        assert wide_runner.submit(wide_payload) is True
+        assert wide_runner.pending_inbound == 1

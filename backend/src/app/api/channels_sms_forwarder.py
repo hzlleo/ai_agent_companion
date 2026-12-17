@@ -22,8 +22,9 @@
       :func:`packages.harness.config.auth_policy.ensure_auth_policy`）。
     - **请求体校验**：仅接受 ``application/json``；非该 Content-Type → 400。
       体读取经共享有界读取器（:mod:`app.api.inbound_body`）——上限
-      :data:`app.api.inbound_body.SMS_FORWARDER_MAX_BODY_BYTES`（64 KiB；
-      转发载荷是短文本）；声明 Content-Length 超限即 400（零读取），无
+      ``SMS_FORWARDER_MAX_BODY_BYTES``（``settings.channels.sms_forwarder.
+      max_body_bytes``，默认 64 KiB；转发载荷是短文本）；声明 Content-Length
+      超限即 400（零读取），无
       Content-Length 的 chunked 请求逐块累计、超限即停。空体 / 非法 JSON /
       非 JSON 对象 / 极深嵌套（``RecursionError``）→ 400；对象内字段的
       合法性由处理器容错解析承担（隔离确认——不进 HTTP 错误面）。
@@ -51,10 +52,7 @@ from fastapi import APIRouter, Request
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from app.api.inbound_body import (
-    SMS_FORWARDER_MAX_BODY_BYTES,
-    read_bounded_json_object,
-)
+from app.api.inbound_body import read_bounded_json_object
 from packages.harness.channels.sms_forwarder.sms_models import (
     parse_owner_numbers,
     process_sms_forwarder_payload,
@@ -65,7 +63,7 @@ from packages.harness.config.models import Settings
 from packages.harness.config.models import settings as global_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 
-__all__ = ["SMS_FORWARDER_MAX_BODY_BYTES", "SmsForwarderAckDTO", "router"]
+__all__ = ["SmsForwarderAckDTO", "router"]
 
 router = APIRouter(prefix="/api/v1/channels/sms-forwarder", tags=["channels-sms-forwarder"])
 
@@ -189,7 +187,7 @@ async def receive_sms_forwarder_webhook(request: Request) -> SmsForwarderAckDTO:
     _require_json_content_type(request)
     payload = await read_bounded_json_object(
         request,
-        limit=SMS_FORWARDER_MAX_BODY_BYTES,
+        limit=sms_forwarder.max_body_bytes,
         channel_label="SmsForwarder",
         object_label="转发模板形态",
     )
@@ -211,5 +209,6 @@ async def receive_sms_forwarder_webhook(request: Request) -> SmsForwarderAckDTO:
         channel_router,
         notifications_enabled=sms_forwarder.notifications_enabled,
         owner_numbers=parse_owner_numbers(sms_forwarder.owner_numbers),
+        content_dedup_window_ms=sms_forwarder.content_dedup_window_ms,
     )
     return SmsForwarderAckDTO()

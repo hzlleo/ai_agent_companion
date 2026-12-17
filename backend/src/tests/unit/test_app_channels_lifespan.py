@@ -21,6 +21,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 import app.main as app_main
@@ -38,6 +39,8 @@ from packages.harness.channels.sms_forwarder.sms_runner import SmsForwarderWebho
 from packages.harness.channels.telegram.tg_client import TelegramClient
 from packages.harness.channels.telegram.tg_models import TgBotInfoModel
 from packages.harness.channels.telegram.tg_runner import TelegramChannelRunner
+from packages.harness.channels.wechat_gui.wechat_gui_models import WechatGuiSettings
+from packages.harness.channels.wechat_gui.wechat_gui_runner import WechatGuiChannelRunner
 from packages.harness.channels.wecom.wecom_runner import WeComChannelRunner
 from packages.harness.channels.whatsapp.whatsapp_runner import WhatsAppWebhookRunner
 from packages.harness.config.models import (
@@ -510,6 +513,8 @@ class _CommonCapsTelegramClient:
         bot_token_env: str = "TELEGRAM_TEST_BOT_TOKEN",
         api_base: str = "https://api.telegram.org",
         poll_timeout_seconds: float = 25.0,
+        retry_after_min_seconds: float = 1.0,
+        retry_after_max_seconds: float = 30.0,
     ) -> None:
         self.bot_token_env = bot_token_env
         self.api_base = api_base
@@ -686,5 +691,131 @@ class TestCommonCapsWiring:
             assert isinstance(douyin_runner, DouyinChannelRunner)
             assert douyin_runner._dedup.size == 0
             assert douyin_runner._dedup._capacity == 5
+        finally:
+            await shutdown_app_state(app)
+
+
+class _CapsTelegramClient:
+    """fake TelegramClient——getMe / getUpdates 全本地（记录重试延迟边界）。"""
+
+    def __init__(
+        self,
+        http_client: Any,
+        *,
+        bot_token_env: str = "TELEGRAM_TEST_BOT_TOKEN",
+        api_base: str = "https://api.telegram.org",
+        poll_timeout_seconds: float = 25.0,
+        retry_after_min_seconds: float = 1.0,
+        retry_after_max_seconds: float = 30.0,
+    ) -> None:
+        self.retry_after_min_seconds = retry_after_min_seconds
+        self.retry_after_max_seconds = retry_after_max_seconds
+        self.polls: list[int | None] = []
+
+    async def get_me(self) -> TgBotInfoModel:
+        """fake 启动校验（恒通过——真实 runner 的 run() 可进入轮询）。"""
+        return TgBotInfoModel(id=1, is_bot=True, username="channel_caps_bot")
+
+    async def get_updates(self, offset: int | None = None) -> list[Any]:
+        """fake 长轮询（空批 + 让出控制点——runner 循环可被停机请求收口）。"""
+        await asyncio.sleep(0)
+        self.polls.append(offset)
+        return []
+
+
+class TestChannelCapsWiring:
+    async def test_the_startup_passes_the_channel_caps_to_every_consumer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """体帽 / 内容窗 / 请求超时 / 求值旋钮 / 重试边界 / 停采阈值逐消费面承载。"""
+        monkeypatch.setattr(app_main, "TelegramClient", _CapsTelegramClient)
+        monkeypatch.setattr(
+            app_main,
+            "build_browser_sidecar_client",
+            lambda http_client, settings_face: _CommonCapsSidecarClient(),
+        )
+
+        async def _healthy_probe(self: Any) -> bool:
+            """fake 沙盒健康探测（恒 True——真实客户端构造保留）。"""
+            return True
+
+        monkeypatch.setattr(
+            app_main.WechatGuiSandboxClient, "probe_health", _healthy_probe
+        )
+        app = create_app()
+        settings = build_isolated_settings(
+            database=DatabaseConfig(
+                type="sqlite", name=str(tmp_path / "app-channel-caps.db")
+            ),
+            server=ServerConfig(
+                shutdown_channel_worker_drain_seconds=3.0,
+                shutdown_channels_timeout_seconds=5.0,
+            ),
+            channels=ChannelsSettings(
+                telegram=TelegramSettings(
+                    enabled=True,
+                    bot_token_env="TELEGRAM_TEST_BOT_TOKEN",
+                    state_dir=str(tmp_path / "channels-state"),
+                    retry_after_min_seconds=2.5,
+                    retry_after_max_seconds=45.0,
+                ),
+                sms_forwarder=SmsForwarderChannelSettings(
+                    enabled=True,
+                    token="test-only-sms-forwarder-token",
+                    content_dedup_window_ms=45_000,
+                ),
+                whatsapp=WhatsAppChannelSettings(
+                    enabled=True,
+                    verify_token="test-only-verify-token",
+                    app_secret="test-only-app-secret",
+                    access_token="test-only-access-token",
+                    phone_number_id="123456",
+                    api_base="http://127.0.0.1:9",
+                    request_timeout_seconds=7.5,
+                ),
+                douyin=DouyinChannelSettings(
+                    enabled=True,
+                    chat_url="",
+                    conversation_id="c-caps",
+                    poll_interval_seconds=0.5,
+                    evaluate_max_chars=123_456,
+                    evaluate_timeout_ms=7_777,
+                ),
+                wechat_gui=WechatGuiSettings(
+                    enabled=True,
+                    token="test-only-wechat-gui-token",
+                    contacts_json='[{"remark_name": "小林"}]',
+                    title_mismatch_disable_after=2,
+                ),
+            ),
+            tools_browser_sidecar=ToolsBrowserSidecarSettings(
+                enabled=True,
+                token_env="BROWSER_SIDECAR_TEST_TOKEN",
+            ),
+        )
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        try:
+            telegram_runner = app.state.channels_runner
+            assert isinstance(telegram_runner, TelegramChannelRunner)
+            assert telegram_runner._client.retry_after_min_seconds == 2.5
+            assert telegram_runner._client.retry_after_max_seconds == 45.0
+
+            sms_runner = app.state.channels_sms_forwarder_runner
+            assert isinstance(sms_runner, SmsForwarderWebhookRunner)
+            assert sms_runner._content_dedup_window_ms == 45_000
+
+            whatsapp_adapter = app.state.channels_router.get_adapter(
+                ChannelType.WHATSAPP
+            )
+            assert whatsapp_adapter.client._timeout == httpx.Timeout(7.5)
+
+            douyin_runner = app.state.channels_douyin_runner
+            assert isinstance(douyin_runner, DouyinChannelRunner)
+            assert douyin_runner._client._evaluate_max_chars == 123_456
+            assert douyin_runner._client._evaluate_timeout_ms == 7_777
+
+            gui_runner = app.state.channels_wechat_gui_runner
+            assert isinstance(gui_runner, WechatGuiChannelRunner)
+            assert gui_runner._title_mismatch_disable_after == 2
         finally:
             await shutdown_app_state(app)

@@ -1,8 +1,7 @@
 """公开入站 webhook 的共享有界请求体读取器（QQ / SmsForwarder / WhatsApp 单源）。
 
 三条公开入站端点（豁免管理面鉴权、各自校验平台凭据）都必须在解析 JSON 前
-对请求体施加**通道级字节上限**。本模块把上限常量与读取 / 解析流程收敛为
-唯一实现：
+对请求体施加**通道级字节上限**。本模块把读取 / 解析流程收敛为唯一实现：
 
     POST 请求
         ↓ ① 声明的 Content-Length 预检（超限即受控 400，零读取）
@@ -12,16 +11,18 @@
         ↓ ③ 空体 / 非法 JSON / 非 JSON 对象 → 受控 400
         原始字节（签名校验面）或 JSON 对象（端点业务面）
 
-上限常量：
+上限取值（各端点从自己持有的通道 Settings 读取，经 ``limit`` 参数传入）：
 
-    - :data:`QQ_MAX_BODY_BYTES` = 8 MiB——OneBot 段数组可内联
-      ``base64://`` 媒体载荷；按出站附件帽 8 MiB 与表情单文件 5 MiB 的
-      base64 膨胀（约 6.7 MiB）留出余量，避免合法图片段被 64 KiB 短文本
-      帽误拒；
-    - :data:`SMS_FORWARDER_MAX_BODY_BYTES` = 64 KiB——手机端转发载荷是
-      短文本；
-    - :data:`WHATSAPP_MAX_BODY_BYTES` = 64 KiB——Meta 推送是消息文本 /
-      状态回执。
+    - QQ → ``settings.channels.qq.max_body_bytes``（``QQ_MAX_BODY_BYTES``，
+      8 MiB——OneBot 段数组可内联 ``base64://`` 媒体载荷；按出站附件帽
+      ``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES``（默认 8 MiB）与表情单文件
+      5 MiB 的 base64 膨胀（约 6.7 MiB）留出余量，避免合法图片段被短信 /
+      WhatsApp 的 64 KiB 短文本帽误拒）；
+    - SmsForwarder → ``settings.channels.sms_forwarder.max_body_bytes``
+      （``SMS_FORWARDER_MAX_BODY_BYTES``，64 KiB——手机端转发载荷是短文本）；
+    - WhatsApp → ``settings.channels.whatsapp.max_body_bytes``
+      （``WHATSAPP_MAX_BODY_BYTES``，64 KiB——Meta 推送是消息文本 /
+      状态回执）。
 
 调用方只做平台专属的鉴权 / Content-Type / 签名顺序编排，体读取与解析
 不再各自持有副本（单一真源；新增豁免 POST 端点必须接入本模块，结构守卫
@@ -31,29 +32,16 @@
 from __future__ import annotations
 
 import json
-from typing import Final
 
 from fastapi import Request
 
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = [
-    "QQ_MAX_BODY_BYTES",
-    "SMS_FORWARDER_MAX_BODY_BYTES",
-    "WHATSAPP_MAX_BODY_BYTES",
     "parse_json_object",
     "read_bounded_body",
     "read_bounded_json_object",
 ]
-
-#: QQ webhook 请求体字节上限（8 MiB——容纳合法 base64 段，见模块 docstring）。
-QQ_MAX_BODY_BYTES: Final[int] = 8 * 1024 * 1024
-
-#: SmsForwarder webhook 请求体字节上限（短文本转发载荷——64 KiB）。
-SMS_FORWARDER_MAX_BODY_BYTES: Final[int] = 64 * 1024
-
-#: WhatsApp webhook 请求体字节上限（消息文本 / 状态回执——64 KiB）。
-WHATSAPP_MAX_BODY_BYTES: Final[int] = 64 * 1024
 
 
 def _declared_length_exceeds(declared_length: str, limit: int) -> bool:
@@ -91,7 +79,7 @@ async def read_bounded_body(request: Request, *, limit: int, channel_label: str)
 
     Args:
         request: 原始 ASGI 请求（请求体消费面）。
-        limit: 允许的最大字节数（调用方传通道常量）。
+        limit: 允许的最大字节数（调用方传通道 Settings 的 ``max_body_bytes``）。
         channel_label: 通道标识（错误文案定位面）。
 
     Returns:
@@ -172,7 +160,7 @@ async def read_bounded_json_object(
 
     Args:
         request: 原始 ASGI 请求（请求体消费面）。
-        limit: 允许的最大字节数（调用方传通道常量）。
+        limit: 允许的最大字节数（调用方传通道 Settings 的 ``max_body_bytes``）。
         channel_label: 通道标识（错误文案定位面）。
         object_label: 该通道期望的对象形态说明。
 

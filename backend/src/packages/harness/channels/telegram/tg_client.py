@@ -108,12 +108,6 @@ TG_MESSAGE_MAX_CHARS: Final[int] = 4096
 #: 端在轮询窗口末尾返回时被客户端误判超时）。
 _POLL_TIMEOUT_MARGIN_SECONDS: Final[float] = 5.0
 
-#: 出站 429 重试延迟下界秒数（平台建议值过小 / 为零时夹取到该值）。
-_RETRY_AFTER_MIN_SECONDS: Final[float] = 1.0
-
-#: 出站 429 重试延迟上界秒数（平台建议值过大时夹取——单条消息不长期阻塞）。
-_RETRY_AFTER_MAX_SECONDS: Final[float] = 30.0
-
 #: 错误 details 携带的响应体片段截断长度。
 _BODY_SNIPPET_LIMIT: Final[int] = 300
 
@@ -178,6 +172,8 @@ class TelegramClient:
         bot_token_env: str = "TELEGRAM_BOT_TOKEN",
         api_base: str = "https://api.telegram.org",
         poll_timeout_seconds: int = 25,
+        retry_after_min_seconds: float,
+        retry_after_max_seconds: float,
         sleep: SleepFn = asyncio.sleep,
     ) -> None:
         """初始化客户端（token 解析 fail fast）。
@@ -188,6 +184,12 @@ class TelegramClient:
             api_base: Bot API 基础 URL（尾斜杠容错）。
             poll_timeout_seconds: getUpdates 长轮询超时秒数（请求超时 =
                 该值 + 传输裕量）。
+            retry_after_min_seconds: 出站 429 重试延迟下界秒数
+                （``TELEGRAM_RETRY_AFTER_MIN_SECONDS``——平台建议值过小 /
+                为零时夹取到该值）。
+            retry_after_max_seconds: 出站 429 重试延迟上界秒数
+                （``TELEGRAM_RETRY_AFTER_MAX_SECONDS``——平台建议值过大时
+                夹取，单条消息不长期阻塞）。
             sleep: 休眠函数（出站 429 单次重试延迟；缺省 ``asyncio.sleep``，
                 测试注入记录式伪休眠断言延迟值与重试次数）。
 
@@ -209,6 +211,8 @@ class TelegramClient:
         self._token = token
         self._api_base = api_base.rstrip("/")
         self._poll_timeout_seconds = poll_timeout_seconds
+        self._retry_after_min_seconds = retry_after_min_seconds
+        self._retry_after_max_seconds = retry_after_max_seconds
         self._sleep = sleep
 
     # ------------------------------------------------------------------
@@ -576,16 +580,15 @@ class TelegramClient:
         except httpx.HTTPError as exc:
             raise self._transport_error(api_method, exc) from exc
 
-    @staticmethod
-    def _retry_after_seconds(response: httpx.Response) -> float | None:
+    def _retry_after_seconds(self, response: httpx.Response) -> float | None:
         """解析 429 响应的 ``parameters.retry_after`` 并夹取重试延迟。
 
         Args:
             response: 出站请求的 HTTP 响应。
 
         Returns:
-            夹取到 1..30 秒的延迟秒数；非 429 / 体非 JSON / 无该参数 /
-            参数非数字时返回 None（调用方不重试）。
+            夹取到配置的 retry_after 下界 / 上界区间内的延迟秒数；非 429 /
+            体非 JSON / 无该参数 / 参数非数字时返回 None（调用方不重试）。
         """
         if response.status_code != 429:
             return None
@@ -601,7 +604,10 @@ class TelegramClient:
         value = parameters.get("retry_after")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        return min(max(float(value), _RETRY_AFTER_MIN_SECONDS), _RETRY_AFTER_MAX_SECONDS)
+        return min(
+            max(float(value), self._retry_after_min_seconds),
+            self._retry_after_max_seconds,
+        )
 
     @staticmethod
     def _transport_error(method: str, exc: httpx.HTTPError) -> BusinessException:

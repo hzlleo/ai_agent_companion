@@ -23,7 +23,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.api.channels_qq import QQ_MAX_BODY_BYTES, receive_qq_webhook
+from app.api.channels_qq import receive_qq_webhook
 from app.api.channels_qq import router as qq_channels_router
 from app.middleware.error_handler import register_exception_handlers
 from packages.harness.channels.channel_models import (
@@ -32,12 +32,30 @@ from packages.harness.channels.channel_models import (
     InboundMessageModel,
 )
 from packages.harness.channels.qq.qq_runner import QqWebhookRunner
+from packages.harness.config.models import (
+    ChannelsSettings,
+    QqChannelSettings,
+    Settings,
+)
+from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from tests.async_wait import wait_until
 from tests.request_fakes import ReceiveRecorder, chunked_messages, raw_request
 
 #: conftest 硬覆盖的测试专用 webhook token 变量（webhook_token_env 指向形态）。
 _TEST_WEBHOOK_TOKEN_ENV = "QQ_TEST_WEBHOOK_TOKEN"
+
+
+def _qq_settings(max_body_bytes: int) -> Settings:
+    """构造隔离 Settings（QQ 体帽显式值；token 指向 conftest 的测试专用变量）。"""
+    return build_isolated_settings(
+        channels=ChannelsSettings(
+            qq=QqChannelSettings(
+                max_body_bytes=max_body_bytes,
+                webhook_token_env=_TEST_WEBHOOK_TOKEN_ENV,
+            )
+        )
+    )
 
 
 class FakeChannelRouter:
@@ -293,14 +311,16 @@ class TestQueueFullAck:
 
 
 class TestBoundedBodyRead:
-    """QQ 公开入站体有界（8 MiB 上限容纳合法 base64 段）。"""
+    """QQ 公开入站体有界（隔离 Settings 的体帽——base64 段余量面）。"""
 
     async def test_chunked_oversize_stops_reading_after_limit(self) -> None:
         """端点 chunked 超限：400 且后续块未被索取（提前中止）。"""
+        cap = _qq_settings(8 * 1024 * 1024).channels.qq.max_body_bytes
         megabyte = 1024 * 1024
         chunks = [b"a" * (5 * megabyte), b"b" * (5 * megabyte), b"c"]
         receive = ReceiveRecorder(chunked_messages(chunks))
         app = FastAPI(docs_url=None, redoc_url=None)
+        app.state.settings = _qq_settings(cap)
         request = raw_request(
             receive=receive,
             headers=[(b"authorization", _auth_headers()["Authorization"].encode("ascii"))],
@@ -314,6 +334,7 @@ class TestBoundedBodyRead:
 
     async def test_declared_oversize_rejected_without_reading_stream(self) -> None:
         """声明 Content-Length 超限：400 且 ASGI 流一次都不读。"""
+        cap = _qq_settings(8 * 1024 * 1024).channels.qq.max_body_bytes
         reads: list[str] = []
 
         async def receive() -> dict[str, Any]:
@@ -325,7 +346,7 @@ class TestBoundedBodyRead:
             receive=receive,
             headers=[
                 (b"authorization", _auth_headers()["Authorization"].encode("ascii")),
-                (b"content-length", str(QQ_MAX_BODY_BYTES + 1).encode("ascii")),
+                (b"content-length", str(cap + 1).encode("ascii")),
             ],
             path="/api/v1/channels/qq/webhook",
             app=app,
@@ -336,23 +357,25 @@ class TestBoundedBodyRead:
         assert reads == []
 
     async def test_base64_segment_within_limit_accepted(self) -> None:
-        """8 MiB 内 base64 媒体段：通过并路由（合法图片段不被短文本帽误拒）。"""
+        """体帽内 base64 媒体段：通过并路由（合法图片段不被短文本帽误拒）。"""
+        cap = _qq_settings(8 * 1024 * 1024).channels.qq.max_body_bytes
         fake_router = FakeChannelRouter()
         app = FastAPI(docs_url=None, redoc_url=None)
         app.include_router(qq_channels_router)
         register_exception_handlers(app)
+        app.state.settings = _qq_settings(cap)
         app.state.channels_router = fake_router
         event = _message_event(message_id=8101)
         event["message"] = [
             {
                 "type": "image",
                 "data": {
-                    "file": "base64://" + "A" * (QQ_MAX_BODY_BYTES - 64 * 1024)
+                    "file": "base64://" + "A" * (cap - 64 * 1024)
                 },
             }
         ]
         body = json.dumps(event).encode("utf-8")
-        assert len(body) <= QQ_MAX_BODY_BYTES
+        assert len(body) <= cap
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.post(
@@ -362,18 +385,20 @@ class TestBoundedBodyRead:
         assert len(fake_router.handled) == 1
 
     async def test_base64_segment_over_limit_rejected(self) -> None:
-        """超过 8 MiB 的 base64 体：400（通道上限拒绝）。"""
+        """超过体帽的 base64 体：400（通道上限拒绝）。"""
+        cap = _qq_settings(8 * 1024 * 1024).channels.qq.max_body_bytes
         fake_router = FakeChannelRouter()
         app = FastAPI(docs_url=None, redoc_url=None)
         app.include_router(qq_channels_router)
         register_exception_handlers(app)
+        app.state.settings = _qq_settings(cap)
         app.state.channels_router = fake_router
         event = _message_event(message_id=8102)
         event["message"] = [
-            {"type": "image", "data": {"file": "base64://" + "A" * QQ_MAX_BODY_BYTES}}
+            {"type": "image", "data": {"file": "base64://" + "A" * cap}}
         ]
         body = json.dumps(event).encode("utf-8")
-        assert len(body) > QQ_MAX_BODY_BYTES
+        assert len(body) > cap
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.post(
@@ -382,6 +407,49 @@ class TestBoundedBodyRead:
         assert response.status_code == 400
         assert response.json()["code"] == "BAD_REQUEST"
         assert fake_router.handled == []
+
+
+class TestConfiguredWebhookCap:
+    async def test_the_qq_webhook_cap_comes_from_settings(self) -> None:
+        """体帽来自隔离 Settings：帽内体通过；声明超帽一个字节即拒（零读取）。"""
+        cap = 4096
+        app = FastAPI(docs_url=None, redoc_url=None)
+        app.state.settings = _qq_settings(cap)
+        event: dict[str, Any] = {"post_type": "message", "message_id": 4100, "pad": ""}
+        event["pad"] = "a" * (cap - len(json.dumps(event)))
+        body = json.dumps(event).encode("utf-8")
+        assert len(body) == cap
+        receive = ReceiveRecorder(
+            [({"type": "http.request", "body": body, "more_body": False})]
+        )
+        request = raw_request(
+            receive=receive,
+            headers=[(b"authorization", _auth_headers()["Authorization"].encode("ascii"))],
+            path="/api/v1/channels/qq/webhook",
+            app=app,
+        )
+        ack = await receive_qq_webhook(request)
+        assert ack.status == "ok"
+
+        reads: list[str] = []
+
+        async def refuse_receive() -> dict[str, Any]:
+            reads.append("read")
+            raise AssertionError("声明超限时不应读取请求体")
+
+        over_request = raw_request(
+            receive=refuse_receive,
+            headers=[
+                (b"authorization", _auth_headers()["Authorization"].encode("ascii")),
+                (b"content-length", str(cap + 1).encode("ascii")),
+            ],
+            path="/api/v1/channels/qq/webhook",
+            app=app,
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await receive_qq_webhook(over_request)
+        assert exc_info.value.code is ErrorCode.BAD_REQUEST
+        assert reads == []
 
 
 class TestRouterNotAssembled:

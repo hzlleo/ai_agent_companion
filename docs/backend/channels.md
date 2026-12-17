@@ -453,7 +453,7 @@ v2 只交付 **wire**（模型 + 适配器 + 测试）。**表情包收发桥**�
 
 | 条件 | 行为 |
 |---|---|
-| 响应 JSON 含 `parameters.retry_after`（数字秒） | 延迟夹取到 **1..30 秒**（平台建议值过小 / 过大均夹取），经注入休眠面延迟后**单次**重试同一请求 |
+| 响应 JSON 含 `parameters.retry_after`（数字秒） | 延迟夹取到 `TELEGRAM_RETRY_AFTER_MIN_SECONDS`..`TELEGRAM_RETRY_AFTER_MAX_SECONDS` 秒（默认 1..30 秒——平台建议值过小 / 过大均夹取），经注入休眠面延迟后**单次**重试同一请求 |
 | 重试仍非 200（含再次 429） | 抛既有 `CHANNEL_API_ERROR`（错误码表不新增成员；不发第三次） |
 | 429 但缺 `parameters.retry_after` / 非数字 / 体非 JSON | 不重试，直接按既有错误映射上抛 |
 | 延迟实现 | 构造期注入的 `sleep`（生产 `asyncio.sleep`；测试注入记录式伪休眠——零真实等待） |
@@ -467,7 +467,7 @@ v2 只交付 **wire**（模型 + 适配器 + 测试）。**表情包收发桥**�
 |---|---|---|---|
 | token 环境变量缺失 / 为空（构造期） | `CHANNEL_TOKEN_MISSING` | 500 | 否（fail fast） |
 | HTTP 401 / 403 或 ok=False + error_code 401/403（token 无效） | `CHANNEL_TOKEN_MISSING` | 500 | 否 |
-| HTTP 429 + `parameters.retry_after`（出站——重试仍失败时才上抛） | `CHANNEL_API_ERROR` | 503 | 客户端单次重试（1..30s 夹取） |
+| HTTP 429 + `parameters.retry_after`（出站——重试仍失败时才上抛） | `CHANNEL_API_ERROR` | 503 | 客户端单次重试（`TELEGRAM_RETRY_AFTER_MIN_SECONDS`..`TELEGRAM_RETRY_AFTER_MAX_SECONDS` 夹取，默认 1..30s） |
 | 其余 HTTP 非 200 / ok=False / 传输异常 / JSON 非法 | `CHANNEL_API_ERROR` | 503 | runner 退避 |
 | 路由器收到未注册适配器通道的入站消息 | `CHANNEL_DISABLED`（**仅预留不 raise**——运行时为静默空结果，见「错误隔离」表；409 映射未接线） | （预留） | 否（装配面） |
 
@@ -548,10 +548,11 @@ OneBot v11 `message` 字段双形态：段数组（`[{"type": "text", "data": {.
 - **请求体边界（共享读取器）**：QQ / SmsForwarder / WhatsApp 三个公开入站端点统一经
   `app/api/inbound_body.py` 的有界读取器读取请求体——声明 Content-Length 超限即
   400（零读取）；无 Content-Length 的 chunked 请求逐块累计、超限即停（后续块不再
-  读取）。QQ 上限为 **8 MiB**（OneBot 段数组可内联 `base64://` 媒体载荷；按出站
-  附件字节帽 `CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`（默认 8388608 = 8 MiB）与
-  表情单文件 5 MiB 的 base64 膨胀留出余量），SmsForwarder /
-  WhatsApp 为 64 KiB。
+  读取）。QQ 上限为 `QQ_MAX_BODY_BYTES`（默认 8388608 = 8 MiB——OneBot 段数组可内联
+  `base64://` 媒体载荷；按出站附件字节帽 `CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`
+  （默认 8388608 = 8 MiB）与表情单文件 5 MiB 的 base64 膨胀留出余量），SmsForwarder /
+  WhatsApp 分别为 `SMS_FORWARDER_MAX_BODY_BYTES` / `WHATSAPP_MAX_BODY_BYTES`（默认均为
+  65536 = 64 KiB）。
 
 ### 启动校验：warn-and-continue（与 telegram 的差异）
 
@@ -1307,7 +1308,8 @@ handler 顶层异常回受控 500；``/invoke`` 工具执行在进程内锁内�
 - 入站：截图解析出的标题必须与当前 ``open_chat`` 目标备注名一致；不一致
   按 ``WECHAT_GUI_TITLE_MISMATCH_ACTION`` 处置（默认 ``skip`` 并计数）。
   ``skip`` 与 ``fail`` 都计入当轮轮询失败并按既有指数退避（2→60s）节流——
-  持续不一致时 ``open_chat`` 与视觉解析的节奏有界；连续 3 轮不一致的目标
+  持续不一致时 ``open_chat`` 与视觉解析的节奏有界；连续
+  `WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER`（默认 3）轮不一致的目标
   停采（进程生命周期内，重启恢复）。
 - 出站：``open_chat`` 后先对标题区域截图做视觉校验；标题不一致**拒绝
   发送**（``CHANNEL_API_ERROR``，路由器逐消息兜底隔离）。
@@ -1436,7 +1438,8 @@ OutboundMessageModel（chat_id=wechat_gui:<备注名>）
     ↓ HTTP POST /api/v1/channels/sms-forwarder（Content-Type: application/json）
 app/api/channels_sms_forwarder（鉴权 → 体校验 → 入队 → 立即 200）
     ↓ token 校验（SMS_FORWARDER_TOKEN 常量时间比较；缺失 401 / 不符 403）
-    ↓ 请求体：仅 application/json；共享有界读取器（声明 / chunked 超 64 KiB → 400）；
+    ↓ 请求体：仅 application/json；共享有界读取器（声明 / chunked 超
+      SMS_FORWARDER_MAX_BODY_BYTES → 400，默认 65536 = 64 KiB）；
     ↓         非法 JSON / 非对象 → 400
 SmsForwarderWebhookRunner.submit（sms_forwarder/sms_runner.py——同步、恒不抛）
     ① parse_sms_forwarder_payload（不可路由事件不登记去重）
@@ -1535,7 +1538,8 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
 
 - **幂等**：带 `msgid` 的载荷按消息号在进程内有界 FIFO 窗口（容量
   `CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024）内吸收；
-  无 `msgid` 的载荷按「发送者 + 正文」内容哈希在 120 秒窗口内吸收（手机端
+  无 `msgid` 的载荷按「发送者 + 正文」内容哈希在
+  `SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS`（默认 120000 毫秒 = 120 秒）窗口内吸收（手机端
   模板未带消息号时的重投 / 网络重试防线；同发送者同正文在窗口内真实重复
   到达会被视为重投——需要区分时请让模板携带 `msgid`）；通知的发送者键取
   包名原串——不带 `msgid` 时不同 App 的同文通知不再互相吸收；
@@ -1564,7 +1568,7 @@ worker 承担。解析 / 去重 / 路由面恒不抛异常；接受 / 忽略类�
 | token 缺失 | `UNAUTHORIZED` | 401 | 鉴权在体解析 / 去重之前——被拒不消耗去重 |
 | token 不匹配 | `FORBIDDEN` | 403 | 恒时比较（`secrets.compare_digest`） |
 | Content-Type 非 `application/json` | `BAD_REQUEST` | 400 | 手机端转发通道固定 JSON 模板 |
-| 请求体为空 / 超 64 KiB / 非法 JSON / 非 JSON 对象 / 深嵌套 | `BAD_REQUEST` | 400 | 不进入路由与去重 |
+| 请求体为空 / 超 `SMS_FORWARDER_MAX_BODY_BYTES`（默认 65536 = 64 KiB）/ 非法 JSON / 非 JSON 对象 / 深嵌套 | `BAD_REQUEST` | 400 | 不进入路由与去重 |
 
 鉴权 token 可经三种形态携带（任一命中即可）：`Authorization: Bearer <token>`、
 `X-SmsForwarder-Token: <token>` / `X-Sms-Forwarder-Token: <token>` 请求头、
@@ -1656,8 +1660,9 @@ app/api/channels_whatsapp（hub 校验——恒时比较；200 纯文本回显 c
 app/api/channels_whatsapp（签名 → 体校验 → 入队 → 立即 200）
     ↓ X-Hub-Signature-256 校验（sha256= + HMAC-SHA256(raw body, WHATSAPP_APP_SECRET)；
       缺失 / 不符 403——先于 JSON 解析与去重登记）
-    ↓ 请求体：仅 application/json；64 KiB 上限（Content-Length 先检；
-      无 Content-Length 的 chunked 请求按 64 KiB 逐块累计中止——超限即停，
+    ↓ 请求体：仅 application/json；WHATSAPP_MAX_BODY_BYTES 上限（默认 65536 = 64 KiB；
+      Content-Length 先检；无 Content-Length 的 chunked 请求按同一上限逐块累计
+      中止——超限即停，
       不整包读入）；反代建议再设 client_max_body_size；
       非法 JSON / 非对象 / 深嵌套 → 400
 WhatsAppWebhookRunner.submit（whatsapp/whatsapp_runner.py——同步、恒不抛）
@@ -1708,7 +1713,7 @@ runner 与适配器共享同一服务窗实例；`app.state.channels_whatsapp_ru
 | 请求 | 校验 | 通过 | 失败 |
 |---|---|---|---|
 | `GET /api/v1/channels/whatsapp` | `hub.mode=subscribe` + `hub.verify_token` 恒时比较（`secrets.compare_digest`）+ `hub.challenge` 非空 | 200 纯文本回显 challenge | 403（`FORBIDDEN`） |
-| `POST /api/v1/channels/whatsapp` | `X-Hub-Signature-256 = sha256=<HMAC-SHA256(raw body, WHATSAPP_APP_SECRET)>` 恒时比较；Content-Type 仅 `application/json`；共享有界读取器（声明 / chunked 超 64 KiB → 400，超限即停） | 200 `{"status":"ok"}` | 签名缺失 / 不符 403；Content-Type / 体非法 / 超限 400 |
+| `POST /api/v1/channels/whatsapp` | `X-Hub-Signature-256 = sha256=<HMAC-SHA256(raw body, WHATSAPP_APP_SECRET)>` 恒时比较；Content-Type 仅 `application/json`；共享有界读取器（声明 / chunked 超 `WHATSAPP_MAX_BODY_BYTES`（默认 65536 = 64 KiB）→ 400，超限即停） | 200 `{"status":"ok"}` | 签名缺失 / 不符 403；Content-Type / 体非法 / 超限 400 |
 
 - **签名先于解析与去重**：被拒请求不消耗去重窗口（Meta 重投同一 wamid
   仍可正常消费）；签名对象是**原始请求体字节**（不是解析后的 JSON）。
