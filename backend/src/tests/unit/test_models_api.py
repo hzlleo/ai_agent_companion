@@ -36,14 +36,17 @@ from app.api.models import (
 )
 from app.middleware.error_handler import register_exception_handlers
 from packages.harness.config import loader as config_loader
+from packages.harness.config import models as config_models
 from packages.harness.config.loader import get_loaded_config_yaml_path, reset_config_runtime_state
 from packages.harness.config.model_entry import BASE_URL_USERINFO_MESSAGE
 from packages.harness.config.model_resolver import get_model_resolver
-from packages.harness.config.registry_admin import REGISTRY_BACKUP_KEEP, RegistryAdminService
+from packages.harness.config.models import ServerConfig
+from packages.harness.config.registry_admin import RegistryAdminService
 from packages.harness.config.registry_admin_dtos import (
     ModelEntryCreateDTO,
     ModelEntryUpdateDTO,
 )
+from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 #: 密钥环境变量真实值（防泄漏断言真源——响应面出现即失败）。
@@ -772,14 +775,33 @@ async def test_rebuild_failure_rolls_back_in_memory_registry(
 async def test_backup_rotation_keeps_last_ten(
     client: AsyncClient, config_dir: Path
 ) -> None:
-    """备份轮换：超过 REGISTRY_BACKUP_KEEP 次持久化后仅保留最新 10 份。"""
-    for index in range(REGISTRY_BACKUP_KEEP + 2):
+    """备份轮换：SERVER_CONFIG_BACKUP_KEEP（测试硬覆盖缺省 10）+ 2 次持久化后仅保留最新 10 份。"""
+    for index in range(12):
         response = await client.post(
             "/api/v1/models/entries", json=_create_payload(name=f"rot-{index}")
         )
         assert response.status_code == 200, index
     backups = list(config_dir.glob("config.yaml.bak-*"))
-    assert len(backups) == REGISTRY_BACKUP_KEEP
+    assert len(backups) == 10
+
+
+async def test_the_registry_administrator_follows_the_settings_count(
+    client: AsyncClient, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模块级管理面无覆盖时持久化读取 SERVER_CONFIG_BACKUP_KEEP（单例 4 → 保留 4 份）。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(server=ServerConfig(config_backup_keep=4)),
+        raising=False,
+    )
+    for index in range(6):
+        response = await client.post(
+            "/api/v1/models/entries", json=_create_payload(name=f"kept-{index}")
+        )
+        assert response.status_code == 200, index
+    backups = list(config_dir.glob("config.yaml.bak-*"))
+    assert len(backups) == 4
 
 
 async def test_unparseable_existing_config_rejected(

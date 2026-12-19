@@ -44,8 +44,9 @@ LLM 子类的缝实现一览::
       ``loader.get_loaded_config_yaml_path()`` 解析（启动期
       ``config_dir`` 注入与写路径天然一致）；
     - **备份轮换**：每次成功持久化生成 ``config.yaml.bak-<epoch-ms>``
-      （写前内容整文件备份），保留最新 ``REGISTRY_BACKUP_KEEP`` 份，
-      更旧的自动清理（轮换策略：按文件名字典序 == epoch-ms 数值序）；
+      （写前内容整文件备份），保留最新 ``SERVER_CONFIG_BACKUP_KEEP`` 份
+      （构造期 ``backup_keep`` 覆盖优先——缺省读该设定，轮换策略：按文件
+      名字典序 == epoch-ms 数值序）；
     - **回滚语义**：仅回滚**内存**注册表（磁盘保留新内容——写已成功，
       失败在重建；.bak 保留写前内容供人工恢复，下次成功写自愈覆盖）；
     - **写串行化**：``asyncio.Lock`` 串行化全部突变（单事件循环内
@@ -58,7 +59,7 @@ LLM 子类的缝实现一览::
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
 from loguru import logger
 from pydantic import ValidationError
@@ -79,20 +80,12 @@ from packages.harness.config.registry_admin_dtos import (
     RegistryStateDTO,
     RoleBindingDTO,
 )
-from packages.harness.config.section_admin import (
-    DEFAULT_BACKUP_KEEP,
-    ConfigSectionAdmin,
-)
+from packages.harness.config.section_admin import ConfigSectionAdmin
 from packages.harness.core.errors import BusinessException, ErrorCode, validation_error_items
 
 __all__ = [
     "RegistryAdminService",
-    "REGISTRY_BACKUP_KEEP",
 ]
-
-
-#: 备份保留份数（轮换上限——超出即清理最旧备份；值单一真源为基座默认）。
-REGISTRY_BACKUP_KEEP: Final[int] = DEFAULT_BACKUP_KEEP
 
 
 # ---------------------------------------------------------------------------
@@ -204,10 +197,6 @@ class RegistryAdminService(ConfigSectionAdmin[LlmConfig]):
     无状态读写共享 loader 运行时（``runtime_llm_config`` / 全局解析器）；
     写突变经基座 ``asyncio.Lock`` 串行化（校验→持久化→重建原子窗口）。
     """
-
-    def __init__(self) -> None:
-        """初始化服务（基座写锁 + LLM 注册表备份轮换参数）。"""
-        super().__init__(backup_keep=REGISTRY_BACKUP_KEEP)
 
     # ------------------------------------------------------------------
     # 基座缝实现（llm 段形态与 loader 运行时挂点）

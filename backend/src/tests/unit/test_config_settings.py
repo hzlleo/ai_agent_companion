@@ -364,6 +364,54 @@ async def test_the_llm_retry_keys_are_registered_and_claimed() -> None:
         assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
 
 
+async def test_backup_keep_default_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SERVER_CONFIG_BACKUP_KEEP：缺省 10、逐键读 env 面、0 拒绝（0 会让轮换保留全部备份）。"""
+    monkeypatch.delenv("SERVER_CONFIG_BACKUP_KEEP", raising=False)
+    cfg = ServerConfig(env_file=None)
+    assert cfg.config_backup_keep == 10
+    assert ServerConfig.model_fields["config_backup_keep"].default == 10
+
+    monkeypatch.setenv("SERVER_CONFIG_BACKUP_KEEP", "7")
+    assert ServerConfig(env_file=None).config_backup_keep == 7
+
+    with pytest.raises(ValidationError):
+        ServerConfig(env_file=None, config_backup_keep=0)
+
+
+async def test_analyze_query_timeout_default_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SEEKDB_ANALYZE_QUERY_TIMEOUT_SECONDS：缺省 60 秒、逐键读 env 面、0 拒绝（0 会退回引擎默认超时）。"""
+    monkeypatch.delenv("SEEKDB_ANALYZE_QUERY_TIMEOUT_SECONDS", raising=False)
+    cfg = SeekDBSettings(env_file=None)
+    assert cfg.analyze_query_timeout_seconds == 60.0
+    assert SeekDBSettings.model_fields["analyze_query_timeout_seconds"].default == 60.0
+
+    monkeypatch.setenv("SEEKDB_ANALYZE_QUERY_TIMEOUT_SECONDS", "45")
+    assert SeekDBSettings(env_file=None).analyze_query_timeout_seconds == 45.0
+
+    with pytest.raises(ValidationError):
+        SeekDBSettings(env_file=None, analyze_query_timeout_seconds=0)
+
+
+async def test_the_two_keys_are_registered_and_claimed() -> None:
+    """备份保留与统计超时两键在模板与生成的文档分节表都携带声明默认值（登记面闭合）。"""
+    from generate_examples_env import render_env_sections_markdown
+
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    backend_dir = Path(__file__).resolve().parents[3]
+    declared = {
+        "SERVER_CONFIG_BACKUP_KEEP": "10",
+        "SEEKDB_ANALYZE_QUERY_TIMEOUT_SECONDS": "60.0",
+    }
+    fields = {f.key: f.default for f in parse_env_template(backend_dir / ".env.example")}
+    template_text = (backend_dir / ".env.example").read_text(encoding="utf-8")
+    docs_table = render_env_sections_markdown()
+    for key, default in declared.items():
+        assert fields.get(key) == default, f"{key} 模板值不是声明默认值"
+        assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
+        assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
+
+
 async def test_scheduler_wait_below_tick_plus_drain_is_refused() -> None:
     """聚合期跨值校验：调度器停机等待短于 tick + 排水之和拒绝（缺省 10 ≥ 1 + 5 通过；只差浮点误差的相等通过）。"""
     with pytest.raises(ValidationError) as exc_info:

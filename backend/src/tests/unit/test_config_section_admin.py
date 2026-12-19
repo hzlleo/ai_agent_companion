@@ -24,11 +24,13 @@ import pytest
 import yaml
 from pydantic import BaseModel, Field
 
+from packages.harness.config import models as config_models
+from packages.harness.config.models import ServerConfig
 from packages.harness.config.section_admin import (
-    DEFAULT_BACKUP_KEEP,
     ConfigSectionAdmin,
     _read_raw_yaml_blocking,
 )
+from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 # ---------------------------------------------------------------------------
@@ -71,12 +73,13 @@ class ToySectionAdmin(ConfigSectionAdmin[ToySection]):
     整体换血运行时。
     """
 
-    def __init__(self, default_yaml_path: Path, *, backup_keep: int = DEFAULT_BACKUP_KEEP) -> None:
+    def __init__(self, default_yaml_path: Path, *, backup_keep: int | None = None) -> None:
         """初始化玩具节管理面。
 
         Args:
             default_yaml_path: 默认持久化目标（``_resolve_yaml_path`` 返回值）。
-            backup_keep: 备份保留份数（轮换上限）。
+            backup_keep: 备份保留份数覆盖（None = 持久化时读
+                ``SERVER_CONFIG_BACKUP_KEEP``）。
         """
         super().__init__(backup_keep=backup_keep)
         #: 运行时节真源（重建 / 回滚的目标树）。
@@ -408,6 +411,58 @@ async def test_backup_rotation_keeps_configured_keep(tmp_path: Path) -> None:
         )
     backups = list(tmp_path.glob("config.yaml.bak-*"))
     assert len(backups) == keep
+
+
+async def test_an_administrator_without_an_override_keeps_the_settings_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无覆盖的管理面持久化时读取 SERVER_CONFIG_BACKUP_KEEP（单例 3 → 5 次持久化保留 3 份）。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(server=ServerConfig(config_backup_keep=3)),
+        raising=False,
+    )
+    yaml_path = tmp_path / "config.yaml"
+    _seed_yaml(yaml_path, entries=[])
+    admin = ToySectionAdmin(yaml_path)
+
+    for index in range(5):
+        await admin.mutate_section(
+            ToySection(entries=[ToyEntry(name=f"kept-{index}", endpoint="http://127.0.0.1:1")]),
+            yaml_path=yaml_path,
+        )
+    backups = list(tmp_path.glob("config.yaml.bak-*"))
+    assert len(backups) == 3
+
+
+async def test_an_override_wins_over_the_settings_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """构造期覆盖优先于 SERVER_CONFIG_BACKUP_KEEP（单例 3、覆盖 4 → 6 次持久化保留 4 份）。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(server=ServerConfig(config_backup_keep=3)),
+        raising=False,
+    )
+    yaml_path = tmp_path / "config.yaml"
+    _seed_yaml(yaml_path, entries=[])
+    admin = ToySectionAdmin(yaml_path, backup_keep=4)
+
+    for index in range(6):
+        await admin.mutate_section(
+            ToySection(entries=[ToyEntry(name=f"won-{index}", endpoint="http://127.0.0.1:1")]),
+            yaml_path=yaml_path,
+        )
+    backups = list(tmp_path.glob("config.yaml.bak-*"))
+    assert len(backups) == 4
+
+
+async def test_an_override_of_zero_is_refused(tmp_path: Path) -> None:
+    """低于 1 的覆盖构造期拒绝（0 会让轮换保留全部备份）并点名 SERVER_CONFIG_BACKUP_KEEP。"""
+    with pytest.raises(ValueError, match="SERVER_CONFIG_BACKUP_KEEP"):
+        ToySectionAdmin(tmp_path / "config.yaml", backup_keep=0)
 
 
 # ---------------------------------------------------------------------------

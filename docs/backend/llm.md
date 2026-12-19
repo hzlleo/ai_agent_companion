@@ -817,7 +817,7 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
     ↓ 原子持久化：写前整文件备份 config.yaml.bak-<epoch-ms>（shutil.copy2）
     │             → 临时文件 config.yaml.tmp-<epoch-ms> 写入 + flush + fsync
     │             → os.replace 原子换名（崩溃安全：config.yaml 恒为完整旧版或完整新版）
-    │             → 备份轮换（保留最新 10 份 REGISTRY_BACKUP_KEEP，更旧清理）
+    │             → 备份轮换（保留最新 SERVER_CONFIG_BACKUP_KEEP 份，缺省 10，更旧清理）
     ↓ 热重建：load_config_yaml(path) 重读磁盘——证明落盘内容可加载，
     │         并整体换血运行时（runtime_llm_config + 解析器索引 + 回退链记录）
     ↓ 重建失败 → apply_llm_config_to_runtime(写前快照) 回滚内存注册表
@@ -841,7 +841,7 @@ config.yaml 是 LLM 注册表**唯一真源**：`/api/v1/models` 管理面对注
 
 ### 测试与门禁（注册表管理面）
 
-- 测试位置：`src/tests/unit/test_models_api.py`（ASGI + 处理器直调契约面）：脱敏 / 解析状态 / 创建→落盘→热重建 round-trip / 部分更新（含 concurrency 显式 null 重置）/ 删除守卫与两步解绑流 / 唯一名 409 / 非法 base_url·未知字段·未知角色 400 / 原子写失败不留临时文件 / 重建失败内存回滚（注入仅首次失败的解析器）/ 备份生成与轮换（11+ 次持久化后保留 10 份）/ 不可解析既有文件拒绝覆写 / 写路径追踪访问器；
+- 测试位置：`src/tests/unit/test_models_api.py`（ASGI + 处理器直调契约面）：脱敏 / 解析状态 / 创建→落盘→热重建 round-trip / 部分更新（含 concurrency 显式 null 重置）/ 删除守卫与两步解绑流 / 唯一名 409 / 非法 base_url·未知字段·未知角色 400 / 原子写失败不留临时文件 / 重建失败内存回滚（注入仅首次失败的解析器）/ 备份生成与轮换（11+ 次持久化后保留 SERVER_CONFIG_BACKUP_KEEP 份，缺省 10）/ 不可解析既有文件拒绝覆写 / 写路径追踪访问器；
 - 密钥防泄漏断言：测试注入真实密钥环境变量值，断言该值永不出现于任何响应面；
 - 覆盖率（`pixi run coverage-gates` 实测）：harness/config 组 97.3%（含 registry_admin.py / registry_admin_dtos.py 新文件）；app/api 组 96.5%。
 

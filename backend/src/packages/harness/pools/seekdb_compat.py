@@ -70,6 +70,8 @@ class SeekDbResolvedConfig(NamedTuple):
         pool_max: 连接池连接上限。
         analyze_row_threshold: 写路径累计变更行触发索引统计刷新的阈值
             （0 = 仅启动刷新）。
+        analyze_query_timeout_seconds: 统计刷新抬升的会话语句超时秒数
+            （与捕获值取大后生效；下限 1——0 会让抬升退化回引擎默认）。
     """
 
     host: str
@@ -81,6 +83,7 @@ class SeekDbResolvedConfig(NamedTuple):
     pool_min: int
     pool_max: int
     analyze_row_threshold: int
+    analyze_query_timeout_seconds: float
 
 
 def resolve_seekdb_config(settings: Settings) -> SeekDbResolvedConfig:
@@ -128,6 +131,7 @@ def resolve_seekdb_config(settings: Settings) -> SeekDbResolvedConfig:
         pool_min=seekdb.pool_min,
         pool_max=seekdb.pool_max,
         analyze_row_threshold=seekdb.analyze_row_threshold,
+        analyze_query_timeout_seconds=seekdb.analyze_query_timeout_seconds,
     )
 
 

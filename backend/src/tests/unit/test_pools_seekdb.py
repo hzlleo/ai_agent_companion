@@ -330,6 +330,14 @@ async def test_build_memory_store_maps_analyze_threshold() -> None:
     await store.close()
 
 
+async def test_build_memory_store_maps_the_analyze_timeout() -> None:
+    """存储装配：语句超时经 SeekDBStoreConfig 映射到存储实例（45 秒透传）。"""
+    store = build_memory_store(_settings(enabled=True, analyze_query_timeout_seconds=45))
+    assert isinstance(store, SeekDBStore)
+    assert store._config.analyze_query_timeout_seconds == 45.0
+    await store.close()
+
+
 async def test_resolve_seekdb_config_carries_analyze_threshold() -> None:
     """单栈解析：统计刷新阈值随连接目标一并解析（默认与显式值）。"""
     default = seekdb_compat.resolve_seekdb_config(_settings(enabled=True))
@@ -338,6 +346,16 @@ async def test_resolve_seekdb_config_carries_analyze_threshold() -> None:
         _settings(enabled=True, analyze_row_threshold=4000)
     )
     assert explicit.analyze_row_threshold == 4000
+
+
+async def test_resolve_seekdb_config_carries_the_analyze_timeout() -> None:
+    """单栈解析：语句超时随连接目标一并解析（默认与显式值）。"""
+    default = seekdb_compat.resolve_seekdb_config(_settings(enabled=True))
+    assert default.analyze_query_timeout_seconds == 60.0
+    explicit = seekdb_compat.resolve_seekdb_config(
+        _settings(enabled=True, analyze_query_timeout_seconds=45)
+    )
+    assert explicit.analyze_query_timeout_seconds == 45.0
 
 
 async def test_seekdb_single_stack_invariant_rejects_split_instance() -> None:

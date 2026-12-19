@@ -223,6 +223,9 @@ class ServerConfig(BaseSettings):
         shutdown_background_drain_timeout_seconds: 全局后台任务 drain 等待
             秒数（fire-and-forget 在途任务的宽限期——先于池关闭执行；超时
             cancel 兜底；0 = 不等待）。
+        config_backup_keep: config.yaml 备份轮换保留份数（配置节管理面
+            写路径共用——超出即清理最旧备份；下限 1，0 会让轮换变成保留
+            全部备份的空操作）。
     """
 
     host: str = Field(default="127.0.0.1", description="服务监听地址")
@@ -274,6 +277,14 @@ class ServerConfig(BaseSettings):
         description=(
             "全局后台任务 drain 等待秒数（fire-and-forget 在途任务的宽限期"
             "——先于池关闭执行；0 = 不等待）"
+        ),
+    )
+    config_backup_keep: int = Field(
+        default=10,
+        ge=1,
+        description=(
+            "config.yaml 备份轮换保留份数（配置节管理面写路径共用——"
+            "超出即清理最旧备份；0 会让轮换保留全部备份，下限 1）"
         ),
     )
 
@@ -707,6 +718,9 @@ class SeekDBSettings(BaseSettings):
         pool_max: 连接池连接上限（不得小于 pool_min）。
         analyze_row_threshold: 写路径累计变更行触发索引统计刷新的阈值
             （0 = 仅启动刷新，写路径不触发；允许区间 0 或 1000 及以上）。
+        analyze_query_timeout_seconds: 统计刷新抬升的会话语句超时秒数
+            （与捕获值取大后生效；下限 1——0 会让抬升退化回引擎默认 10 秒，
+            较大表的 ANALYZE 被中断）。
     """
 
     enabled: bool = Field(
@@ -734,6 +748,14 @@ class SeekDBSettings(BaseSettings):
         ge=0,
         le=10_000_000,
         description="写路径累计变更行触发索引统计刷新的阈值（0 = 仅启动刷新）",
+    )
+    analyze_query_timeout_seconds: float = Field(
+        default=60.0,
+        ge=1,
+        description=(
+            "统计刷新抬升的会话语句超时秒数（与捕获值取大后生效——"
+            "0 会退化回引擎默认 10 秒并中断较大表的 ANALYZE，下限 1）"
+        ),
     )
 
     model_config = SettingsConfigDict(

@@ -9,8 +9,8 @@
 | `models.py` | 配置树 Model Classes（env 面五分节 + Settings 聚合器 + LlmConfig / MultimodalFallbackConfig / SearchConfig / ExtensionsConfig） | `Settings` / `settings` / `LlmConfig` / `SearchConfig` |
 | `settings.py` | 全局单例访问面 + 隔离构造助手 | `settings` / `build_isolated_settings` |
 | `loader.py` | config.yaml + extensions_config.json 运行时加载（分层加载 + 重载回调） | `load_all_config` / `register_reload_callback` |
-| `section_admin.py` | 配置节管理基座（写锁串行化 / 原子持久化 + 备份轮换 / 热重建 + 失败回滚——节无关共享机械） | `ConfigSectionAdmin` / `DEFAULT_BACKUP_KEEP` |
-| `registry_admin.py` | LLM 注册表管理服务（基座的 llm 段子类：条目 CRUD + 角色绑定守卫 + 脱敏读取） | `RegistryAdminService` / `REGISTRY_BACKUP_KEEP` |
+| `section_admin.py` | 配置节管理基座（写锁串行化 / 原子持久化 + 备份轮换 / 热重建 + 失败回滚——节无关共享机械） | `ConfigSectionAdmin` |
+| `registry_admin.py` | LLM 注册表管理服务（基座的 llm 段子类：条目 CRUD + 角色绑定守卫 + 脱敏读取） | `RegistryAdminService` |
 | `registry_admin_dtos.py` | 注册表管理传输契约（创建 / 更新 / 脱敏 / 状态 / 角色绑定行 DTO） | `ModelEntryCreateDTO` / `RegistryStateDTO` |
 | `search_registry.py` | 搜索 provider 注册表管理服务（基座的 search 段子类：provider CRUD + 唯一 provider 守卫 + 脱敏 + 运行时真源三件套） | `SearchRegistryAdminService` / `runtime_search_config` / `load_search_config` |
 | `model_entry.py` | 模型注册表条目 + 角色枚举 + 密钥解析 | `LlmModelEntry` / `ModelRole` / `parse_model_entry` / `resolve_api_key` |
@@ -43,13 +43,13 @@ env 面与 yaml 面职责分离：基础设施参数（连接 / 端点 / 池）�
 
 | 分节 | env 前缀 | 字段（默认值） |
 |---|---|---|
-| SERVER — Web 服务配置 | `SERVER_` | `SERVER_HOST`(127.0.0.1) · `SERVER_PORT`(8000) · `SERVER_WORKERS`(1) · `SERVER_ADMIN_TOKEN_ENV`(ADMIN_AUTH_TOKEN) · `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`(3.0) · `SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`(5.0) · `SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`(10.0) · `SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS`(10.0) |
+| SERVER — Web 服务配置 | `SERVER_` | `SERVER_HOST`(127.0.0.1) · `SERVER_PORT`(8000) · `SERVER_WORKERS`(1) · `SERVER_ADMIN_TOKEN_ENV`(ADMIN_AUTH_TOKEN) · `SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`(3.0) · `SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS`(5.0) · `SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS`(10.0) · `SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS`(10.0) · `SERVER_CONFIG_BACKUP_KEEP`(10) |
 | DATABASE — 数据库连接配置（SeekDB 权威存储（MySQL 协议，aiomysql 驱动） / SQLite 测试） | `DATABASE_` | `DATABASE_TYPE`(mysql) · `DATABASE_HOST`(127.0.0.1) · `DATABASE_PORT`(2881) · `DATABASE_NAME`(ai_agent_companion) · `DATABASE_USER`(root) · `DATABASE_PASSWORD`(空) · `DATABASE_POOL_SIZE`(10) · `DATABASE_MAX_OVERFLOW`(20) · `DATABASE_POOL_RECYCLE`(3600) · `DATABASE_POOL_PRE_PING`(true) |
 | LOG — 日志配置（三 sink：console + 文本 + JSON） | `LOG_` | `LOG_LEVEL`(INFO) · `LOG_FILE`(logs/app.log) · `LOG_JSON_FILE`(logs/app.json.log) · `LOG_ROTATION`(1 day) · `LOG_RETENTION`(30 days) · `LOG_MODULE_LEVELS`(空) · `LOG_TEXT_FORMAT`(空) · `LOG_COLORIZE_CONSOLE`(true) · `LOG_DIAGNOSE_EXCEPTIONS`(false) |
 | POOLS — 共享池配置（线程池 / HTTP 池 / LLM 信号量 / 熔断） | `POOLS_` | `POOLS_THREAD_POOL_SIZE`(8) · `POOLS_HTTP_MAX_CONNECTIONS`(100) · `POOLS_HTTP_MAX_KEEPALIVE_CONNECTIONS`(20) · `POOLS_HTTP_CONNECT_TIMEOUT_SECONDS`(5.0) · `POOLS_HTTP_TIMEOUT_SECONDS`(30.0) · `POOLS_LLM_SEMAPHORE_LIMIT`(5) · `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`(120) · `POOLS_CB_FAIL_MAX`(5) · `POOLS_CB_RESET_TIMEOUT_SECONDS`(60) |
 | LLM — 默认端点 env 面（模型注册表经 config.yaml 配置） | `LLM_` | `LLM_BASE_URL`(空) · `LLM_API_KEY`(空) · `LLM_MODEL`(空) · `LLM_MAX_CONTEXT_LENGTH`(空) · `LLM_MAX_INPUT_TOKENS`(空) · `LLM_MAX_OUTPUT_TOKENS`(空) · `LLM_TOP_LOGPROBS`(20) · `LLM_PROMPT_LOGPROBS`(20) · `LLM_DAILY_BUDGET_GLOBAL`(0) · `LLM_DAILY_BUDGET_PERSONA`(0) · `LLM_RETRY_ATTEMPTS`(3) · `LLM_RETRY_WAIT_SECONDS`(0.5) · `LLM_RETRY_AFTER_MAX_SECONDS`(30.0) |
 | LLM.INTIMATE — 亲密回复独立通道（默认关闭；base_url / api_key / model 与三个能力字段 max_context_length / max_input_tokens / max_output_tokens 六项齐全且开关开启才生效） | `LLM_INTIMATE_` | `LLM_INTIMATE_ENABLED`(false) · `LLM_INTIMATE_BASE_URL`(空) · `LLM_INTIMATE_API_KEY`(空) · `LLM_INTIMATE_MODEL`(空) · `LLM_INTIMATE_TEMPERATURE`(空) · `LLM_INTIMATE_MIN_INTIMACY_LEVEL`(2) · `LLM_INTIMATE_MAX_CONTEXT_LENGTH`(空) · `LLM_INTIMATE_MAX_INPUT_TOKENS`(空) · `LLM_INTIMATE_MAX_OUTPUT_TOKENS`(空) |
-| SEEKDB — 检索池配置（单栈：留空字段继承权威库；enabled=False 走 SQLite 回退） | `SEEKDB_` | `SEEKDB_ENABLED`(false) · `SEEKDB_HOST`(空) · `SEEKDB_PORT`(空) · `SEEKDB_USER`(空) · `SEEKDB_PASSWORD_ENV`(空) · `SEEKDB_DATABASE`(ai_agent_companion_search) · `SEEKDB_VECTOR_DIM`(1024) · `SEEKDB_POOL_MIN`(1) · `SEEKDB_POOL_MAX`(4) · `SEEKDB_ANALYZE_ROW_THRESHOLD`(10000) |
+| SEEKDB — 检索池配置（单栈：留空字段继承权威库；enabled=False 走 SQLite 回退） | `SEEKDB_` | `SEEKDB_ENABLED`(false) · `SEEKDB_HOST`(空) · `SEEKDB_PORT`(空) · `SEEKDB_USER`(空) · `SEEKDB_PASSWORD_ENV`(空) · `SEEKDB_DATABASE`(ai_agent_companion_search) · `SEEKDB_VECTOR_DIM`(1024) · `SEEKDB_POOL_MIN`(1) · `SEEKDB_POOL_MAX`(4) · `SEEKDB_ANALYZE_ROW_THRESHOLD`(10000) · `SEEKDB_ANALYZE_QUERY_TIMEOUT_SECONDS`(60.0) |
 | CHANNELS.COMMON — 通道公共容量配置（各通道按自身机制共用：去重窗 / 入站队列 / worker / 观测间隔 / 重定向跳数 / 附件字节帽） | `CHANNEL_` | `CHANNEL_DEDUP_WINDOW_SIZE`(1024) · `CHANNEL_INBOUND_QUEUE_SIZE`(64) · `CHANNEL_INBOUND_WORKER_COUNT`(2) · `CHANNEL_STATS_INTERVAL_MS`(60000) · `CHANNEL_MEDIA_MAX_REDIRECTS`(3) · `CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`(8388608) |
 | CHANNELS.TELEGRAM — Telegram 通道配置（机器人令牌经 TELEGRAM_BOT_TOKEN 间接） | `TELEGRAM_` | `TELEGRAM_ENABLED`(false) · `TELEGRAM_BOT_TOKEN_ENV`(TELEGRAM_BOT_TOKEN) · `TELEGRAM_API_BASE`(https://api.telegram.org) · `TELEGRAM_POLL_TIMEOUT_SECONDS`(25) · `TELEGRAM_OWNER_CHAT_ID`(空) · `TELEGRAM_BACKOFF_BASE_SECONDS`(1.0) · `TELEGRAM_BACKOFF_MAX_SECONDS`(60.0) · `TELEGRAM_RETRY_AFTER_MIN_SECONDS`(1.0) · `TELEGRAM_RETRY_AFTER_MAX_SECONDS`(30.0) · `TELEGRAM_STATE_DIR`(data/channels) |
 | CHANNELS.QQ — QQ 通道配置（NapCat OneBot v11；令牌经 QQ_ACCESS_TOKEN / QQ_WEBHOOK_TOKEN 间接） | `QQ_` | `QQ_ENABLED`(false) · `QQ_HTTP_API_BASE_URL`(http://127.0.0.1:3000) · `QQ_ACCESS_TOKEN_ENV`(QQ_ACCESS_TOKEN) · `QQ_WEBHOOK_TOKEN_ENV`(QQ_WEBHOOK_TOKEN) · `QQ_REQUEST_TIMEOUT_SECONDS`(15.0) · `QQ_MAX_BODY_BYTES`(8388608) |
@@ -312,7 +312,7 @@ config.yaml 结构化配置节**写路径的共享抽象基建**：从 LLM 注�
 | 机械 | 语义 |
 |---|---|
 | 写串行化 | `asyncio.Lock` 串行化全部突变——单事件循环内「校验→持久化→重建」为原子窗口，杜绝并发写相互覆盖丢失条目 |
-| 原子持久化 | 写前整文件备份 `.bak-<epoch-ms>` → 临时文件写入 + flush + fsync → `os.replace` 原子换名 → 备份轮换（保留最新 `backup_keep` 份）；任一步失败清理临时文件，原文件不变（崩溃窗口内 config.yaml 恒为完整旧版或完整新版） |
+| 原子持久化 | 写前整文件备份 `.bak-<epoch-ms>` → 临时文件写入 + flush + fsync → `os.replace` 原子换名 → 备份轮换（保留最新 `SERVER_CONFIG_BACKUP_KEEP` 份——构造期 `backup_keep` 覆盖优先）；任一步失败清理临时文件，原文件不变（崩溃窗口内 config.yaml 恒为完整旧版或完整新版） |
 | 重建 + 回滚编排 | 持久化成功后经重建钩子重读磁盘（证明落盘可加载并整体换血运行时）；重建失败 → 经设置钩子把写前快照恢复到运行时（仅回滚内存——磁盘保留新内容与 `.bak` 写前备份供人工恢复） |
 | 阻塞 I/O 下沉 | 文件读写 / 备份 / 换名全部经 `run_blocking_ops`（core 共享线程池） |
 
@@ -340,7 +340,7 @@ config.yaml 结构化配置节**写路径的共享抽象基建**：从 LLM 注�
 校验（节级钩子 _validate_section；条目级校验在子类突变方法锁窗口内先行）
     ↓ 快照当前节（model_copy(deep=True)——回滚源）
     ↓ 原子持久化（写前备份 .bak-<epoch-ms> → 临时文件 + fsync
-    │             → os.replace 原子换名 → 备份轮换保留 backup_keep 份）
+    │             → os.replace 原子换名 → 备份轮换保留 SERVER_CONFIG_BACKUP_KEEP 份）
     ↓ 热重建（_rebuild_from_disk 重读磁盘——证明落盘内容可加载，
     │         并整体换血运行时）
     ↓ 重建失败 → _apply_section_to_runtime(写前快照) 回滚内存

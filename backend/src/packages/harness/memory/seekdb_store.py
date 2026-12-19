@@ -37,7 +37,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Sequence
-from typing import Any, Final
+from typing import Any
 
 from loguru import logger
 
@@ -74,11 +74,6 @@ __all__ = ["SeekDBStore"]
 
 #: 驱动异常基类（模块加载期解析——纯 import 零连接副作用）。
 _ERROR_BASE: type[Exception] = seekdb_error_base()
-
-#: 统计刷新时抬升的会话语句超时（微秒）。引擎默认 10 秒，较大表的
-#: ``ANALYZE`` 会被中断；该值是单条语句的安全阀而非运维旋钮，语句结束后
-#: 按捕获到的原值恢复。
-_ANALYZE_QUERY_TIMEOUT_US: Final[int] = 60_000_000
 
 
 def _result_from_row(row: dict[str, Any]) -> MemorySearchResultDTO:
@@ -164,7 +159,8 @@ class SeekDBStore:
 
         Args:
             config: 存储装配配置（host / port / 密码变量名 / vector_dim /
-                池边界 / 统计刷新阈值）。
+                池边界 / 统计刷新阈值 / 统计刷新语句超时秒数
+                ``analyze_query_timeout_seconds``）。
             pool: 已就绪的 aiomysql 池（None = 惰性自建——按配置创建，
                 close 归本存储）。
             background_manager: 全局后台任务管理器（None = 统计刷新任务由
@@ -470,6 +466,10 @@ class SeekDBStore:
         """
         pool = await self._require_pool()
         operation = "analyze"
+        # 抬升目标（微秒）在序列开始前换算一次：会话语句超时秒数 × 1e6，
+        # 与捕获值取大后经 SET SESSION 生效（缺省 60 秒——较大表的
+        # ANALYZE 会被引擎默认 10 秒中断）。
+        raised_us = int(self._config.analyze_query_timeout_seconds * 1_000_000)
         try:
             async with pool.acquire() as conn, conn.cursor() as cur:
                 captured: int | None = None
@@ -478,9 +478,7 @@ class SeekDBStore:
                     await cur.execute(build_query_timeout_read_sql())
                     rows = await cur.fetchall()
                     read_value = (
-                        int(rows[0][0])
-                        if rows and rows[0][0] is not None
-                        else _ANALYZE_QUERY_TIMEOUT_US
+                        int(rows[0][0]) if rows and rows[0][0] is not None else raised_us
                     )
                     if read_value < 1:
                         conn.close()
@@ -490,9 +488,7 @@ class SeekDBStore:
                         )
                     captured = read_value
                     await cur.execute(
-                        build_set_query_timeout_sql(
-                            max(captured, _ANALYZE_QUERY_TIMEOUT_US)
-                        )
+                        build_set_query_timeout_sql(max(captured, raised_us))
                     )
                     await cur.execute(build_analyze_sql())
                     await cur.fetchall()

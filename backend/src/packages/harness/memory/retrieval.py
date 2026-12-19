@@ -693,6 +693,7 @@ def build_memory_store(settings: Settings) -> MemoryStore:
         pool_min=resolved.pool_min,
         pool_max=resolved.pool_max,
         analyze_row_threshold=resolved.analyze_row_threshold,
+        analyze_query_timeout_seconds=resolved.analyze_query_timeout_seconds,
     )
     manager = get_pool_manager()
     if manager is not None and manager.started and manager.seekdb_pool is not None:
