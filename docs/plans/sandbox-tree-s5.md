@@ -1,0 +1,78 @@
+# 审计 S5：沙盒树 9 键转沙盒自有环境变量——任务书
+
+**状态。** 已写出，未实现。修前实测于 `a08b4de`（`/tmp/opencode/s5-probe/probe_pre.log`——按树用该树自己的解释器跑）；钉点由一次调研取齐（`/tmp/opencode/s5-probe/pins.md`），本书的每一处行号引用在入册前由核对脚本对树核过。
+
+**一片一句话。** 裁决表把三棵源码隔离的沙盒树里的九个量判为甲案：转成各树自己的环境变量（compose 透传），计时类保持代码常量。今天九个都是模块常量；三棵树都没有设置类、各有一个读自有环境变量的先例。本片把九个常量换成带缺省与正整数校验的环境变量读取函数，按每棵树自己的先例落形；compose 以 `${VAR:-缺省}` 透传；每一处写着这些数字的源码串、文档与后端的镜像描述点名键与缺省。
+
+## 1. 修前实测（`a08b4de`）
+
+**1.1 口径。** 裁决 `docs/plans/hardcoded-limits-verdicts.md:17`：「沙盒三棵树……的内部数值——台账硬约束 17 要求源码完全隔离，只能走沙盒自有 env（compose 透传）。甲：只转「进模型上下文的量」与资源上限（http_fetch 正文帽、B 站响应与结果帽、截图宽 / 高 / 字节帽、标签页帽、agent 请求体帽、HTTP 头帽，共 9 个），计时类保持代码常量」。九行裁决：`:753`（正文帽）、`:758`（响应帽）、`:759`（结果帽）、`:777`（标签页帽）、`:780`（截图宽）、`:781`（截图高）、`:782`（截图字节）、`:802`（agent 请求体）、`:809`（HTTP 头）；`:955` 记着截图帽与看图上限的关系。
+
+**1.2 工具沙盒树（三个）。** `http_fetch.py:74-75`——`#: 响应正文截断上限（字节）。` 与 `_MAX_BODY_BYTES: int = 8192`；读者在抓取里 `:389-392`（`response.read(_MAX_BODY_BYTES + 1)`、比较、切片）；写着数字的串：模块文档串 `:19`（「8192」）、函数文档串 `:356`（「8KB」）、工具描述 `:460`（「8KB」）。该模块已有的环境变量先例：`_allowlist_from_env` 在 `:421`，文档串 `:422` 写明「每次调用现读」，读法 `:427`。`bili_tools.py:185-186`——`_MAX_RESPONSE_BYTES: int = 512 * 1024`，读者 `:623`（`response.read(_MAX_RESPONSE_BYTES)`），没有任何源码串或文档写着这个数；`:188-189`——`_MAX_RESULT_BYTES: int = 16384`，读者 `:835`（裁剪循环的比较），写着数字的串 `:51`、`:821`、`:1110`（都是「16KB」）；该模块的先例：cookie `:596`、允许清单 `:1276-1284`。树内读整数并校验的先例是端口的解析：`tool-sandbox-agent/server.py:104`（`resolve_bind_address`），`:112` 读、`:114` 抛 `RuntimeError`（「必须是整数端口号」）；token 的启动期拒绝在 `:132`。测试种子 `tool-sandbox-agent/src/tests/conftest.py:18`。
+
+**1.3 浏览器 sidecar（四个）。** `browser.py:180-181`——`_MAX_TABS: int = 4`；读者：弹出页上限 `:623`（直接用模块常量）、会话构造器的缺省 `:738`（`max_tabs: int = _MAX_TABS,`——**导入期求值**）、文档串 `:746`（「默认 4」）、赋值 `:751`、开页检查 `:791-792`（消息带生效值）；构造点 `:929`（不传 `max_tabs`）。`browser.py:189-190`——`_MAX_SCREENSHOT_WIDTH: int = 1920`；`:192-193`——`_MAX_SCREENSHOT_HEIGHT: int = 4096`；`:195-196`——`_MAX_SCREENSHOT_BYTES: int = 6 * 1024 * 1024`；读者 `:1062-1063`（两个 `min`）、`:1067`（比较）、`:1069`（消息带生效值）；模块文档串 `:32` 写着三个数。该树的先例最成形：环境变量名常量 `:157`、`:160`，缺省 `:170`，导航超时的读取函数 `_nav_timeout_ms_from_env` 在 `:1205`，读法 `:1215`，非数值抛 `RuntimeError` `:1219`（「必须是秒数」），越界 `:1221`（「超出范围」）；调用点的注入形 `:1009`（`nav_timeout_ms if nav_timeout_ms is not None else _nav_timeout_ms_from_env()`）。常量不在 `__all__`（`:79`）。
+
+**1.4 微信 GUI 沙盒（两个）。** `docker/wechat-gui/src/wechat_gui_poc/wire_models.py:620-621`——`MAX_AGENT_REQUEST_BYTES = 1_048_576`，**在 `__all__` 里**（`:28`，条目 `:44`）；同文件 `:117` 的 `MAX_CONTROL_REQUEST_BYTES` 与本片无关（裁决判保持），改文案时别碰。读者在 `agent.py`：导入 `:78`，比较 `:815-816`（注释 `:811` 写着「1 MiB」）；`agent.py:114-115`——`_MAX_HTTP_HEADER_BYTES: Final[int] = 65_536`，读者 `:836-837`（纯解析函数）、`:927-928`（有界读取）、`:1064`（服务启动时的流上限）。**这棵树的文档六处写着解析是纯函数**：`agent.py:28`（「HTTP 解析为纯函数」）、`:711`（「HTTP/1.1 解析（纯函数）与响应编码」）、`:820-821`（函数与它的文档串）、`wechat-gui/README.md:60`、`:467`、`test_agent.py:372`。该树的先例：token 在启动期解析——环境变量名 `agent.py:112`，`resolve_agent_token` `:685`，可注入的映射 `:699`，启动期调用 `:1098`；没有任何数值环境变量；端口走命令行参数（`docker/wechat-gui/entrypoint.sh:43`）。链路（都在 `agent.py`）：`_parse_head` `:765` ← `parse_http_request` `:820` 与 `_read_request` `:904`（`:920` 的 `LimitOverrunError`）← `_handle_connection` `:1002`（调用 `:1019`）← `start_server` `:1038`（闭包调用 `:1058`）。
+
+**1.5 今天钉着边界的测试。** 工具沙盒：`test_http_fetch.py:234`（超限截断，`:243` 断言 8192）、`:246`（恰好 8192 不截断，`:254`）；`test_bili_tools.py:572`（假响应的 `read` 忽略上限——**响应帽没有任何测试**）、`:1042`（结果帽，`:1072` 断言 `<= 16384`）。sidecar：`test_browser.py:467`（第 5 个弹出页即关）、`:477`（上限内不关）、`:565`（开页上限，`:567` 四页、`:569` 匹配「上限」）、`:864`（文档串「1920x4096」）、`:870-871`、`:873`（裁剪结果）、`:877`（`6 * 1024 * 1024 + 1`）、`:882`（消息「截图体积超上限」）；导航超时的环境变量用例是样板：`:1023`（缺省与覆写）、`:1032`（非法值，`:1036` 的「abc」）；种子 `browser-sidecar/src/tests/conftest.py:19`。微信 GUI：`test_agent.py:401`（导入常量 `+ 1`）、`:404`（413）、`:413`（70_000 字节的头——绝对字面量）、`:416`、`:484`（`:493` 导入常量、`:495` 断言 413）。
+
+**1.6 compose、CI 与各树的门禁。** `docker/docker-compose.yml:98` 起是工具沙盒的环境块：`:100`（token，`${VAR:?}`）、`:102`（允许清单，`${VAR:-}`）；`:130` 起是 sidecar 的：`:132`、`:135`、`:136-137`（**导航超时——`${BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS:-20}`，九个键要照的透传形**）、`:139`。微信 GUI 在 `docker/docker-compose.wechat-gui.yml:48` 起：`:52-53`。三个 Dockerfile 只有 `PYTHONUNBUFFERED`：`tool-sandbox-agent/Dockerfile:34`、`browser-sidecar/Dockerfile:46`、`wechat-gui/Dockerfile:64`。CI 三个 job 跑同一组命令：`.github/workflows/ci.yml:165`（工具沙盒；`:180` 测试、`:183` lint、`:186` 类型、`:191` 构建镜像）、`:201`（sidecar）、`:231`（微信 GUI）；没有任何工作流给三棵树设运行期环境变量。各树的任务同名：`tool-sandbox-agent/pixi.toml:73`（`tests-unit`）、`:82`（`lint`）、`:86`（`typecheck`）；`browser-sidecar/pixi.toml:76`、`:85`、`:89`；`wechat-gui/pixi.toml:77`、`:83`、`:87`；pytest 都是 `asyncio_mode = "auto"`：`tool-sandbox-agent/pyproject.toml:98`、`browser-sidecar/pyproject.toml:99`、`wechat-gui/pyproject.toml:69`；三棵树的测试全部是 `async def`。
+
+**1.7 写着数字的文档。** 工具沙盒：`tool-sandbox-agent/README.md:92`（「8192」）、`:109`（「16KB」）；`docs/backend/tools-sandbox.md:25`、`:57`、`:76`、`:123-124`、`:206`。sidecar：`browser-sidecar/README.md:107`（「1920x4096」「6MiB」）、`:110`（「上限 4」）；`docs/backend/tools-browser.md:57`、`:60`、`:94`（「资源护栏」一句——已经点名了导航超时的键，是九个键要照的写法）。微信 GUI：`wechat-gui/README.md:69`（「413（请求体超过 1 MiB）」）；`docs/backend/channels.md:1300`、`:1418` 只写状态码、不写数字，不改。`docs/backend/config.md:66` 写明「容器侧 BROWSER_SIDECAR_* 键见 compose」——后端的配置面不收这九个键。
+
+**1.8 后端的镜像描述（不改数值的归属，只改说法）。** 后端拿着沙盒工具的描述给模型看，里面写着沙盒的数：`backend/src/packages/harness/tools/sandbox_models.py:250`（「8KB」）、`backend/src/packages/harness/tools/sandbox.py:11`（「8KB」）、`backend/src/packages/harness/tools/browser_models.py:616`（「上限 4」）。后端读不到沙盒的环境变量（隔离），描述里的数只能是缺省；按硬规则 15，说法要点名键。漂移门 `scripts/check_sandbox_dtos_drift.py:117`（类块）、`:148`（常量行）、`:361`（微信 GUI 的七个常量名）比对的是 DTO 类块与路径常量——九个常量与工具描述都不在比对面内。
+
+**1.9 上一片的记录。** `docs/plans/voice-lookat-e.md:27` 写着「the browser sidecar's screenshot cap of 6 MiB」并指着 `browser.py:196`——那是已关账片的记录，行上仍是缺省，不改。
+
+**1.10 裸数陈述——完整清单**（调研取齐、主 Agent 对树核过）。源码：`http_fetch.py:19`、`:74`、`:356`、`:460`；`bili_tools.py:51`、`:185`、`:188`、`:821`、`:1110`；`browser.py:32`、`:180`、`:189`、`:192`、`:195`、`:746`；`docker/wechat-gui/src/wechat_gui_poc/wire_models.py:620`；`agent.py:114`、`:811`。文档：`tool-sandbox-agent/README.md:92`、`:109`；`docs/backend/tools-sandbox.md:25`、`:57`、`:76`、`:123`、`:124`、`:206`；`browser-sidecar/README.md:107`、`:110`；`docs/backend/tools-browser.md:57`、`:60`、`:94`；`wechat-gui/README.md:69`。后端镜像：`backend/src/packages/harness/tools/sandbox_models.py:250`、`backend/src/packages/harness/tools/sandbox.py:11`、`backend/src/packages/harness/tools/browser_models.py:616`。不在清单里、也不改：裁决表与上一片的记录（历史）；`MAX_CONTROL_REQUEST_BYTES`（`docker/wechat-gui/src/wechat_gui_poc/wire_models.py:117`）；计时类十八个常量；三个 Dockerfile、入口脚本、CI、各树的 pixi 与 pyproject。
+
+## 2. 设计
+
+**2.1 九个键。**
+
+| 键 | 树 / 模块 | 缺省 | 校验 |
+|---|---|---|---|
+| `TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES` | 工具沙盒 `http_fetch.py` | 8192 | 正整数 |
+| `TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES` | 工具沙盒 `bili_tools.py` | 512 × 1024 | 正整数 |
+| `TOOL_SANDBOX_BILI_MAX_RESULT_BYTES` | 工具沙盒 `bili_tools.py` | 16384 | 正整数 |
+| `BROWSER_SIDECAR_MAX_TABS` | sidecar `browser.py` | 4 | 正整数 |
+| `BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH` | sidecar `browser.py` | 1920 | 正整数 |
+| `BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT` | sidecar `browser.py` | 4096 | 正整数 |
+| `BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES` | sidecar `browser.py` | 6 × 1024 × 1024 | 正整数 |
+| `WECHAT_GUI_MAX_AGENT_REQUEST_BYTES` | 微信 GUI `agent.py` | 1_048_576 | 正整数 |
+| `WECHAT_GUI_MAX_HTTP_HEADER_BYTES` | 微信 GUI `agent.py` | 65_536 | 正整数 |
+
+缺省等于今天的常量——行为不变。0 被拒：0 字节让每一次抓取都截成空、0 个标签页让任何页面都开不了、0 像素让截图的裁剪为空。**跨树的约束不写成界**：sidecar 的截图字节帽不得高于后端的看图上限 `LOOK_AT_IMAGE_MAX_BYTES`（裁决 `docs/plans/hardcoded-limits-verdicts.md:955`；现 6 MiB < 10 MiB）——两棵树源码隔离，代码里校验不了，写进环境变量名的注释、compose 的注释与 `docs/backend/tools-browser.md` 的「资源护栏」句。
+
+**2.2 每棵树照自己的先例落形。** 三棵树都不引入设置类（没有先例、也不加依赖）。工具沙盒与 sidecar **调用期现读**（它们的允许清单与导航超时就是这样）：每个模块一个私有的小读取函数 `_<量>_from_env() -> int`——读 `os.environ.get(_<量>_ENV, str(_DEFAULT_<量>))`，`int()` 失败或小于 1 抛 `RuntimeError(f"{env} 必须是正整数（字节 / 像素 / 个）")`（照 `_nav_timeout_ms_from_env` 的形：缺省、校验、点名环境变量的中文报错）；环境变量名与缺省各一个模块常量（`_MAX_BODY_BYTES_ENV`、`_DEFAULT_MAX_BODY_BYTES`，等等）。读者改读函数：抓取里三处读一次（一个局部量），`default_bili_fetch` 的读、`_cap_result` 的循环前读一次，`_execute_screenshot` 的三处。**会话构造器的导入期缺省改掉**：`BrowserSession.__init__` 的 `max_tabs: int | None = None`，`None` 在构造期读环境变量（与 `:1009` 的注入形同构），`_on_popup` 改读 `self._max_tabs`。**微信 GUI 在服务启动期解析一次、以必填参数进纯函数**（这棵树的 token 就是启动期解析；六处「纯函数」的说法必须保持为真）：`resolve_max_agent_request_bytes(*, environ: Mapping[str, str] | None = None) -> int` 与 `resolve_max_http_header_bytes(…)`——照 `resolve_agent_token` 的可注入映射形，校验与报错同上；`start_server` 多两个可选覆盖参数（`None` = 启动期解析），解析结果进 `asyncio.start_server` 的 `limit`，并以必填的关键字参数穿过 `_handle_connection` → `_read_request` → `_parse_head`，`parse_http_request` 同样收两个必填参数、保持纯函数。`MAX_AGENT_REQUEST_BYTES` 从 `__all__`、定义与导入里删除；`_MAX_HTTP_HEADER_BYTES` 删除。
+
+**2.3 compose 透传。** 照 `docker/docker-compose.yml:136-137` 的形：每个键一行 `${KEY:-缺省}`，上面一行中文注释写它限什么与缺省；工具沙盒三行加在 `:102` 之后，sidecar 四行加在 `:139` 之后，微信 GUI 两行加在 `docker/docker-compose.wechat-gui.yml:53` 之后。截图字节帽的注释写明它不得高于后端的看图上限。
+
+**2.4 登记面与文档。** 这九个键**不进**后端的六登记面（它们不是后端的键；`docs/backend/config.md:66` 已把容器侧的键指给 compose）。它们的登记面是：compose（带缺省）、该树的 README、后端讲该工具的文档。§1.10 的每一处改为写着缺省与键名的说法——源码串、文档、后端的三个镜像描述（例如「正文按字节截断 8KB」一句改为点名沙盒侧的键与缺省）。工具描述进模型上下文：点名要短。
+
+**2.5 考虑过、不采用。** 给三棵树各建一个 pydantic 设置类——三棵树都没有先例，sidecar 与微信 GUI 树未必带着 `pydantic-settings`，为一个整数读九次引入依赖不值。在导入期读环境变量——改环境变量要重启才生效不说，构造器缺省那一处正是今天的坑。让后端 `Settings` 持有这九个键再透传——违反硬约束 17。把两个微信 GUI 的上限做成 `wire_models` 的常量行——漂移门会把它纳入比对（`:148`、`:361`），而它不是 wire 契约。
+
+**2.6 不变量。** 缺省下行为逐字节不变（既有的字面量测试原样通过）；DTO 类块一个字符不动（漂移门）；`MAX_CONTROL_REQUEST_BYTES` 与计时类不动；三个 Dockerfile、入口脚本、CI 不动；不新增依赖、不新增模块、不新增测试文件。
+
+## 3. 白名单与门禁
+
+**源码**：`http_fetch.py`、`bili_tools.py`、`browser.py`、`agent.py`、`docker/wechat-gui/src/wechat_gui_poc/wire_models.py`。**部署面**：`docker/docker-compose.yml`、`docker/docker-compose.wechat-gui.yml`。**后端的镜像描述**：`backend/src/packages/harness/tools/sandbox_models.py`、`backend/src/packages/harness/tools/sandbox.py`、`backend/src/packages/harness/tools/browser_models.py`。**文档**：`tool-sandbox-agent/README.md`、`browser-sidecar/README.md`、`wechat-gui/README.md`、`docs/backend/tools-sandbox.md`、`docs/backend/tools-browser.md`。**测试**：`test_http_fetch.py`、`test_bili_tools.py`、`test_browser.py`、`test_agent.py`。其余一律不碰。
+
+**门禁**（每棵树自己的，从该树目录跑）：`pixi run tests-unit`、`pixi run lint`、`pixi run typecheck`、`pixi run coverage-gates`（逐模块覆盖率门——新的读取函数必须被新用例覆盖到）。后端（镜像描述改了）：`pixi run lint`、`pixi run typecheck`、`pixi run comment-gates`、`pixi run docs-truth`、`pixi run doc-counts`、`pixi run coverage-gates`；根 `pixi run gates`（含漂移门）。
+
+## 4. 用例与矩阵
+
+**4.1 用例**（每棵树的惯例：全部 `async def`，环境变量经 `monkeypatch.setenv` / `delenv`；微信 GUI 经可注入的映射）。
+
+- 工具沙盒，`test_http_fetch.py`：**T1** 读取函数——未设时 8192；设 100 时 100。**T2** 抓取——帽 100 时 150 字节的正文截成 100 并带截断标记，恰好 100 不截。**T3** 非法值（「abc」「0」「-1」）抛 `RuntimeError` 且消息点名键。`test_bili_tools.py`：**T4** 响应帽——未设时 512 × 1024；设 100 时假响应的 `read` 收到 100。**T5** 非法值。**T6** 结果帽——未设时 16384；设 300 时列表被裁到 300 字节内并带 `truncated`。**T7** 非法值。
+- sidecar，`test_browser.py`：**S1** 会话——不传参、未设时上限 4；设 2 时 2；显式传 3 时压过环境变量。**S2** 帽 2 时第三页被拒、第三个弹出页被关。**S3** 非法值。**S4** 三个截图读取函数——缺省与覆写。**S5** 帽 100 × 200 时裁剪为 (100, 200) 且结果带着这两个数。**S6** 字节帽 1000 时 1001 字节的截图被拒且消息带着 1000。**S7** 非法值（三个键各一次）。
+- 微信 GUI，`test_agent.py`：**G1** 两个解析函数——缺省；映射覆写。**G2** 非法值抛 `RuntimeError` 且点名键。**G3** `start_server` 在环境变量头帽 200 下启动，201 字节的请求头得 413。**G4** 环境变量请求体帽 100 下 `Content-Length: 101` 得 413 且请求体不被读取；显式参数压过环境变量。
+- **改指**：`test_agent.py:401` 与 `:493` 导入的常量改为 `agent.DEFAULT_MAX_AGENT_REQUEST_BYTES + 1`；直接调用 `parse_http_request` / `_parse_head` / `_read_request` 的既有用例传入两个上限。每条改指都要在报告里申报。
+
+**4.2 纪律。** 每条读者用例由实现者自己做变异自检（把读取函数改回字面量、把校验删掉——用例必须红，还原后绿）。测试里不写解释性注释、不写片的编号；不新建测试文件；单元测试里不写 DDL。
+
+**4.3 矩阵**（计划；量到的表在 §6）。每个键两行——读取函数无视环境变量、恒返回缺省；校验放行非法值。另六行：会话构造器保留导入期缺省、抓取用字面量、结果裁剪用字面量、截图用字面量、`start_server` 传字面量而不解析、缺省被改（没有既有字面量测试钉着的三个键）。执行器按树各跑一遍（三棵树三个 pixi 环境）；锚点取交付后的原文。
+
+## 6. 状态
+
+**状态。** 已写出，未实现。修前实测于 `a08b4de`（`/tmp/opencode/s5-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s5-probe/pins.md`），本书引用的每一行在入册前由核对脚本对树核过。
