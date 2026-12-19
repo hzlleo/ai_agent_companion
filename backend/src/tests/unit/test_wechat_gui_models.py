@@ -38,6 +38,7 @@ _WECHAT_GUI_ENV_KEYS = (
     "WECHAT_GUI_CONTACTS_JSON",
     "WECHAT_GUI_VLM_ENTRY",
     "WECHAT_GUI_TITLE_MISMATCH_ACTION",
+    "WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER",
 )
 
 
@@ -55,6 +56,7 @@ async def test_settings_section_maps_env_and_defaults_off() -> None:
     assert gui.contacts == {}
     assert gui.vlm_entry == ""
     assert gui.title_mismatch_action.value == "skip"
+    assert gui.title_mismatch_disable_after == 3
 
 
 async def test_settings_code_defaults_without_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,6 +68,7 @@ async def test_settings_code_defaults_without_env(monkeypatch: pytest.MonkeyPatc
     assert default.sandbox_url == "http://127.0.0.1:8090"
     assert default.max_messages_per_poll == 20
     assert default.contacts == {}
+    assert default.title_mismatch_disable_after == 3
 
 
 async def test_settings_env_override_and_contacts_json(monkeypatch: pytest.MonkeyPatch) -> None:

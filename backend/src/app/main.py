@@ -884,6 +884,8 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             bot_token_env=telegram.bot_token_env,
             api_base=telegram.api_base,
             poll_timeout_seconds=telegram.poll_timeout_seconds,
+            retry_after_min_seconds=telegram.retry_after_min_seconds,
+            retry_after_max_seconds=telegram.retry_after_max_seconds,
         )
         runner = TelegramChannelRunner(
             client=client,
@@ -935,6 +937,7 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             router=router,
             notifications_enabled=sms_forwarder.notifications_enabled,
             owner_numbers=owner_numbers,
+            content_dedup_window_ms=sms_forwarder.content_dedup_window_ms,
             dedup_capacity=common.dedup_window_size,
             inbound_queue_size=common.inbound_queue_size,
             worker_count=common.inbound_worker_count,
@@ -960,6 +963,7 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
             api_version=whatsapp.api_version,
             phone_number_id=whatsapp.phone_number_id,
             access_token=whatsapp.access_token.get_secret_value().strip(),
+            request_timeout_seconds=whatsapp.request_timeout_seconds,
         )
         whatsapp_owner_numbers = parse_whatsapp_owner_numbers(whatsapp.owner_numbers)
         whatsapp_runner = WhatsAppWebhookRunner(
@@ -1135,6 +1139,8 @@ async def _startup_douyin_channel(
         client = DouyinWebClient(
             invoker=sidecar_client,
             chat_url=douyin.chat_url,
+            evaluate_max_chars=douyin.evaluate_max_chars,
+            evaluate_timeout_ms=douyin.evaluate_timeout_ms,
         )
         runner = DouyinChannelRunner(
             client=client,
@@ -1230,6 +1236,7 @@ async def _startup_wechat_gui_channel(
             backoff_max_seconds=wechat_gui.backoff_max_seconds,
             max_messages_per_poll=wechat_gui.max_messages_per_poll,
             title_mismatch_action=wechat_gui.title_mismatch_action,
+            title_mismatch_disable_after=wechat_gui.title_mismatch_disable_after,
             gui_lock=gui_lock,
             window_state=window_state,
         )

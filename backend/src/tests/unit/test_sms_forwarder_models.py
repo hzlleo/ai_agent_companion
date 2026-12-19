@@ -5,7 +5,8 @@
 时间戳秒 / 毫秒 / 非法回落、发送者归一与属主命中、会话键形状、
 通知发送者键按声明 kind 分流（包名形态取原串——点与大小写保留；号码 /
 联系名照旧电话归一；缺 kind 的包名形态按短信处理并每进程告警一次）、
-msgid / 内容去重键、窗口 TTL 与 FIFO 淘汰、直调路径去重与异常隔离。
+msgid / 内容去重键、窗口 TTL 与 FIFO 淘汰、直调路径去重与异常隔离、
+内容去重窗口来自显式入参。
 """
 
 from __future__ import annotations
@@ -21,7 +22,6 @@ from packages.harness.channels.channel_models import (
     InboundMessageModel,
 )
 from packages.harness.channels.sms_forwarder.sms_models import (
-    SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS,
     SmsForwarderDedupWindow,
     SmsForwarderKind,
     build_sms_forwarder_dedup_key,
@@ -34,6 +34,9 @@ from packages.harness.channels.sms_forwarder.sms_models import (
     resolve_sms_forwarder_timestamp_ms,
 )
 from tests.log_capture import capture_log_records
+
+#: 内容去重窗口的显式缺省（与设置类默认值同形——非断言面用例统一显式传值）。
+_WINDOW_MS = 120_000
 
 
 class _Clock:
@@ -95,6 +98,7 @@ async def test_sms_payload_routes_with_normalized_chat_key() -> None:
         _payload(),
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=55_555,
         clock=clock,
     )
     assert parsed is not None
@@ -108,7 +112,7 @@ async def test_sms_payload_routes_with_normalized_chat_key() -> None:
     assert inbound.is_group_chat is False
     assert inbound.is_owner is False
     assert parsed.dedup_key.startswith("content:")
-    assert parsed.dedup_ttl_ms == SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS
+    assert parsed.dedup_ttl_ms == 55_555
 
 
 async def test_msgid_and_seconds_timestamp_are_normalized() -> None:
@@ -122,6 +126,7 @@ async def test_msgid_and_seconds_timestamp_are_normalized() -> None:
         ),
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
         clock=_Clock(),
     )
     assert parsed is not None
@@ -139,6 +144,7 @@ async def test_message_id_alias_variants_are_accepted() -> None:
             _payload(**{key: f"id-{key}"}),
             notifications_enabled=False,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
             clock=_Clock(),
         )
         assert parsed is not None
@@ -154,6 +160,7 @@ async def test_notification_gated_by_flag() -> None:
             payload,
             notifications_enabled=False,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
             clock=clock,
         )
         is None
@@ -162,6 +169,7 @@ async def test_notification_gated_by_flag() -> None:
         payload,
         notifications_enabled=True,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
         clock=clock,
     )
     assert parsed is not None
@@ -178,6 +186,7 @@ async def test_kind_alias_and_unknown_kind() -> None:
             _payload(kind="email"),
             notifications_enabled=True,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
             clock=_Clock(),
         )
         is None
@@ -191,6 +200,7 @@ async def test_missing_fields_have_defaults() -> None:
         {"body": "只有正文"},
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
         clock=clock,
     )
     assert parsed is not None
@@ -206,6 +216,7 @@ async def test_extra_fields_ignored_and_sender_alias() -> None:
         {"sender": "13800138000", "body": "hello", "unknown": {"nested": [1, 2]}},
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
         clock=_Clock(),
     )
     assert parsed is not None
@@ -214,6 +225,7 @@ async def test_extra_fields_ignored_and_sender_alias() -> None:
         {"contact": "妈妈", "body": "回家吃饭"},
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
         clock=_Clock(),
     )
     assert parsed_contact is not None
@@ -226,6 +238,7 @@ async def test_body_priority_and_empty_body_dropped() -> None:
         {"from": "1", "body": "第一", "content": "第二", "message": "第三"},
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
         clock=_Clock(),
     )
     assert parsed is not None
@@ -240,6 +253,7 @@ async def test_body_priority_and_empty_body_dropped() -> None:
                 payload,
                 notifications_enabled=False,
                 owner_numbers=frozenset(),
+                content_dedup_window_ms=_WINDOW_MS,
                 clock=_Clock(),
             )
             is None
@@ -254,6 +268,7 @@ async def test_invalid_timestamp_falls_back_to_server_clock(timestamp: object) -
         _payload(timestamp=timestamp),
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
         clock=clock,
     )
     assert parsed is not None
@@ -284,6 +299,7 @@ async def test_owner_numbers_match_phone_and_contact_name() -> None:
         _payload(),
         notifications_enabled=False,
         owner_numbers=owners,
+        content_dedup_window_ms=_WINDOW_MS,
         clock=_Clock(),
     )
     assert phone_parsed is not None
@@ -292,6 +308,7 @@ async def test_owner_numbers_match_phone_and_contact_name() -> None:
         {"contact": "妈妈", "body": "到家了"},
         notifications_enabled=False,
         owner_numbers=owners,
+        content_dedup_window_ms=_WINDOW_MS,
         clock=_Clock(),
     )
     assert contact_parsed is not None
@@ -300,6 +317,7 @@ async def test_owner_numbers_match_phone_and_contact_name() -> None:
         {"contact": "同事", "body": "开会"},
         notifications_enabled=False,
         owner_numbers=owners,
+        content_dedup_window_ms=_WINDOW_MS,
         clock=_Clock(),
     )
     assert peer_parsed is not None
@@ -327,7 +345,11 @@ async def test_notifications_from_package_names_differing_in_dots_get_their_own_
     first_payload = _payload(kind="notification", content="应用通知")
     first_payload["from"] = "com.example.app"
     first = parse_sms_forwarder_payload(
-        first_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        first_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert first is not None
     assert first.inbound.chat_id == "sms:com.example.app"
@@ -335,7 +357,11 @@ async def test_notifications_from_package_names_differing_in_dots_get_their_own_
     second_payload = _payload(kind="notification", content="应用通知")
     second_payload["from"] = "com.exampleapp"
     second = parse_sms_forwarder_payload(
-        second_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        second_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert second is not None
     assert second.inbound.chat_id == "sms:com.exampleapp"
@@ -347,7 +373,11 @@ async def test_notification_package_name_keeps_its_case() -> None:
     payload = _payload(kind="notification", content="应用通知")
     payload["from"] = "Com.Example.App"
     parsed = parse_sms_forwarder_payload(
-        payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert parsed is not None
     assert parsed.inbound.chat_id == "sms:Com.Example.App"
@@ -357,14 +387,22 @@ async def test_notification_from_a_number_or_a_contact_name_keeps_the_phone_norm
     """通知发送者为号码 / 联系名（非包名形态）时照旧电话归一。"""
     number_payload = _payload(kind="notification", content="应用通知")
     number_parsed = parse_sms_forwarder_payload(
-        number_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        number_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert number_parsed is not None
     assert number_parsed.inbound.chat_id == "sms:13800138000"
     contact_payload = _payload(kind="notification", content="应用通知")
     contact_payload["from"] = "Alice"
     contact_parsed = parse_sms_forwarder_payload(
-        contact_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        contact_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert contact_parsed is not None
     assert contact_parsed.inbound.chat_id == "sms:alice"
@@ -375,14 +413,22 @@ async def test_sms_contact_name_with_dots_keeps_todays_normalization() -> None:
     dotted_payload = _payload(kind="sms", content="短信正文")
     dotted_payload["from"] = "John.Smith"
     dotted = parse_sms_forwarder_payload(
-        dotted_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        dotted_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert dotted is not None
     assert dotted.inbound.chat_id == "sms:johnsmith"
     plain_payload = _payload(kind="sms", content="短信正文")
     plain_payload["from"] = "JohnSmith"
     plain = parse_sms_forwarder_payload(
-        plain_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        plain_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert plain is not None
     assert plain.inbound.chat_id == "sms:johnsmith"
@@ -393,12 +439,20 @@ async def test_notifications_without_msgid_from_two_apps_are_not_deduped_togethe
     first_payload = _payload(kind="notification", msgid="", content="同文通知")
     first_payload["from"] = "com.example.app"
     first = parse_sms_forwarder_payload(
-        first_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        first_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     second_payload = _payload(kind="notification", msgid="", content="同文通知")
     second_payload["from"] = "com.exampleapp"
     second = parse_sms_forwarder_payload(
-        second_payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+        second_payload,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert first is not None
     assert second is not None
@@ -412,7 +466,11 @@ async def test_a_package_name_sender_is_never_an_owner() -> None:
     payload = _payload(kind="notification", content="应用通知")
     payload["from"] = "com.example.app"
     parsed = parse_sms_forwarder_payload(
-        payload, notifications_enabled=True, owner_numbers=owners, clock=_Clock()
+        payload,
+        notifications_enabled=True,
+        owner_numbers=owners,
+        content_dedup_window_ms=_WINDOW_MS,
+        clock=_Clock(),
     )
     assert parsed is not None
     assert parsed.inbound.is_owner is False
@@ -433,19 +491,31 @@ async def test_a_missing_kind_with_a_package_name_sender_warns_once_per_process(
         payload = _payload(kind="")
         payload["from"] = "com.example.app"
         first = parse_sms_forwarder_payload(
-            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+            payload,
+            notifications_enabled=True,
+            owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
+            clock=_Clock(),
         )
         assert first is not None
         assert first.inbound.chat_id == "sms:comexampleapp"
         second = parse_sms_forwarder_payload(
-            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+            payload,
+            notifications_enabled=True,
+            owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
+            clock=_Clock(),
         )
         assert second is not None
         assert second.inbound.chat_id == "sms:comexampleapp"
         assert _package_sender_warnings() == 1
         reset_sms_forwarder_state()
         third = parse_sms_forwarder_payload(
-            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+            payload,
+            notifications_enabled=True,
+            owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
+            clock=_Clock(),
         )
         assert third is not None
         assert third.inbound.chat_id == "sms:comexampleapp"
@@ -459,6 +529,7 @@ async def test_no_warning_without_the_shape_or_with_a_kind() -> None:
             _payload(kind=""),
             notifications_enabled=True,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
             clock=_Clock(),
         )
         assert number_parsed is not None
@@ -468,6 +539,7 @@ async def test_no_warning_without_the_shape_or_with_a_kind() -> None:
             contact_payload,
             notifications_enabled=True,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
             clock=_Clock(),
         )
         assert contact_parsed is not None
@@ -477,6 +549,7 @@ async def test_no_warning_without_the_shape_or_with_a_kind() -> None:
             sms_payload,
             notifications_enabled=True,
             owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
             clock=_Clock(),
         )
         assert sms_parsed is not None
@@ -493,7 +566,11 @@ async def test_a_blank_kind_with_a_package_name_sender_warns_once_per_process() 
         payload = _payload(kind="   ")
         payload["from"] = "com.example.app"
         parsed = parse_sms_forwarder_payload(
-            payload, notifications_enabled=True, owner_numbers=frozenset(), clock=_Clock()
+            payload,
+            notifications_enabled=True,
+            owner_numbers=frozenset(),
+            content_dedup_window_ms=_WINDOW_MS,
+            clock=_Clock(),
         )
         assert parsed is not None
         assert parsed.inbound.chat_id == "sms:comexampleapp"
@@ -547,15 +624,50 @@ async def test_dedup_window_cap_below_one_rejected() -> None:
         SmsForwarderDedupWindow(cap=0)
 
 
+async def test_the_content_dedup_window_comes_from_settings_on_the_direct_path() -> None:
+    """直调路径的内容窗口来自显式入参：0 = 同载荷重投重路由；宽窗口吸收一次。"""
+    zero_router = RecordingRouter()
+    zero_payload = _payload(msgid="", content="窗口零重投")
+    for _ in range(2):
+        await process_sms_forwarder_payload(
+            zero_payload,
+            zero_router,
+            notifications_enabled=False,
+            owner_numbers=frozenset(),
+            content_dedup_window_ms=0,
+        )
+    assert len(zero_router.received) == 2
+
+    wide_router = RecordingRouter()
+    wide_payload = _payload(msgid="", content="宽窗口吸收")
+    for _ in range(2):
+        await process_sms_forwarder_payload(
+            wide_payload,
+            wide_router,
+            notifications_enabled=False,
+            owner_numbers=frozenset(),
+            content_dedup_window_ms=90_000,
+        )
+    assert len(wide_router.received) == 1
+
+
 async def test_direct_path_routes_once_and_dedups() -> None:
     """直调路径：首次路由，重投被去重吸收。"""
     router = RecordingRouter()
     payload = _payload(msgid="direct-1")
     await process_sms_forwarder_payload(
-        payload, router, notifications_enabled=False, owner_numbers=frozenset()
+        payload,
+        router,
+        notifications_enabled=False,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
     )
     await process_sms_forwarder_payload(
-        payload, router, notifications_enabled=False, owner_numbers=frozenset()
+        payload,
+        router,
+        notifications_enabled=False,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
     )
     assert len(router.received) == 1
 
@@ -565,12 +677,20 @@ async def test_direct_path_unroutable_does_not_consume_dedup() -> None:
     router = RecordingRouter()
     payload = _payload(kind="notification", msgid="same-id")
     await process_sms_forwarder_payload(
-        payload, router, notifications_enabled=False, owner_numbers=frozenset()
+        payload,
+        router,
+        notifications_enabled=False,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
     )
     assert router.received == []
     routable = _payload(kind="SMS", msgid="same-id")
     await process_sms_forwarder_payload(
-        routable, router, notifications_enabled=True, owner_numbers=frozenset()
+        routable,
+        router,
+        notifications_enabled=True,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
     )
     assert len(router.received) == 1
 
@@ -583,5 +703,6 @@ async def test_direct_path_router_exception_isolated() -> None:
         router,
         notifications_enabled=False,
         owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
     )
     assert len(router.received) == 1

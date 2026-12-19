@@ -7,10 +7,10 @@
     - POST /api/v1/channels/whatsapp —— 消息 / 状态回执推送入口：先校验
       ``X-Hub-Signature-256: sha256=<hex>``（HMAC-SHA256(raw body,
       ``WHATSAPP_APP_SECRET``)），缺失 / 不符 → 403 **先于** JSON 解析与
-      去重登记；随后仅接受 ``application/json``、64 KiB 体上限
-      （Content-Length 先检；无 Content-Length 的 chunked 请求按
-      :data:`WHATSAPP_MAX_BODY_BYTES` 逐块累计中止——超限即停，不整包
-      读入内存），最后委托 runner 入队并立即 200。
+      去重登记；随后仅接受 ``application/json``、``WHATSAPP_MAX_BODY_BYTES``
+      体上限（Content-Length 先检；无 Content-Length 的 chunked 请求按
+      ``settings.channels.whatsapp.max_body_bytes`` 逐块累计中止——超限即停，
+      不整包读入内存），最后委托 runner 入队并立即 200。
 
 契约说明：
 
@@ -29,8 +29,8 @@
       fail-closed 边界）。签名在请求体解析与去重之前完成——被拒请求不
       消耗去重窗口；``X-Hub-Signature-256`` 必须带 ``sha256=`` 前缀。
     - **请求体校验**：仅接受 ``application/json``；体读取经共享有界读取器
-      （:mod:`app.api.inbound_body`）——上限
-      :data:`app.api.inbound_body.WHATSAPP_MAX_BODY_BYTES`（64 KiB；消息
+      （:mod:`app.api.inbound_body`）——上限 ``WHATSAPP_MAX_BODY_BYTES``
+      （``settings.channels.whatsapp.max_body_bytes``，默认 64 KiB；消息
       文本 / 状态回执的 webhook 载荷）；声明 Content-Length 超限 → 400
       （先于读取）；无 Content-Length 的 chunked 请求按上限逐块累计，累计
       超限立即 400（后续块不再读取）；空体 / 非法 JSON / 非 JSON 对象 /
@@ -62,11 +62,7 @@ from fastapi.responses import PlainTextResponse
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from app.api.inbound_body import (
-    WHATSAPP_MAX_BODY_BYTES,
-    parse_json_object,
-    read_bounded_body,
-)
+from app.api.inbound_body import parse_json_object, read_bounded_body
 from packages.harness.channels.phone_numbers import parse_whatsapp_owner_numbers
 from packages.harness.channels.whatsapp.whatsapp_models import (
     process_whatsapp_webhook_payload,
@@ -77,7 +73,6 @@ from packages.harness.config.models import settings as global_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = [
-    "WHATSAPP_MAX_BODY_BYTES",
     "WhatsAppAckDTO",
     "router",
     "verify_whatsapp_hub_challenge",
@@ -250,7 +245,7 @@ async def receive_whatsapp_webhook(request: Request) -> WhatsAppAckDTO:
     _require_json_content_type(request)
     raw_body = await read_bounded_body(
         request,
-        limit=WHATSAPP_MAX_BODY_BYTES,
+        limit=whatsapp.max_body_bytes,
         channel_label="WhatsApp",
     )
     if not verify_whatsapp_signature(

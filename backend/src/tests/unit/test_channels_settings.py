@@ -11,14 +11,20 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from packages.harness.channels.wechat_gui.wechat_gui_models import WechatGuiSettings
 from packages.harness.config.models import (
     ChannelCommonSettings,
     ChannelsSettings,
+    DouyinChannelSettings,
+    QqChannelSettings,
     Settings,
+    SmsForwarderChannelSettings,
     TelegramSettings,
+    WhatsAppChannelSettings,
     settings,
 )
 from packages.harness.config.settings import build_isolated_settings
+from packages.harness.tools.browser_models import EvaluateArgsModel
 
 #: TelegramSettings 全量 env 面键（S3 硬覆盖一致性 + 默认值测试清理面）。
 _TELEGRAM_ENV_KEYS = (
@@ -29,6 +35,8 @@ _TELEGRAM_ENV_KEYS = (
     "TELEGRAM_OWNER_CHAT_ID",
     "TELEGRAM_BACKOFF_BASE_SECONDS",
     "TELEGRAM_BACKOFF_MAX_SECONDS",
+    "TELEGRAM_RETRY_AFTER_MIN_SECONDS",
+    "TELEGRAM_RETRY_AFTER_MAX_SECONDS",
     "TELEGRAM_STATE_DIR",
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_TEST_BOT_TOKEN",
@@ -195,3 +203,143 @@ async def test_the_common_keys_are_registered_and_claimed() -> None:
     assert "`CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES`(8388608)" in config_doc
     for env_key, _field_name, _value in _COMMON_ENV_KEYS:
         assert f"`{env_key}`" in config_doc
+
+
+#: 六个通道设置类的十个体量键：env 键 → 字段名 → 代码默认值（默认值 / env
+#: 映射 / 注册面三张断言表共用；默认值均为既有通道行为的等价值）。
+_CHANNEL_CAP_FIELDS: tuple[tuple[type, str, str, object], ...] = (
+    (QqChannelSettings, "max_body_bytes", "QQ_MAX_BODY_BYTES", 8_388_608),
+    (SmsForwarderChannelSettings, "max_body_bytes", "SMS_FORWARDER_MAX_BODY_BYTES", 65_536),
+    (
+        SmsForwarderChannelSettings,
+        "content_dedup_window_ms",
+        "SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS",
+        120_000,
+    ),
+    (WhatsAppChannelSettings, "max_body_bytes", "WHATSAPP_MAX_BODY_BYTES", 65_536),
+    (WhatsAppChannelSettings, "request_timeout_seconds", "WHATSAPP_REQUEST_TIMEOUT_SECONDS", 15.0),
+    (DouyinChannelSettings, "evaluate_max_chars", "DOUYIN_EVALUATE_MAX_CHARS", 262_144),
+    (DouyinChannelSettings, "evaluate_timeout_ms", "DOUYIN_EVALUATE_TIMEOUT_MS", 15_000),
+    (TelegramSettings, "retry_after_min_seconds", "TELEGRAM_RETRY_AFTER_MIN_SECONDS", 1.0),
+    (TelegramSettings, "retry_after_max_seconds", "TELEGRAM_RETRY_AFTER_MAX_SECONDS", 30.0),
+    (WechatGuiSettings, "title_mismatch_disable_after", "WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER", 3),
+)
+
+#: env 覆写面的独特值（逐键互异且不等于任何默认值——env 映射断言可失败于错键）。
+_CAP_ENV_OVERRIDES: dict[str, int | float] = {
+    "QQ_MAX_BODY_BYTES": 4096,
+    "SMS_FORWARDER_MAX_BODY_BYTES": 8192,
+    "SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS": 45_000,
+    "WHATSAPP_MAX_BODY_BYTES": 16_384,
+    "WHATSAPP_REQUEST_TIMEOUT_SECONDS": 7.5,
+    "DOUYIN_EVALUATE_MAX_CHARS": 123_456,
+    "DOUYIN_EVALUATE_TIMEOUT_MS": 7777,
+    "TELEGRAM_RETRY_AFTER_MIN_SECONDS": 2.5,
+    "TELEGRAM_RETRY_AFTER_MAX_SECONDS": 45.0,
+    "WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER": 5,
+}
+
+
+async def test_the_ten_channel_caps_defaults_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """十个体量键：默认值、env 逐键覆写、下界拒绝（0 / 越界形态）。"""
+    for _cls, _field_name, env_key, _default in _CHANNEL_CAP_FIELDS:
+        monkeypatch.delenv(env_key, raising=False)
+    for cls, field_name, _env_key, default in _CHANNEL_CAP_FIELDS:
+        assert getattr(cls(env_file=None), field_name) == default
+
+    for env_key, override_value in _CAP_ENV_OVERRIDES.items():
+        monkeypatch.setenv(env_key, str(override_value))
+    for cls, field_name, env_key, _default in _CHANNEL_CAP_FIELDS:
+        assert getattr(cls(env_file=None), field_name) == _CAP_ENV_OVERRIDES[env_key]
+
+    zero_rejected_classes = {
+        (QqChannelSettings, "max_body_bytes"),
+        (SmsForwarderChannelSettings, "max_body_bytes"),
+        (WhatsAppChannelSettings, "max_body_bytes"),
+        (WhatsAppChannelSettings, "request_timeout_seconds"),
+        (TelegramSettings, "retry_after_min_seconds"),
+        (TelegramSettings, "retry_after_max_seconds"),
+        (WechatGuiSettings, "title_mismatch_disable_after"),
+    }
+    for cls, field_name in zero_rejected_classes:
+        with pytest.raises(ValidationError):
+            cls(env_file=None, **{field_name: 0})
+    with pytest.raises(ValidationError):
+        SmsForwarderChannelSettings(env_file=None, content_dedup_window_ms=-1)
+    with pytest.raises(ValidationError):
+        DouyinChannelSettings(env_file=None, evaluate_max_chars=1023)
+    with pytest.raises(ValidationError):
+        DouyinChannelSettings(env_file=None, evaluate_max_chars=1_048_577)
+    with pytest.raises(ValidationError):
+        DouyinChannelSettings(env_file=None, evaluate_timeout_ms=99)
+    with pytest.raises(ValidationError):
+        DouyinChannelSettings(env_file=None, evaluate_timeout_ms=120_001)
+    assert SmsForwarderChannelSettings(
+        env_file=None, content_dedup_window_ms=0
+    ).content_dedup_window_ms == 0
+
+
+def _bound_of(model: type, field_name: str, attribute: str) -> int:
+    """从模型字段元数据读取单边数值约束（ge / le——两模型比对面）。"""
+    for constraint in model.model_fields[field_name].metadata:
+        value = getattr(constraint, attribute, None)
+        if value is not None:
+            return value
+    raise AssertionError(f"{model.__name__}.{field_name} 缺少 {attribute} 约束")
+
+
+async def test_the_douyin_evaluate_bounds_equal_the_wire_contract() -> None:
+    """抖音两个求值旋钮的上下界与浏览器 evaluate 工具 wire 契约一致（不漂移）。"""
+    for settings_field, wire_field in (
+        ("evaluate_max_chars", "max_chars"),
+        ("evaluate_timeout_ms", "timeout_ms"),
+    ):
+        for side in ("ge", "le"):
+            assert _bound_of(DouyinChannelSettings, settings_field, side) == _bound_of(
+                EvaluateArgsModel, wire_field, side
+            )
+
+
+async def test_telegram_retry_after_floor_above_ceiling_is_refused() -> None:
+    """429 重试延迟下界高于上界：构造拒绝且消息点名两个 env 键；等值合法。"""
+    with pytest.raises(ValidationError) as exc_info:
+        TelegramSettings(retry_after_min_seconds=31.0, env_file=None)
+    assert "TELEGRAM_RETRY_AFTER_MIN_SECONDS" in str(exc_info.value)
+    assert "TELEGRAM_RETRY_AFTER_MAX_SECONDS" in str(exc_info.value)
+    accepted = TelegramSettings(
+        retry_after_min_seconds=30.0, retry_after_max_seconds=30.0, env_file=None
+    )
+    assert accepted.retry_after_min_seconds == 30.0
+    assert accepted.retry_after_max_seconds == 30.0
+
+
+async def test_the_ten_channel_caps_are_registered_and_claimed() -> None:
+    """生成的模板与文档分节表登记全部十个体量键（含默认值）。"""
+    template = (_REPO_ROOT / "backend" / ".env.example").read_text(encoding="utf-8")
+    config_doc = (_REPO_ROOT / "docs" / "backend" / "config.md").read_text(encoding="utf-8")
+    for _cls, _field_name, env_key, _default in _CHANNEL_CAP_FIELDS:
+        assert f"{env_key}=" in template
+        assert f"`{env_key}`" in config_doc
+    for env_key, default in (
+        ("QQ_MAX_BODY_BYTES", 8388608),
+        ("SMS_FORWARDER_MAX_BODY_BYTES", 65536),
+        ("SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS", 120000),
+        ("WHATSAPP_MAX_BODY_BYTES", 65536),
+        ("WHATSAPP_REQUEST_TIMEOUT_SECONDS", 15.0),
+        ("DOUYIN_EVALUATE_MAX_CHARS", 262144),
+        ("DOUYIN_EVALUATE_TIMEOUT_MS", 15000),
+        ("TELEGRAM_RETRY_AFTER_MIN_SECONDS", 1.0),
+        ("TELEGRAM_RETRY_AFTER_MAX_SECONDS", 30.0),
+        ("WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER", 3),
+    ):
+        assert f"{env_key}={_stringify_default_for_claim(default)}" in template
+        assert f"`{env_key}`({_stringify_default_for_claim(default)})" in config_doc
+
+
+def _stringify_default_for_claim(default: object) -> str:
+    """默认值的模板字符串化（int 原样；float 保留小数位——与生成器同形）。"""
+    if isinstance(default, float):
+        return repr(default)
+    return str(default)

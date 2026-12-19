@@ -37,17 +37,9 @@ from packages.harness.tools.browser_models import EVALUATE_TOOL_NAME, NAVIGATE_T
 from packages.harness.tools.tool_models import ToolResultModel
 
 __all__ = [
-    "DOUYIN_EVALUATE_TIMEOUT_MS",
-    "DOUYIN_MAX_CHARS",
     "DouyinBrowserInvoker",
     "DouyinWebClient",
 ]
-
-#: 单次页面求值的字符上限（采集快照规模指引——超限受控失败而非截断）。
-DOUYIN_MAX_CHARS: int = 262144
-
-#: 单次页面求值的超时毫秒（DOM 采集 / 发送均为轻操作——秒级足够）。
-DOUYIN_EVALUATE_TIMEOUT_MS: int = 15000
 
 
 class DouyinBrowserInvoker(Protocol):
@@ -83,17 +75,22 @@ class DouyinWebClient:
         *,
         invoker: DouyinBrowserInvoker,
         chat_url: str = "",
-        evaluate_timeout_ms: int = DOUYIN_EVALUATE_TIMEOUT_MS,
+        evaluate_max_chars: int,
+        evaluate_timeout_ms: int,
     ) -> None:
         """初始化客户端。
 
         Args:
             invoker: 浏览器工具调用面（生产 = sidecar 客户端；测试 = fake）。
             chat_url: 会话页 URL（空串 = 不导航，沿用当前页面）。
-            evaluate_timeout_ms: 单次求值超时毫秒（透传给 ``evaluate`` 工具）。
+            evaluate_max_chars: 单次求值结果字符上限（``DOUYIN_EVALUATE_MAX_CHARS``
+                ——透传给 ``evaluate`` 工具，超限受控失败而非截断）。
+            evaluate_timeout_ms: 单次求值超时毫秒（``DOUYIN_EVALUATE_TIMEOUT_MS``
+                ——透传给 ``evaluate`` 工具）。
         """
         self._invoker = invoker
         self._chat_url = chat_url.strip()
+        self._evaluate_max_chars = evaluate_max_chars
         self._evaluate_timeout_ms = evaluate_timeout_ms
 
     @property
@@ -183,7 +180,7 @@ class DouyinWebClient:
             EVALUATE_TOOL_NAME,
             {
                 "script": script,
-                "max_chars": DOUYIN_MAX_CHARS,
+                "max_chars": self._evaluate_max_chars,
                 "timeout_ms": self._evaluate_timeout_ms,
             },
         )

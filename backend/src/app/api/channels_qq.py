@@ -20,8 +20,9 @@
     - **请求体校验**：经共享有界读取器
       （:mod:`app.api.inbound_body`）读取——声明 Content-Length 超限即
       400（零读取），无 Content-Length 的 chunked 请求按
-      :data:`app.api.inbound_body.QQ_MAX_BODY_BYTES`（8 MiB——容纳合法
-      ``base64://`` 媒体段）逐块累计、超限即停；空体 / 非法 JSON /
+      ``QQ_MAX_BODY_BYTES``（``settings.channels.qq.max_body_bytes``，
+      默认 8 MiB——容纳合法 ``base64://`` 媒体段）逐块累计、超限即停；
+      空体 / 非法 JSON /
       非对象（数组 / 字面量）→ 400（``BAD_REQUEST``）；极深嵌套 JSON 的
       ``RecursionError`` 同归 400（解析器递归上限面——恒 200/4xx 契约
       不破）。对象内字段的合法性由 webhook 处理器容错解析承担
@@ -50,17 +51,14 @@ from fastapi import APIRouter, Request
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from app.api.inbound_body import (
-    QQ_MAX_BODY_BYTES,
-    read_bounded_json_object,
-)
+from app.api.inbound_body import read_bounded_json_object
 from packages.harness.channels.qq.qq_runner import QqWebhookRunner
 from packages.harness.channels.qq.qq_webhook import process_webhook_event
 from packages.harness.config.models import Settings
 from packages.harness.config.models import settings as global_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 
-__all__ = ["QQ_MAX_BODY_BYTES", "QqWebhookAckDTO", "router"]
+__all__ = ["QqWebhookAckDTO", "router"]
 
 router = APIRouter(prefix="/api/v1/channels/qq", tags=["channels-qq"])
 
@@ -140,7 +138,7 @@ async def receive_qq_webhook(request: Request) -> QqWebhookAckDTO:
     _require_webhook_auth(request, qq.webhook_token_env)
     payload = await read_bounded_json_object(
         request,
-        limit=QQ_MAX_BODY_BYTES,
+        limit=qq.max_body_bytes,
         channel_label="QQ",
         object_label="OneBot 事件形态",
     )

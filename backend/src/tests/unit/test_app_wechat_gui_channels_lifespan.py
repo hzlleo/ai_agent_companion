@@ -75,6 +75,7 @@ class FakeWechatGuiRunner:
         backoff_max_seconds: float,
         max_messages_per_poll: int,
         title_mismatch_action: Any,
+        title_mismatch_disable_after: int,
         gui_lock: Any,
         window_state: Any,
     ) -> None:
@@ -89,6 +90,7 @@ class FakeWechatGuiRunner:
         self.backoff_max_seconds = backoff_max_seconds
         self.max_messages_per_poll = max_messages_per_poll
         self.title_mismatch_action = title_mismatch_action
+        self.title_mismatch_disable_after = title_mismatch_disable_after
         self.stop_event = asyncio.Event()
         self.stop_requested = False
         self.ran = False

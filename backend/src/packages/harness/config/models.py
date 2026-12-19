@@ -1011,6 +1011,10 @@ class TelegramSettings(BaseSettings):
             通道层自身不读此值）。
         backoff_base_seconds: 轮询失败退避基数秒（指数退避起点）。
         backoff_max_seconds: 退避封顶秒数（不得小于基数）。
+        retry_after_min_seconds: 出站 429 重试延迟下界秒数（平台建议值过小 /
+            为零时夹取到该值；不得高于 ``retry_after_max_seconds``）。
+        retry_after_max_seconds: 出站 429 重试延迟上界秒数（平台建议值过大时
+            夹取——单条消息不长期阻塞；不得小于 ``retry_after_min_seconds``）。
         state_dir: 通道状态目录（offset 持久化 JSON 文件落此；相对路径
             按进程 CWD 解析）。
     """
@@ -1030,6 +1034,16 @@ class TelegramSettings(BaseSettings):
     )
     backoff_base_seconds: float = Field(default=1.0, gt=0, description="退避基数秒")
     backoff_max_seconds: float = Field(default=60.0, gt=0, description="退避封顶秒数")
+    retry_after_min_seconds: float = Field(
+        default=1.0,
+        gt=0,
+        description="出站 429 重试延迟下界秒数（平台建议值过小 / 为零时夹取到该值）",
+    )
+    retry_after_max_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        description="出站 429 重试延迟上界秒数（平台建议值过大时夹取——单条消息不长期阻塞）",
+    )
     state_dir: str = Field(
         default="data/channels", min_length=1, description="通道状态目录（offset 持久化）"
     )
@@ -1074,6 +1088,26 @@ class TelegramSettings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _verify_retry_after_bounds(self) -> TelegramSettings:
+        """校验 429 重试延迟边界（下界不得高于上界——否则夹取方向反转）。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: ``retry_after_min_seconds > retry_after_max_seconds``
+                （装配错误面——下界高于上界时每次限流重试都会立即触发，
+                限流退避失去意义）。
+        """
+        if self.retry_after_min_seconds > self.retry_after_max_seconds:
+            raise ValueError(
+                f"TELEGRAM_RETRY_AFTER_MIN_SECONDS({self.retry_after_min_seconds}) "
+                "不得高于 "
+                f"TELEGRAM_RETRY_AFTER_MAX_SECONDS({self.retry_after_max_seconds})"
+            )
+        return self
+
 
 class QqChannelSettings(BaseSettings):
     """QQ 通道配置（env_prefix=``QQ_``——channels 域）。
@@ -1110,6 +1144,9 @@ class QqChannelSettings(BaseSettings):
             给出；实际 token 从该变量读取，token 本值为空 = 开发 / 测试
             入站鉴权关闭——生产 ``ENV=prod`` 且通道启用时强制本值非空）。
         request_timeout_seconds: 单次动作请求超时秒数。
+        max_body_bytes: 入站 webhook 请求体字节上限（字节——默认 8 MiB，
+            容纳 OneBot 段数组内联的 ``base64://`` 媒体载荷；下界 1，0 会
+            拒绝所有请求）。
     """
 
     enabled: bool = Field(default=False, description="是否启用 QQ 通道")
@@ -1124,6 +1161,11 @@ class QqChannelSettings(BaseSettings):
         description="入站 webhook 校验 token 环境变量名（生产环境通道启用时 token 值强制非空）",
     )
     request_timeout_seconds: float = Field(default=15.0, gt=0, description="单次动作请求超时（秒）")
+    max_body_bytes: int = Field(
+        default=8 * 1024 * 1024,
+        ge=1,
+        description="入站 webhook 请求体字节上限（字节——容纳合法 base64:// 媒体段）",
+    )
 
     model_config = SettingsConfigDict(
         env_prefix="QQ_",
@@ -1261,6 +1303,11 @@ class DouyinChannelSettings(BaseSettings):
             按 ``default`` 兜底——单会话部署形态）。
         poll_interval_seconds: 采集轮询间隔秒数（出站请求量的唯一闸）。
         max_messages_per_poll: 单次采集消息上限（1-100——脚本取时间序末尾）。
+        evaluate_max_chars: 单次页面求值结果字符上限（字符——下界 / 上界
+            1024-1048576 与浏览器 evaluate 工具的 wire 契约一致；超限受控
+            失败而非静默截断）。
+        evaluate_timeout_ms: 单次页面求值超时毫秒（毫秒——下界 / 上界
+            100-120000 与浏览器 evaluate 工具的 wire 契约一致）。
         backoff_base_seconds: 轮询失败退避基数秒。
         backoff_max_seconds: 退避封顶秒数（不得小于基数）。
     """
@@ -1279,6 +1326,18 @@ class DouyinChannelSettings(BaseSettings):
     )
     max_messages_per_poll: int = Field(
         default=20, ge=1, le=100, description="单次采集消息上限（1-100）"
+    )
+    evaluate_max_chars: int = Field(
+        default=262144,
+        ge=1024,
+        le=1048576,
+        description="单次页面求值结果字符上限（字符——边界与浏览器 evaluate 工具 wire 契约一致）",
+    )
+    evaluate_timeout_ms: int = Field(
+        default=15000,
+        ge=100,
+        le=120000,
+        description="单次页面求值超时毫秒（毫秒——边界与浏览器 evaluate 工具 wire 契约一致）",
     )
     backoff_base_seconds: float = Field(default=2.0, gt=0, description="轮询失败退避基数秒")
     backoff_max_seconds: float = Field(default=60.0, gt=0, description="退避封顶秒数")
@@ -1364,6 +1423,11 @@ class SmsForwarderChannelSettings(BaseSettings):
             （False = 仅短信；通知事件确认丢弃）。
         owner_numbers: 属主号码 / 联系名清单（逗号分隔；空 = 全部发送者
             按 peer 落档）。命中时该会话的入站来源分级为 owner。
+        max_body_bytes: 入站 webhook 请求体字节上限（字节——手机端转发是
+            短文本载荷，默认 64 KiB 足够；下界 1，0 会拒绝所有请求）。
+        content_dedup_window_ms: 无 ``msgid`` 载荷的内容去重窗口毫秒
+            （毫秒——同发送者 + 同正文在窗口内只路由一次；0 = 不做内容
+            去重，无 ``msgid`` 载荷重投即重路由）。
     """
 
     enabled: bool = Field(default=False, description="是否启用 SmsForwarder 入站通道")
@@ -1378,6 +1442,16 @@ class SmsForwarderChannelSettings(BaseSettings):
     owner_numbers: str = Field(
         default="",
         description="属主号码 / 联系名清单（逗号分隔；空 = 全部发送者按 peer 落档）",
+    )
+    max_body_bytes: int = Field(
+        default=64 * 1024,
+        ge=1,
+        description="入站 webhook 请求体字节上限（字节——短文本转发载荷）",
+    )
+    content_dedup_window_ms: int = Field(
+        default=120_000,
+        ge=0,
+        description="无 msgid 载荷的内容去重窗口毫秒（毫秒；0 = 不做内容去重）",
     )
 
     model_config = SettingsConfigDict(
@@ -1422,6 +1496,11 @@ class WhatsAppChannelSettings(BaseSettings):
         api_base: Graph API 基础 URL（默认 ``https://graph.facebook.com``）。
         owner_numbers: 属主号码清单（逗号分隔；须含国家码，如
             ``+86 138 0013 8000``；空 = 全部发送者按 peer 落档）。
+        max_body_bytes: 入站 webhook 请求体字节上限（字节——消息文本 /
+            状态回执的推送载荷；下界 1，0 会拒绝所有请求且签名校验在体
+            读取之后）。
+        request_timeout_seconds: 单次 Graph API 请求超时秒数（秒——出站
+            文本发送面的整体预算）。
     """
 
     enabled: bool = Field(default=False, description="是否启用 WhatsApp Cloud API 通道")
@@ -1447,6 +1526,14 @@ class WhatsAppChannelSettings(BaseSettings):
     owner_numbers: str = Field(
         default="",
         description="属主号码清单（逗号分隔；须含国家码，如 +86 138 0013 8000；空 = 全部发送者按 peer 落档）",
+    )
+    max_body_bytes: int = Field(
+        default=64 * 1024,
+        ge=1,
+        description="入站 webhook 请求体字节上限（字节——消息文本 / 状态回执推送载荷）",
+    )
+    request_timeout_seconds: float = Field(
+        default=15.0, gt=0, description="单次 Graph API 请求超时（秒）"
     )
 
     model_config = SettingsConfigDict(

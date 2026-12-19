@@ -19,7 +19,6 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 import app.api.channels_whatsapp as whatsapp_api
-from app.api.channels_whatsapp import WHATSAPP_MAX_BODY_BYTES
 from app.api.channels_whatsapp import router as whatsapp_channels_router
 from app.api.inbound_body import read_bounded_body
 from app.middleware.error_handler import register_exception_handlers
@@ -90,8 +89,9 @@ def _settings(
     phone_number_id: str = "123456",
     enabled: bool = True,
     owner_numbers: str = "",
+    max_body_bytes: int = 65_536,
 ) -> Settings:
-    """构造隔离 Settings（WhatsApp 配置显式值）。"""
+    """构造隔离 Settings（WhatsApp 配置显式值，体帽可调）。"""
     return build_isolated_settings(
         channels=ChannelsSettings(
             whatsapp=WhatsAppChannelSettings(
@@ -101,6 +101,7 @@ def _settings(
                 access_token=access_token,
                 phone_number_id=phone_number_id,
                 owner_numbers=owner_numbers,
+                max_body_bytes=max_body_bytes,
             )
         )
     )
@@ -472,9 +473,10 @@ class TestBodyValidation:
 
     async def test_declared_oversize_rejected_before_read(self) -> None:
         """声明的 Content-Length 超限：400（先于实读）。"""
+        cap = _settings().channels.whatsapp.max_body_bytes
         app = _app(_settings(), router=FakeChannelRouter())
         transport = ASGITransport(app=app)
-        body = b'{"x":"' + b"a" * (WHATSAPP_MAX_BODY_BYTES + 16) + b'"}'
+        body = b'{"x":"' + b"a" * (cap + 16) + b'"}'
         headers = {
             "Content-Type": "application/json",
             "X-Hub-Signature-256": _sign(body),
@@ -486,9 +488,10 @@ class TestBodyValidation:
 
     async def test_actual_oversize_without_content_length_rejected(self) -> None:
         """Content-Length 缺失时按实读字节数拒绝超限体。"""
+        cap = _settings().channels.whatsapp.max_body_bytes
         app = _app(_settings(), router=FakeChannelRouter())
         transport = ASGITransport(app=app)
-        body = b'{"x":"' + b"a" * (WHATSAPP_MAX_BODY_BYTES + 16) + b'"}'
+        body = b'{"x":"' + b"a" * (cap + 16) + b'"}'
         headers = {
             "Content-Type": "application/json",
             "X-Hub-Signature-256": _sign(body),
@@ -558,6 +561,7 @@ class TestBoundedBodyRead:
 
     async def test_declared_oversize_rejected_without_reading_stream(self) -> None:
         """声明 Content-Length 超限：端点直接 400，ASGI 流一次都不读。"""
+        cap = _settings().channels.whatsapp.max_body_bytes
         app = FastAPI(docs_url=None, redoc_url=None)
         app.state.settings = _settings()
         reads: list[str] = []
@@ -570,16 +574,59 @@ class TestBoundedBodyRead:
             receive=receive,
             headers=[
                 (b"content-type", b"application/json"),
-                (
-                    b"content-length",
-                    str(WHATSAPP_MAX_BODY_BYTES + 1).encode("ascii"),
-                ),
+                (b"content-length", str(cap + 1).encode("ascii")),
             ],
             path=_URL,
             app=app,
         )
         with pytest.raises(BusinessException) as exc_info:
             await whatsapp_api.receive_whatsapp_webhook(request)
+        assert exc_info.value.code is ErrorCode.BAD_REQUEST
+        assert reads == []
+
+
+class TestConfiguredWebhookCap:
+    async def test_the_whatsapp_webhook_cap_comes_from_settings(self) -> None:
+        """体帽来自隔离 Settings：帽内体通过；声明超帽一个字节即拒（零读取）。"""
+        cap = 4096
+        app = FastAPI(docs_url=None, redoc_url=None)
+        app.state.settings = _settings(max_body_bytes=cap)
+        payload = {"object": "whatsapp_business_account", "pad": ""}
+        payload["pad"] = "a" * (cap - len(json.dumps(payload)))
+        body = json.dumps(payload).encode("utf-8")
+        assert len(body) == cap
+        receive = ReceiveRecorder(
+            [({"type": "http.request", "body": body, "more_body": False})]
+        )
+        request = raw_request(
+            receive=receive,
+            headers=[
+                (b"content-type", b"application/json"),
+                (b"x-hub-signature-256", _sign(body).encode("ascii")),
+            ],
+            path=_URL,
+            app=app,
+        )
+        ack = await whatsapp_api.receive_whatsapp_webhook(request)
+        assert ack.status == "ok"
+
+        reads: list[str] = []
+
+        async def refuse_receive() -> dict[str, Any]:
+            reads.append("read")
+            raise AssertionError("声明超限时不应读取请求体")
+
+        over_request = raw_request(
+            receive=refuse_receive,
+            headers=[
+                (b"content-type", b"application/json"),
+                (b"content-length", str(cap + 1).encode("ascii")),
+            ],
+            path=_URL,
+            app=app,
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await whatsapp_api.receive_whatsapp_webhook(over_request)
         assert exc_info.value.code is ErrorCode.BAD_REQUEST
         assert reads == []
 

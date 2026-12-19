@@ -43,10 +43,8 @@ from packages.harness.channels.whatsapp.whatsapp_models import (
 )
 from packages.harness.core.errors import BusinessException, ErrorCode
 
-__all__ = ["WHATSAPP_API_TIMEOUT_SECONDS", "WhatsAppCloudClient"]
+__all__ = ["WhatsAppCloudClient"]
 
-#: 单次 Graph API 请求超时秒数（代码常量——本通道配置面只保留凭据 / 端点）。
-WHATSAPP_API_TIMEOUT_SECONDS: Final[float] = 15.0
 
 #: 错误 details 携带的响应体片段截断长度。
 _BODY_SNIPPET_LIMIT: Final[int] = 300
@@ -68,7 +66,7 @@ class WhatsAppCloudClient:
         api_version: str = "v21.0",
         phone_number_id: str = "",
         access_token: str = "",
-        request_timeout_seconds: float = WHATSAPP_API_TIMEOUT_SECONDS,
+        request_timeout_seconds: float,
     ) -> None:
         """初始化客户端。
 
@@ -78,7 +76,8 @@ class WhatsAppCloudClient:
             api_version: Graph API 版本段（如 ``v21.0``）。
             phone_number_id: 企业号码 ID（出站路径段——空值在发送时拒绝）。
             access_token: 永久访问令牌（Bearer 头——空值在发送时拒绝）。
-            request_timeout_seconds: 单次请求超时秒数。
+            request_timeout_seconds: 单次请求超时秒数
+                （``WHATSAPP_REQUEST_TIMEOUT_SECONDS``）。
         """
         self._http = http_client
         self._api_base = api_base.rstrip("/")

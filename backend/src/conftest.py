@@ -197,6 +197,8 @@ os.environ["TELEGRAM_POLL_TIMEOUT_SECONDS"] = "25"
 os.environ["TELEGRAM_OWNER_CHAT_ID"] = ""
 os.environ["TELEGRAM_BACKOFF_BASE_SECONDS"] = "1.0"
 os.environ["TELEGRAM_BACKOFF_MAX_SECONDS"] = "60.0"
+os.environ["TELEGRAM_RETRY_AFTER_MIN_SECONDS"] = "1.0"
+os.environ["TELEGRAM_RETRY_AFTER_MAX_SECONDS"] = "30.0"
 os.environ["TELEGRAM_STATE_DIR"] = "data/channels"
 # token 本值（bot_token_env 指向的变量 + 默认变量名——测试专用值）
 os.environ["TELEGRAM_TEST_BOT_TOKEN"] = "test-only-telegram-bot-token"
@@ -213,6 +215,7 @@ os.environ["QQ_HTTP_API_BASE_URL"] = "http://127.0.0.1:3000"
 os.environ["QQ_ACCESS_TOKEN_ENV"] = "QQ_TEST_ACCESS_TOKEN"
 os.environ["QQ_WEBHOOK_TOKEN_ENV"] = "QQ_TEST_WEBHOOK_TOKEN"
 os.environ["QQ_REQUEST_TIMEOUT_SECONDS"] = "15"
+os.environ["QQ_MAX_BODY_BYTES"] = "8388608"
 # 双 token 本值（指向的变量 + 默认变量名——测试专用值，不可触达真实 NapCat）
 os.environ["QQ_TEST_ACCESS_TOKEN"] = "test-only-qq-access-token"
 os.environ["QQ_ACCESS_TOKEN"] = "test-only-qq-access-token"
@@ -249,6 +252,8 @@ os.environ["DOUYIN_CHAT_URL"] = ""
 os.environ["DOUYIN_CONVERSATION_ID"] = ""
 os.environ["DOUYIN_POLL_INTERVAL_SECONDS"] = "5"
 os.environ["DOUYIN_MAX_MESSAGES_PER_POLL"] = "20"
+os.environ["DOUYIN_EVALUATE_MAX_CHARS"] = "262144"
+os.environ["DOUYIN_EVALUATE_TIMEOUT_MS"] = "15000"
 os.environ["DOUYIN_BACKOFF_BASE_SECONDS"] = "2.0"
 os.environ["DOUYIN_BACKOFF_MAX_SECONDS"] = "60.0"
 
@@ -268,6 +273,7 @@ os.environ["WECHAT_GUI_MAX_MESSAGES_PER_POLL"] = "20"
 os.environ["WECHAT_GUI_CONTACTS_JSON"] = "[]"
 os.environ["WECHAT_GUI_VLM_ENTRY"] = ""
 os.environ["WECHAT_GUI_TITLE_MISMATCH_ACTION"] = "skip"
+os.environ["WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER"] = "3"
 
 # --- SmsForwarder 短信 / 通知转发通道（SMS_FORWARDER_ 前缀 →
 #     SmsForwarderChannelSettings；默认关闭 → 测试零真实手机端 / 零后台任务；
@@ -278,6 +284,8 @@ os.environ["SMS_FORWARDER_ENABLED"] = "false"
 os.environ["SMS_FORWARDER_TOKEN"] = "test-only-sms-forwarder-token"
 os.environ["SMS_FORWARDER_NOTIFICATIONS_ENABLED"] = "false"
 os.environ["SMS_FORWARDER_OWNER_NUMBERS"] = ""
+os.environ["SMS_FORWARDER_MAX_BODY_BYTES"] = "65536"
+os.environ["SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS"] = "120000"
 
 # --- WhatsApp Cloud API 通道（WHATSAPP_ 前缀 → WhatsAppChannelSettings；
 #     默认关闭 → 测试零真实 Meta 连接 / 零后台任务；S3 硬覆盖模式——开发者
@@ -292,6 +300,8 @@ os.environ["WHATSAPP_PHONE_NUMBER_ID"] = "test-only-whatsapp-phone-number-id"
 os.environ["WHATSAPP_API_VERSION"] = "v21.0"
 os.environ["WHATSAPP_API_BASE"] = "https://graph.facebook.com"
 os.environ["WHATSAPP_OWNER_NUMBERS"] = ""
+os.environ["WHATSAPP_MAX_BODY_BYTES"] = "65536"
+os.environ["WHATSAPP_REQUEST_TIMEOUT_SECONDS"] = "15"
 
 # --- 值班轮（DUTY_ 前缀 → DutySettings；默认关闭 → 测试零调度副作用；
 #     S3 硬覆盖模式——开发者 shell 导出的同名真实配置不得泄入测试） ---

@@ -89,13 +89,18 @@ def _client(
     handler: Any,
     *,
     poll_timeout_seconds: int = 25,
+    retry_after_min_seconds: float = 1.0,
+    retry_after_max_seconds: float = 30.0,
     sleep: RecordingSleeper | None = None,
 ) -> TelegramClient:
-    """构造测试客户端（MockTransport + 测试 token env）。
+    """构造测试客户端（MockTransport + 测试 token env + 显式重试延迟边界）。
 
     Args:
         handler: MockTransport 处理器。
         poll_timeout_seconds: 长轮询超时（缺省 25）。
+        retry_after_min_seconds: 429 重试延迟下界秒数（显式传入——夹取断言
+            只依赖本参数，不依赖实现内默认值）。
+        retry_after_max_seconds: 429 重试延迟上界秒数（显式传入——同上）。
         sleep: 伪休眠（None = 新建记录式实例——零真实等待）。
 
     Returns:
@@ -106,6 +111,8 @@ def _client(
         http,
         bot_token_env=_TEST_TOKEN_ENV,
         poll_timeout_seconds=poll_timeout_seconds,
+        retry_after_min_seconds=retry_after_min_seconds,
+        retry_after_max_seconds=retry_after_max_seconds,
         sleep=sleep if sleep is not None else RecordingSleeper(),
     )
 
@@ -633,6 +640,44 @@ class TestOutboundRateLimit:
         client = _client(handler, sleep=sleeper)
         await client.send_message(chat_id=1, text="hi")
         assert sleeper.delays == [1.0]
+
+    async def test_retry_after_clamps_to_configured_bounds(self) -> None:
+        """重试延迟夹取到构造传入的下界 / 上界（下界 2.0 / 上界 5.0）。"""
+        floor_calls: list[int] = []
+
+        def floor_handler(request: httpx.Request) -> httpx.Response:
+            floor_calls.append(1)
+            if len(floor_calls) == 1:
+                return self._429(1)
+            return _ok({"message_id": 2, "chat": {"id": 1, "type": "private"}})
+
+        floor_sleeper = RecordingSleeper()
+        floor_client = _client(
+            floor_handler,
+            sleep=floor_sleeper,
+            retry_after_min_seconds=2.0,
+            retry_after_max_seconds=5.0,
+        )
+        await floor_client.send_message(chat_id=1, text="hi")
+        assert floor_sleeper.delays == [2.0]
+
+        ceiling_calls: list[int] = []
+
+        def ceiling_handler(request: httpx.Request) -> httpx.Response:
+            ceiling_calls.append(1)
+            if len(ceiling_calls) == 1:
+                return self._429(120)
+            return _ok({"message_id": 3, "chat": {"id": 1, "type": "private"}})
+
+        ceiling_sleeper = RecordingSleeper()
+        ceiling_client = _client(
+            ceiling_handler,
+            sleep=ceiling_sleeper,
+            retry_after_min_seconds=2.0,
+            retry_after_max_seconds=5.0,
+        )
+        await ceiling_client.send_message(chat_id=1, text="hi")
+        assert ceiling_sleeper.delays == [5.0]
 
     async def test_retry_still_limited_raises_api_error_after_one_retry(self) -> None:
         """重试仍 429：只重试一次即抛 CHANNEL_API_ERROR（不发第三次）。"""

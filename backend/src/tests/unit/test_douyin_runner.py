@@ -51,7 +51,9 @@ def _runner(
 ) -> DouyinChannelRunner:
     """构造测试 runner（显式参数 + fake 路由器——不读全局 Settings）。"""
     return DouyinChannelRunner(
-        client=DouyinWebClient(invoker=invoker),
+        client=DouyinWebClient(
+            invoker=invoker, evaluate_max_chars=262144, evaluate_timeout_ms=15000
+        ),
         router=router,
         conversation_id=conversation_id,
         poll_interval_seconds=0.5,
@@ -232,7 +234,11 @@ async def test_send_message_text_failure_raises() -> None:
 
 async def test_runner_rejects_invalid_bounds() -> None:
     """构造不变式：轮询间隔必须 > 0；退避封顶不得小于基数。"""
-    client = DouyinWebClient(invoker=FakeDouyinBrowserInvoker())
+    client = DouyinWebClient(
+        invoker=FakeDouyinBrowserInvoker(),
+        evaluate_max_chars=262144,
+        evaluate_timeout_ms=15000,
+    )
     fake_router: Any = FakeDouyinRouter()
     with pytest.raises(ValueError):
         DouyinChannelRunner(

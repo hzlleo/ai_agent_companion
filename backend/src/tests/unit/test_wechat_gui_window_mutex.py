@@ -44,6 +44,7 @@ def _runner(
             "小林": WechatGuiContactModel(remark_name="小林"),
             "阿青": WechatGuiContactModel(remark_name="阿青"),
         },
+        title_mismatch_disable_after=3,
         clock=lambda: _NOW_MS,
         gui_lock=gui_lock,
         window_state=window_state,

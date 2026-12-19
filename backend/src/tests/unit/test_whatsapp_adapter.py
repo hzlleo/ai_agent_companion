@@ -72,8 +72,9 @@ def _adapter(
     clock: _Clock,
     access_token: str = "test-access-token",
     phone_number_id: str = "123456",
+    request_timeout_seconds: float = 15.0,
 ) -> WhatsAppAdapter:
-    """构造被测适配器（指向 mock 客户端）。"""
+    """构造被测适配器（指向 mock 客户端；超时显式传入）。"""
     return WhatsAppAdapter(
         client=WhatsAppCloudClient(
             http_client,
@@ -81,10 +82,27 @@ def _adapter(
             api_version="v21.0",
             phone_number_id=phone_number_id,
             access_token=access_token,
+            request_timeout_seconds=request_timeout_seconds,
         ),
         service_window=service_window,
         clock=clock,
     )
+
+
+async def test_the_whatsapp_client_carries_the_configured_request_timeout() -> None:
+    """客户端按构造传入值构建请求超时（配置面——非实现内置值）。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"messages": [{"id": "wamid.timeout"}]})
+
+    async with _client(handler) as http_client:
+        client = WhatsAppCloudClient(
+            http_client,
+            phone_number_id="123456",
+            access_token="test-access-token",
+            request_timeout_seconds=7.5,
+        )
+        assert client._timeout == httpx.Timeout(7.5)
 
 
 async def test_send_success_returns_provider_message_id_and_wire_shape() -> None:

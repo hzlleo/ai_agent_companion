@@ -47,7 +47,6 @@ from packages.harness.config.models import ChannelCommonSettings
 from packages.harness.core import time_utils
 
 __all__ = [
-    "SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS",
     "SmsForwarderDedupWindow",
     "SmsForwarderInboundRouterFace",
     "SmsForwarderKind",
@@ -62,10 +61,6 @@ __all__ = [
     "reset_sms_forwarder_state",
     "resolve_sms_forwarder_timestamp_ms",
 ]
-
-#: 无 msgid 时的内容去重窗口毫秒（同发送者 + 同正文在该窗口内只路由一次；
-#: 窗口按到达时刻计算，吸收手机端重投 / 网络重试）。
-SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS: Final[int] = 120_000
 
 
 class SmsForwarderKind(StrEnum):
@@ -197,7 +192,7 @@ class SmsForwarderParsedMessageModel(BaseModel):
         inbound: 通道中立入站消息（可直接交给路由器）。
         dedup_key: 去重键（``msgid:<id>`` 或 ``content:<sha256>``）。
         dedup_ttl_ms: 去重有效期毫秒（None = 进程内 FIFO 常驻；内容键使用
-            时间窗常量）。
+            配置的内容去重窗口 ``SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS``）。
     """
 
     inbound: InboundMessageModel = Field(description="通道中立入站消息")
@@ -211,8 +206,9 @@ class SmsForwarderDedupWindow:
     """SmsForwarder 去重窗口（msgid 常驻 FIFO / 内容键时间窗）。
 
     手机端重投与网络重试会产生重复载荷：带 ``msgid`` 的载荷按消息号常驻
-    吸收（容量上限内）；缺消息号的载荷按发送者 + 正文内容哈希在
-    :data:`SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS` 窗口内吸收。窗口容量按
+    吸收（容量上限内）；缺消息号的载荷按发送者 + 正文内容哈希在配置的
+    ``SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS``（``SmsForwarderChannelSettings.
+    content_dedup_window_ms``）窗口内吸收。窗口容量按
     FIFO 淘汰最旧键（与 QQ / 企微去重窗同容量语义），进程重启清零。
     """
 
@@ -404,6 +400,7 @@ def parse_sms_forwarder_payload(
     *,
     notifications_enabled: bool,
     owner_numbers: frozenset[str],
+    content_dedup_window_ms: int,
     clock: Callable[[], int] = time_utils.now_ms,
 ) -> SmsForwarderParsedMessageModel | None:
     """解析单条 SmsForwarder 转发载荷（不可路由返回 None）。
@@ -424,6 +421,9 @@ def parse_sms_forwarder_payload(
         notifications_enabled: 是否接收 ``kind=notification``（False = 仅
             短信；通知确认丢弃）。
         owner_numbers: 属主号码 / 联系名归一集合（命中则 ``is_owner=True``）。
+        content_dedup_window_ms: 无 ``msgid`` 载荷的内容去重窗口毫秒
+            （``SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS``——0 = 不做内容去重，
+            重投即重路由）。
         clock: 服务端时钟（epoch 毫秒——时间戳缺失 / 非法时回落）。
 
     Returns:
@@ -473,7 +473,7 @@ def parse_sms_forwarder_payload(
         dedup_ttl_ms: int | None = None
     else:
         message_id = f"sms-{ts_ms}-{dedup_key.removeprefix('content:')[:12]}"
-        dedup_ttl_ms = SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS
+        dedup_ttl_ms = content_dedup_window_ms
     inbound = InboundMessageModel(
         channel=ChannelType.SMS_FORWARDER,
         chat_id=f"sms:{sender_key}",
@@ -519,6 +519,7 @@ async def process_sms_forwarder_payload(
     *,
     notifications_enabled: bool,
     owner_numbers: frozenset[str],
+    content_dedup_window_ms: int,
 ) -> None:
     """处理单条转发载荷（解析 → 去重 → 路由；恒不抛）。
 
@@ -533,11 +534,14 @@ async def process_sms_forwarder_payload(
         router: 通道路由器（入站消费面——单消息错误隔离由本函数兜底）。
         notifications_enabled: 是否接收通知转发。
         owner_numbers: 属主号码 / 联系名归一集合。
+        content_dedup_window_ms: 无 ``msgid`` 载荷的内容去重窗口毫秒
+            （``SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS``——0 = 不做内容去重）。
     """
     parsed = parse_sms_forwarder_payload(
         payload,
         notifications_enabled=notifications_enabled,
         owner_numbers=owner_numbers,
+        content_dedup_window_ms=content_dedup_window_ms,
     )
     if parsed is None:
         return

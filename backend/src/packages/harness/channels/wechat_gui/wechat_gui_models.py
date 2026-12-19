@@ -373,6 +373,9 @@ class WechatGuiSettings(BaseSettings):
             enabled / is_owner——env 面标量载体）。
         vlm_entry: 指定视觉模型条目名（空串 = 走 look_at 角色回退链）。
         title_mismatch_action: 标题与目标备注名不一致时的处置方式。
+        title_mismatch_disable_after: 连续标题不一致多少轮后停采该目标
+            （轮——skip 与 fail 都计数；达到阈值后该目标在进程生命周期内
+            停采，重启恢复；下界 1，0 会让通道从第一轮起对全部目标静默）。
     """
 
     enabled: bool = Field(default=False, description="是否启用 GUI 微信通道")
@@ -397,6 +400,11 @@ class WechatGuiSettings(BaseSettings):
     vlm_entry: str = Field(default="", description="指定视觉模型条目名（空 = 回退链）")
     title_mismatch_action: TitleMismatchAction = Field(
         default=TitleMismatchAction.SKIP, description="标题不一致处置方式"
+    )
+    title_mismatch_disable_after: int = Field(
+        default=3,
+        ge=1,
+        description="连续标题不一致达到该轮数后停采该目标（轮——重启恢复）",
     )
 
     model_config = SettingsConfigDict(

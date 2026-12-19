@@ -55,6 +55,7 @@ class SmsForwarderWebhookRunner:
         router: SmsForwarderInboundRouterFace,
         notifications_enabled: bool,
         owner_numbers: frozenset[str],
+        content_dedup_window_ms: int,
         dedup_capacity: int,
         inbound_queue_size: int,
         worker_count: int,
@@ -67,6 +68,9 @@ class SmsForwarderWebhookRunner:
             router: 通道路由器（入站消费面）。
             notifications_enabled: 是否接收 ``kind=notification`` 转发。
             owner_numbers: 属主号码 / 联系名归一集合（命中按 owner 落档）。
+            content_dedup_window_ms: 无 ``msgid`` 载荷的内容去重窗口毫秒
+                （``SMS_FORWARDER_CONTENT_DEDUP_WINDOW_MS``；0 = 不做内容
+                去重）。
             dedup_capacity: 去重窗口容量（``CHANNEL_DEDUP_WINDOW_SIZE``）。
             inbound_queue_size: 入站队列容量（``CHANNEL_INBOUND_QUEUE_SIZE``；
                 ≤0 视为 1）。
@@ -79,6 +83,7 @@ class SmsForwarderWebhookRunner:
         self._router = router
         self._notifications_enabled = notifications_enabled
         self._owner_numbers = owner_numbers
+        self._content_dedup_window_ms = content_dedup_window_ms
         self._dedup = SmsForwarderDedupWindow(dedup_capacity)
         self._inbound_queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(
             maxsize=max(1, inbound_queue_size)
@@ -124,6 +129,7 @@ class SmsForwarderWebhookRunner:
             payload,
             notifications_enabled=self._notifications_enabled,
             owner_numbers=self._owner_numbers,
+            content_dedup_window_ms=self._content_dedup_window_ms,
             clock=self._clock,
         )
         if parsed is None:

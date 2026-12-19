@@ -25,8 +25,9 @@
 失败语义：轮询失败（沙盒不可达 / 视觉链失败 / 结构非法 / 标题不一致）按
 指数退避重试（``backoff_base`` × 2^(n-1)、``backoff_max`` 封顶）——标题不
 一致无论 ``skip`` 还是 ``fail`` 都计入当轮失败，持续不一致时 ``open_chat``
-与视觉解析节奏有界；连续 ``_TITLE_MISMATCH_DISABLE_AFTER`` 轮不一致的目标
-停采（进程生命周期内，重启恢复）。逐联系人隔离——一个联系人失败不阻断同
+与视觉解析节奏有界；连续 ``WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER`` 轮
+（``title_mismatch_disable_after`` 构造参数）不一致的目标停采（进程生命
+周期内，重启恢复）。逐联系人隔离——一个联系人失败不阻断同
 轮其余联系人；``handle_inbound`` 自身恒不抛，runner 侧仅防万一的兜底日志。
 
 单窗口互斥：截图、视觉解析与出站「校验 → 输入 → 回车」共享一把
@@ -68,9 +69,6 @@ __all__ = [
     "WechatGuiChannelRunner",
 ]
 
-#: 连续多少轮标题不一致后停采该目标（模块常量——不引入新 env 键）。
-_TITLE_MISMATCH_DISABLE_AFTER = 3
-
 
 class WechatGuiChannelRunner:
     """GUI 微信通道 runner（轮询采集 + 路由——单实例不变式）。
@@ -91,6 +89,7 @@ class WechatGuiChannelRunner:
         backoff_max_seconds: float = 60.0,
         max_messages_per_poll: int = 20,
         title_mismatch_action: TitleMismatchAction = TitleMismatchAction.SKIP,
+        title_mismatch_disable_after: int,
         clock: Callable[[], int] = time_utils.now_ms,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         gui_lock: asyncio.Lock | None = None,
@@ -109,6 +108,9 @@ class WechatGuiChannelRunner:
             max_messages_per_poll: 单次归一消息上限（1-100）；同时作为会话
                 水位基线保留长度。
             title_mismatch_action: 标题与目标不一致时的处置方式。
+            title_mismatch_disable_after: 连续标题不一致达到该轮数后停采
+                该目标（``WECHAT_GUI_TITLE_MISMATCH_DISABLE_AFTER``——skip
+                与 fail 都计数；重启恢复）。
             clock: 时钟（epoch 毫秒——采集时刻与观测面）。
             sleep: 休眠注入（None = 停机可打断的默认实现；测试注入记录式
                 fake 以便零真实等待）。
@@ -122,6 +124,8 @@ class WechatGuiChannelRunner:
             raise ValueError("backoff_max_seconds 不得小于 backoff_base_seconds")
         if not 1 <= max_messages_per_poll <= 100:
             raise ValueError("max_messages_per_poll 必须在 1-100 之间")
+        if title_mismatch_disable_after < 1:
+            raise ValueError("title_mismatch_disable_after 必须 ≥ 1")
         self._client = client
         self._reader = reader
         self._router = router
@@ -133,6 +137,7 @@ class WechatGuiChannelRunner:
         self._backoff_max_seconds = backoff_max_seconds
         self._max_messages_per_poll = max_messages_per_poll
         self._title_mismatch_action = title_mismatch_action
+        self._title_mismatch_disable_after = title_mismatch_disable_after
         self._watermark = WechatGuiWatermark(retention=max_messages_per_poll)
         self._clock = clock
         self._sleep_override = sleep
@@ -176,7 +181,7 @@ class WechatGuiChannelRunner:
         return tuple(
             target
             for target, streak in self._title_mismatch_streak.items()
-            if streak >= _TITLE_MISMATCH_DISABLE_AFTER
+            if streak >= self._title_mismatch_disable_after
         )
 
     @property
@@ -265,7 +270,7 @@ class WechatGuiChannelRunner:
         for remark_name, contact in self._contacts.items():
             if (
                 self._title_mismatch_streak.get(remark_name, 0)
-                >= _TITLE_MISMATCH_DISABLE_AFTER
+                >= self._title_mismatch_disable_after
             ):
                 logger.debug(
                     "GUI 微信目标连续标题不一致已停采（重启恢复）: remark_name={!r}",
@@ -378,7 +383,7 @@ class WechatGuiChannelRunner:
                 self._title_mismatch_count += 1
                 streak = self._title_mismatch_streak.get(remark_name, 0) + 1
                 self._title_mismatch_streak[remark_name] = streak
-                if streak == _TITLE_MISMATCH_DISABLE_AFTER:
+                if streak == self._title_mismatch_disable_after:
                     logger.warning(
                         "GUI 微信目标连续标题不一致达到阈值——停采该目标"
                         "（重启恢复）: 目标={!r}, streak={}",
