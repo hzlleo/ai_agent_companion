@@ -81,17 +81,17 @@ The derived backoff cap — the base times eight, floored at 1.0 (`client.py:554
 | W3 | `test_a_bare_gateway_follows_the_global_settings` | `LlmGateway()` with `global_settings` carrying 6 / 0.75 / 12.0 builds its client with them — the path of the five bare sites |
 | W4 | `test_the_client_requires_its_retry_values` | `LlmHttpClient`'s three parameters have no default |
 
-*P — the existing pins, untouched*: every client case passes its values explicitly and keeps its assertion; the gateway helper's default of attempts 1 stays an explicit override.
+*P — the existing pins, untouched*: every client case keeps its assertion; the three factories of the client files fill the three now-required values with the former defaults, and every retry-triggering case still passes its own wait of zero.
 
-**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the plan; the measured one is §6's.
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the measured one (§6): the plan gave rows 2 and 3 the section and bare cases alone and row 5 the defaults case alone — the override case and the registration case turn red there too, as §6 tells.
 
 | # | mutation | must turn red |
 |---|---|---|
 | 1 | the builder passes a literal for the attempts | W1, W3 |
-| 2 | the builder passes a literal for the wait | W1, W3 |
-| 3 | the builder passes a literal for the ceiling | W1, W3 |
+| 2 | the builder passes a literal for the wait | W1, W2, W3 |
+| 3 | the builder passes a literal for the ceiling | W1, W2, W3 |
 | 4 | the builder ignores an override | W2 |
-| 5 | a default is changed on the class | D1 |
+| 5 | a default is changed on the class | D1, D2 |
 | 6 | a bound is moved on the class | D1 |
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
@@ -104,4 +104,18 @@ The derived backoff cap — the base times eight, floored at 1.0 (`client.py:554
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `f97dd5f` (`/tmp/opencode/s4c-probe/probe_pre_c1.log`).
+**Status.** Delivered on `435d7f5`; the matrix measured; the first review round is not begun. Measured before the fix on `f97dd5f` (`/tmp/opencode/s4c-probe/probe_pre_c1.log`).
+
+**The delivery.** The implementer (category deep; dispatched at 19:46, its report exported at 19:56) left the tree uncommitted — fourteen files, 275 insertions and 23 deletions by the main agent's `git diff --stat` — with a report that declares no assertion changed. Its report is kept as exported from the last message of its session in `.omo/handoff/s4c1/impl-report.md` (`wc -l` 65; a reasoning block of seven lines stands above the report, which begins at its line 9; the seventieth message holds the first version, sent again at the seventy-fourth after a todo-update message followed it). The export holds no acknowledgement of a refused call: nothing was blocked and nothing was worked around. The implementer ran the main agent's probe, which had been dry-run on the pre-fix tree first and ran through its last section there without stopping at an absence.
+
+**The intake**, on the working tree before the commit. The probe (`/tmp/opencode/s4c-probe/probe_post.log`): three fields with the defaults and bounds of §2.1; five refusals — 0 and −1 on the attempts, −1 on the wait, 0 and −1 on the ceiling; the wait's 0 accepted; the keys read from the environment with distinctive values; the gateway's three parameters defaulting to `None`; the client's three required; the builder reading each value from the section when no override stands; three overrides in `conftest.py`, three keys in the template, three in `config.md`; the seven construction sites unchanged; none of the six old defaults left. The source diffs read against §2: the three fields with their `Attributes:` entries, the gateway's two docstrings and its builder, the client's signature and docstring, the `LLM_` block, the two places of `llm.md`. The tests: no assertion changed; one banner comment in the file's existing style (sixteen banners before it); no sleep; no slice identifier or case code. The three wiring cases carry three sets of distinctive values (7 / 0.25 / 4.5, an override of 2, 6 / 0.75 / 12.0), patch the global settings through `monkeypatch`, and stop their pool managers in `finally`. The client factories of three test files fill the three required values with the former defaults through `kwargs.setdefault`; two more files pass them explicitly.
+
+**One correction by the main agent before the commit.** The fourth wiring case was a synchronous `def test_` — the repository's ratchet allows sync tests only to decrease, and the root gates refused (backend 1 against a baseline of 0). It is `async def` now, as every case in its file; no assertion changed.
+
+**Where the delivered code stands**, on `435d7f5`: `config/models.py` — the `Attributes:` entries at `:490-500`, the three fields at `:543`, `:548`, `:556`; `llm/gateway.py` — the three parameters at `:198-200`, stored at `:248-250`, the builder at `:906` (its override check at `:945`, its three reads of the section at `:946`, `:951`, `:956`, the pass at `:962-964`); `llm/client.py:359-361`. The registration: `conftest.py:127-129`; the template's three keys at `:167`, `:170`, `:173`; `docs/backend/config.md:50`; `docs/backend/llm.md:96-98` and `:359`.
+
+**The cases.** Six: `test_config_settings.py:318` (D1), `:346` (D2); `test_llm_gateway.py:566` (W1), `:588` (W2), `:611` (W3), `:641` (W4), with the helper `_built_client` at `:175`.
+
+**Verified.** On the tree as delivered (`/tmp/opencode/s4c-probe/gatesC/`, nineteen exit codes in `gatesC/rc.log`, eighteen of them 0): `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`; the seven changed test files and three neighbours — 224 passed; the whole suite with coverage — 4591 passed, 24 groups (main: 4585); the todo freeze; the prose pins (71); the root `gates` exit 1 — the sync-test ratchet, as told above. After the correction: `lint`, `typecheck`, `comment-gates`; the directed run — 224 passed; the whole suite — 4591 passed, 24 groups; the assertion baseline refreshed to 260 files, asserts 12728 and raises 962 (main: 12711 and 960); the root `gates` exit 0. The commit `435d7f5` holds 15 files, 282 insertions and 30 deletions, the baseline among them; without it 14 files, 275 and 23 — the implementer's counts.
+
+**The matrix**, on `435d7f5` (`.omo/handoff/s4c1/rows_s4c1.py`, six rows; the sandbox `/tmp/opencode/s4c1`; the anchors each occurring once — `anchor-check.log`, six of six). A first run (`matrix-run1.log`) came out with three rows inconsistent: rows 2 and 3 — a literal for the wait or for the ceiling — turned the override case red as well, for it asserts that an override of the attempts alone leaves the other two to the section: the same fact's other pin, listed since; row 5 — a default changed on the class — turned the registration case red: this slice's D2 renders the section's table from the class itself beside the static template, so a changed default reaches it — a stronger case than the earlier slices', the lesson of S4-a and S4-b answered; listed since. The second run (`matrix-run2.log`) had one row left: the registration case red but unmapped, its code missing from the rows file; added. The third run (`matrix-run3.log`, after a baseline of 70 passed in `matrix-baseline.log`): six rows consistent — row 1 two red (W1, W3); rows 2 and 3 three each (W1, W2, W3); row 4 one (W2); row 5 two (D1, D2); row 6 one (D1). The real tree untouched by every row.
