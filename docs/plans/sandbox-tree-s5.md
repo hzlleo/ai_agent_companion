@@ -24,7 +24,7 @@
 
 **1.9 上一片的记录。** `docs/plans/voice-lookat-e.md:27` 写着「the browser sidecar's screenshot cap of 6 MiB」并指着 `browser.py:196`——那是已关账片的记录，行上仍是缺省，不改。
 
-**1.10 裸数陈述——完整清单**（调研取齐、主 Agent 对树核过）。源码：`http_fetch.py:19`、`:74`、`:356`、`:460`；`bili_tools.py:51`、`:185`、`:188`、`:821`、`:1110`；`browser.py:32`、`:180`、`:189`、`:192`、`:195`、`:746`；`docker/wechat-gui/src/wechat_gui_poc/wire_models.py:620`；`agent.py:114`、`:811`。文档：`tool-sandbox-agent/README.md:92`、`:109`；`docs/backend/tools-sandbox.md:25`、`:57`、`:76`、`:123`、`:124`、`:206`；`browser-sidecar/README.md:107`、`:110`；`docs/backend/tools-browser.md:57`、`:60`、`:94`；`wechat-gui/README.md:69`。后端镜像：`backend/src/packages/harness/tools/sandbox_models.py:250`、`backend/src/packages/harness/tools/sandbox.py:11`、`backend/src/packages/harness/tools/browser_models.py:616`。不在清单里、也不改：裁决表与上一片的记录（历史）；`MAX_CONTROL_REQUEST_BYTES`（`docker/wechat-gui/src/wechat_gui_poc/wire_models.py:117`）；计时类十八个常量；三个 Dockerfile、入口脚本、CI、各树的 pixi 与 pyproject。
+**1.10 裸数陈述——完整清单**（调研取齐、主 Agent 对树核过）。源码：`http_fetch.py:19`、`:75`、`:356`、`:460`；`bili_tools.py:51`、`:186`、`:188-189`、`:821`、`:1110`；`browser.py:32`、`:181`、`:190`、`:193`、`:196`、`:746`；`docker/wechat-gui/src/wechat_gui_poc/wire_models.py:621`；`agent.py:115`、`:811`。文档：`tool-sandbox-agent/README.md:92`、`:109`；`docs/backend/tools-sandbox.md:25`、`:57`、`:76`、`:123`、`:124`、`:206`；`browser-sidecar/README.md:107`、`:110`；`docs/backend/tools-browser.md:57`、`:60`、`:94`；`wechat-gui/README.md:69`。后端镜像：`backend/src/packages/harness/tools/sandbox_models.py:250`、`backend/src/packages/harness/tools/sandbox.py:11`、`backend/src/packages/harness/tools/browser_models.py:616`。不在清单里、也不改：裁决表与上一片的记录（历史）；`MAX_CONTROL_REQUEST_BYTES`（`docker/wechat-gui/src/wechat_gui_poc/wire_models.py:117`）；计时类十八个常量；三个 Dockerfile、入口脚本、CI、各树的 pixi 与 pyproject。
 
 ## 2. 设计
 
@@ -48,7 +48,7 @@
 
 **2.3 compose 透传。** 照 `docker/docker-compose.yml:136-137` 的形：每个键一行 `${KEY:-缺省}`，上面一行中文注释写它限什么与缺省；工具沙盒三行加在 `:102` 之后，sidecar 四行加在 `:139` 之后，微信 GUI 两行加在 `docker/docker-compose.wechat-gui.yml:53` 之后。截图字节帽的注释写明它不得高于后端的看图上限。
 
-**2.4 登记面与文档。** 这九个键**不进**后端的六登记面（它们不是后端的键；`docs/backend/config.md:66` 已把容器侧的键指给 compose）。它们的登记面是：compose（带缺省）、该树的 README、后端讲该工具的文档。§1.10 的每一处改为写着缺省与键名的说法——源码串、文档、后端的三个镜像描述（例如「正文按字节截断 8KB」一句改为点名沙盒侧的键与缺省）。工具描述进模型上下文：点名要短。
+**2.4 登记面与文档。** 这九个键**不进**后端的六登记面（它们不是后端的键；`docs/backend/config.md:66` 已把容器侧的键指给 compose）。它们的登记面是：compose（带缺省）、该树的 README；工具沙盒与 sidecar 的七个键另在后端讲该工具的文档里（微信 GUI 的两个键在后端文档里只有状态码——`docs/backend/channels.md:1300`、`:1418`）。§1.10 的每一处改为写着缺省与键名的说法——源码串、文档、后端的三个镜像描述（例如「正文按字节截断 8KB」一句改为点名沙盒侧的键与缺省）。工具描述进模型上下文：点名要短。
 
 **2.5 考虑过、不采用。** 给三棵树各建一个 pydantic 设置类——三棵树都没有先例，sidecar 与微信 GUI 树未必带着 `pydantic-settings`，为一个整数读九次引入依赖不值。在导入期读环境变量——改环境变量要重启才生效不说，构造器缺省那一处正是今天的坑。让后端 `Settings` 持有这九个键再透传——违反硬约束 17。把两个微信 GUI 的上限做成 `wire_models` 的常量行——漂移门会把它纳入比对（`:148`、`:361`），而它不是 wire 契约。
 
@@ -130,6 +130,10 @@
 
 G5 是矩阵补出来的一条用例（§6）。
 
+## 5. 不在本片
+
+计时类的十八个常量（裁决 `docs/plans/hardcoded-limits-verdicts.md:17` 判保持）；后端的六登记面（§2.4——这九个键不是后端的键）；跨树约束的代码校验（§2.1——隔离，只能写在说明里）；三个 Dockerfile、入口脚本、CI 与各树的 pixi / pyproject（§2.6）。
+
 ## 6. 状态
 
 **状态。** Delivered on `affd336`，补了一条用例后量矩阵于 `7516ead`——三棵树四十行全部一致；第一轮评审未开始。修前实测于 `a08b4de`（`/tmp/opencode/s5-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s5-probe/pins.md`），书里引用的每一行在入册前由核对脚本对树核过。
@@ -138,9 +142,22 @@ G5 是矩阵补出来的一条用例（§6）。
 
 **矩阵抓到的两处缺口与修补。** 微信 GUI 这一遍的首跑（`run-gui-1`，基线 34）十一行里四行不一致：第 1、3 行多红了 G2（读取函数无视环境变量时非法值用例不抛——必红列补上）；**第 8 行（`parse_http_request` 的请求头比较读回字面量）没有任何用例变红；第 10、11 行（两个缺省被改）G1 没有红**——G1 是对着常量断言的，而纯解析函数自己那处比较只有一条 70_000 字节的绝对字面量用例经过。这是测试没钉住 §4.1 说它钉住的东西，不是必红列的事。主 Agent 续接实现者的会话失败（已清空）后新派一次（category quick；报告 `.omo/handoff/s5/fix-report.md`，`wc -l` 26，`REPORT:` 在第 1 行；导出 20 条消息，报告在 `message-19`，与存件逐字节相同）：`test_agent.py:373-374` 两条缺省断言改为对字面缺省（1_048_576、65_536），其后新增 G5（`:389`）——同一条请求在帽 100 / 200 下请求头与请求体各自 413、缺省帽下可解析；修补者自做两种变异自检（纯解析函数的比较换成字面量、`_parse_head` 的比较换成字面量）各红一次、还原后绿；它还纠正了主 Agent 提示词里的一处算术（请求头固定部分是 29 字节不是 30，乘数随之取 172）——主 Agent 的错。只动了这一个文件（提交 `7516ead`，27 行增、8 行删）。
 
-**交付代码的落点**（`7516ead`）：`http_fetch.py`——环境变量名 `:76`、缺省 `:79`、抓取里的读 `:394`、读取函数 `:436`；`bili_tools.py`——缺省 `:190` 与 `:196`、读 `:630` 与 `:843`、读取函数 `:1300` 与 `:1319`；`browser.py`——缺省 `:187`、`:199`、`:205`、`:213`，两个构造器的解析 `:607` 与 `:774`，弹出页比较 `:645`，截图的三处读 `:1085-1087`，体积比较 `:1093`，读取函数 `:1251` 与 `:1308`；`agent.py`——环境变量名 `:113` 与 `:117`、缺省 `:115` 与 `:119`、两个解析函数 `:714` 与 `:740`、`start_server` 的覆盖参数 `:1129`、启动期的两处解析 `:1152` 与 `:1157`、流上限 `:1174`、请求体比较 `:874`、请求头比较 `:903` 与 `:1002`；`wire_models.py:28`（`__all__` 里已无旧名）。compose：`docker/docker-compose.yml:104`、`:106`、`:108`、`:147`、`:149`、`:151`、`:154`；`docker/docker-compose.wechat-gui.yml:55`、`:57`。文档：`tool-sandbox-agent/README.md:62`、`:95`、`:64`、`:112`；`browser-sidecar/README.md:78`、`:114`、`:81`、`:111`；`wechat-gui/README.md:69`；`docs/backend/tools-sandbox.md:25`、`:57`、`:123`、`:140`、`:76`、`:124`；`docs/backend/tools-browser.md:57`、`:60`、`:94`。后端镜像：`backend/src/packages/harness/tools/sandbox_models.py:250`、`backend/src/packages/harness/tools/sandbox.py:12`、`backend/src/packages/harness/tools/browser_models.py:616`。
+**交付代码的落点**（`7516ead`）：`http_fetch.py`——环境变量名 `:76`、缺省 `:79`、抓取里的读 `:394`、读取函数 `:436`；`bili_tools.py`——缺省 `:190` 与 `:196`、读 `:630` 与 `:843`、读取函数 `:1300` 与 `:1319`；`browser.py`——缺省 `:187`、`:199`、`:205`、`:213`，两个构造器的解析 `:607` 与 `:774`，弹出页比较 `:645`，开页比较 `:814`，截图的三处读 `:1085-1087`，体积比较 `:1093`，四个读取函数 `:1251`、`:1270`、`:1289`、`:1308`；`agent.py`——环境变量名 `:113` 与 `:117`、缺省 `:115` 与 `:119`、两个解析函数 `:714` 与 `:740`、`start_server` 的覆盖参数 `:1129`、启动期的两处解析 `:1152` 与 `:1157`、流上限 `:1174`、请求体比较 `:874`、请求头比较 `:903` 与 `:1002`；`wire_models.py:28`（`__all__` 里已无旧名）。compose：`docker/docker-compose.yml:104`、`:106`、`:108`、`:147`、`:149`、`:151`、`:154`；`docker/docker-compose.wechat-gui.yml:55`、`:57`。文档：`tool-sandbox-agent/README.md:62-64`（环境变量表的三行）与 `:95`、`:112`；`browser-sidecar/README.md:78-81`（四行）与 `:111`、`:114`；`wechat-gui/README.md:69-70`（一轮评审后第 70 行补上了请求头键）；`docs/backend/tools-sandbox.md:25`、`:57`、`:76`、`:123`、`:124`、`:140`、`:206`（一轮评审后补上了键名）；`docs/backend/tools-browser.md:57`、`:60`、`:94`。后端镜像：`backend/src/packages/harness/tools/sandbox_models.py:250`、`backend/src/packages/harness/tools/sandbox.py:12`、`backend/src/packages/harness/tools/browser_models.py:616`。
 
-**用例。** 十九条：`test_http_fetch.py:402`（T1）、`:409`（T2）、`:423`（T3）；`test_bili_tools.py:765`（T4）、`:778`（T5）、`:787`（T6）、`:803`（T7）；`test_browser.py:634`（S1）、`:648`（S2）、`:665`（S3）、`:1113`（S4）、`:926`（S5）、`:941`（S6）、`:1130`（S7）；`test_agent.py:371`（G1）、`:389`（G5）、`:414`（G2）、`:425`（G3）、`:443`（G4）。改指的两处在 `test_agent.py:373-374` 之外由首份报告申报（它的第 42-44 行）。
+**用例。** 十九条：`test_http_fetch.py:402`（T1）、`:409`（T2）、`:423`（T3）；`test_bili_tools.py:765`（T4）、`:778`（T5）、`:787`（T6）、`:803`（T7）；`test_browser.py:634`（S1）、`:648`（S2）、`:665`（S3）、`:1113`（S4）、`:926`（S5）、`:941`（S6）、`:1130`（S7）；`test_agent.py:371`（G1）、`:389`（G5）、`:414`（G2）、`:425`（G3）、`:443`（G4）。`test_agent.py:373-374` 是修补改的两条缺省断言。
+
+**改指的两处**：首份报告申报的是 `test_agent.py:401` 与 `:493` 两处常量导入；**它写的第一处新行号「:419」不对——交付提交 `affd336` 上两处在第 498 与 590 行，补了用例的提交 `7516ead` 起在 `test_agent.py:517` 与 `:609`**（报告是导出的原件，不改；以树为准）。其余六处直接调用的改指由同一份报告申报（它的第 44 行）。
+
+**评审一轮——FAIL（树 `30e5796`；P2 ×1、P3 ×5、零 P1；自报 15 次调用；导出 17 条消息、16 条带工具、47 个工具部件（`/tmp/opencode/s5-probe/recount-r1.log`）；结论不在末条的第一行——消息第 2 行起是推理块、到第 228 行闭合，里面夹着两份草稿（第 103、178 行各有一个结论），真正的报告从第 229 行开始；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/s5/oracle-round-1.md`（`wc -l` 302），与导出逐字节相同（`reports-identical.log`）。它判实了：范围、工具沙盒与 sidecar 的九个读取函数与校验、微信 GUI 的解析链（三个 `environ` 命中都在解析路径之外）、DTO 类块未动（漂移门 53 项一致）、compose 九行、§1.10 的每一处（除下面第 1 条）、三条用例整读（T2、S2、G5）、测试差异的纪律扫描、三份行定义与矩阵各跑的日志、§6 逐数；它跑了三棵树的四个测试文件（97 / 65 / 35）与核对脚本。六条发现，每条对载体核实后处理：
+
+1. **P2——`docs/backend/tools-sandbox.md:206` 只写了缺省没写键名**：实现者的报告说这一行点名了键，书里 §2.4 与 §1.10 也跟着说每一处都点名了——不实。*已改准*：那一行现在写着「16KB 上限（env `TOOL_SANDBOX_BILI_MAX_RESULT_BYTES` 覆写，缺省 16384）」；落点清单补上了它。
+2. **P3——落点清单挑着写**：README 的新增行只写了首尾、四个读取函数只列了两个、开页比较没列。*已改准*：`:62-64`、`:78-81`、四个读取函数、`browser.py:814`。
+3. **P3——§1.10 指着常量上方的 `#:` 注释行**（注释里没有数字）。*已改准*：改指常量行（`bili_tools.py` 的 `:188-189` 两行都有）。
+4. **P3——`WECHAT_GUI_MAX_HTTP_HEADER_BYTES` 只在 compose 里**：书的 §2.4 说登记面有该树的 README 与后端文档。*已改准两处*：`wechat-gui/README.md:70` 的 413 一句补上了请求头键与缺省；§2.4 写准——微信 GUI 的两个键在后端文档里只有状态码。
+5. **P3——实现者报告里一处改指的新行号写错**（「:419」，树上在 `:498`）；书照抄了申报。*已改准*：上面 *改指的两处* 那一句写明。
+6. **P3——章节号从 §4 跳到 §6。** *已改准*：补了 §5「不在本片」。
+
+它列为未核：T2、S2、G5 之外的十五条用例逐行；compose 渲染配置里九行之外的部分；定向跑的九个文件数（108 条核了）；修前的 `git diff --stat` 与基线三个数同上一片入仓时相同这一句；`gatesA*` / `gatesB` / `gatesD` 与探针；没有重跑任何门禁。**代码与测试未动**；两处文档各改了一句。
 
 **已核。**（`/tmp/opencode/s5-probe/gatesC/rc.log`，二十七个退出码全 0：三棵树各四道 + 后端与根十三道 + compose 两道；修补后微信 GUI 树的四道在 `gatesC/gui2.rc`，四个全 0）工具沙盒 `tests-unit` 135 条、sidecar 137 条、微信 GUI 155 条 → 修补后 156 条；后端定向 108 条（九个文件）；后端全量带覆盖率 4653 条、24 组；基线 260 文件 12917 / 987（与上一片入仓时相同——后端测试未动）；todo、文案钉 71、根门禁（哈希根 942 一致；漂移门）。`affd336`：19 文件、709 / 85；`7516ead`：1 文件、27 / 8。
 
