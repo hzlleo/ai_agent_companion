@@ -598,3 +598,30 @@ async def test_mixed_text_media_inbound_still_generates() -> None:
     assert result.message_ids == ["out:mixed-1:1"]
     assert service.reply_calls[0]["text"] == "看这个[图片]"
     assert router.no_user_text_skip_count == 0
+
+
+async def test_the_channel_service_keeps_the_flow_limits() -> None:
+    """路由器把门控配置的到达历史 / 缓冲上限透传给入站记录（睡眠窗口下十二连发）。"""
+    service = FakeChatService()
+    adapter = FakeAdapter(message_ids=chat_scoped_message_ids)
+    scheduler = FakeScheduler()
+    clock = FakeClock()
+    router = _router(
+        service=service,
+        adapter=adapter,
+        clock=clock,
+        rhythm=FakeRhythm(allowed=False, delay_ms=10_000),
+        scheduler=scheduler,
+        settings=_flow_settings(arrival_history_limit=5, buffered_text_limit=7),
+    )
+    for index in range(12):
+        clock.now += 100
+        result = await router.handle_inbound(_inbound(f"消息{index}", message_id=str(index)))
+        assert result.message_ids == []
+    key = "channel:telegram:10086"
+    state = router.flow_state_for(key)
+    assert state is not None
+    assert len(state.recent_arrival_ms) == 5
+    assert state.buffered_texts == [f"消息{index}" for index in range(5, 12)]
+    assert state.backlog_count == 12
+    assert len(scheduler.jobs) == 1

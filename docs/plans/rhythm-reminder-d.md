@@ -105,6 +105,8 @@ Eight numbers that govern how the companion paces itself are code constants: how
 | W5 | `test_resolve_effective_carries_the_typing_duration_cap` | `test_rhythm_core.py` | a `RhythmSettings` at 5000: `EffectiveRhythm.typing_duration_cap_ms == 5000` |
 | W6 | `test_typing_duration_clamps_at_the_effective_cap` | `test_rhythm_core.py` | the same effective with a long text: 5000 |
 | W7 | `test_record_inbound_keeps_the_settings_limits` | `test_flow_gate.py` | limits 5 and 7 over twelve messages: five arrivals, seven buffered |
+| W8 | `test_the_channel_service_keeps_the_flow_limits` | `test_channel_router_flow.py` | the same limits handed over by the channel service (`channels/channel_service.py:642`): five arrivals, seven buffered in the state it keeps |
+| W9 | `test_the_app_hands_the_reminder_limits_to_the_service` | `test_app_reminders_lifespan.py` | the assembly passes the section's 5 and 7 to the reminder service it builds (`app/main.py:1559`) |
 
 *X — the existing pins re-pointed*: `test_bounds_constants_locked` is replaced by D3 and D4; `test_delay_range_and_sleep_seconds` keeps its assertion with the two defaults as literals (the case exists for them); `test_record_inbound_caps_history_and_buffer`, `test_capped_at_limit`, `test_mark_failed_counts_up_to_limit`, the batch-narrowing case and the job's failure loop keep their claims with the defaults read from the settings classes; `test_app_reminders_lifespan.py:148` keeps its 60.0 (the conftest override holds the default). Each old assertion declared and mapped.
 
@@ -115,19 +117,22 @@ Eight numbers that govern how the companion paces itself are code constants: how
 | 1 | the failure compare keeps a literal 3 | W1 |
 | 2 | the scan's cap keeps a literal 100 | W2 |
 | 3 | the assembly registers the job at a literal 60.0 | W3 |
-| 4 | the `randint` call keeps literals 800 and 1500 | W4 |
-| 5 | the intent validator admits a max below the min | D4 |
-| 6 | `resolve_effective` leaves the cap at the field's placeholder | W5 |
-| 7 | the clamp keeps a literal 8000 | W6 |
-| 8 | `record_inbound` keeps literals 32 and 32 | W7 |
-| 9 | the flow validator admits a buffered limit below `merge_max_messages` | D7 |
-| 10 | a default is changed on `ReminderSettings` | D1, D2 |
-| 11 | a default is changed on `IntentSettings` | D3 |
-| 12 | the typing cap's default is changed | D5 |
-| 13 | a default is changed on `FlowGateSettings` | D6 |
-| 14 | the failure limit's bound is moved (`ge=1` to `ge=0`) | D1 |
-| 15 | the interval's bound is moved (`gt=0` to `ge=0`) | D1 |
-| 16 | a flow limit's bound is moved (`ge=1` to `ge=0`) | D6 |
+| 4 | the assembly hands literals 3 and 100 to the reminder service | W9 |
+| 5 | the `randint` call keeps literals 800 and 1500 | W4 |
+| 6 | the assembly passes literals 800 and 1500 for the intent range | W4 |
+| 7 | the intent validator admits a max below the min | D4 |
+| 8 | `resolve_effective` leaves the cap at a placeholder | W5 |
+| 9 | the clamp keeps a literal 8000 | W6 |
+| 10 | `record_inbound` keeps literals 32 and 32 | W7 |
+| 11 | the channel service passes literals 32 and 32 | W8 |
+| 12 | the flow validator admits a buffered limit below `merge_max_messages` | D7 |
+| 13 | a default is changed on `ReminderSettings` | D1, D2 |
+| 14 | a default is changed on `IntentSettings` | D3 |
+| 15 | the typing cap's default is changed | D5 |
+| 16 | a default is changed on `FlowGateSettings` | D6 |
+| 17 | the failure limit's bound is moved (`ge=1` to `ge=0`) | D1 |
+| 18 | the interval's bound is moved (`gt=0` to `ge=0`) | D1 |
+| 19 | a flow limit's bound is moved (`ge=1` to `ge=0`) | D6 |
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 

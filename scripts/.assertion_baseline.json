@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12864,
+    "asserts": 12872,
     "raises": 975,
     "files": 260
   },
@@ -63,9 +63,9 @@
       "digest": "19f539ad8829a9e1ce6858b14be884ec2f5232d775b329767da24c9e03ec5c49"
     },
     "backend/src/tests/unit/test_app_reminders_lifespan.py": {
-      "asserts": 14,
+      "asserts": 16,
       "raises": 0,
-      "digest": "182e0c77dba270c7970e9cf79dec7464205610adab93f83ba9e02bd5a3e23ebf"
+      "digest": "b5bf1e9c5d274ccf1a497021958e6019a53e09ed683e5b53fbbc691338286148"
     },
     "backend/src/tests/unit/test_app_sandbox_lifespan.py": {
       "asserts": 20,
@@ -143,9 +143,9 @@
       "digest": "e9c81857fc044f7b30eb6e130e55759b312e0c7b01d7bf5946c354fda267a868"
     },
     "backend/src/tests/unit/test_channel_router_flow.py": {
-      "asserts": 77,
+      "asserts": 83,
       "raises": 0,
-      "digest": "ec7d10461e0c4ab865278a52ada48081298fd8b6bbf6447f093d70b4558095d4"
+      "digest": "0cb5ff67ae4561a5b613d11e7178a2f418a83666d0be2c87edd771926efa15ec"
     },
     "backend/src/tests/unit/test_channel_router_group.py": {
       "asserts": 25,
