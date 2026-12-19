@@ -479,3 +479,57 @@ class TestUsageRows:
         assert queries[0].purpose.value == "search"
         expected_day_start = (now_ms() // 86_400_000) * 86_400_000
         assert queries[0].start_ms == expected_day_start
+
+
+class TestCountTodayPageCap:
+    async def test_the_search_counter_stops_at_the_page_cap(self) -> None:
+        """预算计数页帽随传入值收放：50 帽把 10,200 行截断为 10,000；51 帽全额计出。"""
+        capped = _service(_handler_by_host(), usage_face=_PagingUsageFace(10_200))
+        assert await capped._count_today("p-cap", _COUNT_DAY_START, page_cap=50) == 10_000
+
+        raised = _service(_handler_by_host(), usage_face=_PagingUsageFace(10_200))
+        assert await raised._count_today("p-cap", _COUNT_DAY_START, page_cap=51) == 10_200
+        assert all(query.limit == 200 for query in raised._usage_face.queries)
+
+
+#: 计数日桶起点（UTC 零点——_count_today 的透传入参）。
+_COUNT_DAY_START: int = 1_731_000_000_000 // 86_400_000 * 86_400_000
+
+
+class _PagingUsageFace:
+    """按游标分页吐行的 fake usage 消费面（每页 200 行——页帽遍历输入面）。"""
+
+    def __init__(self, total_rows: int) -> None:
+        """初始化总行数（跨页递减派发）。"""
+        self._remaining = total_rows
+        self.queries: list[UsageQueryDTO] = []
+
+    async def query(self, query: UsageQueryDTO) -> PageResponse[UsageRecordDTO]:
+        """按查询顺序吐出下一页（200 行；余量未尽时携带续读游标）。"""
+        self.queries.append(query)
+        if self._remaining <= 0:
+            return PageResponse.of_cursor([], page_size=200, next_cursor=None)
+        take = min(200, self._remaining)
+        self._remaining -= take
+        rows = [
+            UsageRecordDTO(
+                id=index + 1,
+                persona_id=query.persona_id,
+                ts_ms=query.start_ms or 0,
+                model_entry="seed",
+                provider="bocha",
+                purpose=query.purpose,
+                input_tokens=0,
+                output_tokens=0,
+                total_tokens=0,
+                latency_ms=1,
+                status="success",
+                request_id=None,
+                error_code=None,
+                created_at=0,
+            )
+            for index in range(take)
+        ]
+        return PageResponse.of_cursor(
+            rows, page_size=200, next_cursor="more" if self._remaining else None
+        )

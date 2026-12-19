@@ -41,7 +41,6 @@ from packages.harness.llm.llm_models import (
 )
 from packages.harness.llm.route_policy_models import RouteConditionModel, RoutePolicyModel
 from packages.harness.pools.manager import PoolManager
-from packages.harness.usage.budget_limits import DAILY_BUDGET_MAX
 from packages.harness.usage.dtos import UsageQueryDTO
 from packages.harness.usage.models import UsagePurpose, UsageStatus
 from packages.harness.usage.orm import UsageRecordRow  # 模型注册副作用导入（共享建表）
@@ -880,7 +879,7 @@ async def default_usage_counter(
         shared_db_engine: 会话级共享 SQLite 引擎（conftest 提供）。
 
     Yields:
-        绑定共享引擎的 :func:`wire_default_usage_counter` 计数器。
+        绑定共享引擎的 :func:`wire_default_usage_counter` 计数器（页帽 50）。
     """
     db_engine_holder.async_engine = shared_db_engine
     db_engine_holder.session_factory = async_sessionmaker(
@@ -888,7 +887,30 @@ async def default_usage_counter(
     )
     db_engine_holder.owner_token = None  # 外部安装——生命周期归共享 fixture
     try:
-        yield wire_default_usage_counter()
+        yield wire_default_usage_counter(page_cap=50)
+    finally:
+        db_engine_holder.reset()
+
+
+@pytest.fixture
+async def default_usage_counter_page_cap_51(
+    shared_db_engine: AsyncEngine,
+) -> AsyncIterator[UsageCounter]:
+    """页帽 51 形态的默认预算计数面（engine holder 外部安装；用后复位槽位）。
+
+    Args:
+        shared_db_engine: 会话级共享 SQLite 引擎（conftest 提供）。
+
+    Yields:
+        绑定共享引擎的 :func:`wire_default_usage_counter` 计数器（页帽 51）。
+    """
+    db_engine_holder.async_engine = shared_db_engine
+    db_engine_holder.session_factory = async_sessionmaker(
+        bind=shared_db_engine, expire_on_commit=False
+    )
+    db_engine_holder.owner_token = None  # 外部安装——生命周期归共享 fixture
+    try:
+        yield wire_default_usage_counter(page_cap=51)
     finally:
         db_engine_holder.reset()
 
@@ -952,11 +974,26 @@ async def test_default_usage_counter_empty_day_is_zero(
 async def test_default_usage_counter_stops_at_page_cap(
     db_session: AsyncSession, default_usage_counter: UsageCounter
 ) -> None:
-    """超出单日可计数上限的行：页帽截断在单源常量（不再请求下一页）。"""
+    """页帽 50：超出计数容量的行数按容量截断（10,200 行计 10,000，不再翻页）。"""
     await _seed_usage_rows(
-        db_session, DAILY_BUDGET_MAX + 200, persona_id="p-cap", ts_ms=_DAY_START_MS + 1
+        db_session, 10_200, persona_id="p-cap", ts_ms=_DAY_START_MS + 1
     )
-    assert await default_usage_counter("p-cap", _DAY_START_MS) == DAILY_BUDGET_MAX
+    assert await default_usage_counter("p-cap", _DAY_START_MS) == 10_000
+
+
+async def test_default_usage_counter_follows_the_page_cap(
+    db_session: AsyncSession, default_usage_counter_page_cap_51: UsageCounter
+) -> None:
+    """页帽 51：容量随页帽抬升（10,200 行全额计出；10,400 行按 51 页容量截断）。"""
+    await _seed_usage_rows(
+        db_session, 10_200, persona_id="p-cap", ts_ms=_DAY_START_MS + 1
+    )
+    assert await default_usage_counter_page_cap_51("p-cap", _DAY_START_MS) == 10_200
+
+    await _seed_usage_rows(
+        db_session, 200, persona_id="p-cap", ts_ms=_DAY_START_MS + 2
+    )
+    assert await default_usage_counter_page_cap_51("p-cap", _DAY_START_MS) == 10_200
 
 
 # ---------------------------------------------------------------------------

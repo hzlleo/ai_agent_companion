@@ -55,6 +55,7 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from packages.harness.config import loader as config_loader
+from packages.harness.config import models as config_models
 from packages.harness.config.model_entry import BASE_URL_USERINFO_MESSAGE, url_has_userinfo
 from packages.harness.config.models import (
     SEARCH_PROVIDER_KINDS,
@@ -205,6 +206,27 @@ def load_search_config(
             message=f"search 段解析失败: {reason}",
             details={"source": str(yaml_path), "reason": reason},
         ) from rejection_cause(exc)
+
+    # yaml 的 web_search 子块不经过聚合器 ``Settings``（唯一绕过聚合期
+    # 预算校验的面），预算上限键在这里按同一规则裁决；上限经模块属性
+    # 读取（单例首次访问时构造），写路径热重建与启动加载同入口同语义。
+    ceiling = config_models.settings.usage.daily_budget_max
+    for field, env_key in (
+        ("daily_budget_per_persona", "SEARCH_DAILY_BUDGET_PER_PERSONA"),
+        ("daily_budget_global", "SEARCH_DAILY_BUDGET_GLOBAL"),
+    ):
+        budget = getattr(config.web_search, field)
+        if budget > ceiling:
+            reason = (
+                f"{env_key}（当前 {budget}）须不大于 USAGE_DAILY_BUDGET_MAX"
+                f"（当前 {ceiling}）——日预算高于预算上限时预算闸永远无法触发"
+                "（计数容量按预算上限键派生）"
+            )
+            raise BusinessException(
+                code=ErrorCode.CONFIG_INVALID,
+                message=f"search 段解析失败: {reason}",
+                details={"source": str(yaml_path), "reason": reason},
+            )
 
     runtime_search_config = config
     _loaded_search_yaml_path = yaml_path

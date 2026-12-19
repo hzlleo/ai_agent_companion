@@ -36,6 +36,7 @@ from packages.harness.config.models import (
     DutySettings,
     Settings,
     TelegramSettings,
+    UsageSettings,
 )
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
@@ -96,8 +97,9 @@ def _settings(
     *,
     duty_enabled: bool = False,
     telegram_enabled: bool = False,
+    daily_budget_max: int = 10_000,
 ) -> Settings:
-    """构造隔离 Settings（tmp SQLite + 可选 duty / telegram 分节）。"""
+    """构造隔离 Settings（tmp SQLite + 可选 duty / telegram 分节 + 预算上限）。"""
     return build_isolated_settings(
         database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-search.db")),
         duty=DutySettings(enabled=duty_enabled, daily_at="23:59"),
@@ -108,6 +110,7 @@ def _settings(
                 state_dir=str(tmp_path / "channels-state"),
             )
         ),
+        usage=UsageSettings(daily_budget_max=daily_budget_max),
     )
 
 
@@ -295,3 +298,26 @@ class TestEnabledWiring:
             assert created[-1]["tool_executor"] is not None
         finally:
             await shutdown_app_state(app)
+
+
+async def test_the_app_wires_the_page_cap_from_the_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """应用工厂按生效 Settings 派生 LLM 计数页帽：上限 20,000 → 页帽 100。"""
+    captured: list[dict[str, Any]] = []
+    real_wire = app_main.wire_default_usage_counter
+
+    def recording_wire(**kwargs: Any) -> Any:
+        """记录装配参数后委托真实装配。"""
+        captured.append(kwargs)
+        return real_wire(**kwargs)
+
+    monkeypatch.setattr(app_main, "wire_default_usage_counter", recording_wire)
+    app = create_app()
+    settings = _settings(tmp_path, daily_budget_max=20_000)
+    config_dir = _write_config(tmp_path, enabled=False)
+    await startup_app_state(app, settings, config_dir=config_dir)
+    try:
+        assert captured == [{"page_cap": 100}]
+    finally:
+        await shutdown_app_state(app)

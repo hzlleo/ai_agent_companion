@@ -549,6 +549,12 @@ os.environ["COMPOSE_BLOCK_CORE_MEMORY_MAX_CHARS"] = "8192"
 os.environ["COMPOSE_BLOCK_RELATIONSHIP_MAX_CHARS"] = "1200"
 os.environ["COMPOSE_BLOCK_SKILLS_MAX_CHARS"] = "2000"
 
+# --- 用量预算（USAGE_ 前缀 → UsageSettings；上限键保持生产默认 10,000
+#     ——各分面预算键在本文件分别锁 0 与搜索缺省 50/200，上限低于它们
+#     会让聚合期校验拒绝全部 Settings 构造；硬覆盖模式——开发者 shell
+#     导出的同名真实配置不得泄入测试） ---
+os.environ["USAGE_DAILY_BUDGET_MAX"] = "10000"
+
 # --- 运行环境标识（Settings.env → ENV） ---
 os.environ["ENV"] = "test"
 

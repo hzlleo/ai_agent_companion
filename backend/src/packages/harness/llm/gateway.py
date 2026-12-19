@@ -111,10 +111,7 @@ from packages.harness.llm.route_policy_models import (
 )
 from packages.harness.pools.llm_pool import LlmEntryPool
 from packages.harness.pools.manager import PoolManager, get_pool_manager
-from packages.harness.usage.budget_limits import (
-    BUDGET_COUNT_PAGE_CAP,
-    BUDGET_COUNT_PAGE_LIMIT,
-)
+from packages.harness.usage.budget_limits import BUDGET_COUNT_PAGE_LIMIT
 
 __all__ = [
     "LlmGateway",
@@ -1278,7 +1275,7 @@ def wire_default_usage_recorder() -> UsageRecorder:
     return _record
 
 
-def wire_default_usage_counter() -> UsageCounter:
+def wire_default_usage_counter(*, page_cap: int) -> UsageCounter:
     """装配默认预算计数面（绑定 usage 域查询——app 装配调用）。
 
     计数口径 = 当日 UTC 日桶内的 **LLM 用途** usage 行（chat / duty /
@@ -1286,6 +1283,11 @@ def wire_default_usage_counter() -> UsageCounter:
     search 各自独立预算，不占用本闸（边界见 docs/backend/llm.md）。
     跨 worker 各自查询同一张表，结果近似全局一致（软竞态：并发请求可能
     同时通过同一剩余额度）。
+
+    Args:
+        page_cap: 预算计数翻页数上限（装配点从 ``USAGE_DAILY_BUDGET_MAX``
+            经 :func:`packages.harness.usage.budget_limits.
+            budget_count_page_cap` 派生后传入——本函数不读配置）。
 
     Returns:
         ``(persona_id, day_start_ms) → 当日行数`` 的异步计数器。
@@ -1300,7 +1302,7 @@ def wire_default_usage_counter() -> UsageCounter:
         """游标分页统计当日 LLM 用途行数（页数安全上限防异常膨胀）。"""
         total = 0
         cursor: str | None = None
-        for _ in range(BUDGET_COUNT_PAGE_CAP):
+        for _ in range(page_cap):
             page = await service.query(
                 UsageQueryDTO(
                     persona_id=persona_id,

@@ -6,8 +6,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -16,6 +21,7 @@ from packages.harness.channels.inbound_workers import (
     INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
 )
 from packages.harness.config.models import (
+    AsrSettings,
     DatabaseConfig,
     LlmEndpointConfig,
     LogConfig,
@@ -24,12 +30,22 @@ from packages.harness.config.models import (
     SeekDBSettings,
     ServerConfig,
     Settings,
+    TtsSettings,
+    UsageSettings,
+    VoiceSettings,
+    WebSearchSettings,
     settings,
 )
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.logging_models import LoggingConfig
-from packages.harness.usage.budget_limits import DAILY_BUDGET_MAX, budget_count_capacity
+from packages.harness.usage.budget_limits import budget_count_page_cap
 from packages.harness.voice.voiceprint_models import VoiceprintSettings
+
+#: backend 根（config 子进程的工作目录——模板发现的相对路径基准）。
+_BACKEND_ROOT = Path(__file__).resolve().parents[3]
+
+#: backend/src（子进程的 PYTHONPATH——包导入入口）。
+_SRC_ROOT = Path(__file__).resolve().parents[2]
 
 
 async def test_settings_singleton_reads_conftest_env() -> None:
@@ -558,49 +574,266 @@ async def test_default_endpoint_is_configured_needs_the_url_the_model_and_the_li
         assert partial.missing_env_keys == expected_missing
 
 
-async def test_llm_daily_budget_effective_ceiling_validation() -> None:
-    """LLM 日预算上限：单源常量通过，常量 + 1 拒绝。"""
-    assert (
-        LlmEndpointConfig(daily_budget_global=DAILY_BUDGET_MAX).daily_budget_global
-        == DAILY_BUDGET_MAX
-    )
-    assert (
-        LlmEndpointConfig(daily_budget_persona=DAILY_BUDGET_MAX).daily_budget_persona
-        == DAILY_BUDGET_MAX
-    )
+#: 各分面日预算面登记——(Settings 构造 kwargs 工厂, 字段名, 运维 env 键)。
+#: 工厂把预算值装入对应分节（测试内字面量——不引用生产登记表）。
+_BUDGET_FACE_ROWS: list[tuple[Callable[[int], dict[str, Any]], str, str]] = [
+    (
+        lambda value: {"llm": LlmEndpointConfig(daily_budget_global=value)},
+        "daily_budget_global",
+        "LLM_DAILY_BUDGET_GLOBAL",
+    ),
+    (
+        lambda value: {"llm": LlmEndpointConfig(daily_budget_persona=value)},
+        "daily_budget_persona",
+        "LLM_DAILY_BUDGET_PERSONA",
+    ),
+    (
+        lambda value: {"voice": VoiceSettings(tts=TtsSettings(daily_budget_global=value))},
+        "daily_budget_global",
+        "TTS_DAILY_BUDGET_GLOBAL",
+    ),
+    (
+        lambda value: {"voice": VoiceSettings(tts=TtsSettings(daily_budget_persona=value))},
+        "daily_budget_persona",
+        "TTS_DAILY_BUDGET_PERSONA",
+    ),
+    (
+        lambda value: {"voice": VoiceSettings(asr=AsrSettings(daily_budget_global=value))},
+        "daily_budget_global",
+        "ASR_DAILY_BUDGET_GLOBAL",
+    ),
+    (
+        lambda value: {"voice": VoiceSettings(asr=AsrSettings(daily_budget_persona=value))},
+        "daily_budget_persona",
+        "ASR_DAILY_BUDGET_PERSONA",
+    ),
+    (
+        lambda value: {"voiceprint": VoiceprintSettings(daily_budget_global=value)},
+        "daily_budget_global",
+        "VOICEPRINT_DAILY_BUDGET_GLOBAL",
+    ),
+    (
+        lambda value: {"voiceprint": VoiceprintSettings(daily_budget_persona=value)},
+        "daily_budget_persona",
+        "VOICEPRINT_DAILY_BUDGET_PERSONA",
+    ),
+    (
+        lambda value: {"search": WebSearchSettings(daily_budget_per_persona=value)},
+        "daily_budget_per_persona",
+        "SEARCH_DAILY_BUDGET_PER_PERSONA",
+    ),
+    (
+        lambda value: {"search": WebSearchSettings(daily_budget_global=value)},
+        "daily_budget_global",
+        "SEARCH_DAILY_BUDGET_GLOBAL",
+    ),
+]
+
+#: 登记表分节路径 → 分节类（键实读校验的构造载体——测试内字面量）。
+_BUDGET_SECTION_CLASSES: dict[str, type] = {
+    "llm": LlmEndpointConfig,
+    "voice.tts": TtsSettings,
+    "voice.asr": AsrSettings,
+    "voiceprint": VoiceprintSettings,
+    "search": WebSearchSettings,
+}
+
+
+async def test_daily_budget_max_default_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """预算上限键：缺省 10,000、env 键逐键读值、0 / 1,000,001 越界拒绝。"""
+    monkeypatch.delenv("USAGE_DAILY_BUDGET_MAX", raising=False)
+    assert UsageSettings(env_file=None).daily_budget_max == 10_000
+    assert UsageSettings.model_fields["daily_budget_max"].default == 10_000
+
+    monkeypatch.setenv("USAGE_DAILY_BUDGET_MAX", "1500")
+    assert UsageSettings(env_file=None).daily_budget_max == 1500
+    monkeypatch.delenv("USAGE_DAILY_BUDGET_MAX", raising=False)
+
     with pytest.raises(ValidationError):
-        LlmEndpointConfig(daily_budget_global=DAILY_BUDGET_MAX + 1)
+        UsageSettings(env_file=None, daily_budget_max=0)
     with pytest.raises(ValidationError):
-        LlmEndpointConfig(daily_budget_persona=DAILY_BUDGET_MAX + 1)
-
-
-async def test_daily_budget_limit_is_single_source_across_config_and_counters() -> None:
-    """配置 le 上限与两处预算计数器的页容量同源（单一常量）。"""
-    from packages.harness.config.models import AsrSettings, TtsSettings
-    from packages.harness.llm import gateway
-    from packages.harness.voice import voice_budget
-
-    assert gateway.BUDGET_COUNT_PAGE_LIMIT == voice_budget.BUDGET_COUNT_PAGE_LIMIT
-    assert gateway.BUDGET_COUNT_PAGE_CAP == voice_budget.BUDGET_COUNT_PAGE_CAP
+        UsageSettings(env_file=None, daily_budget_max=1_000_001)
+    assert UsageSettings(env_file=None, daily_budget_max=1).daily_budget_max == 1
     assert (
-        gateway.BUDGET_COUNT_PAGE_LIMIT * gateway.BUDGET_COUNT_PAGE_CAP
-        == DAILY_BUDGET_MAX
+        UsageSettings(env_file=None, daily_budget_max=1_000_000).daily_budget_max
+        == 1_000_000
     )
-    assert budget_count_capacity() == DAILY_BUDGET_MAX
 
-    checked = 0
-    for model in (LlmEndpointConfig, TtsSettings, AsrSettings, VoiceprintSettings):
-        for name, field in model.model_fields.items():
-            if not name.startswith("daily_budget_"):
-                continue
-            le_values = [
-                getattr(meta, "le", None)
-                for meta in field.metadata
-                if getattr(meta, "le", None) is not None
-            ]
-            assert le_values == [DAILY_BUDGET_MAX], (model.__name__, name, le_values)
-            checked += 1
-    assert checked == 8
+
+async def test_the_budget_ceiling_key_is_registered_and_claimed() -> None:
+    """预算上限键在模板与生成的文档分节表都携带声明默认值，向导步骤按前缀认领。"""
+    from generate_examples_env import render_env_sections_markdown
+
+    from packages.harness.config.wizard_generators import _STEP_DEFINITIONS
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    declared = {"USAGE_DAILY_BUDGET_MAX": "10000"}
+    fields = {f.key: f.default for f in parse_env_template(_BACKEND_ROOT / ".env.example")}
+    template_text = (_BACKEND_ROOT / ".env.example").read_text(encoding="utf-8")
+    docs_table = render_env_sections_markdown()
+    for key, default in declared.items():
+        assert fields.get(key) == default, f"{key} 模板值不是声明默认值"
+        assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
+        assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
+    assert any(prefixes == ["USAGE_"] for _name, prefixes in _STEP_DEFINITIONS)
+
+
+async def test_each_budget_above_the_ceiling_is_refused_by_its_env_key() -> None:
+    """任一分面预算高于上限键：聚合构造拒绝且消息点名该分面的运维 env 键与两侧值。"""
+    for build, _field, env_key in _BUDGET_FACE_ROWS:
+        kwargs = build(1_001)
+        kwargs["usage"] = UsageSettings(daily_budget_max=1_000)
+        with pytest.raises(ValidationError) as exc_info:
+            Settings(**kwargs)
+        message = str(exc_info.value)
+        assert f"{env_key}（当前 1001）" in message, (env_key, message)
+        assert "USAGE_DAILY_BUDGET_MAX（当前 1000）" in message, (env_key, message)
+
+
+async def test_each_budget_at_the_ceiling_is_accepted() -> None:
+    """任一分面预算恰等于上限键：聚合构造接受（预算闸恰好可触发的边界）。"""
+    for build, _field, _env_key in _BUDGET_FACE_ROWS:
+        kwargs = build(1_000)
+        kwargs["usage"] = UsageSettings(daily_budget_max=1_000)
+        Settings(**kwargs)
+
+
+async def test_budgets_within_a_raised_ceiling_are_accepted() -> None:
+    """上限键抬高后：各分面预算位于上限之下（1,500 < 2,000）全部接受。"""
+    for build, _field, _env_key in _BUDGET_FACE_ROWS:
+        kwargs = build(1_500)
+        kwargs["usage"] = UsageSettings(daily_budget_max=2_000)
+        Settings(**kwargs)
+
+
+async def test_a_ceiling_below_the_search_defaults_is_refused_naming_the_search_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """上限键低于搜索缺省预算：拒绝点名 SEARCH_DAILY_BUDGET_GLOBAL（不隐式收窄预算）。"""
+    monkeypatch.delenv("USAGE_DAILY_BUDGET_MAX", raising=False)
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(usage=UsageSettings(daily_budget_max=100))
+    message = str(exc_info.value)
+    assert "SEARCH_DAILY_BUDGET_GLOBAL（当前 200）" in message, message
+    assert "USAGE_DAILY_BUDGET_MAX（当前 100）" in message, message
+
+    Settings(
+        usage=UsageSettings(daily_budget_max=100),
+        search=WebSearchSettings(daily_budget_per_persona=50, daily_budget_global=50),
+    )
+
+
+async def test_the_budget_table_holds_exactly_the_ten_real_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """生产登记表恰含十字面键，且逐键写入 env 后对应分节类读出该值。"""
+    from packages.harness.config.models import _DAILY_BUDGET_ROWS
+
+    literal_keys = {row[2] for row in _BUDGET_FACE_ROWS}
+    assert len(_BUDGET_FACE_ROWS) == 10
+    assert len(_DAILY_BUDGET_ROWS) == 10
+    assert {row[2] for row in _DAILY_BUDGET_ROWS} == literal_keys
+    for path, field, env_key in _DAILY_BUDGET_ROWS:
+        assert env_key in literal_keys
+        monkeypatch.setenv(env_key, "7")
+        section = _BUDGET_SECTION_CLASSES[path](env_file=None)
+        assert getattr(section, field) == 7, (path, field, env_key)
+
+
+async def test_the_nested_override_path_accepts_a_raised_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """嵌套覆盖键（LLM__DAILY_BUDGET_GLOBAL）抬升预算：上限键同步抬高时聚合构造接受。"""
+    monkeypatch.setenv("LLM__DAILY_BUDGET_GLOBAL", "15000")
+    instance = Settings(usage=UsageSettings(daily_budget_max=20_000))
+    assert instance.llm.daily_budget_global == 15000
+    assert instance.usage.daily_budget_max == 20000
+
+
+async def test_budget_count_page_cap_derives_from_the_ceiling() -> None:
+    """页帽 = 上限 ÷ 每页 200 向上取整：整除持平、余一进位、下限一页、上界五千。"""
+    assert budget_count_page_cap(10_000) == 50
+    assert budget_count_page_cap(10_001) == 51
+    assert budget_count_page_cap(1) == 1
+    assert budget_count_page_cap(1_000_000) == 5_000
+
+
+_SUBPROCESS_ENV_BASE: dict[str, str] = {
+    "PATH": "/usr/bin:/bin",
+    "PYTHONPATH": str(_SRC_ROOT),
+    "PYTHONDONTWRITEBYTECODE": "1",
+}
+
+
+async def test_a_raised_ceiling_with_a_raised_budget_imports_and_builds(
+    tmp_path: Path,
+) -> None:
+    """抬高后的上限键与预算键并存：模块照常导入，单例携带抬高后的两值。"""
+    script = (
+        "import json\n"
+        "from packages.harness.config import models\n"
+        "singleton = models.settings\n"
+        "print(json.dumps({'ceiling': singleton.usage.daily_budget_max, "
+        "'budget': singleton.llm.daily_budget_global}))\n"
+    )
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        script,
+        cwd=_BACKEND_ROOT,
+        env={
+            **_SUBPROCESS_ENV_BASE,
+            "HOME": str(tmp_path),
+            "USAGE_DAILY_BUDGET_MAX": "20000",
+            "LLM_DAILY_BUDGET_GLOBAL": "15000",
+        },
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+    assert proc.returncode == 0, stderr.decode("utf-8", errors="replace")
+    assert json.loads(stdout.decode("utf-8")) == {"ceiling": 20000, "budget": 15000}
+
+
+async def test_a_budget_above_the_ceiling_does_not_fail_the_import(
+    tmp_path: Path,
+) -> None:
+    """预算高于上限键：导入本身不失败，单例首次访问以 CONFIG_INVALID 拒绝并点名键。"""
+    script = (
+        "import json\n"
+        "from packages.harness.config import models\n"
+        "print(json.dumps({'imported': True}))\n"
+        "try:\n"
+        "    _unused = models.settings\n"
+        "    print(json.dumps({'refused': False}))\n"
+        "except models.BusinessException as exc:\n"
+        "    print(json.dumps({'refused': True, 'code': str(exc.code), "
+        "'message': exc.message}))\n"
+    )
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        script,
+        cwd=_BACKEND_ROOT,
+        env={
+            **_SUBPROCESS_ENV_BASE,
+            "HOME": str(tmp_path),
+            "USAGE_DAILY_BUDGET_MAX": "1000",
+            "LLM_DAILY_BUDGET_GLOBAL": "1500",
+        },
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+    assert proc.returncode == 0, stderr.decode("utf-8", errors="replace")
+    lines = [line for line in stdout.decode("utf-8").splitlines() if line.startswith("{")]
+    payload_first = json.loads(lines[0])
+    payload_second = json.loads(lines[1])
+    assert payload_first == {"imported": True}
+    assert payload_second["refused"] is True
+    assert payload_second["code"] == "CONFIG_INVALID"
+    assert "LLM_DAILY_BUDGET_GLOBAL" in payload_second["message"]
+    assert "USAGE_DAILY_BUDGET_MAX" in payload_second["message"]
 
 
 async def test_llm_endpoint_env_has_no_route_policies_surface() -> None:

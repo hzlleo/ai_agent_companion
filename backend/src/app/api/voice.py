@@ -40,13 +40,14 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.harness.config.models import Settings
+from packages.harness.config.models import Settings, UsageSettings
 from packages.harness.config.models import settings as global_settings
 from packages.harness.core.dtos import ResultDTO
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.database.session import get_async_db
 from packages.harness.persona.dtos import PersonaRecordDTO
 from packages.harness.persona.service import PersonaService
+from packages.harness.usage.budget_limits import budget_count_page_cap
 from packages.harness.voice.voice_models import AsrResultModel, VoiceTtsRequestDTO
 from packages.harness.voice.voice_service import (
     VoiceService,
@@ -58,10 +59,14 @@ router = APIRouter(prefix="/api/v1/voice", tags=["voice"])
 
 #: 人格服务实例（无状态——Session 逐请求注入，服务可安全共享）。
 persona_service = PersonaService()
-#: 语音服务实例（客户端调用时经公共池瞬时构建；用量默认接线）。
+#: 语音服务实例（客户端调用时经公共池瞬时构建；用量默认接线——页帽由
+#: 预算上限键 ``USAGE_DAILY_BUDGET_MAX`` 在分节自身的 env 面上派生，
+#: 不经聚合器）。
 voice_service = VoiceService(
     usage_recorder=wire_default_voice_usage_recorder(),
-    usage_counter=wire_default_voice_usage_counter(),
+    usage_counter=wire_default_voice_usage_counter(
+        page_cap=budget_count_page_cap(UsageSettings().daily_budget_max)
+    ),
 )
 
 

@@ -82,6 +82,7 @@ _STEP_DEFINITIONS: list[tuple[str, list[str]]] = [
     ("声纹档案配置", ["VOICEPRINT_"]),
     ("表情包库配置", ["STICKER_"]),
     ("联网搜索配置", ["SEARCH_"]),
+    ("用量预算配置", ["USAGE_"]),
     ("拟人节律配置", ["RHYTHM_"]),
     ("心流门控配置", ["FLOW_"]),
     ("群聊多人格配置", ["GROUP_PERSONA_"]),

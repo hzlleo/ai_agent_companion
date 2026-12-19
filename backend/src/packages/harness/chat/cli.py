@@ -81,6 +81,7 @@ from packages.harness.memory.service import ChatSessionService
 from packages.harness.persona.dtos import PersonaRecordDTO
 from packages.harness.persona.service import PersonaService, bind_persona_context
 from packages.harness.pools.manager import get_pool_manager, init_pool_manager
+from packages.harness.usage.budget_limits import budget_count_page_cap
 from packages.harness.voice.voice_service import (
     VoiceService,
     wire_default_voice_usage_counter,
@@ -325,7 +326,11 @@ async def run_chat_cli(
                 if voice_service is not None
                 else VoiceService(
                     usage_recorder=wire_default_voice_usage_recorder(),
-                    usage_counter=wire_default_voice_usage_counter(),
+                    usage_counter=wire_default_voice_usage_counter(
+                        page_cap=budget_count_page_cap(
+                            resolved_settings.usage.daily_budget_max
+                        )
+                    ),
                 )
             )
         else:

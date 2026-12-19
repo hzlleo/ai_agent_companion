@@ -245,6 +245,7 @@ from packages.harness.tools.tool_models import (
     ExtensionRegistrationReportModel,
     ToolSpecModel,
 )
+from packages.harness.usage.budget_limits import budget_count_page_cap
 from packages.harness.usage.service import UsageService
 
 # ORM 模型注册（导入副作用——见模块 docstring「ORM 注册」一节）。
@@ -298,7 +299,9 @@ async def startup_app_state(
     app.state.gateway = LlmGateway(
         settings=settings,
         usage_recorder=wire_default_usage_recorder(),
-        usage_counter=wire_default_usage_counter(),
+        usage_counter=wire_default_usage_counter(
+            page_cap=budget_count_page_cap(settings.usage.daily_budget_max)
+        ),
         top_logprobs=settings.llm.top_logprobs,
         prompt_logprobs=settings.llm.prompt_logprobs,
     )

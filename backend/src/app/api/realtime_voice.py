@@ -52,6 +52,7 @@ from packages.harness.persona.dtos import PersonaRecordDTO
 from packages.harness.persona.facts import FactsService
 from packages.harness.persona.service import PersonaService, bind_persona_context
 from packages.harness.persona.skills import SkillsService
+from packages.harness.usage.budget_limits import budget_count_page_cap
 from packages.harness.voice.asr_stream_client import Qwen3AsrStreamClient
 from packages.harness.voice.realtime_models import RealtimeErrorMessageModel
 from packages.harness.voice.realtime_session import (
@@ -284,7 +285,9 @@ def _build_voice_service(settings: Settings) -> VoiceService:
         asr_stream_client=asr_stream_client,
         tts_stream_client=tts_stream_client,
         usage_recorder=wire_default_voice_usage_recorder(),
-        usage_counter=wire_default_voice_usage_counter(),
+        usage_counter=wire_default_voice_usage_counter(
+            page_cap=budget_count_page_cap(settings.usage.daily_budget_max)
+        ),
     )
 
 

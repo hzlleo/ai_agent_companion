@@ -367,3 +367,37 @@ async def test_cli_main_no_voice_flag_defaults_false(
     with pytest.raises(SystemExit):
         cli.main()
     assert captured["voice"] is False
+
+
+async def test_the_chat_cli_wiring_derives_its_page_cap_from_the_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """CLI 现场装配的页帽随上限键派生（20,000 → 100），并非字面量。"""
+    from packages.harness.config.models import UsageSettings
+
+    wirings: list[dict[str, int]] = []
+
+    async def _dummy_counter(*args: object) -> int:
+        return 0
+
+    def stub(**kwargs: int) -> object:
+        wirings.append(dict(kwargs))
+        return _dummy_counter
+
+    monkeypatch.setattr(cli, "wire_default_voice_usage_counter", stub)
+    db_path = tmp_path / "voice-cap.db"
+    await _seed_active_persona(db_path)
+    settings = build_isolated_settings(
+        voice=VoiceSettings(tts=TtsSettings(enabled=True)),
+        usage=UsageSettings(daily_budget_max=20_000),
+    )
+    exit_code = await cli.run_chat_cli(
+        settings=settings,
+        database_config=_sqlite_config(db_path),
+        input_fn=SequenceInput(["/quit"]),
+        output_fn=RecordingOutput(),
+        voice=True,
+        play_audio_fn=RecordingPlayer(),
+    )
+    assert exit_code == 0
+    assert wirings == [{"page_cap": 100}]

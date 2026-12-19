@@ -44,6 +44,8 @@
       ``VOICE_ASR_``——voice 域）
     - ``WebSearchSettings`` —— 联网搜索运营分节（``Settings.search``；
       env_prefix=``SEARCH_``——search 域开关 / 预算 / 冷却）
+    - ``UsageSettings``     —— 用量预算分节（``Settings.usage``；
+      env_prefix=``USAGE_``——各分面每日预算的统一上限键）
     - ``RhythmSettings``    —— 拟人节律分节（``Settings.rhythm``；
       env_prefix=``RHYTHM_``——rhythm 域；物理定义在
       harness/rhythm/rhythm_models（config → rhythm 单向聚合）
@@ -61,7 +63,7 @@
     - ``JsonSchema`` / ``ExtensionTool`` / ``ExtensionsConfig`` —— extensions_config.json
       的运行时表示
 
-依赖方向：config → core / usage.budget_limits（纯常量），合法；被依赖方不反向 import config。
+依赖方向：config → core（纯常量与错误码），合法；被依赖方不反向 import config。
 """
 
 from __future__ import annotations
@@ -103,7 +105,6 @@ from packages.harness.llm.limits import (
 from packages.harness.llm.route_policy_models import RoutePolicyModel
 from packages.harness.multimodal.sticker_models import StickerSettings
 from packages.harness.rhythm.rhythm_models import RhythmSettings
-from packages.harness.usage.budget_limits import DAILY_BUDGET_MAX
 from packages.harness.voice.realtime_models import RealtimeVoiceSettings
 from packages.harness.voice.voiceprint_models import VoiceprintSettings
 
@@ -132,6 +133,7 @@ __all__ = [
     "VoiceprintSettings",
     "StickerSettings",
     "WebSearchSettings",
+    "UsageSettings",
     "Settings",
     "settings",
     "LlmConfig",
@@ -493,10 +495,11 @@ class LlmEndpointConfig(BaseSettings):
         prompt_logprobs: 提示词 token logprobs 数（≥1；None = 省略该
             字段；流式请求恒省略——见 llm 域传输客户端约束）。
         daily_budget_global: 全局每日模型调用行数上限（0 = 不限；
-            有效上限 10,000——计数页帽 50 页 × 每页 200 行；计数按
-            usage 记录，跨 worker 近似一致——软竞态）。
+            不得高于 ``USAGE_DAILY_BUDGET_MAX``——各分面每日预算的统一
+            上限键，缺省 10,000，超出在聚合器构造期拒绝；计数按 usage
+            记录，跨 worker 近似一致——软竞态）。
         daily_budget_persona: 单人格每日模型调用行数上限（0 = 不限；
-            有效上限 10,000——计数页帽 50 页 × 每页 200 行；仅人格
+            不得高于 ``USAGE_DAILY_BUDGET_MAX``——缺省 10,000；仅人格
             上下文调用受此档约束）。
         retry_attempts: 传输重试总次数上限（含首次调用；≥1，1 即
             不重试；env ``LLM_RETRY_ATTEMPTS``；网关构建传输 client
@@ -536,19 +539,17 @@ class LlmEndpointConfig(BaseSettings):
     daily_budget_global: int = Field(
         default=0,
         ge=0,
-        le=DAILY_BUDGET_MAX,
         description=(
-            "全局每日模型调用行数上限（0 = 不限；有效上限 10,000——计数页帽 50×200；"
-            "按 usage 记录计数，跨 worker 近似一致）"
+            "全局每日模型调用行数上限（0 = 不限；不得高于 USAGE_DAILY_BUDGET_MAX"
+            "——缺省 10,000，超出启动即拒绝；按 usage 记录计数，跨 worker 近似一致）"
         ),
     )
     daily_budget_persona: int = Field(
         default=0,
         ge=0,
-        le=DAILY_BUDGET_MAX,
         description=(
-            "单人格每日模型调用行数上限（0 = 不限；有效上限 10,000——计数页帽 50×200；"
-            "仅人格上下文调用受约束）"
+            "单人格每日模型调用行数上限（0 = 不限；不得高于 USAGE_DAILY_BUDGET_MAX"
+            "——缺省 10,000；仅人格上下文调用受约束）"
         ),
     )
     retry_attempts: int = Field(
@@ -1720,10 +1721,12 @@ class TtsSettings(BaseSettings):
             值——CosyVoice 预置 speaker 名）。
         default_speed: 缺省语速（0.5-2.0；1.0 为自然语速）。
         daily_budget_global: 全局每日 TTS 合成调用数上限（0 = 不限；
-            有效上限 10,000——计数页帽 50 × 每页 200 行；按 usage 行
-            计数，跨 worker 近似一致——软竞态）。
+            不得高于 ``USAGE_DAILY_BUDGET_MAX``——各分面每日预算的统一
+            上限键，缺省 10,000；按 usage 行计数，跨 worker 近似一致
+            ——软竞态）。
         daily_budget_persona: 单人格每日 TTS 合成调用数上限（0 = 不限；
-            有效上限 10,000；仅人格上下文调用受此档约束）。
+            不得高于 ``USAGE_DAILY_BUDGET_MAX``；仅人格上下文调用受
+            此档约束）。
         streaming_enabled: 流式合成通道开关（``VOICE_TTS_STREAMING_ENABLED``
             ——默认 false，关闭时走既有整句批量合成；两段式：能力总闸与
             流式通道分离，关闭不影响批量主链）。
@@ -1752,21 +1755,19 @@ class TtsSettings(BaseSettings):
     daily_budget_global: int = Field(
         default=0,
         ge=0,
-        le=DAILY_BUDGET_MAX,
         validation_alias="TTS_DAILY_BUDGET_GLOBAL",
         description=(
-            "全局每日 TTS 合成调用数上限（0 = 不限；有效上限 10,000——计数页帽 50×200；"
-            "按 usage 行计数，跨 worker 近似一致）"
+            "全局每日 TTS 合成调用数上限（0 = 不限；不得高于 USAGE_DAILY_BUDGET_MAX"
+            "——缺省 10,000，超出启动即拒绝；按 usage 行计数，跨 worker 近似一致）"
         ),
     )
     daily_budget_persona: int = Field(
         default=0,
         ge=0,
-        le=DAILY_BUDGET_MAX,
         validation_alias="TTS_DAILY_BUDGET_PERSONA",
         description=(
-            "单人格每日 TTS 合成调用数上限（0 = 不限；有效上限 10,000——计数页帽 50×200；"
-            "仅人格上下文调用受约束）"
+            "单人格每日 TTS 合成调用数上限（0 = 不限；不得高于 USAGE_DAILY_BUDGET_MAX"
+            "——缺省 10,000；仅人格上下文调用受约束）"
         ),
     )
     streaming_enabled: bool = Field(
@@ -1818,10 +1819,12 @@ class AsrSettings(BaseSettings):
             音频载荷体积天然大于截图，与 look_at 图像 10MB 上限同为
             资源面守卫但量级不同）。
         daily_budget_global: 全局每日 ASR 转写调用数上限（0 = 不限；
-            有效上限 10,000——计数页帽 50 × 每页 200 行；按 usage 行
-            计数，跨 worker 近似一致——软竞态）。
+            不得高于 ``USAGE_DAILY_BUDGET_MAX``——各分面每日预算的统一
+            上限键，缺省 10,000；按 usage 行计数，跨 worker 近似一致
+            ——软竞态）。
         daily_budget_persona: 单人格每日 ASR 转写调用数上限（0 = 不限；
-            有效上限 10,000；仅人格上下文调用受此档约束）。
+            不得高于 ``USAGE_DAILY_BUDGET_MAX``；仅人格上下文调用受
+            此档约束）。
         streaming_enabled: 流式识别通道开关（``VOICE_ASR_STREAMING_ENABLED``
             ——默认 false，关闭时走既有整段批量转写；失败自动回退批量）。
         streaming_base_url: 流式识别 WebSocket 端点（部署契约见
@@ -1853,21 +1856,19 @@ class AsrSettings(BaseSettings):
     daily_budget_global: int = Field(
         default=0,
         ge=0,
-        le=DAILY_BUDGET_MAX,
         validation_alias="ASR_DAILY_BUDGET_GLOBAL",
         description=(
-            "全局每日 ASR 转写调用数上限（0 = 不限；有效上限 10,000——计数页帽 50×200；"
-            "按 usage 行计数，跨 worker 近似一致）"
+            "全局每日 ASR 转写调用数上限（0 = 不限；不得高于 USAGE_DAILY_BUDGET_MAX"
+            "——缺省 10,000，超出启动即拒绝；按 usage 行计数，跨 worker 近似一致）"
         ),
     )
     daily_budget_persona: int = Field(
         default=0,
         ge=0,
-        le=DAILY_BUDGET_MAX,
         validation_alias="ASR_DAILY_BUDGET_PERSONA",
         description=(
-            "单人格每日 ASR 转写调用数上限（0 = 不限；有效上限 10,000——计数页帽 50×200；"
-            "仅人格上下文调用受约束）"
+            "单人格每日 ASR 转写调用数上限（0 = 不限；不得高于 USAGE_DAILY_BUDGET_MAX"
+            "——缺省 10,000；仅人格上下文调用受约束）"
         ),
     )
     streaming_enabled: bool = Field(
@@ -1975,6 +1976,64 @@ class WebSearchSettings(BaseSettings):
     )
 
 
+class UsageSettings(BaseSettings):
+    """用量预算配置（env_prefix=``USAGE_``）。
+
+    单一键 ``USAGE_DAILY_BUDGET_MAX`` 承载全部每日预算分面（LLM / TTS /
+    ASR / 声纹 / 搜索）的统一上限：各分面的 ``daily_budget_*`` 预算值不得
+    高于本键——env 面在聚合器 ``Settings`` 构造期统一裁决（跨分节规则
+    不落在任何分节类上），search 段 yaml 面由搜索注册表 loader 以同一
+    规则拒绝。0 被拒绝：预算以每日调用数计（单位 = 次调用/日），上限
+    为 0 会拒绝每一次调用——各分面「不限」语义由各预算键自身的 0 承载，
+    本键只承载上限。上限同时是计数查询成本的护栏：预算闸按 usage 行
+    游标分页计数，计数容量从本键派生（``USAGE_DAILY_BUDGET_MAX`` ÷
+    每页 200 行，向上取整），误配的巨大值会让饱和计数退化为长串顺序
+    查询——1_000_000 封顶挡住这类值。
+
+    Attributes:
+        daily_budget_max: 单日预算上限（单位 = 次调用/日；各分面
+            ``daily_budget_*`` 预算的统一上限，≥1——0 会拒绝每一次调用，
+            ≤1_000_000——饱和计数的顺序查询量护栏）。
+    """
+
+    daily_budget_max: int = Field(
+        default=10_000,
+        ge=1,
+        le=1_000_000,
+        description=(
+            "单日预算上限（次调用/日；各分面 daily_budget_* 预算的统一上限"
+            "——预算高于本值启动即拒绝；0 会拒绝每一次调用故下限为 1；"
+            "1_000_000 为饱和计数成本的误值护栏）"
+        ),
+    )
+
+    model_config = SettingsConfigDict(
+        env_prefix="USAGE_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+#: 各分面日预算字段登记表——(Settings 上的分节路径, 字段名, 运维 env 键)。
+#: ``Settings`` 的聚合期校验（各分面预算不得高于 ``USAGE_DAILY_BUDGET_MAX``）
+#: 是本表的唯一生产读者；env 键取运维实际设置的键——TTS / ASR 两分节的
+#: 预算字段经 validation_alias 改名，类前缀 ``VOICE_TTS_`` / ``VOICE_ASR_``
+#: 形态的键无人读取。
+_DAILY_BUDGET_ROWS: tuple[tuple[str, str, str], ...] = (
+    ("llm", "daily_budget_global", "LLM_DAILY_BUDGET_GLOBAL"),
+    ("llm", "daily_budget_persona", "LLM_DAILY_BUDGET_PERSONA"),
+    ("voice.tts", "daily_budget_global", "TTS_DAILY_BUDGET_GLOBAL"),
+    ("voice.tts", "daily_budget_persona", "TTS_DAILY_BUDGET_PERSONA"),
+    ("voice.asr", "daily_budget_global", "ASR_DAILY_BUDGET_GLOBAL"),
+    ("voice.asr", "daily_budget_persona", "ASR_DAILY_BUDGET_PERSONA"),
+    ("voiceprint", "daily_budget_global", "VOICEPRINT_DAILY_BUDGET_GLOBAL"),
+    ("voiceprint", "daily_budget_persona", "VOICEPRINT_DAILY_BUDGET_PERSONA"),
+    ("search", "daily_budget_per_persona", "SEARCH_DAILY_BUDGET_PER_PERSONA"),
+    ("search", "daily_budget_global", "SEARCH_DAILY_BUDGET_GLOBAL"),
+)
+
+
 class Settings(BaseSettings):
     """全局配置聚合器——所有 env 面子配置的聚合入口。
 
@@ -2024,6 +2083,8 @@ class Settings(BaseSettings):
         search: 联网搜索运营配置（开关 / 工具面 / 预算 / 冷却——
             SEARCH_ env 面；provider 注册表经 config.yaml ``search``
             段承载，见 :class:`SearchConfig`）。
+        usage: 用量预算配置（各分面每日预算的统一上限——USAGE_ env 面，
+            见 :class:`UsageSettings`）。
         rhythm: 拟人节律配置（默认关闭——RHYTHM_ env 面；物理定义在
             :class:`packages.harness.rhythm.rhythm_models.RhythmSettings`，
             此处聚合引用——models 与 logic 分离约定不变）。
@@ -2058,6 +2119,7 @@ class Settings(BaseSettings):
     voiceprint: VoiceprintSettings = VoiceprintSettings()
     sticker: StickerSettings = StickerSettings()
     search: WebSearchSettings = WebSearchSettings()
+    usage: UsageSettings = UsageSettings()
     rhythm: RhythmSettings = RhythmSettings()
     flow: FlowGateSettings = FlowGateSettings()
     group_persona: GroupPersonaSettings = GroupPersonaSettings()
@@ -2130,6 +2192,41 @@ class Settings(BaseSettings):
                 f"（当前 {wait:g}s < {tick:g}s + {drain:g}s——停机等待短于 "
                 "tick + 排水会让调度任务在收尾 / 排水途中被强制取消）"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _daily_budgets_within_ceiling(self) -> Settings:
+        """各分面每日预算不得高于 ``USAGE_DAILY_BUDGET_MAX``（聚合期跨分节校验）。
+
+        预算计数器单日能数到的行数容量从预算上限键派生（上限 ÷ 每页
+        200 行，向上取整）：预算高于上限时预算闸永远数不到预算值——
+        限流静默失效而非报错。规则在聚合器统一裁决（跨分节：上限在
+        ``UsageSettings``，预算分布在 LLM / 语音 / 声纹 / 搜索五个分节），
+        生产模块级单例与测试 / 工具的隔离构造都被覆盖；各预算字段的
+        0（不限）低于任何合法上限，默认部署不被拒绝。等于上限合法
+        （恰好触发的预算闸语义不变）。search 段的 yaml 面不经过本聚合
+        器，由搜索注册表 loader 以同一规则拒绝（见
+        :func:`packages.harness.config.search_registry.load_search_config`）。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: 任一分面预算高于上限（消息点名该分节的运维 env
+                键与其当前值、``USAGE_DAILY_BUDGET_MAX`` 与其当前值）。
+        """
+        ceiling = self.usage.daily_budget_max
+        for path, field, env_key in _DAILY_BUDGET_ROWS:
+            section: Any = self
+            for part in path.split("."):
+                section = getattr(section, part)
+            budget = getattr(section, field)
+            if budget > ceiling:
+                raise ValueError(
+                    f"{env_key}（当前 {budget}）须不大于 USAGE_DAILY_BUDGET_MAX"
+                    f"（当前 {ceiling}）——日预算高于预算上限时预算闸永远无法"
+                    "触发（计数容量按预算上限键派生）"
+                )
         return self
 
 
