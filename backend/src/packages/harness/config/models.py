@@ -1144,9 +1144,9 @@ class QqChannelSettings(BaseSettings):
             给出；实际 token 从该变量读取，token 本值为空 = 开发 / 测试
             入站鉴权关闭——生产 ``ENV=prod`` 且通道启用时强制本值非空）。
         request_timeout_seconds: 单次动作请求超时秒数。
-        max_body_bytes: 入站 webhook 请求体字节上限（字节——8 MiB 容纳
-            OneBot 段数组内联的 ``base64://`` 媒体载荷；下界 1，0 会拒绝
-            所有请求）。
+        max_body_bytes: 入站 webhook 请求体字节上限（字节——默认 8 MiB，
+            容纳 OneBot 段数组内联的 ``base64://`` 媒体载荷；下界 1，0 会
+            拒绝所有请求）。
     """
 
     enabled: bool = Field(default=False, description="是否启用 QQ 通道")
@@ -1424,7 +1424,7 @@ class SmsForwarderChannelSettings(BaseSettings):
         owner_numbers: 属主号码 / 联系名清单（逗号分隔；空 = 全部发送者
             按 peer 落档）。命中时该会话的入站来源分级为 owner。
         max_body_bytes: 入站 webhook 请求体字节上限（字节——手机端转发是
-            短文本载荷，64 KiB 足够；下界 1，0 会拒绝所有请求）。
+            短文本载荷，默认 64 KiB 足够；下界 1，0 会拒绝所有请求）。
         content_dedup_window_ms: 无 ``msgid`` 载荷的内容去重窗口毫秒
             （毫秒——同发送者 + 同正文在窗口内只路由一次；0 = 不做内容
             去重，无 ``msgid`` 载荷重投即重路由）。
