@@ -21,12 +21,14 @@ from pydantic import ValidationError
 from packages.harness.channels.inbound_workers import (
     INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
 )
+from packages.harness.chat.flow_models import FlowGateSettings
 from packages.harness.config.models import (
     AsrSettings,
     DatabaseConfig,
     LlmEndpointConfig,
     LogConfig,
     PoolsConfig,
+    ReminderSettings,
     SchedulerSettings,
     SeekDBSettings,
     ServerConfig,
@@ -39,6 +41,8 @@ from packages.harness.config.models import (
 )
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.logging_models import LoggingConfig
+from packages.harness.intent.intent_models import IntentSettings
+from packages.harness.rhythm.rhythm_models import RhythmSettings
 from packages.harness.usage.budget_limits import budget_count_page_cap
 from packages.harness.voice.voiceprint_models import VoiceprintSettings
 
@@ -866,3 +870,135 @@ async def test_the_block_keys_are_registered_and_claimed() -> None:
     assert any(
         prefixes == ["COMPOSE_BLOCK_"] for _name, prefixes in _STEP_DEFINITIONS
     )
+
+
+async def test_reminder_settings_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """提醒投递三键：缺省 3 / 100 / 60.0、env 键逐键读值、0 逐键拒绝。"""
+    monkeypatch.delenv("REMINDER_DELIVERY_FAILURE_LIMIT", raising=False)
+    monkeypatch.delenv("REMINDER_SCAN_BATCH_LIMIT", raising=False)
+    monkeypatch.delenv("REMINDER_SCAN_INTERVAL_SECONDS", raising=False)
+    assert ReminderSettings(env_file=None).delivery_failure_limit == 3
+    assert ReminderSettings(env_file=None).scan_batch_limit == 100
+    assert ReminderSettings(env_file=None).scan_interval_seconds == 60.0
+    assert ReminderSettings.model_fields["delivery_failure_limit"].default == 3
+    assert ReminderSettings.model_fields["scan_batch_limit"].default == 100
+    assert ReminderSettings.model_fields["scan_interval_seconds"].default == 60.0
+
+    monkeypatch.setenv("REMINDER_DELIVERY_FAILURE_LIMIT", "7")
+    monkeypatch.setenv("REMINDER_SCAN_BATCH_LIMIT", "90")
+    monkeypatch.setenv("REMINDER_SCAN_INTERVAL_SECONDS", "300.0")
+    section = ReminderSettings(env_file=None)
+    assert section.delivery_failure_limit == 7
+    assert section.scan_batch_limit == 90
+    assert section.scan_interval_seconds == 300.0
+
+    monkeypatch.delenv("REMINDER_DELIVERY_FAILURE_LIMIT", raising=False)
+    monkeypatch.delenv("REMINDER_SCAN_BATCH_LIMIT", raising=False)
+    monkeypatch.delenv("REMINDER_SCAN_INTERVAL_SECONDS", raising=False)
+    with pytest.raises(ValidationError):
+        ReminderSettings(env_file=None, delivery_failure_limit=0)
+    with pytest.raises(ValidationError):
+        ReminderSettings(env_file=None, scan_batch_limit=0)
+    with pytest.raises(ValidationError):
+        ReminderSettings(env_file=None, scan_interval_seconds=0)
+
+
+async def test_reminder_settings_are_registered_and_claimed() -> None:
+    """提醒投递三键在模板与生成的文档分节表都携带声明默认值，向导步骤按前缀认领。"""
+    from generate_examples_env import render_env_sections_markdown
+
+    from packages.harness.config.wizard_generators import _STEP_DEFINITIONS
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    declared = {
+        "REMINDER_DELIVERY_FAILURE_LIMIT": "3",
+        "REMINDER_SCAN_BATCH_LIMIT": "100",
+        "REMINDER_SCAN_INTERVAL_SECONDS": "60.0",
+    }
+    fields = {f.key: f.default for f in parse_env_template(_BACKEND_ROOT / ".env.example")}
+    template_text = (_BACKEND_ROOT / ".env.example").read_text(encoding="utf-8")
+    docs_table = render_env_sections_markdown()
+    for key, default in declared.items():
+        assert fields.get(key) == default, f"{key} 模板值不是声明默认值"
+        assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
+        assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
+    assert any(prefixes == ["REMINDER_"] for _name, prefixes in _STEP_DEFINITIONS)
+
+
+async def test_intent_shortcut_delay_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """快径延迟两键：缺省 800 / 1500、env 键逐键读值。"""
+    monkeypatch.delenv("INTENT_SHORTCUT_DELAY_MIN_MS", raising=False)
+    monkeypatch.delenv("INTENT_SHORTCUT_DELAY_MAX_MS", raising=False)
+    assert IntentSettings(env_file=None).shortcut_delay_min_ms == 800
+    assert IntentSettings(env_file=None).shortcut_delay_max_ms == 1500
+
+    monkeypatch.setenv("INTENT_SHORTCUT_DELAY_MIN_MS", "300")
+    monkeypatch.setenv("INTENT_SHORTCUT_DELAY_MAX_MS", "400")
+    section = IntentSettings(env_file=None)
+    assert section.shortcut_delay_min_ms == 300
+    assert section.shortcut_delay_max_ms == 400
+
+
+async def test_intent_shortcut_delay_max_below_min_is_refused() -> None:
+    """快径延迟：max < min 拒绝并点名两键；相等接受。"""
+    with pytest.raises(ValidationError) as exc_info:
+        IntentSettings(env_file=None, shortcut_delay_min_ms=400, shortcut_delay_max_ms=300)
+    tokens = re.split(r"[^A-Za-z0-9_]+", str(exc_info.value))
+    assert "shortcut_delay_min_ms" in tokens, str(exc_info.value)
+    assert "400" in tokens, str(exc_info.value)
+    assert "shortcut_delay_max_ms" in tokens, str(exc_info.value)
+    assert "300" in tokens, str(exc_info.value)
+
+    equal = IntentSettings(env_file=None, shortcut_delay_min_ms=500, shortcut_delay_max_ms=500)
+    assert equal.shortcut_delay_min_ms == 500
+    assert equal.shortcut_delay_max_ms == 500
+
+
+async def test_rhythm_typing_duration_cap_default_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """打字帽键：缺省 8000、env 键读值、0 拒绝（0 会静音模拟）。"""
+    monkeypatch.delenv("RHYTHM_TYPING_DURATION_CAP_MS", raising=False)
+    assert RhythmSettings(env_file=None).typing_duration_cap_ms == 8000
+    assert RhythmSettings.model_fields["typing_duration_cap_ms"].default == 8000
+
+    monkeypatch.setenv("RHYTHM_TYPING_DURATION_CAP_MS", "5000")
+    assert RhythmSettings(env_file=None).typing_duration_cap_ms == 5000
+
+    monkeypatch.delenv("RHYTHM_TYPING_DURATION_CAP_MS", raising=False)
+    with pytest.raises(ValidationError):
+        RhythmSettings(env_file=None, typing_duration_cap_ms=0)
+
+
+async def test_flow_history_limits_defaults_and_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """心流两上限键：缺省 32 / 32、env 键逐键读值、0 逐键拒绝。"""
+    monkeypatch.delenv("FLOW_ARRIVAL_HISTORY_LIMIT", raising=False)
+    monkeypatch.delenv("FLOW_BUFFERED_TEXT_LIMIT", raising=False)
+    assert FlowGateSettings(env_file=None).arrival_history_limit == 32
+    assert FlowGateSettings(env_file=None).buffered_text_limit == 32
+
+    monkeypatch.setenv("FLOW_ARRIVAL_HISTORY_LIMIT", "5")
+    monkeypatch.setenv("FLOW_BUFFERED_TEXT_LIMIT", "7")
+    section = FlowGateSettings(env_file=None)
+    assert section.arrival_history_limit == 5
+    assert section.buffered_text_limit == 7
+
+    monkeypatch.delenv("FLOW_ARRIVAL_HISTORY_LIMIT", raising=False)
+    monkeypatch.delenv("FLOW_BUFFERED_TEXT_LIMIT", raising=False)
+    with pytest.raises(ValidationError):
+        FlowGateSettings(env_file=None, arrival_history_limit=0)
+    with pytest.raises(ValidationError):
+        FlowGateSettings(env_file=None, buffered_text_limit=0)
+
+
+async def test_flow_buffered_limit_below_merge_max_is_refused() -> None:
+    """心流缓冲上限：低于 merge_max_messages 拒绝并点名两键；相等接受。"""
+    with pytest.raises(ValidationError) as exc_info:
+        FlowGateSettings(env_file=None, buffered_text_limit=3, merge_max_messages=5)
+    tokens = re.split(r"[^A-Za-z0-9_]+", str(exc_info.value))
+    assert "buffered_text_limit" in tokens, str(exc_info.value)
+    assert "3" in tokens, str(exc_info.value)
+    assert "merge_max_messages" in tokens, str(exc_info.value)
+    assert "5" in tokens, str(exc_info.value)
+
+    accepted = FlowGateSettings(env_file=None, buffered_text_limit=5, merge_max_messages=5)
+    assert accepted.buffered_text_limit == 5
+    assert accepted.merge_max_messages == 5

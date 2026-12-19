@@ -22,7 +22,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 __all__ = [
@@ -90,9 +90,23 @@ class IntentSettings(BaseSettings):
     Attributes:
         enabled: 是否启用意图快径（False = 装配方不注入快径面——
             回复链路全量走 LLM，行为与快径接入前完全一致）。
+        shortcut_delay_min_ms: 快径拟真延迟下限毫秒（「顺手秒回」语义
+            下界；采样域 ``[min, max]`` 的下界——0 = 不延迟，允许）。
+        shortcut_delay_max_ms: 快径拟真延迟上限毫秒（短区间上界——
+            不走节律门完整延迟；不得小于下限）。
     """
 
     enabled: bool = Field(default=True, description="是否启用意图快径（默认开启——纯本地零成本）")
+    shortcut_delay_min_ms: int = Field(
+        default=800,
+        ge=0,
+        description="快径拟真延迟下限毫秒（「顺手秒回」语义下界；0 = 不延迟）",
+    )
+    shortcut_delay_max_ms: int = Field(
+        default=1500,
+        ge=0,
+        description="快径拟真延迟上限毫秒（短区间上界——不走节律门完整延迟；不得小于下限）",
+    )
 
     model_config = SettingsConfigDict(
         env_prefix="INTENT_",
@@ -100,6 +114,24 @@ class IntentSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _validate_shortcut_delay_bounds(self) -> IntentSettings:
+        """校验快径延迟区间（max 不得小于 min——采样域有序性）。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: shortcut_delay_max_ms < shortcut_delay_min_ms
+                （装配错误面——下界高于上界使每次采样必抛错）。
+        """
+        if self.shortcut_delay_max_ms < self.shortcut_delay_min_ms:
+            raise ValueError(
+                f"shortcut_delay_max_ms({self.shortcut_delay_max_ms}) 不得小于 "
+                f"shortcut_delay_min_ms({self.shortcut_delay_min_ms})"
+            )
+        return self
 
 
 class DirectiveSinkFace(Protocol):

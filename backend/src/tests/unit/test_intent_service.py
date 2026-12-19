@@ -3,26 +3,33 @@
 覆盖矩阵：try_shortcut 纯委托（匹配形状透传）；人格称呼提取（display_name
 优先 / 空回落 persona_name）；恒不抛异常（matcher 异常归一未命中）；
 realism_delay 延迟区间（脚本化随机源 + 假休眠面——零真实等待，断言
-秒值落在 [0.8, 1.5]）；缺省时刻走注入时钟；IntentSettings env 面。
+秒值落在 [0.8, 1.5]）；配置区间覆写与 app 装配透传；缺省时刻走注入时钟；
+IntentSettings env 面。
 """
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 import pytest
 
+import app.main as app_main
+from app.main import create_app, shutdown_app_state, startup_app_state
 from packages.harness.config.models import Settings
-from packages.harness.intent.intent_models import IntentKind, IntentSettings
+from packages.harness.config.settings import build_isolated_settings
+from packages.harness.intent.intent_models import (
+    IntentKind,
+    IntentSettings,
+)
 from packages.harness.intent.intent_texts import IDENTITY_TEXT
 from packages.harness.intent.matcher import match_intent
-from packages.harness.intent.service import (
-    INTENT_SHORTCUT_DELAY_MAX_MS,
-    INTENT_SHORTCUT_DELAY_MIN_MS,
-    IntentShortcutService,
-)
+from packages.harness.intent.service import IntentShortcutService
 from packages.harness.rhythm.core import resolve_effective
 from packages.harness.rhythm.rhythm_models import RhythmSettings
+from tests.async_wait import wait_until
 
 
 def _at(hour: int, minute: int = 0) -> int:
@@ -72,6 +79,56 @@ class ScriptedRng:
     def random(self) -> float:
         """浮点采样（本测试不消费——恒中位）。"""
         return 0.5
+
+
+class FakeWiringRunner:
+    """fake TelegramChannelRunner（真实类零网络构造——装配接线测试）。"""
+
+    def __init__(self, **kwargs: Any) -> None:
+        """初始化。"""
+        self.stop_event = asyncio.Event()
+
+    def request_stop(self) -> None:
+        """fake 停机请求。"""
+        self.stop_event.set()
+
+    async def run(self) -> None:
+        """fake 长轮询循环。"""
+        await self.stop_event.wait()
+
+
+class FakeWiringScheduler:
+    """fake 中央调度器——记录注册 / 停机请求 / run 生命周期（装配接线测试）。"""
+
+    def __init__(self, **kwargs: Any) -> None:
+        """初始化（记录构造参数）。"""
+        self.registered: dict[str, dict[str, Any]] = {}
+        self.stop_event = asyncio.Event()
+        self.stop_requested = False
+        self.ran = False
+
+    def register_interval(self, name: str, factory: Any, *, every_seconds: float) -> None:
+        """记录间隔注册。"""
+        self.registered[name] = {"kind": "interval", "every_seconds": every_seconds}
+
+    def register_daily(self, name: str, factory: Any, *, daily_at: str) -> None:
+        """记录每日注册。"""
+        self.registered[name] = {"kind": "daily", "daily_at": daily_at}
+
+    def request_stop(self) -> None:
+        """fake 停机请求。"""
+        self.stop_requested = True
+        self.stop_event.set()
+
+    async def run(self) -> None:
+        """fake tick 循环（await 停机事件）。"""
+        self.ran = True
+        await self.stop_event.wait()
+
+    @property
+    def job_names(self) -> list[str]:
+        """已注册作业名。"""
+        return list(self.registered)
 
 
 class TestTryShortcut:
@@ -137,7 +194,7 @@ class TestTryShortcut:
 
 class TestRealismDelay:
     async def test_delay_range_and_sleep_seconds(self) -> None:
-        """拟真延迟：randint 域 [800, 1500] + 休眠面收到秒值 [0.8, 1.5]。"""
+        """拟真延迟：randint 域 [800, 1500] + 休眠面收到秒值 [0.8, 1.5]（配置缺省）。"""
         rng = ScriptedRng(delay_ms=1200)
         slept: list[float] = []
 
@@ -147,15 +204,79 @@ class TestRealismDelay:
 
         service = IntentShortcutService(rng=rng, sleep=fake_sleep)
         await service.realism_delay()
-        assert rng.randint_calls == [(INTENT_SHORTCUT_DELAY_MIN_MS, INTENT_SHORTCUT_DELAY_MAX_MS)]
+        assert rng.randint_calls == [(800, 1500)]
         assert slept == [1.2]
         assert 0.8 <= slept[0] <= 1.5
 
-    async def test_bounds_constants_locked(self) -> None:
-        """区间常量锁定：800 / 1500（「顺手秒回」语义——不走节律门完整延迟）。"""
-        assert INTENT_SHORTCUT_DELAY_MIN_MS == 800
-        assert INTENT_SHORTCUT_DELAY_MAX_MS == 1500
-        assert INTENT_SHORTCUT_DELAY_MIN_MS < INTENT_SHORTCUT_DELAY_MAX_MS
+    async def test_the_intent_service_uses_the_settings_range(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """快径延迟区间：构造覆写 300/400 直进采样域；app 装配把配置分节透传给服务。"""
+        from packages.harness.config.models import (
+            ChannelsSettings,
+            DatabaseConfig,
+            DreamScheduleSettings,
+            DutySettings,
+            SchedulerSettings,
+            TelegramSettings,
+        )
+
+        rng = ScriptedRng(delay_ms=350)
+        slept: list[float] = []
+
+        async def fake_sleep(seconds: float) -> None:
+            """假休眠面（记录秒值——零真实等待）。"""
+            slept.append(seconds)
+
+        service = IntentShortcutService(
+            rng=rng,
+            sleep=fake_sleep,
+            shortcut_delay_min_ms=300,
+            shortcut_delay_max_ms=400,
+        )
+        await service.realism_delay()
+        assert rng.randint_calls == [(300, 400)]
+        assert slept == [0.35]
+
+        captured: list[dict[str, Any]] = []
+        real_service = app_main.IntentShortcutService
+
+        def recording_service(**kwargs: Any) -> Any:
+            """记录装配参数后委托真实服务类。"""
+            captured.append(kwargs)
+            return real_service(**kwargs)
+
+        monkeypatch.setattr(app_main, "IntentShortcutService", recording_service)
+        monkeypatch.setattr(app_main, "TelegramChannelRunner", FakeWiringRunner)
+        monkeypatch.setattr(app_main, "Scheduler", FakeWiringScheduler)
+        app = create_app()
+        settings = build_isolated_settings(
+            database=DatabaseConfig(type="sqlite", name=str(tmp_path / "intent-wiring.db")),
+            duty=DutySettings(enabled=False),
+            dream_schedule=DreamScheduleSettings(),
+            scheduler=SchedulerSettings(tick_seconds=0.25),
+            channels=ChannelsSettings(
+                telegram=TelegramSettings(
+                    enabled=True,
+                    bot_token_env="TELEGRAM_TEST_BOT_TOKEN",
+                    owner_chat_id="424242",
+                    state_dir=str(tmp_path / "channels-state"),
+                )
+            ),
+            intent=IntentSettings(shortcut_delay_min_ms=300, shortcut_delay_max_ms=400),
+        )
+
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        try:
+            scheduler = app.state.scheduler
+            assert isinstance(scheduler, FakeWiringScheduler)
+            await wait_until(lambda: scheduler.ran, description="调度器任务进入等待")
+            assert captured
+            assert captured[-1]["shortcut_delay_min_ms"] == 300
+            assert captured[-1]["shortcut_delay_max_ms"] == 400
+            assert isinstance(app.state.intent_shortcut, IntentShortcutService)
+        finally:
+            await shutdown_app_state(app)
 
 
 class TestIntentSettingsEnvFace:

@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12809,
-    "raises": 967,
+    "asserts": 12872,
+    "raises": 975,
     "files": 260
   },
   "files": {
@@ -63,9 +63,9 @@
       "digest": "19f539ad8829a9e1ce6858b14be884ec2f5232d775b329767da24c9e03ec5c49"
     },
     "backend/src/tests/unit/test_app_reminders_lifespan.py": {
-      "asserts": 12,
+      "asserts": 16,
       "raises": 0,
-      "digest": "f30c43a62f4b85f5858ef7db562430641c224446ad47d14e7104d17dad0904b4"
+      "digest": "b5bf1e9c5d274ccf1a497021958e6019a53e09ed683e5b53fbbc691338286148"
     },
     "backend/src/tests/unit/test_app_sandbox_lifespan.py": {
       "asserts": 20,
@@ -143,9 +143,9 @@
       "digest": "e9c81857fc044f7b30eb6e130e55759b312e0c7b01d7bf5946c354fda267a868"
     },
     "backend/src/tests/unit/test_channel_router_flow.py": {
-      "asserts": 77,
+      "asserts": 83,
       "raises": 0,
-      "digest": "ec7d10461e0c4ab865278a52ada48081298fd8b6bbf6447f093d70b4558095d4"
+      "digest": "0cb5ff67ae4561a5b613d11e7178a2f418a83666d0be2c87edd771926efa15ec"
     },
     "backend/src/tests/unit/test_channel_router_group.py": {
       "asserts": 25,
@@ -353,9 +353,9 @@
       "digest": "cc483266b5ae86eb1c03bf2f7f438c3fb27168dd8a8b4a139fbb2bb8829244d3"
     },
     "backend/src/tests/unit/test_config_settings.py": {
-      "asserts": 167,
-      "raises": 17,
-      "digest": "e61ac1a1343a2b8886fd9f4ee74eca3d3679ff356a0c4d4ae71bdd4d278a540a"
+      "asserts": 203,
+      "raises": 25,
+      "digest": "7e8695e57ab73fafab2e15afb77aa103867e80df5ca67a85f9f7316656a01b2a"
     },
     "backend/src/tests/unit/test_config_validation_reason.py": {
       "asserts": 30,
@@ -573,9 +573,9 @@
       "digest": "cf756fc4f061a45fc38199dddc841833200f997be0901cbf36b35d6a3c2295cd"
     },
     "backend/src/tests/unit/test_flow_gate.py": {
-      "asserts": 75,
+      "asserts": 79,
       "raises": 0,
-      "digest": "7023b4c3c694f44bd7d49c287db7272d2742e12af3bd3c7efc49b635bbe5fa4a"
+      "digest": "89fccf9b282f160132a4690d0599442cba40d6e1e2eebfb1bfb4a776736d81eb"
     },
     "backend/src/tests/unit/test_git_scope.py": {
       "asserts": 16,
@@ -608,9 +608,9 @@
       "digest": "2bc3ab6be0f14f8691ae1855b7d4d1d6fd13617c44c7ee3dba33290fbbac2f8a"
     },
     "backend/src/tests/unit/test_intent_service.py": {
-      "asserts": 25,
+      "asserts": 29,
       "raises": 0,
-      "digest": "6e7227554f4ab535ce40c2704ab3135289f4ba8f529a726fb43c1dcd08236091"
+      "digest": "c60ff306dbebe779e96dced55e9d62c56b8839aaeb342656dc420d72982de4a9"
     },
     "backend/src/tests/unit/test_intent_shortcut_wiring.py": {
       "asserts": 37,
@@ -970,17 +970,17 @@
     "backend/src/tests/unit/test_reminders_job.py": {
       "asserts": 14,
       "raises": 0,
-      "digest": "82009bf59e6d507a1d8bf8a76389ef480b7959cd424e09bd5a92b9c7e3cc136e"
+      "digest": "14f20d556b2aef29c6fb504b68bdb7222593bfb1bbad20cc84c90b4c5d246e36"
     },
     "backend/src/tests/unit/test_reminders_service.py": {
-      "asserts": 43,
+      "asserts": 49,
       "raises": 6,
-      "digest": "b922ec3afa1822ca03342ecfb76fdde1fedca0df421ab2ff6f06a6a53b6603ae"
+      "digest": "9fc2a463aaf11e7014492a7aa1ffde4a23b6557b2de4927f166d9d8b2bad5d37"
     },
     "backend/src/tests/unit/test_rhythm_core.py": {
-      "asserts": 33,
+      "asserts": 36,
       "raises": 0,
-      "digest": "e4cca1f44b2b8ed13afccdf4fd1e0e866df6d9f20c8167729948129c3ebd322a"
+      "digest": "d297a2bb53c5e7b668ed080f953822d714e559a311661829fea43ee3a4dd7d17"
     },
     "backend/src/tests/unit/test_rhythm_service.py": {
       "asserts": 18,

@@ -329,6 +329,13 @@ os.environ["DREAM_SCHEDULE_DAILY_AT"] = "03:00"
 os.environ["SCHEDULER_TICK_SECONDS"] = "1.0"
 os.environ["SCHEDULER_DRAIN_TIMEOUT_SECONDS"] = "5.0"
 
+# --- 提醒投递（REMINDER_ 前缀 → ReminderSettings；S3 硬覆盖模式——
+#     开发者 shell 导出的同名真实配置不得泄入测试。三值与生产默认同值，
+#     提醒装配测试显式注入隔离 Settings，不依赖本全局值） ---
+os.environ["REMINDER_DELIVERY_FAILURE_LIMIT"] = "3"
+os.environ["REMINDER_SCAN_BATCH_LIMIT"] = "100"
+os.environ["REMINDER_SCAN_INTERVAL_SECONDS"] = "60.0"
+
 # --- 工具沙盒（TOOLS_SANDBOX_ 前缀 → ToolsSandboxSettings；默认关闭 →
 #     测试零沙盒探测 / 零真实连接；S3 硬覆盖模式——开发者 shell 导出的
 #     同名真实配置不得泄入测试。token 经 SANDBOX_TEST_TOKEN 间接——测试
@@ -445,6 +452,7 @@ os.environ["RHYTHM_REPLY_DELAY_MIN_MS"] = "1500"
 os.environ["RHYTHM_REPLY_DELAY_MAX_MS"] = "45000"
 os.environ["RHYTHM_TYPING_SPEED_MS_PER_CHAR"] = "45"
 os.environ["RHYTHM_TYPING_BASE_MS"] = "800"
+os.environ["RHYTHM_TYPING_DURATION_CAP_MS"] = "8000"
 os.environ["RHYTHM_BURST_PROBABILITY"] = "0.12"
 
 # --- 心流门控（FLOW_ 前缀 → FlowGateSettings；默认关闭 → 测试零延迟排程
@@ -460,6 +468,8 @@ os.environ["FLOW_BACKLOG_DEFER_THRESHOLD"] = "6"
 os.environ["FLOW_BACKLOG_DEFER_STEP_MS"] = "8000"
 os.environ["FLOW_BACKLOG_DEFER_MAX_MS"] = "90000"
 os.environ["FLOW_PENDING_GRACE_MS"] = "60000"
+os.environ["FLOW_ARRIVAL_HISTORY_LIMIT"] = "32"
+os.environ["FLOW_BUFFERED_TEXT_LIMIT"] = "32"
 
 # --- 群聊多人格（GROUP_PERSONA_ 前缀 → GroupPersonaSettings；默认关闭 →
 #     测试零轮转副作用；S3 硬覆盖模式——本地 .env 同名键不得泄入测试） ---
@@ -508,6 +518,8 @@ os.environ["STICKER_CHANNEL_REPLY_ENABLED"] = "true"
 #     注入（CLI / duty 不注入）——既有测试面构造 ChatService 时不带快径
 #     面，行为零变化；快径链路测试自注入 fake rng / sleep 面） ---
 os.environ["INTENT_ENABLED"] = "true"
+os.environ["INTENT_SHORTCUT_DELAY_MIN_MS"] = "800"
+os.environ["INTENT_SHORTCUT_DELAY_MAX_MS"] = "1500"
 
 # --- 轻情绪引擎（EMOTION_ 前缀 → EmotionSettings；默认开启（纯本地零成本
 #     ——情绪状态由协议解析驱动）；S3 硬覆盖模式——裸构造 EmotionSettings()

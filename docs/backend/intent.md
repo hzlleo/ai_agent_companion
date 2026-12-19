@@ -61,7 +61,8 @@ ChannelRouter.handle_inbound（既有链路不变）
     ↓ ① 前钩：intent_shortcut 面（未注入 → 直接跳到 ④——CLI / duty 形态）
     ↓     try_shortcut(text, state)（恒不抛；内部异常归一未命中）
     ↓     ├─ handled=True：
-    ↓     │     debug 日志一行 → 用户回合落库 → realism_delay()（800-1500ms 随机）
+    ↓     │     debug 日志一行 → 用户回合落库 → realism_delay()（INTENT_SHORTCUT_DELAY_MIN_MS
+    ↓     │     至 INTENT_SHORTCUT_DELAY_MAX_MS 区间随机——缺省 800-1500ms）
     ↓     │     → 罐头文本追加 assistant 回合（落库）→ 返回（**网关零调用**）
     ↓     └─ handled=False → 落到 ④
     ↓ ④ 既有链路：组装 → （工具循环）→ 网关 → assistant 回合落库
@@ -72,7 +73,7 @@ ChannelRouter.handle_inbound（既有链路不变）
 
 ## 拟真延迟（决策文档化）
 
-快径回复用**短固定区间 800-1500ms** 随机延迟（`INTENT_SHORTCUT_DELAY_MIN_MS` / `MAX_MS` 服务常量），**不走**节律门完整延迟（上限 45s——罐头回复是「顺手秒回」语义，长延迟反而失真）；采样经与 rhythm 域共享的随机源（单一随机源决策）；睡眠门控不适用于快径（心流层统一承载回复调度）。测试经注入随机源 + 假休眠面断言区间（零真实等待）。
+快径回复用**短固定区间**（`INTENT_SHORTCUT_DELAY_MIN_MS` / `INTENT_SHORTCUT_DELAY_MAX_MS` env 键——缺省 800 / 1500 毫秒）随机延迟，**不走**节律门完整延迟（上限 45s——罐头回复是「顺手秒回」语义，长延迟反而失真）；采样经与 rhythm 域共享的随机源（单一随机源决策）；睡眠门控不适用于快径（心流层统一承载回复调度）。测试经注入随机源 + 假休眠面断言区间（零真实等待）。
 
 ## 装配（app `_startup_channels`——通道专属，duty 零变化）
 

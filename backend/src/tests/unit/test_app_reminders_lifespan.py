@@ -31,6 +31,7 @@ from packages.harness.config.models import (
     DatabaseConfig,
     DreamScheduleSettings,
     DutySettings,
+    ReminderSettings,
     SchedulerSettings,
     Settings,
     TelegramSettings,
@@ -155,6 +156,83 @@ async def test_reminders_job_registered_with_owner_channel(
     assert scheduler.stop_requested is True
     assert app.state.scheduler is None
     assert app.state.reminder_service is None
+
+
+async def test_the_scan_job_is_registered_with_the_settings_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """REMINDER_SCAN_INTERVAL_SECONDS=90 的隔离 Settings：注册间隔携带 90。"""
+    from packages.harness.config.models import ReminderSettings
+
+    monkeypatch.setattr(app_main, "Scheduler", FakeScheduler)
+    monkeypatch.setattr(app_main, "TelegramChannelRunner", FakeRunner)
+    app = create_app()
+    settings = build_isolated_settings(
+        database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-reminders-90.db")),
+        duty=DutySettings(enabled=False),
+        dream_schedule=DreamScheduleSettings(),
+        scheduler=SchedulerSettings(tick_seconds=0.25),
+        reminders=ReminderSettings(scan_interval_seconds=90.0),
+        channels=ChannelsSettings(
+            telegram=TelegramSettings(
+                enabled=True,
+                bot_token_env="TELEGRAM_TEST_BOT_TOKEN",
+                owner_chat_id="424242",
+                state_dir=str(tmp_path / "channels-state-90"),
+            )
+        ),
+    )
+
+    await startup_app_state(app, settings, config_dir=tmp_path)
+    try:
+        scheduler = app.state.scheduler
+        assert isinstance(scheduler, FakeScheduler)
+        assert scheduler.registered == {
+            "reminders": {"kind": "interval", "every_seconds": 90.0}
+        }
+    finally:
+        await shutdown_app_state(app)
+
+
+async def test_the_app_hands_the_reminder_limits_to_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """REMINDER_DELIVERY_FAILURE_LIMIT=5 / REMINDER_SCAN_BATCH_LIMIT=7 的隔离
+    Settings：装配把两值原样交给提醒服务构造。"""
+    captured: list[dict[str, Any]] = []
+    real_service = app_main.ReminderService
+
+    def recording_service(**kwargs: Any) -> Any:
+        """记录装配参数后委托真实服务类。"""
+        captured.append(kwargs)
+        return real_service(**kwargs)
+
+    monkeypatch.setattr(app_main, "ReminderService", recording_service)
+    monkeypatch.setattr(app_main, "Scheduler", FakeScheduler)
+    monkeypatch.setattr(app_main, "TelegramChannelRunner", FakeRunner)
+    app = create_app()
+    settings = build_isolated_settings(
+        database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-reminders-limits.db")),
+        duty=DutySettings(enabled=False),
+        dream_schedule=DreamScheduleSettings(),
+        scheduler=SchedulerSettings(tick_seconds=0.25),
+        reminders=ReminderSettings(delivery_failure_limit=5, scan_batch_limit=7),
+        channels=ChannelsSettings(
+            telegram=TelegramSettings(
+                enabled=True,
+                bot_token_env="TELEGRAM_TEST_BOT_TOKEN",
+                owner_chat_id="424242",
+                state_dir=str(tmp_path / "channels-state-limits"),
+            )
+        ),
+    )
+
+    await startup_app_state(app, settings, config_dir=tmp_path)
+    try:
+        assert captured == [{"delivery_failure_limit": 5, "scan_batch_limit": 7}]
+        assert isinstance(app.state.reminder_service, ReminderService)
+    finally:
+        await shutdown_app_state(app)
 
 
 async def test_reminders_job_skipped_without_owner_chat(

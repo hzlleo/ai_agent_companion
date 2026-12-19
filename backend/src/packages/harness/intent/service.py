@@ -7,11 +7,12 @@
       + 匹配）；**恒不抛异常**（内部任何异常归一 ``handled=False``——
       快径失败永不阻断正常 LLM 回复链路）；
     - :meth:`IntentShortcutService.realism_delay` —— 快径拟真延迟
-      （800-1500ms 随机 + 可注入休眠面）。
+      （INTENT_SHORTCUT_DELAY_MIN_MS 至 INTENT_SHORTCUT_DELAY_MAX_MS
+      区间随机 + 可注入休眠面；配置面缺省 800-1500ms）。
 
-拟真延迟决策（文档化锁定）：快径回复用**短固定区间** 800-1500ms
-随机延迟，**不走**节律门的完整延迟（上限 45s——罐头回复是「顺手
-秒回」语义，长延迟反而失真）；随机源与 rhythm 域共享同一实例
+拟真延迟决策（文档化锁定）：快径回复用**短固定区间**（配置面缺省
+800-1500ms）随机延迟，**不走**节律门的完整延迟（上限 45s——罐头回复
+是「顺手秒回」语义，长延迟反而失真）；随机源与 rhythm 域共享同一实例
 （app 装配单一随机源——见 docs/backend/intent.md 装配一节）。睡眠
 门控不适用于快径（心流层统一承载回复调度决策）。
 
@@ -28,6 +29,7 @@ from collections.abc import Awaitable, Callable
 
 from loguru import logger
 
+from packages.harness.config import models as config_models
 from packages.harness.core.time_utils import now_ms as default_now_ms
 from packages.harness.intent.intent_models import (
     DirectiveSinkFace,
@@ -41,17 +43,9 @@ from packages.harness.memory.models import MemoryProvenance
 from packages.harness.rhythm.rhythm_models import EffectiveRhythm
 
 __all__ = [
-    "INTENT_SHORTCUT_DELAY_MIN_MS",
-    "INTENT_SHORTCUT_DELAY_MAX_MS",
     "SleepFace",
     "IntentShortcutService",
 ]
-
-#: 快径拟真延迟下限毫秒（锁定 800——「顺手秒回」语义下界）。
-INTENT_SHORTCUT_DELAY_MIN_MS: int = 800
-
-#: 快径拟真延迟上限毫秒（锁定 1500——短区间上界；不走节律门完整延迟）。
-INTENT_SHORTCUT_DELAY_MAX_MS: int = 1500
 
 #: 休眠面契约（秒——注入式，测试可控；本地别名，语义与 scheduler
 #: ``Sleep`` 一致——import scheduler 会经 config 聚合链回环，故物理独立）。
@@ -75,6 +69,8 @@ class IntentShortcutService:
         effective: EffectiveRhythm | None = None,
         clock: Callable[[], int] = default_now_ms,
         directive_sink: DirectiveSinkFace | None = None,
+        shortcut_delay_min_ms: int | None = None,
+        shortcut_delay_max_ms: int | None = None,
     ) -> None:
         """初始化服务（无后台任务——纯委托面）。
 
@@ -90,12 +86,18 @@ class IntentShortcutService:
             directive_sink: 长期指令落库面（None = 无副作用形态——
                 DIRECTIVE 命中只回附和文案，不落库；装配方注入通道
                 专属闭包，见模块 docstring）。
+            shortcut_delay_min_ms: 拟真延迟下限毫秒覆写（None = 读
+                ``INTENT_SHORTCUT_DELAY_MIN_MS`` 配置）。
+            shortcut_delay_max_ms: 拟真延迟上限毫秒覆写（None = 读
+                ``INTENT_SHORTCUT_DELAY_MAX_MS`` 配置）。
         """
         self._rng = rng if rng is not None else random.Random()
         self._sleep = sleep
         self._effective = effective
         self._clock = clock
         self._directive_sink = directive_sink
+        self._shortcut_delay_min_ms = shortcut_delay_min_ms
+        self._shortcut_delay_max_ms = shortcut_delay_max_ms
 
     async def try_shortcut(
         self,
@@ -179,15 +181,26 @@ class IntentShortcutService:
         )
 
     async def realism_delay(self) -> None:
-        """快径拟真延迟（800-1500ms 随机采样 + 休眠面等待）。
+        """快径拟真延迟（配置区间随机采样 + 休眠面等待）。
 
-        采样经注入随机源 ``randint(800, 1500)`` 毫秒；等待经注入休眠
-        面以秒为单位执行（``delay_ms / 1000``）——测试注入假面断言
-        区间，零真实等待。
+        采样经注入随机源 ``randint(min, max)`` 毫秒（区间读
+        ``INTENT_SHORTCUT_DELAY_MIN_MS`` / ``INTENT_SHORTCUT_DELAY_MAX_MS``
+        配置，缺省 800-1500）；等待经注入休眠面以秒为单位执行
+        （``delay_ms / 1000``）——测试注入假面断言区间，零真实等待。
 
         Raises:
             Exception: 休眠面异常（透传——注入面契约；生产
                 ``asyncio.sleep`` 除取消外恒不抛）。
         """
-        delay_ms = self._rng.randint(INTENT_SHORTCUT_DELAY_MIN_MS, INTENT_SHORTCUT_DELAY_MAX_MS)
+        delay_min = (
+            self._shortcut_delay_min_ms
+            if self._shortcut_delay_min_ms is not None
+            else config_models.settings.intent.shortcut_delay_min_ms
+        )
+        delay_max = (
+            self._shortcut_delay_max_ms
+            if self._shortcut_delay_max_ms is not None
+            else config_models.settings.intent.shortcut_delay_max_ms
+        )
+        delay_ms = self._rng.randint(delay_min, delay_max)
         await self._sleep(delay_ms / 1000)

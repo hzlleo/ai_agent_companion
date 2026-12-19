@@ -90,6 +90,8 @@ class RhythmSettings(BaseSettings):
             不得小于下限）。
         typing_speed_ms_per_char: 打字速度（毫秒/字符——模拟逐字输入）。
         typing_base_ms: 打字基础耗时毫秒（长度无关的起手耗时）。
+        typing_duration_cap_ms: 打字模拟耗时封顶毫秒（超长文本不无限
+            累计——拟人打字上限；0 会静音模拟——任何文本都零耗时，拒绝）。
         burst_probability: 快答概率（0-1——偶尔从快尾 [min, min*2) 采样）。
     """
 
@@ -108,6 +110,11 @@ class RhythmSettings(BaseSettings):
     )
     typing_speed_ms_per_char: int = Field(default=45, ge=1, description="打字速度（毫秒/字符）")
     typing_base_ms: int = Field(default=800, ge=0, description="打字基础耗时毫秒（起手耗时）")
+    typing_duration_cap_ms: int = Field(
+        default=8000,
+        ge=1,
+        description="打字模拟耗时封顶毫秒（超长文本不无限累计——拟人打字上限；0 会静音模拟）",
+    )
     burst_probability: float = Field(
         default=0.12, ge=0.0, le=1.0, description="快答概率（快尾采样机会）"
     )
@@ -207,6 +214,7 @@ class EffectiveRhythm(BaseModel):
         reply_delay_max_ms: 生效回复延迟上限毫秒（缩放后）。
         typing_speed_ms_per_char: 打字速度（毫秒/字符）。
         typing_base_ms: 打字基础耗时毫秒。
+        typing_duration_cap_ms: 打字模拟耗时封顶毫秒。
         burst_probability: 快答概率（0-1）。
         delay_scale: 生效延迟缩放系数（覆写值或 1.0）。
     """
@@ -219,6 +227,7 @@ class EffectiveRhythm(BaseModel):
     reply_delay_max_ms: int = Field(ge=1, description="生效延迟上限毫秒（缩放后）")
     typing_speed_ms_per_char: int = Field(ge=1, description="打字速度（毫秒/字符）")
     typing_base_ms: int = Field(ge=0, description="打字基础耗时毫秒")
+    typing_duration_cap_ms: int = Field(ge=1, description="打字模拟耗时封顶毫秒")
     burst_probability: float = Field(ge=0.0, le=1.0, description="快答概率")
     delay_scale: float = Field(ge=0.5, le=2.0, description="生效延迟缩放系数")
 
@@ -227,8 +236,9 @@ class TypingSimulation(BaseModel):
     """打字模拟结果（typing_duration_ms 的输出契约）。
 
     Attributes:
-        duration_ms: 模拟打字耗时毫秒（base + 每字符速度累计，封顶
-            :data:`packages.harness.rhythm.core.TYPING_DURATION_CAP_MS`）。
+        duration_ms: 模拟打字耗时毫秒（base + 每字符速度累计，封顶于
+            ``RHYTHM_TYPING_DURATION_CAP_MS`` 配置值——生效节律的
+            ``typing_duration_cap_ms``）。
         chars: 输入文本长度（字符数——观测面）。
     """
 

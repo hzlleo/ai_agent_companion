@@ -74,6 +74,7 @@ _STEP_DEFINITIONS: list[tuple[str, list[str]]] = [
     ("值班轮配置", ["DUTY_"]),
     ("梦境调度配置", ["DREAM_SCHEDULE_"]),
     ("中央调度器配置", ["SCHEDULER_"]),
+    ("提醒投递配置", ["REMINDER_"]),
     ("工具沙盒配置", ["TOOLS_SANDBOX_"]),
     ("浏览器 sidecar 配置", ["TOOLS_BROWSER_SIDECAR_"]),
     ("语音合成配置", ["VOICE_TTS_", "TTS_"]),
