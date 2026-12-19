@@ -11,7 +11,8 @@
       校验→持久化→重建为原子窗口，杜绝并发写相互覆盖丢失条目）；
     - **原子持久化**：写前整文件备份（``.bak-<epoch-ms>``）→ 临时文件
       写入 + flush + fsync → ``os.replace`` 原子换名 → 备份轮换（保留
-      最新 ``backup_keep`` 份，更旧清理；任一步失败清理临时文件，原文件
+      最新 ``SERVER_CONFIG_BACKUP_KEEP`` 份——构造期 ``backup_keep``
+      覆盖优先，更旧清理；任一步失败清理临时文件，原文件
       内容不受影响——崩溃窗口内 config.yaml 恒为完整旧版或完整新版）；
     - **重建 + 回滚编排**：持久化成功后经重建钩子重读磁盘（证明落盘
       内容可加载并整体换血运行时）；重建失败 → 经设置钩子把写前快照
@@ -75,6 +76,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel
 
+from packages.harness.config import models as config_models
 from packages.harness.config.validation_reason import (
     rejection_cause,
     rejection_reason,
@@ -86,15 +88,11 @@ from packages.harness.core.time_utils import now_ms
 
 __all__ = [
     "ConfigSectionAdmin",
-    "DEFAULT_BACKUP_KEEP",
     "SectionConfigT",
 ]
 
 #: 配置节 Model Class 类型参数（基座泛型——绑定 BaseModel，杜绝裸 dict 面）。
 SectionConfigT = TypeVar("SectionConfigT", bound=BaseModel)
-
-#: 备份保留份数默认值（轮换上限——超出即清理最旧备份）。
-DEFAULT_BACKUP_KEEP: Final[int] = 10
 
 #: 备份文件名后缀默认值（``<文件名>.bak-<epoch-ms>``）。
 _DEFAULT_BACKUP_SUFFIX: Final[str] = ".bak"
@@ -270,16 +268,30 @@ class ConfigSectionAdmin(ABC, Generic[SectionConfigT]):
     ``asyncio.Lock`` 串行化（校验→持久化→重建原子窗口）。
     """
 
-    def __init__(self, *, backup_keep: int = DEFAULT_BACKUP_KEEP) -> None:
+    def __init__(self, *, backup_keep: int | None = None) -> None:
         """初始化基座（写锁 + 备份轮换参数）。
 
         Args:
-            backup_keep: 备份保留份数（轮换上限——超出即清理最旧备份）。
+            backup_keep: 备份保留份数覆盖（轮换上限——超出即清理最旧
+                备份；None = 无覆盖，持久化时读取
+                ``SERVER_CONFIG_BACKUP_KEEP``）。
+
+        Raises:
+            ValueError: backup_keep 低于 1（0 会让 ``backups[:-0]`` 退化
+                为空切片——轮换保留全部备份，等于关闭轮换；拒绝消息点名
+                ``SERVER_CONFIG_BACKUP_KEEP``）。
         """
+        if backup_keep is not None and backup_keep < 1:
+            raise ValueError(
+                "backup_keep 须 >= 1（SERVER_CONFIG_BACKUP_KEEP；"
+                f"当前 {backup_keep}——0 会让备份轮换保留全部备份）"
+            )
         #: 写锁（单事件循环内串行化全部突变——子类突变方法经
         #: ``async with self._write_lock`` 持有校验→持久化→重建原子窗口）。
         self._write_lock = asyncio.Lock()
-        #: 备份保留份数（轮换上限）。
+        #: 备份保留份数覆盖（轮换上限；None = 持久化时读
+        #: ``SERVER_CONFIG_BACKUP_KEEP``——单例首次访问才构建，模块级
+        #: 构造的管理面不承担导入期 Settings 构建）。
         self._backup_keep = backup_keep
 
     # ------------------------------------------------------------------
@@ -453,13 +465,21 @@ class ConfigSectionAdmin(ABC, Generic[SectionConfigT]):
         self._validate_section(new_section)
         raw_existing = await run_blocking_ops(_read_raw_yaml_blocking, yaml_path)
         content = self._render_file_text(new_section, raw_existing)
+        # 备份份数在此刻裁决（覆盖优先，否则读 SERVER_CONFIG_BACKUP_KEEP）：
+        # 单例经模块属性首次访问才构建（PEP 562），模块级构造的管理面
+        # （app/api 路由导入期）因此不承担导入期 Settings 构建。
+        backup_keep = (
+            self._backup_keep
+            if self._backup_keep is not None
+            else config_models.settings.server.config_backup_keep
+        )
         try:
             backup_path = await run_blocking_ops(
                 _atomic_persist_blocking,
                 yaml_path,
                 content,
                 backup_suffix=self._backup_suffix(),
-                backup_keep=self._backup_keep,
+                backup_keep=backup_keep,
             )
         except BusinessException:
             raise

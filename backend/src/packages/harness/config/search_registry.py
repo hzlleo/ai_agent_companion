@@ -47,7 +47,7 @@ docs/backend/search.md 配置节管理一节）::
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 from urllib.parse import urlparse
 
 import yaml
@@ -62,10 +62,7 @@ from packages.harness.config.models import (
     SearchProviderEntry,
     WebSearchSettings,
 )
-from packages.harness.config.section_admin import (
-    DEFAULT_BACKUP_KEEP,
-    ConfigSectionAdmin,
-)
+from packages.harness.config.section_admin import ConfigSectionAdmin
 from packages.harness.config.validation_reason import (
     rejection_cause,
     rejection_reason,
@@ -74,7 +71,6 @@ from packages.harness.config.validation_reason import (
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = [
-    "SEARCH_REGISTRY_BACKUP_KEEP",
     "SearchProviderCreateDTO",
     "SearchProviderUpdateDTO",
     "SearchProviderMaskedDTO",
@@ -86,9 +82,6 @@ __all__ = [
     "reset_search_runtime_state",
     "get_loaded_search_yaml_path",
 ]
-
-#: 备份保留份数（轮换上限——值单一真源为基座默认）。
-SEARCH_REGISTRY_BACKUP_KEEP: Final[int] = DEFAULT_BACKUP_KEEP
 
 # ---------------------------------------------------------------------------
 # 运行时状态（本模块单一真源；测试经 reset_search_runtime_state 复位）
@@ -571,10 +564,6 @@ class SearchRegistryAdminService(ConfigSectionAdmin[SearchConfig]):
     无状态读写共享本模块运行时（:data:`runtime_search_config`）；写突变
     经基座 ``asyncio.Lock`` 串行化（校验→持久化→重建原子窗口）。
     """
-
-    def __init__(self) -> None:
-        """初始化服务（基座写锁 + 搜索注册表备份轮换参数）。"""
-        super().__init__(backup_keep=SEARCH_REGISTRY_BACKUP_KEEP)
 
     # ------------------------------------------------------------------
     # 基座缝实现（search 段形态与运行时挂点）

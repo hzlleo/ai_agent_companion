@@ -537,3 +537,14 @@ async def test_seekdb_store_config_analyze_threshold_bounds() -> None:
     for value in (1, 999):
         with pytest.raises(ValidationError):
             SeekDBStoreConfig.model_validate({"analyze_row_threshold": value})
+
+
+async def test_seekdb_store_config_analyze_query_timeout_bounds() -> None:
+    """存储配置语句超时：缺省 60.0 秒；1 接受；0 拒绝（0 会退回引擎默认超时并中断大表 ANALYZE）。"""
+    assert SeekDBStoreConfig().analyze_query_timeout_seconds == 60.0
+    assert (
+        SeekDBStoreConfig.model_validate({"analyze_query_timeout_seconds": 1}).analyze_query_timeout_seconds
+        == 1.0
+    )
+    with pytest.raises(ValidationError):
+        SeekDBStoreConfig.model_validate({"analyze_query_timeout_seconds": 0})

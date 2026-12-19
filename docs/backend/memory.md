@@ -531,10 +531,12 @@ POST /api/v1/memories/search          检索（body: query / mode / kinds / prov
   到管理器（停机统一 drain，drain 先于池关闭）；直接构造存储（测试 / 基准 /
   独立场景）时由存储自跟踪，`close` 取消。刷新失败只记录 warning，不阻断
   写入；计数在调度时已清零，下一次跨阈值自然重试。
-- **执行形态**：单条池连接上「读取当前会话超时 → 抬升到 60 秒 →
+- **执行形态**：单条池连接上「读取当前会话超时 → 抬升到
+  `SEEKDB_ANALYZE_QUERY_TIMEOUT_SECONDS`（缺省 60 秒）→
   `ANALYZE TABLE ff_memory_index` → `CALL dbms_index_manager.refresh()` →
-  恢复原超时」。抬升是会话语句超时的安全阀（默认 10 秒会在较大表上中断
-  ANALYZE）；会话变量随连接归还池而残留，恢复语句放在 `finally`。
+  恢复原超时」。抬升是会话语句超时的安全阀（引擎默认 10 秒会在较大表上
+  中断 ANALYZE，故该键下限 1——0 会退回引擎默认）；会话变量随连接归还池
+  而残留，恢复语句放在 `finally`。
   任务被取消（关停）时先关闭连接再继续抛出，避免带在途结果的连接归还共享池。
 - **向量索引刷新**：表的向量索引按引擎缺省 `SYNC_MODE=ASYNC` 维护——行落表
   后由引擎的后台管道异步追进索引（最终一致）。统计刷新在 ANALYZE 之后顺带

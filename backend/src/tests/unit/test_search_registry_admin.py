@@ -24,13 +24,16 @@ from pathlib import Path
 import pytest
 import yaml
 
+from packages.harness.config import models as config_models
 from packages.harness.config import search_registry
+from packages.harness.config.models import ServerConfig
 from packages.harness.config.search_registry import (
     SearchProviderCreateDTO,
     SearchProviderUpdateDTO,
     SearchRegistryAdminService,
     load_search_config,
 )
+from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 #: 种子 config.yaml（search 段双 provider + web_search 子块 + llm 段 +
@@ -613,3 +616,27 @@ async def test_rebuild_hook_refuses_like_the_loader(tmp_path: Path) -> None:
     for token in ("alice", "s3cret"):
         assert token not in exc.message
         assert token not in reason
+
+
+async def test_the_search_registry_administrator_follows_the_settings_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """搜索注册表管理面无覆盖时持久化读取 SERVER_CONFIG_BACKUP_KEEP（单例 2 → 5 次持久化保留 2 份）。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(server=ServerConfig(config_backup_keep=2)),
+        raising=False,
+    )
+    yaml_path = tmp_path / "config.yaml"
+    _seed(yaml_path)
+    load_search_config(yaml_path)
+    admin = SearchRegistryAdminService()
+
+    for index in range(5):
+        await admin.create_provider(
+            SearchProviderCreateDTO(name=f"rot-{index}", kind="bocha"),
+            yaml_path=yaml_path,
+        )
+    backups = list(tmp_path.glob("config.yaml.bak-*"))
+    assert len(backups) == 2

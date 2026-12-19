@@ -59,6 +59,9 @@ os.environ["SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS"] = "3.0"
 os.environ["SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS"] = "5.0"
 os.environ["SERVER_SHUTDOWN_SCHEDULER_TIMEOUT_SECONDS"] = "10.0"
 os.environ["SERVER_SHUTDOWN_BACKGROUND_DRAIN_TIMEOUT_SECONDS"] = "10.0"
+# 配置节备份轮换保留份数（测试固定默认值——模块级构造的管理面持久化时
+# 读取该键，开发者 shell 导出的同名真实配置不得泄入测试）
+os.environ["SERVER_CONFIG_BACKUP_KEEP"] = "10"
 # 七个环境变量名字段的键（SERVER_ADMIN_TOKEN_ENV / TELEGRAM_BOT_TOKEN_ENV /
 # QQ_ACCESS_TOKEN_ENV / QQ_WEBHOOK_TOKEN_ENV / WECOM_SECRET_ENV /
 # TOOLS_SANDBOX_TOKEN_ENV / TOOLS_BROWSER_SIDECAR_TOKEN_ENV，分节注释见各自
@@ -167,6 +170,7 @@ os.environ["SEEKDB_VECTOR_DIM"] = "1024"
 os.environ["SEEKDB_POOL_MIN"] = "1"
 os.environ["SEEKDB_POOL_MAX"] = "2"
 os.environ["SEEKDB_ANALYZE_ROW_THRESHOLD"] = "10000"
+os.environ["SEEKDB_ANALYZE_QUERY_TIMEOUT_SECONDS"] = "60.0"
 # 密码本值（password_env 指向的变量 + 默认变量名——测试专用值，
 # 不可触达真实实例；单测经假池消费，永不真实连接）
 os.environ["SEEKDB_PASSWORD"] = "test-only-seekdb-password"

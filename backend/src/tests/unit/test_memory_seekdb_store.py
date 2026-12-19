@@ -367,6 +367,40 @@ async def test_refresh_statistics_captures_and_restores_query_timeout() -> None:
     ]
 
 
+async def test_the_store_raises_to_the_configured_timeout_when_the_read_yields_nothing() -> None:
+    """读取无行时抬升到配置的语句超时（120 秒 → 120000000 微秒），抬升与恢复同值。"""
+    pool = FakeSeekDbPool()
+    pool.rows = []
+    store = SeekDBStore(_config(analyze_query_timeout_seconds=120.0), pool=pool)
+
+    await store.refresh_statistics()
+
+    assert pool.executed == [
+        (build_query_timeout_read_sql(), None),
+        (build_set_query_timeout_sql(120_000_000), None),
+        (build_analyze_sql(), None),
+        (build_index_refresh_sql(), None),
+        (build_set_query_timeout_sql(120_000_000), None),
+    ]
+
+
+async def test_the_store_raises_to_the_configured_timeout_above_the_captured_one() -> None:
+    """捕获 10 秒、配置 120 秒：抬升 120000000 微秒，恢复捕获的 10000000 微秒。"""
+    pool = FakeSeekDbPool()
+    pool.rows = [(10_000_000,)]
+    store = SeekDBStore(_config(analyze_query_timeout_seconds=120.0), pool=pool)
+
+    await store.refresh_statistics()
+
+    assert pool.executed == [
+        (build_query_timeout_read_sql(), None),
+        (build_set_query_timeout_sql(120_000_000), None),
+        (build_analyze_sql(), None),
+        (build_index_refresh_sql(), None),
+        (build_set_query_timeout_sql(10_000_000), None),
+    ]
+
+
 async def test_refresh_statistics_restores_timeout_when_analyze_fails() -> None:
     """统计刷新：ANALYZE 驱动失败 → INTERNAL_ERROR(analyze)，恢复语句仍执行。"""
     import pymysql

@@ -222,6 +222,9 @@ class SeekDBStoreConfig(BaseModel):
         analyze_row_threshold: 写路径累计变更行触发统计刷新的阈值
             （0 = 仅启动刷新，写路径不触发；允许区间 0 或 1000 及以上
             ——低于 1000 时统计刷新开销相对写入过大）。
+        analyze_query_timeout_seconds: 统计刷新抬升的会话语句超时秒数
+            （与捕获值取大后生效；下限 1——0 会让抬升退化回引擎默认
+            10 秒，较大表的 ANALYZE 被中断）。
     """
 
     host: str = Field(default="127.0.0.1", description="SeekDB 服务地址")
@@ -239,6 +242,14 @@ class SeekDBStoreConfig(BaseModel):
         ge=0,
         le=10_000_000,
         description="写路径累计变更行触发统计刷新的阈值（0 = 仅启动刷新）",
+    )
+    analyze_query_timeout_seconds: float = Field(
+        default=60.0,
+        ge=1,
+        description=(
+            "统计刷新抬升的会话语句超时秒数（与捕获值取大后生效——"
+            "0 会退化回引擎默认 10 秒并中断较大表的 ANALYZE，下限 1）"
+        ),
     )
 
     @model_validator(mode="after")
