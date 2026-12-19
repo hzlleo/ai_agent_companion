@@ -115,18 +115,18 @@ Six numbers that bound what the companion can say and see are code constants: ho
 
 *X — the existing pins re-pointed*: the literal 201, 501 and 50 of §1.13 read the settings classes' defaults; the helper's mirrored `32` goes; the close-bounded case keeps its assertion (the open timeout bounds it, as before); each old assertion declared and mapped.
 
-**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the plan; the measured one is §6's.
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices.
 
 | # | mutation | must turn red |
 |---|---|---|
 | 1 | the image compare keeps a literal 10 MiB | W1 |
-| 2 | the request model's question validator admits an over-cap value | W2 |
-| 3 | the tool args model's question validator admits an over-cap value | W2 |
-| 4 | `TtsRequestModel`'s text validator admits an over-cap value | W3 |
-| 5 | `VoiceTtsRequestDTO`'s text validator admits an over-cap value | W4 |
+| 2 | the request model's question validator admits an over-cap value | W2, the existing question case |
+| 3 | the tool args model's question validator admits an over-cap value | W2, the existing tool-args case |
+| 4 | `TtsRequestModel`'s text validator admits an over-cap value | W3, the existing client case |
+| 5 | `VoiceTtsRequestDTO`'s text validator admits an over-cap value | W4, the existing endpoint case |
 | 6 | the stream client's queue cap keeps a literal 32 | W5 |
 | 7 | the connector's close budget keeps a literal 1.0 | W6 |
-| 8 | the assembly hands the connector a literal close budget | W7 |
+| 8 | the assembly hands both connectors a literal close budget | W7 |
 | 9 | the assembly hands the stream client a literal queue cap | W7 |
 | 10 | the session's seeding slice keeps a literal 50 | W8 |
 | 11 | the session's cap check keeps a literal 50 | W8 |
@@ -139,6 +139,8 @@ Six numbers that bound what the companion can say and see are code constants: ho
 | 18 | the TTS cap's bound is moved (`ge=1` to `ge=0`) | D3 |
 | 19 | the buffer's bound is moved (`ge=1` to `ge=0`) | D5 |
 
+The table is the measured one (§6): the plan gave rows 2 to 5 the new case alone and row 8 one connector.
+
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 
 ## 5. Not in this slice
@@ -149,4 +151,14 @@ Six numbers that bound what the companion can say and see are code constants: ho
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `1561dd3` (`/tmp/opencode/s4e-probe/probe_pre.log`); the pins by one exploration (`/tmp/opencode/s4e-probe/pins.md`), every line the book cites checked against the tree before the book was committed.
+**Status.** Delivered on `d4fafda`; the matrix measured — nineteen rows; the first review round is not begun. Measured before the fix on `1561dd3` (`/tmp/opencode/s4e-probe/probe_pre.log`); the pins by one exploration (`/tmp/opencode/s4e-probe/pins.md`), every line the book cites checked against the tree before the book was committed.
+
+**The delivery.** The implementer (category deep; its report exported at 05:00) left thirty-two files uncommitted, 753 insertions and 131 deletions by the main agent's `git diff --stat`, with a report that declares thirteen assertions changed and proves each of its eight reader cases red under the mutation §4.3 names for it — eleven scratch mutations, the two identical validators of §1.3's form among them. Its report is kept as exported from the last message of its session in `.omo/handoff/s4e/impl-report.md` (`wc -l` 123; a reasoning block of three lines above it, the report from its line 5; the export 166 messages, the report in the last of them, `message-165`, a first version at `message-160`; no acknowledgement of a refused call). It named one deviation and none outside the whitelist: the session keeps its realtime settings as `self._settings`, where the book had written `self._realtime_settings` — the tree is right and §2.6 says so since. It also ran the plain whole suite once (4653 passed), the main agent's brief having asked for it in one place and forbidden it in another — a fault of the brief, not of the run; the suite with coverage below is the carrier. Its sweep found two bare statements the book's list had not: `docs/backend/voice.md:164` and `docs/backend/multimodal.md:120`, both named since. **The main agent's own count went wrong once more**: the last line of `gatesC/rc.log`, hand-written before the lines were counted, said twelve exit codes; thirteen carry one. The line was recounted and says so.
+
+**Where the delivered code stands**, on `d4fafda`: `config/models.py` — `LookAtSettings` at `:2058`, its fields at `:2075` and `:2084`; `TtsSettings.text_max_chars` at `:1806`; `AsrSettings.stream_send_queue_max` at `:1959` and `stream_close_timeout_seconds` at `:1965`; the aggregate's `look_at` at `:2245`; the validator `_realtime_sentence_cap_within_tts_cap` at `:2358` (its compare at `:2376`); `config/settings.py:60`. `multimodal/mm_models.py` — the image cap read at `:102` (the compare at `:103`), the request model's question validator at `:111` (its cap at `:130`), the tool args model's at `:196` (its cap at `:211`); `multimodal/look_at.py:105` (the schema description naming the key). `voice/voice_models.py` — `TtsRequestModel`'s text validator at `:73` (its cap at `:90`), `VoiceTtsRequestDTO`'s at `:120` (its cap at `:137`). `voice/asr_stream_client.py:234` (the `None` default) and `:243` (the resolution); `voice/stream_transport.py:176` (the resolution) and `:177` (the `min` kept); `app/api/realtime_voice.py:266` and `:281` (the close budget at both connectors) and `:271` (the queue cap); `voice/realtime_session.py:968-969` (the seeding slice) and `:1032` (the cap check); `voice/realtime_models.py:651` (the buffer field; `sentence_max_chars` at `:617`, `ge=10` alone since). The registration: `backend/src/conftest.py:436`, `:375`, `:395`, `:430`; the template `backend/.env.example:812`, `:581`, `:644`, `:722`; `scripts/generate_examples_env.py:99`; `config/wizard_generators.py:85`; `docs/backend/config.md:72`; `docs/backend/voice.md:80`, `:164`, `:82`, `:84`; `docs/backend/multimodal.md:56`, `:152`, `:315`, `:57`, `:120`; `app/api/voice.py:26`.
+
+**The cases.** Fourteen: `test_config_settings.py:930` (D1), `:953` (D2), `:974` (D3), `:988` (D4), `:1011` (D5), `:1027` (D6); `test_mm_models.py:118` (W1), `:130` (W2); `test_voice_clients.py:119` (W3); `test_voice_api.py:291` (W4); `test_voice_stream_clients.py:478` (W5); `test_voice_stream_transport.py:166` (W6); `test_app_realtime_voice.py:443` (W7); `test_realtime_session_streaming.py:493` (W8). The re-pointed pins are as §4.2's `X` says, each declared in the first report (its lines 40-54).
+
+**Verified.** (`/tmp/opencode/s4e-probe/gatesC/`, thirteen exit codes in `gatesC/rc.log`, all 0): `lint`; `typecheck` (239 files); `comment-gates` (0 violations); `conftest-env`; `docs-truth`; `doc-counts`; `surface-check`; the directed run — 235 passed over twelve files; the whole suite with coverage — 4653 passed, 24 groups (main: 4639, by the coverage line of S4-d's `/tmp/opencode/s4d-probe/verify-slice.log`); the todo freeze; the prose pins (71); the assertion baseline at 260 files, 12917 and 987 (main: 12872 and 975); the root gates. `d4fafda` holds 34 files, 775 insertions and 153 deletions — without the baseline 33 files, 754 and 132.
+
+**The matrix**, on `d4fafda` (`.omo/handoff/s4e/rows_s4e.py`, nineteen rows; eight test files; each run's anchor check and baseline in files of their own, twenty-two edits checked in each — rows 3, 5 and 8 carry two). The two question validators and the two text validators are identical in their code, and the executor replaces the first occurrence only; so rows 3 and 5 first mark the first validator with a trailing comment and then mutate the second, and the executor's two anchor guards read an `occurrences` count since. Four runs, each after a baseline of 180 passed. The first (`run1-*`) came out with fifteen rows consistent and four not: rows 2, 3 and 4 turned the re-pointed old case too — the same fact's other pin —; row 5 turned two cases it should not have, for its first edit renamed a variable the refusal message still named. The second (`run2-*`), the required lists completed: eighteen consistent, row 5 not, for the same rename. The third (`run3-*`), the marker changed to a trailing comment: eighteen consistent — row 3 turned only the tool-args old case, as it should, and its required list still named the request model's. The fourth (`run4-*`): nineteen rows consistent — rows 2, 3, 4, 5 and 13 two red each, the other fourteen one each. The real tree untouched by every row.
