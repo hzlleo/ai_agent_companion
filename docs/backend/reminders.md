@@ -24,7 +24,7 @@ duty / reminders 共用同一 Telegram 适配器读取面，不复制第三份�
 
 ```
 中央调度器（app/main.py _startup_scheduler——telegram 启用 + 属主会话配置时注册
-  register_interval("reminders", ..., every_seconds=60.0)）
+  register_interval("reminders", ..., every_seconds=settings.reminders.scan_interval_seconds)——`REMINDER_SCAN_INTERVAL_SECONDS`，缺省 60.0）
   ↓ 作业轮次：get_primary_persona（无主人格 → 日志跳过，正常返回）
   ↓ bind_persona_context(persona.id)（扫描在单一人格作用域内进行）
   ↓ scan_due_reminders(now_ms)                        pending 且 due_at_ms <= now

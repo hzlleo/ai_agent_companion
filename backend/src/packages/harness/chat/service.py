@@ -266,7 +266,8 @@ purpose="chat"、persona_id 显式参数直传（网关用量面直接携带；�
       :class:`IntentShortcutFace`——intent 域 ``IntentShortcutService``
       结构满足）；命中（``handled=True``）时**完全跳过网关调用**——
       罐头回复直接落回合；
-    - 拟真延迟：命中后经 ``intent_shortcut.realism_delay``（800-1500ms
+    - 拟真延迟：命中后经 ``intent_shortcut.realism_delay``（区间取
+      ``INTENT_SHORTCUT_DELAY_MIN_MS`` / ``INTENT_SHORTCUT_DELAY_MAX_MS``——配置面缺省 800-1500ms
       随机——短区间「顺手秒回」语义，不走节律门完整延迟；决策文档化
       于 harness/intent/service）；
     - **持久化不变式**：快径回合照常落用户回合 + 罐头 assistant 回合
@@ -995,7 +996,7 @@ class IntentShortcutFace(Protocol):
         ...
 
     async def realism_delay(self) -> None:
-        """快径拟真延迟（800-1500ms 随机 + 休眠面等待——注入式可测）。
+        """快径拟真延迟（区间取 ``INTENT_SHORTCUT_DELAY_MIN_MS`` / ``MAX_MS``——配置面缺省 800-1500ms 随机 + 休眠面等待——注入式可测）。
 
         Raises:
             Exception: 休眠面异常（透传——注入面契约）。
@@ -1442,7 +1443,8 @@ class ChatService:
 
         意图快径分派（``intent_shortcut`` 绑定时）：``reply``
         前端先试快径（``try_shortcut``）；命中（``handled=True``）时
-        追加用户回合 → 拟真延迟（``realism_delay``——800-1500ms 随机）
+        追加用户回合 → 拟真延迟（``realism_delay``——区间取
+        ``INTENT_SHORTCUT_DELAY_MIN_MS`` / ``MAX_MS``，配置面缺省 800-1500ms 随机）
         → 罐头文本追加为 assistant 回合（持久化语义与正常回复**完全
         同构**——用户 + 助手回合均落库，记忆 / 梦境可见；网关调用完全
         跳过）；未命中照常走组装 / 工具循环 / 网关链路。快径面自身
