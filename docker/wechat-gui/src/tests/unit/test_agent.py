@@ -370,14 +370,8 @@ async def test_resolve_agent_token_env_and_file(tmp_path: Path) -> None:
 
 async def test_resolve_caps_default_and_mapping_override() -> None:
     """两个上限解析：缺省值；注入映射覆写生效。"""
-    assert (
-        agent.resolve_max_agent_request_bytes(environ={})
-        == agent.DEFAULT_MAX_AGENT_REQUEST_BYTES
-    )
-    assert (
-        agent.resolve_max_http_header_bytes(environ={})
-        == agent.DEFAULT_MAX_HTTP_HEADER_BYTES
-    )
+    assert agent.resolve_max_agent_request_bytes(environ={}) == 1_048_576
+    assert agent.resolve_max_http_header_bytes(environ={}) == 65_536
     assert (
         agent.resolve_max_agent_request_bytes(
             environ={agent.MAX_AGENT_REQUEST_BYTES_ENV: "100"}
@@ -390,6 +384,31 @@ async def test_resolve_caps_default_and_mapping_override() -> None:
         )
         == 200
     )
+
+
+async def test_the_pure_parser_honours_its_caps() -> None:
+    """纯解析函数以关键字参数为上限：超帽的请求头 / 请求体各自 413，缺省帽下同一请求可解析。"""
+    head_201 = b"GET /health HTTP/1.1\r\nX-Pad: " + b"a" * 172 + b"\r\n\r\n"
+    with pytest.raises(agent.HttpRequestError) as error:
+        agent.parse_http_request(
+            head_201, max_agent_request_bytes=100, max_http_header_bytes=200
+        )
+    assert error.value.status == 413
+    body_101 = (
+        b"GET /invoke HTTP/1.1\r\nHost: x\r\nContent-Length: 101\r\n\r\n"
+        + b"b" * 101
+    )
+    with pytest.raises(agent.HttpRequestError) as error:
+        agent.parse_http_request(
+            body_101, max_agent_request_bytes=100, max_http_header_bytes=200
+        )
+    assert error.value.status == 413
+    parsed = agent.parse_http_request(
+        body_101,
+        max_agent_request_bytes=agent.DEFAULT_MAX_AGENT_REQUEST_BYTES,
+        max_http_header_bytes=agent.DEFAULT_MAX_HTTP_HEADER_BYTES,
+    )
+    assert len(parsed.body) == 101
 
 
 async def test_resolve_caps_invalid_values_rejected() -> None:
