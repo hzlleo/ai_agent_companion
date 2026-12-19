@@ -415,3 +415,26 @@ async def test_session_cap_rejects_third_and_releases_after_close(
     await fourth.push({"type": "end", "ts_ms": 0})
     await asyncio.wait_for(fourth_task, timeout=_WAIT_TIMEOUT)
     assert shared_app.state.realtime_voice_active_sessions == 0
+
+
+async def test_the_realtime_voice_wiring_derives_its_page_cap_from_the_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """实时语音装配的页帽随上限键派生（20,000 → 100），并非字面量。"""
+    from packages.harness.config.models import UsageSettings
+    from packages.harness.voice.voice_service import VoiceService
+
+    wirings: list[dict[str, int]] = []
+
+    async def _dummy_counter(*args: object) -> int:
+        return 0
+
+    def stub(**kwargs: int) -> object:
+        wirings.append(dict(kwargs))
+        return _dummy_counter
+
+    monkeypatch.setattr(realtime_voice, "wire_default_voice_usage_counter", stub)
+    settings = build_isolated_settings(usage=UsageSettings(daily_budget_max=20_000))
+    service = realtime_voice._build_voice_service(settings)
+    assert wirings == [{"page_cap": 100}]
+    assert isinstance(service, VoiceService)

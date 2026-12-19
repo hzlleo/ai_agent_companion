@@ -48,6 +48,7 @@ from collections.abc import Callable
 import httpx
 from loguru import logger
 
+from packages.harness.config import models as config_models
 from packages.harness.config import search_registry
 from packages.harness.config.model_entry import resolve_api_key
 from packages.harness.config.models import SearchProviderEntry
@@ -64,6 +65,7 @@ from packages.harness.search.search_models import (
     SearchUsageFace,
 )
 from packages.harness.search.zhipu_client import ZhipuWebSearchClient
+from packages.harness.usage.budget_limits import BUDGET_COUNT_PAGE_LIMIT, budget_count_page_cap
 from packages.harness.usage.dtos import UsageCreateDTO, UsageQueryDTO
 from packages.harness.usage.models import UsagePurpose, UsageStatus
 
@@ -88,13 +90,6 @@ SEARCH_DISABLED_CODE: str = "SEARCH_DISABLED"
 #: UTC 日桶宽（毫秒）——预算「今日」边界（floor 对齐，与 usage 域
 #: time_bucket=day 同口径）。
 DAY_BUCKET_MS: int = 86_400_000
-
-#: 预算计数分页查询的页大小（usage 域上限 200——预算默认 ≤200 时
-#: 单页即出）。
-_COUNT_PAGE_LIMIT: int = 200
-
-#: 预算计数分页遍历的页数安全上限（防异常膨胀的记录集拖死门禁路径）。
-_COUNT_PAGE_CAP: int = 50
 
 
 def _day_start_ms(now_ms_value: int) -> int:
@@ -213,8 +208,11 @@ class SearchService:
         if self._usage_face is None:
             return
         settings = search_registry.runtime_search_config.web_search
+        # 页帽在调用时从预算上限键派生（单例首次访问时构造）——门禁容量
+        # 始终覆盖配置允许的预算值；上限值只经参数进入计数循环。
+        page_cap = budget_count_page_cap(config_models.settings.usage.daily_budget_max)
         if persona_id is not None:
-            persona_used = await self._count_today(persona_id, day_start)
+            persona_used = await self._count_today(persona_id, day_start, page_cap=page_cap)
             if persona_used >= settings.daily_budget_per_persona:
                 details = SearchBudgetErrorDetails(
                     used=persona_used,
@@ -230,7 +228,7 @@ class SearchService:
                     ),
                     details=details.model_dump(exclude_none=True),
                 )
-        global_used = await self._count_today(None, day_start)
+        global_used = await self._count_today(None, day_start, page_cap=page_cap)
         if global_used >= settings.daily_budget_global:
             details = SearchBudgetErrorDetails(
                 used=global_used,
@@ -244,16 +242,21 @@ class SearchService:
                 details=details.model_dump(exclude_none=True),
             )
 
-    async def _count_today(self, persona_id: str | None, day_start: int) -> int:
+    async def _count_today(
+        self, persona_id: str | None, day_start: int, *, page_cap: int
+    ) -> int:
         """计数今日（UTC 日桶）purpose=search 的 usage 行数。
 
         游标分页遍历 + 提前收束（累计数无上限意义——门禁只需判
         ``used >= limit``；预算默认 ≤200 时单页即出）。分页遍历设页数
-        安全上限（超限按已计数返回——门禁语义下多计不误放）。
+        安全上限（超限按已计数返回——门禁语义下多计不误放）；页帽由
+        调用方从预算上限键派生后传入（本方法不读配置）。
 
         Args:
             persona_id: 人格 ID（None = 全人格——global 档口径）。
             day_start: 今日 UTC 日桶起点（epoch 毫秒）。
+            page_cap: 预算计数翻页数上限（调用点从 ``USAGE_DAILY_BUDGET_MAX``
+                经 ``budget_count_page_cap`` 派生）。
 
         Returns:
             今日搜索行数（含失败行；usage 面未注入返回 0）。
@@ -262,14 +265,14 @@ class SearchService:
             return 0
         total = 0
         cursor: str | None = None
-        for _ in range(_COUNT_PAGE_CAP):
+        for _ in range(page_cap):
             page = await self._usage_face.query(
                 UsageQueryDTO(
                     purpose=UsagePurpose.SEARCH,
                     persona_id=persona_id,
                     start_ms=day_start,
                     cursor=cursor,
-                    limit=_COUNT_PAGE_LIMIT,
+                    limit=BUDGET_COUNT_PAGE_LIMIT,
                 )
             )
             total += len(page.items)

@@ -30,9 +30,11 @@ from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.reminders import resolve_target_persona
+from packages.harness.config.models import UsageSettings
 from packages.harness.core.dtos import ResultDTO
 from packages.harness.database.session import get_async_db
 from packages.harness.persona.service import bind_persona_context
+from packages.harness.usage.budget_limits import budget_count_page_cap
 from packages.harness.voice.voice_budget import (
     wire_default_voice_usage_counter,
     wire_default_voice_usage_recorder,
@@ -53,10 +55,14 @@ from packages.harness.voice.voiceprint_service import VoiceprintService
 
 router = APIRouter(prefix="/api/v1/voiceprints", tags=["voiceprints"])
 
-#: 声纹服务实例（无状态——Session 逐请求注入，服务可安全共享）。
+#: 声纹服务实例（无状态——Session 逐请求注入，服务可安全共享；页帽由
+#: 预算上限键 ``USAGE_DAILY_BUDGET_MAX`` 在分节自身的 env 面上派生，
+#: 不经聚合器）。
 voiceprint_service = VoiceprintService(
     usage_recorder=wire_default_voice_usage_recorder(),
-    usage_counter=wire_default_voice_usage_counter(),
+    usage_counter=wire_default_voice_usage_counter(
+        page_cap=budget_count_page_cap(UsageSettings().daily_budget_max)
+    ),
 )
 
 @router.get("/notice", response_model=ResultDTO[VoiceprintPrivacyNoticeDTO])

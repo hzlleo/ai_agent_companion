@@ -703,8 +703,9 @@ dream / look_at / embed / tool；含失败行）——ASR / TTS / voiceprint / s
 独立预算，不占用本闸（见 [usage.md](usage.md#分面日预算asr--tts--voiceprint)）；
 `persona_id` 缺失（系统调用）只受 global 档约束。
 
-**有效上限 10,000**（两档同）：计数走 usage 游标分页，页帽 50 × 每页 200 = 10,000 行
-封顶——配置层以 `le=10_000` 拒绝更大值，避免「预算永远不会触发」的静默失效。
+**有效上限 `USAGE_DAILY_BUDGET_MAX`**（两档同；缺省 10,000）：计数走 usage 游标分页，
+计数容量从上限键派生（上限 ÷ 每页 200，向上取整）——聚合器构造期拒绝高于上限的预算，
+避免「预算永远不会触发」的静默失效。
 
 **软竞态（锁定决策）**：计数经 usage 表查询（DB 口径），跨 worker 各自查询同一张
 表，结果**近似**全局一致——并发请求可能同时读到同一剩余额度并同时放行（最多
@@ -713,7 +714,8 @@ dream / look_at / embed / tool；含失败行）——ASR / TTS / voiceprint / s
 
 **分面边界（R4-2 起）**：LLM 计数经 `LLM_BUDGET_PURPOSES` 收窄到模型调用用途；
 ASR / TTS / voiceprint 由 voice 域独立闸按 purpose 计数，二者双向隔离（LLM 行不计入
-语音预算，语音行也不计入 LLM 预算）。计数分页页帽与 10,000 有效上限口径一致。
+语音预算，语音行也不计入 LLM 预算）。计数分页页帽与 `USAGE_DAILY_BUDGET_MAX`
+有效上限口径一致。
 
 **慢调用观测**：成功调用时延 ≥ `SLOW_CALL_WARN_MS`（代码常量 10s）落一条 WARN，
 字段为 `entry` / `model` / `purpose` / `latency_ms`（不打印消息内容）。仅观测，

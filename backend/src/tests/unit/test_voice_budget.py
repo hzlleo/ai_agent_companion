@@ -2,8 +2,8 @@
 
 覆盖矩阵：
 
-    - 配置面：三组 env 键（TTS_ / ASR_ / VOICEPRINT_）读取、0..10,000
-      域校验；
+    - 配置面：三组 env 键（TTS_ / ASR_ / VOICEPRINT_）读取（预算上限
+      由聚合器统一裁决，见 test_config_settings）；
     - 闸门矩阵：每 purpose 的 persona / global 超限拒绝（details 含
       scope / used / limit / purpose，零出站零记账）、used=limit-1 放行、
       两档 0 不限且零计数查询；
@@ -21,7 +21,6 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -34,7 +33,6 @@ from packages.harness.persona.chara_card import CharaCardModel
 from packages.harness.persona.dtos import PersonaRecordDTO
 from packages.harness.persona.models import PersonaStatus
 from packages.harness.persona.service import bind_persona_context
-from packages.harness.usage.budget_limits import DAILY_BUDGET_MAX
 from packages.harness.usage.dtos import UsageCreateDTO
 from packages.harness.usage.models import UsagePurpose, UsageStatus
 from packages.harness.usage.orm import UsageRecordRow
@@ -281,16 +279,50 @@ class TestBudgetConfig:
         assert VoiceprintSettings().daily_budget_global == 5
         assert TtsSettings(daily_budget_persona=2).daily_budget_persona == 2
 
-    async def test_upper_bound_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """配置硬上限：单源常量值通过，常量 + 1 在配置层拒绝。"""
-        monkeypatch.setenv("TTS_DAILY_BUDGET_GLOBAL", str(DAILY_BUDGET_MAX))
-        assert TtsSettings().daily_budget_global == DAILY_BUDGET_MAX
-        monkeypatch.setenv("TTS_DAILY_BUDGET_GLOBAL", str(DAILY_BUDGET_MAX + 1))
-        with pytest.raises(ValidationError):
-            TtsSettings()
-        monkeypatch.setenv("VOICEPRINT_DAILY_BUDGET_PERSONA", str(DAILY_BUDGET_MAX + 1))
-        with pytest.raises(ValidationError):
-            VoiceprintSettings()
+
+async def _seed_usage_rows_bulk(
+    purpose: UsagePurpose, count: int, *, persona_id: str, ts_ms: int
+) -> None:
+    """单事务批量灌入当日指定 purpose 的成功用量行（页帽计数输入面）。"""
+    session_factory = db_engine_holder.session_factory
+    async with session_factory() as session:
+        session.add_all(
+            [
+                UsageRecordRow(
+                    persona_id=persona_id,
+                    ts_ms=ts_ms,
+                    model_entry="seed",
+                    provider="openai_compatible",
+                    purpose=purpose.value,
+                    input_tokens=0,
+                    output_tokens=0,
+                    total_tokens=0,
+                    latency_ms=0,
+                    status=UsageStatus.SUCCESS.value,
+                    request_id=None,
+                    error_code=None,
+                )
+                for _ in range(count)
+            ]
+        )
+        await session.commit()
+
+
+async def test_default_voice_usage_counter_follows_the_page_cap(
+    wired_engine: AsyncEngine,
+) -> None:
+    """语音计数页帽随传入值抬升：50 帽截断 10,200 行于 10,000；51 帽全额计出。"""
+    await _seed_usage_rows_bulk(
+        UsagePurpose.ASR, 10_200, persona_id=_PERSONA, ts_ms=_DAY_START_MS + 1
+    )
+    capped = wire_default_voice_usage_counter(page_cap=50)
+    assert await capped("asr", _PERSONA, _DAY_START_MS) == 10_000
+
+    await _seed_usage_rows_bulk(
+        UsagePurpose.ASR, 200, persona_id=_PERSONA, ts_ms=_DAY_START_MS + 2
+    )
+    raised = wire_default_voice_usage_counter(page_cap=51)
+    assert await raised("asr", _PERSONA, _DAY_START_MS) == 10_200
 
 
 class TestVoiceBudgetGate:
@@ -423,11 +455,11 @@ class TestVoiceBudgetGate:
         await _seed_usage(UsagePurpose.ASR, 1, status=UsageStatus.ERROR)
         await _seed_usage(UsagePurpose.TTS, 4)
         await _seed_usage(UsagePurpose.VOICEPRINT, 5)
-        counter = wire_default_voice_usage_counter()
+        counter = wire_default_voice_usage_counter(page_cap=50)
         assert await counter("asr", _PERSONA, _DAY_START_MS) == 3
         assert await counter("tts", _PERSONA, _DAY_START_MS) == 4
         assert await counter("voiceprint", _PERSONA, _DAY_START_MS) == 5
-        assert await wire_default_usage_counter()(_PERSONA, _DAY_START_MS) == 2
+        assert await wire_default_usage_counter(page_cap=50)(_PERSONA, _DAY_START_MS) == 2
 
     async def test_success_metering_one_row_and_rejection_not_counted(
         self, wired_engine: AsyncEngine
@@ -438,7 +470,7 @@ class TestVoiceBudgetGate:
             tts_client=client,
             settings=_voice_settings(tts_persona=1),
             usage_recorder=wire_default_voice_usage_recorder(),
-            usage_counter=wire_default_voice_usage_counter(),
+            usage_counter=wire_default_voice_usage_counter(page_cap=50),
         )
         async with bind_persona_context(_PERSONA):
             await service.synthesize("第一句")
@@ -557,7 +589,7 @@ class TestVoiceprintBudget:
             embedding=embedding,
             storage_root=tmp_path,
             usage_recorder=wire_default_voice_usage_recorder(),
-            usage_counter=wire_default_voice_usage_counter(),
+            usage_counter=wire_default_voice_usage_counter(page_cap=50),
         )
         async with bind_persona_context(_PERSONA):
             await _grant(service, db_session)

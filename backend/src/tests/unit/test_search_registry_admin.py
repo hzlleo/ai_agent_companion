@@ -18,6 +18,7 @@ web_search 子块持久化（env 已合并值整体落盘）。
 from __future__ import annotations
 
 import asyncio
+import re
 import traceback
 from pathlib import Path
 
@@ -26,7 +27,7 @@ import yaml
 
 from packages.harness.config import models as config_models
 from packages.harness.config import search_registry
-from packages.harness.config.models import ServerConfig
+from packages.harness.config.models import ServerConfig, UsageSettings
 from packages.harness.config.search_registry import (
     SearchProviderCreateDTO,
     SearchProviderUpdateDTO,
@@ -640,3 +641,49 @@ async def test_the_search_registry_administrator_follows_the_settings_count(
         )
     backups = list(tmp_path.glob("config.yaml.bak-*"))
     assert len(backups) == 2
+
+
+async def test_a_yaml_search_budget_above_the_ceiling_is_refused_naming_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """yaml 预算高于生效上限键：加载拒绝 CONFIG_INVALID 点名两键与 yaml 路径，运行时不换血。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(usage=UsageSettings(daily_budget_max=1_000)),
+        raising=False,
+    )
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text(
+        "search:\n  web_search:\n    daily_budget_global: 5000\n", encoding="utf-8"
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        load_search_config(yaml_path)
+    exc = exc_info.value
+    assert exc.code == ErrorCode.CONFIG_INVALID
+    tokens = re.split(r"[^A-Za-z0-9_]+", exc.message)
+    assert "SEARCH_DAILY_BUDGET_GLOBAL" in tokens, exc.message
+    assert tokens[tokens.index("SEARCH_DAILY_BUDGET_GLOBAL") + 1] == "5000", exc.message
+    assert "USAGE_DAILY_BUDGET_MAX" in tokens, exc.message
+    assert tokens[tokens.index("USAGE_DAILY_BUDGET_MAX") + 1] == "1000", exc.message
+    assert exc.details["source"] == str(yaml_path)
+    assert search_registry.runtime_search_config.web_search.daily_budget_global != 5000
+
+
+async def test_a_yaml_search_budget_within_a_raised_ceiling_loads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """yaml 预算位于抬高后的上限键之内：加载成功且运行时携带该值。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(usage=UsageSettings(daily_budget_max=20_000)),
+        raising=False,
+    )
+    yaml_path = tmp_path / "config.yaml"
+    yaml_path.write_text(
+        "search:\n  web_search:\n    daily_budget_global: 15000\n", encoding="utf-8"
+    )
+    config = load_search_config(yaml_path)
+    assert config.web_search.daily_budget_global == 15000
+    assert search_registry.runtime_search_config.web_search.daily_budget_global == 15000

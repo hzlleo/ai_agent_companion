@@ -414,9 +414,9 @@ tests = [
 
 [[probes]]
 name = "daily-budget-limit-single-source-removal"
-symbol = "packages.harness.usage.budget_limits:budget_count_capacity"
+symbol = "packages.harness.usage.budget_limits:budget_count_page_cap"
 tests = [
-    "tests/unit/test_config_settings.py::test_daily_budget_limit_is_single_source_across_config_and_counters",
+    "tests/unit/test_config_settings.py::test_budget_count_page_cap_derives_from_the_ceiling",
 ]
 
 [[probes]]

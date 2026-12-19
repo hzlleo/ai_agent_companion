@@ -28,6 +28,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from packages.harness.config import models as config_models
 from packages.harness.config import search_registry
 from packages.harness.config.search_registry import (
     SearchProviderCreateDTO,
@@ -37,6 +38,7 @@ from packages.harness.config.search_registry import (
 )
 from packages.harness.core.dtos import ResultDTO
 from packages.harness.core.time_utils import now_ms
+from packages.harness.usage.budget_limits import BUDGET_COUNT_PAGE_LIMIT, budget_count_page_cap
 from packages.harness.usage.dtos import UsageQueryDTO
 from packages.harness.usage.models import UsagePurpose
 from packages.harness.usage.service import UsageService
@@ -56,12 +58,6 @@ search_registry_admin_service = SearchRegistryAdminService()
 
 #: 用量服务实例（无状态——Session 经 session_scope 每调用获取，可安全共享）。
 usage_service = UsageService()
-
-#: usage-summary 分页遍历的页大小（usage 域上限 200）。
-_SUMMARY_PAGE_LIMIT: int = 200
-
-#: usage-summary 分页遍历的页数安全上限（防异常膨胀记录集拖死端点）。
-_SUMMARY_PAGE_CAP: int = 50
 
 
 class SearchPersonaUsageDTO(BaseModel):
@@ -96,12 +92,17 @@ class SearchUsageSummaryDTO(BaseModel):
     )
 
 
-async def summarize_search_usage() -> SearchUsageSummaryDTO:
+async def summarize_search_usage(*, page_cap: int) -> SearchUsageSummaryDTO:
     """聚合今日（UTC 日桶）purpose=search 用量行 → 总览 DTO。
 
-    游标分页遍历今日行（页大小 200 / 页数上限 50）后应用层聚合：
-    全局计数 + persona_id 列分组计数。预算上限读运行时配置当前生效值
-    （管理面 CRUD / env 调整后自动跟随）。
+    游标分页遍历今日行（每页 200 行 / 页数上限由调用方从预算上限键
+    ``USAGE_DAILY_BUDGET_MAX`` 经 ``budget_count_page_cap`` 派生后传入
+    ——本函数不读配置）后应用层聚合：全局计数 + persona_id 列分组计数。
+    预算上限读运行时配置当前生效值（管理面 CRUD / env 调整后自动跟随）。
+
+    Args:
+        page_cap: 预算计数翻页数上限（调用点派生——防异常膨胀记录集
+            拖死端点）。
 
     Returns:
         总览 DTO（零记录返回全零 + 空明细）。
@@ -111,13 +112,13 @@ async def summarize_search_usage() -> SearchUsageSummaryDTO:
     persona_counts: dict[str | None, int] = {}
     global_used = 0
     cursor: str | None = None
-    for _ in range(_SUMMARY_PAGE_CAP):
+    for _ in range(page_cap):
         page = await usage_service.query(
             UsageQueryDTO(
                 purpose=UsagePurpose.SEARCH,
                 start_ms=day_start_ms,
                 cursor=cursor,
-                limit=_SUMMARY_PAGE_LIMIT,
+                limit=BUDGET_COUNT_PAGE_LIMIT,
             )
         )
         global_used += len(page.items)
@@ -238,4 +239,8 @@ async def search_usage_summary() -> ResultDTO[SearchUsageSummaryDTO]:
     Returns:
         总览 DTO（零记录返回全零 + 空明细）。
     """
-    return ResultDTO.ok(data=await summarize_search_usage())
+    return ResultDTO.ok(
+        data=await summarize_search_usage(
+            page_cap=budget_count_page_cap(config_models.settings.usage.daily_budget_max)
+        )
+    )

@@ -518,3 +518,59 @@ class TestDirectHandlerContract:
         with pytest.raises(BusinessException) as exc_info:
             await voice_api.transcribe_audio(Request(scope, receive=receive), db_session)
         assert exc_info.value.code == ErrorCode.BAD_REQUEST
+
+
+async def test_the_module_level_voice_wirings_derive_their_page_cap_from_the_ceiling_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """voice 两路由模块级接线的页帽随上限键派生（40,000 → 200），并非字面量。"""
+    import importlib
+
+    import packages.harness.voice.voice_budget as voice_budget_module
+    import packages.harness.voice.voice_service as voice_service_module
+    from packages.harness.usage import budget_limits
+    from packages.harness.voice.voiceprint_service import VoiceprintService
+
+    real_derive = budget_limits.budget_count_page_cap
+    seen_args: list[int] = []
+
+    def recording_derive(daily_budget_max: int) -> int:
+        seen_args.append(daily_budget_max)
+        return real_derive(daily_budget_max)
+
+    voice_wirings: list[dict[str, int]] = []
+    voiceprints_wirings: list[dict[str, int]] = []
+
+    async def _dummy_counter(*args: object) -> int:
+        return 0
+
+    def voice_stub(**kwargs: int) -> object:
+        voice_wirings.append(dict(kwargs))
+        return _dummy_counter
+
+    def voiceprints_stub(**kwargs: int) -> object:
+        voiceprints_wirings.append(dict(kwargs))
+        return _dummy_counter
+
+    voice_module = importlib.import_module("app.api.voice")
+    voiceprints_module = importlib.import_module("app.api.voiceprints")
+    monkeypatch.setattr(budget_limits, "budget_count_page_cap", recording_derive)
+    monkeypatch.setattr(
+        voice_service_module, "wire_default_voice_usage_counter", voice_stub
+    )
+    monkeypatch.setattr(
+        voice_budget_module, "wire_default_voice_usage_counter", voiceprints_stub
+    )
+    monkeypatch.setenv("USAGE_DAILY_BUDGET_MAX", "40000")
+    try:
+        importlib.reload(voice_module)
+        importlib.reload(voiceprints_module)
+        assert seen_args == [40_000, 40_000]
+        assert voice_wirings == [{"page_cap": 200}]
+        assert voiceprints_wirings == [{"page_cap": 200}]
+    finally:
+        monkeypatch.undo()
+        importlib.reload(voice_module)
+        importlib.reload(voiceprints_module)
+    assert isinstance(voice_module.voice_service, VoiceService)
+    assert isinstance(voiceprints_module.voiceprint_service, VoiceprintService)

@@ -26,6 +26,7 @@ from packages.harness.config.models import (
     Settings,
     ToolsBrowserSidecarSettings,
     ToolsSandboxSettings,
+    UsageSettings,
     VoiceSettings,
     WebSearchSettings,
 )
@@ -53,6 +54,7 @@ def build_isolated_settings(
     voice: VoiceSettings | None = None,
     realtime_voice: RealtimeVoiceSettings | None = None,
     search: WebSearchSettings | None = None,
+    usage: UsageSettings | None = None,
     rhythm: RhythmSettings | None = None,
     intent: IntentSettings | None = None,
 ) -> Settings:
@@ -85,6 +87,8 @@ def build_isolated_settings(
             realtime 测试注入 enabled=True 形态）。
         search: 联网搜索运营配置（None = 代码默认——关闭形态；
             search lifespan 测试注入 enabled=True 形态）。
+        usage: 用量预算配置（None = 代码默认——上限键取缺省 10,000；
+            预算上限矩阵测试注入更紧 / 更松的上限形态）。
         rhythm: 拟人节律配置（None = 代码默认——关闭形态；rhythm /
             通道装配测试注入 enabled=True 形态）。
         intent: 意图快径配置（None = 代码默认——开启形态；关闭面
@@ -111,6 +115,7 @@ def build_isolated_settings(
         voice=voice if voice is not None else VoiceSettings(),
         realtime_voice=realtime_voice if realtime_voice is not None else RealtimeVoiceSettings(),
         search=search if search is not None else WebSearchSettings(),
+        usage=usage if usage is not None else UsageSettings(),
         rhythm=rhythm if rhythm is not None else RhythmSettings(),
         intent=intent if intent is not None else IntentSettings(),
     )

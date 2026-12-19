@@ -14,9 +14,11 @@
     - **软竞态**：计数经 usage 表查询（DB 口径），跨 worker 各自查询
       同一张表，结果近似全局一致——并发请求可能同时读到同一剩余额度
       并同时放行（最多超出并发数条）；不引入 Redis 式原子计数；
-    - **有效上限 10,000**：计数走 usage 游标分页，页帽 50 × 每页 200
-      = 10,000 行封顶（配置层 ``le=10_000`` 同约束）；
-    - **不硬依赖 usage 领域服务**：预算常量从 usage.budget_limits（仅标准
+    - **预算上限键**：各分面预算不得高于 ``USAGE_DAILY_BUDGET_MAX``（聚合器
+      构造期统一拒绝）；计数走 usage 游标分页，页数上限由装配点从该键
+      派生（``budget_count_page_cap``）后传入——计数容量始终覆盖配置
+      允许的预算值；
+    - **不硬依赖 usage 领域服务**：分页参数常量从 usage.budget_limits（仅标准
       库依赖）引用；计数 / 记录器均为注入式回调，默认接线函数在函数体内
       惰性 import usage 服务（与 llm 网关同模式）。
 """
@@ -29,10 +31,7 @@ from dataclasses import dataclass
 from loguru import logger
 
 from packages.harness.core.errors import BusinessException, ErrorCode
-from packages.harness.usage.budget_limits import (
-    BUDGET_COUNT_PAGE_CAP,
-    BUDGET_COUNT_PAGE_LIMIT,
-)
+from packages.harness.usage.budget_limits import BUDGET_COUNT_PAGE_LIMIT
 from packages.harness.voice.voice_models import VoiceUsageEvent
 
 __all__ = [
@@ -253,13 +252,17 @@ def wire_default_voice_usage_recorder() -> VoiceUsageRecorder:
     return _record
 
 
-def wire_default_voice_usage_counter() -> VoiceBudgetCounter:
+def wire_default_voice_usage_counter(*, page_cap: int) -> VoiceBudgetCounter:
     """装配默认分面预算计数面（绑定 usage 域查询——app / CLI 装配调用）。
 
     计数口径 = 当日 UTC 日桶内、指定 purpose 的**成功** usage 行：查询强制
     按 purpose 与 status 过滤（LLM / search / 其它分面行与历史失败行不计入），
     跨 worker 近似一致。
-    分页枚举同 llm 网关（页帽 50 × 每页 200 = 10,000 行有效上限）。
+    分页枚举同 llm 网关：每页 200 行、翻页数上限由装配点从
+    ``USAGE_DAILY_BUDGET_MAX`` 经 ``budget_count_page_cap`` 派生后传入。
+
+    Args:
+        page_cap: 预算计数翻页数上限（本函数不读配置）。
 
     Returns:
         ``(purpose, persona_id, day_start_ms) → 当日行数`` 的异步计数器。
@@ -275,7 +278,7 @@ def wire_default_voice_usage_counter() -> VoiceBudgetCounter:
         resolved_purpose = UsagePurpose(purpose)
         total = 0
         cursor: str | None = None
-        for _ in range(BUDGET_COUNT_PAGE_CAP):
+        for _ in range(page_cap):
             page = await service.query(
                 UsageQueryDTO(
                     persona_id=persona_id,

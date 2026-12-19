@@ -105,16 +105,16 @@ ASR 端点对 multipart 请求体设大小上限（`VOICE_ASR_MAX_UPLOAD_BYTES`�
 | `VOICE_TTS_REQUEST_TIMEOUT_SECONDS` | `30` | 单次合成请求超时（音频合成耗时显著长于普通 API） |
 | `VOICE_TTS_DEFAULT_SPEAKER` | `中文女` | 缺省发音人（无人格绑定时回落） |
 | `VOICE_TTS_DEFAULT_SPEED` | `1.0` | 缺省语速（0.5-2.0） |
-| `TTS_DAILY_BUDGET_GLOBAL` | `0` | 全局每日 TTS 合成调用数上限（0 = 不限；有效上限 10,000） |
-| `TTS_DAILY_BUDGET_PERSONA` | `0` | 单人格每日 TTS 合成调用数上限（0 = 不限；有效上限 10,000） |
+| `TTS_DAILY_BUDGET_GLOBAL` | `0` | 全局每日 TTS 合成调用数上限（0 = 不限；有效上限为 `USAGE_DAILY_BUDGET_MAX`，缺省 10,000） |
+| `TTS_DAILY_BUDGET_PERSONA` | `0` | 单人格每日 TTS 合成调用数上限（0 = 不限；有效上限为 `USAGE_DAILY_BUDGET_MAX`，缺省 10,000） |
 | `VOICE_ASR_ENABLED` | `false` | ASR 转写开关 |
 | `VOICE_ASR_BASE_URL` | `http://127.0.0.1:8082` | Qwen3-ASR 服务基础 URL |
 | `VOICE_ASR_MODEL_ENTRY` | `qwen3-asr-0.6b` | 用量记账条目名（兼 multipart `model` 字段值） |
 | `VOICE_ASR_REQUEST_TIMEOUT_SECONDS` | `60` | 单次转写请求超时（音频上传 + 转写） |
 | `VOICE_ASR_LANGUAGE` | （空） | 缺省语言提示（空 = 端点自动检测；请求级参数覆盖） |
 | `VOICE_ASR_MAX_UPLOAD_BYTES` | `26214400` | ASR 上传请求体上限（字节，25MB——超限 422；量级依据见上节） |
-| `ASR_DAILY_BUDGET_GLOBAL` | `0` | 全局每日 ASR 转写调用数上限（0 = 不限；有效上限 10,000） |
-| `ASR_DAILY_BUDGET_PERSONA` | `0` | 单人格每日 ASR 转写调用数上限（0 = 不限；有效上限 10,000） |
+| `ASR_DAILY_BUDGET_GLOBAL` | `0` | 全局每日 ASR 转写调用数上限（0 = 不限；有效上限为 `USAGE_DAILY_BUDGET_MAX`，缺省 10,000） |
+| `ASR_DAILY_BUDGET_PERSONA` | `0` | 单人格每日 ASR 转写调用数上限（0 = 不限；有效上限为 `USAGE_DAILY_BUDGET_MAX`，缺省 10,000） |
 | `VOICE_ASR_STREAMING_ENABLED` | `false` | 流式识别通道开关（False = 整段批量转写；失败自动回退批量） |
 | `VOICE_ASR_STREAMING_BASE_URL` | `ws://127.0.0.1:8082/v1/realtime` | 流式识别 WebSocket 端点（沿用语部分节凭据，不重复鉴权键） |
 | `VOICE_ASR_STREAMING_MODEL` | `qwen3-asr-flash-realtime` | 流式识别握手 model 字段值 |
@@ -445,8 +445,8 @@ Content-Type: multipart/form-data
 | `VOICEPRINT_MAX_BATCH_SAMPLES` | `20` | 单次注册请求样本条数上限 |
 | `VOICEPRINT_RETENTION_DAYS` | `365` | 样本与向量最长保存天数 |
 | `VOICEPRINT_STORAGE_DIR` | `data/voiceprints` | 样本文件落盘根目录 |
-| `VOICEPRINT_DAILY_BUDGET_GLOBAL` | `0` | 全局每日声纹向量提取调用数上限（0 = 不限；有效上限 10,000） |
-| `VOICEPRINT_DAILY_BUDGET_PERSONA` | `0` | 单人格每日声纹向量提取调用数上限（0 = 不限；有效上限 10,000） |
+| `VOICEPRINT_DAILY_BUDGET_GLOBAL` | `0` | 全局每日声纹向量提取调用数上限（0 = 不限；有效上限为 `USAGE_DAILY_BUDGET_MAX`，缺省 10,000） |
+| `VOICEPRINT_DAILY_BUDGET_PERSONA` | `0` | 单人格每日声纹向量提取调用数上限（0 = 不限；有效上限为 `USAGE_DAILY_BUDGET_MAX`，缺省 10,000） |
 
 ## 测试
 

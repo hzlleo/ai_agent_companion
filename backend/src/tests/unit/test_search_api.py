@@ -36,9 +36,9 @@ from packages.harness.config.search_registry import (
     SearchProviderUpdateDTO,
     load_search_config,
 )
-from packages.harness.core.dtos import ResultDTO
+from packages.harness.core.dtos import PageResponse, ResultDTO
 from packages.harness.database.engine import db_engine_holder
-from packages.harness.usage.dtos import UsageCreateDTO
+from packages.harness.usage.dtos import UsageCreateDTO, UsageQueryDTO, UsageRecordDTO
 from packages.harness.usage.models import UsagePurpose, UsageStatus
 from packages.harness.usage.service import UsageService
 
@@ -531,3 +531,92 @@ class TestSharedServiceInstance:
         assert "direct-call" in [
             entry["name"] for entry in _read_search_section(config_dir)["providers"]
         ]
+
+
+#: summary 计数日桶起点（UTC 零点——汇总窗口透传入参）。
+_SUMMARY_DAY_START: int = 1_731_000_000_000 // 86_400_000 * 86_400_000
+
+
+class _PagingUsageService:
+    """按游标分页吐行的 fake 用量服务（模块级 usage_service 的替换面）。"""
+
+    def __init__(self, total_rows: int, *, persona_id: str | None) -> None:
+        """初始化总行数与固定归属人格。"""
+        self._remaining = total_rows
+        self._persona_id = persona_id
+
+    async def query(self, query: UsageQueryDTO) -> PageResponse[UsageRecordDTO]:
+        """按查询顺序吐出下一页（200 行；余量未尽时携带续读游标）。"""
+        if self._remaining <= 0:
+            return PageResponse.of_cursor([], page_size=200, next_cursor=None)
+        take = min(200, self._remaining)
+        self._remaining -= take
+        rows = [
+            UsageRecordDTO(
+                id=index + 1,
+                persona_id=self._persona_id,
+                ts_ms=query.start_ms or 0,
+                model_entry="seed",
+                provider="bocha",
+                purpose=query.purpose,
+                input_tokens=0,
+                output_tokens=0,
+                total_tokens=0,
+                latency_ms=1,
+                status="success",
+                request_id=None,
+                error_code=None,
+                created_at=0,
+            )
+            for index in range(take)
+        ]
+        return PageResponse.of_cursor(
+            rows, page_size=200, next_cursor="more" if self._remaining else None
+        )
+
+
+class TestUsageSummaryPageCap:
+    async def test_the_search_summary_follows_the_page_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """summary 页帽随传入值收放：50 帽把 10,200 行截断为 10,000；51 帽全额计出。"""
+        import app.api.search as search_api
+
+        monkeypatch.setattr(
+            search_api, "usage_service", _PagingUsageService(10_200, persona_id="42")
+        )
+        capped = await search_api.summarize_search_usage(page_cap=50)
+        assert capped.global_used == 10_000
+
+        monkeypatch.setattr(
+            search_api, "usage_service", _PagingUsageService(10_200, persona_id="42")
+        )
+        raised = await search_api.summarize_search_usage(page_cap=51)
+        assert raised.global_used == 10_200
+        assert raised.day_start_ms % 86_400_000 == 0
+
+    async def test_the_search_summary_endpoint_derives_its_page_cap_from_the_ceiling_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """usage-summary 端点的页帽在调用点从上限键现派生（20,000 → 100），并非字面量。"""
+        import app.api.search as search_api
+        from packages.harness.config import models as config_models
+        from packages.harness.config.models import UsageSettings
+        from packages.harness.config.settings import build_isolated_settings
+
+        monkeypatch.setattr(
+            config_models,
+            "settings",
+            build_isolated_settings(usage=UsageSettings(daily_budget_max=20_000)),
+            raising=False,
+        )
+        recorded: list[dict[str, int]] = []
+
+        async def stub(*, page_cap: int) -> search_api.SearchUsageSummaryDTO:
+            """记录页帽关键字并返回最小总览 DTO。"""
+            recorded.append({"page_cap": page_cap})
+            return search_api.SearchUsageSummaryDTO(day_start_ms=0)
+
+        monkeypatch.setattr(search_api, "summarize_search_usage", stub)
+        await search_api.search_usage_summary()
+        assert recorded == [{"page_cap": 100}]
