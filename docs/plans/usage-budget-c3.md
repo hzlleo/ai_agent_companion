@@ -1,0 +1,171 @@
+# The usage-budget ceiling becomes configuration (audit S4-c3)
+
+## 0. Summary
+
+Every daily budget on the LLM, TTS, ASR, voiceprint and search faces is capped at 10,000 — a number no setting carries. It is a code constant derived from two others, the page size of the usage counters (200 rows) and their page cap (50 pages), and it reaches eight budget fields as a static upper bound that pydantic freezes when their classes are defined. The search face's two budgets carry no upper bound at all. The audit (`docs/plans/hardcoded-limits-verdicts.md:533-535`, `:419`, `:565`, `:601`, `:898`, `:114`) names the gap: the ceiling is the quantity an operator wants to tune, so it becomes a key, the page cap derives from it, the copies of the page pair collapse, and the search budgets get the bound. This slice, the third and heaviest of S4-c, does that. On the defaults nothing changes.
+
+The design was weighed with a consultation before this book was written (`/tmp/opencode/s4c-probe/c3/design-opinion.md`); §2.8 records the alternative it rejected and why.
+
+## 1. Measured before the fix (tree `8aa6925`; the main agent's probe and two explorations)
+
+`/tmp/opencode/s4c-probe/c3/probe_pre.log`; the pins by the explorations (`/tmp/opencode/s4c-probe/c3/pins.md`) and by the consultation, each line the book cites re-read by the main agent.
+
+**1.1 The constant.** `usage/budget_limits.py` — `BUDGET_COUNT_PAGE_LIMIT: Final[int] = 200` at `:26`; `BUDGET_COUNT_PAGE_CAP: Final[int] = 50` at `:28`; `DAILY_BUDGET_MAX: Final[int] = BUDGET_COUNT_PAGE_LIMIT * BUDGET_COUNT_PAGE_CAP` at `:30` (10,000); `budget_count_capacity()` at `:33-42`, with no production caller — its only readers are tests; `__all__` at `:18-23` lists the four names; the module docstring `:1-8` states the contract.
+
+**1.2 The ten budget fields, on five classes in two files.**
+
+| class | file | fields | default | bounds | the env key the operator sets |
+|---|---|---|---|---|---|
+| `LlmEndpointConfig` | `config/models.py:536-553` | `daily_budget_global`, `daily_budget_persona` | 0 | `ge=0, le=DAILY_BUDGET_MAX` (`:539`, `:548`) | `LLM_DAILY_BUDGET_GLOBAL`, `LLM_DAILY_BUDGET_PERSONA` |
+| `TtsSettings` | `config/models.py:1752-1771` | the same two | 0 | `ge=0, le=…` | `TTS_DAILY_BUDGET_GLOBAL`, `TTS_DAILY_BUDGET_PERSONA` — by `validation_alias` (`:1756`, `:1766`); the class prefix is `VOICE_TTS_` |
+| `AsrSettings` | `config/models.py:1853-1872` | the same two | 0 | `ge=0, le=…` | `ASR_DAILY_BUDGET_GLOBAL`, `ASR_DAILY_BUDGET_PERSONA` — by `validation_alias` (`:1857`, `:1867`); the class prefix is `VOICE_ASR_` |
+| `VoiceprintSettings` | `voice/voiceprint_models.py:188-205` | the same two | 0 | `ge=0, le=…` (`:191`, `:200`) | `VOICEPRINT_DAILY_BUDGET_GLOBAL`, `VOICEPRINT_DAILY_BUDGET_PERSONA` |
+| `WebSearchSettings` | `config/models.py:1962-1965` | `daily_budget_per_persona`, `daily_budget_global` | 50, 200 | `ge=1` — no upper bound | `SEARCH_DAILY_BUDGET_PER_PERSONA`, `SEARCH_DAILY_BUDGET_GLOBAL` |
+
+The first four classes carry the static bound on eight fields; the fifth carries none. `VoiceprintSettings` carries one model validator, on its sample fields (`voice/voiceprint_models.py:214-235`), none on its budgets. `env_names.env_key_of` (`config/env_names.py:83-99`) concatenates prefix and field name and does not expand `validation_alias` — it would name `VOICE_TTS_DAILY_BUDGET_GLOBAL`, a key nothing reads.
+
+**1.3 Why a static bound cannot follow a setting — and why the check does not belong on the classes.** `le=DAILY_BUDGET_MAX` is a keyword argument to `Field(...)`; it is frozen into the field's metadata when the class body executes, at import. The five classes' instances are built from the environment at import too, inside the aggregate's class body: `Settings` declares `llm: LlmEndpointConfig = LlmEndpointConfig()` (`config/models.py:2048`), `voiceprint: VoiceprintSettings = VoiceprintSettings()` (`:2058`), `search: WebSearchSettings = WebSearchSettings()` (`:2060`), and the voice section builds `TtsSettings` and `AsrSettings` by default factories (`:1926-1927`). The module promises that import never fails on invalid configuration (`:1987-1992`): the singleton is built on first access (`return Settings()` at `:2157`; the module `__getattr__` at `:2171`), a section is re-validated inside that build only for a nested override (`env_nested_delimiter="__"` at `:2073`), and the rule for a bound that spans sections is decided at the aggregate (`:2082-2084`), where `_scheduler_stop_covers_tick_and_drain` (`:2102-2133`) stands as the precedent. So a validator on any of the five classes that read the configured ceiling would run at import, see no built singleton, fall back to the default — and refuse a legal raised budget by failing the import.
+
+**1.4 The four loops and the three copies of the page pair.** The counters count today's rows page by page and stop when the cursor is exhausted or the page cap runs out, whichever comes first:
+
+| loop | lines | cap and limit |
+|---|---|---|
+| `wire_default_usage_counter._count`, `llm/gateway.py` | `:1299-1317` | `BUDGET_COUNT_PAGE_CAP` at `:1303`, `BUDGET_COUNT_PAGE_LIMIT` at `:1310`, `if not cursor: break` at `:1315` |
+| `wire_default_voice_usage_counter._count`, `voice/voice_budget.py` | `:273-293` | `:278`, `:286`, `:291` |
+| `SearchService._count_today`, `search/search_service.py` (`:247`) | `:265`, `:277` | a copy: `_COUNT_PAGE_LIMIT: int = 200` at `:94`, `_COUNT_PAGE_CAP: int = 50` at `:97` |
+| `summarize_search_usage`, `app/api/search.py` (`:99`) | `:114`, `:129` | a copy: `_SUMMARY_PAGE_LIMIT` at `:61`, `_SUMMARY_PAGE_CAP` at `:64` |
+
+The two wire closures take no argument and are called at five sites: `app/main.py:301`, `app/api/voice.py:64`, `app/api/realtime_voice.py:287`, `app/api/voiceprints.py:59`, `chat/cli.py:328`; the first four hold a `Settings` in hand or resolve one (`app/main.py:270`, `app/api/voice.py:121-122`, `app/api/realtime_voice.py:140`), and `chat/cli.py:275` takes one as a parameter. The page size cannot grow: `UsageQueryDTO.limit` is `ge=1, le=200` (`usage/dtos.py:156`).
+
+**1.5 The one path the aggregate does not see.** The search face's budgets are enforced from `search_registry.runtime_search_config.web_search` (`search/search_service.py:215`, `app/api/search.py:110`) — a module-level default (`config/search_registry.py:91`) that the loader replaces — never from `Settings.search`. `load_search_config` (`config/search_registry.py:136`) validates the yaml section alone — `SearchConfig.model_validate(section)` at `:200`, inside a `try` whose `except` turns any failure into `CONFIG_INVALID` (`:199-207`) — and `SearchConfig` (`config/models.py:2686`) embeds `web_search: WebSearchSettings` (`:2723-2725`); yaml keys win over `SEARCH_*`. A budget written in yaml is the only one the aggregate validator never meets. The LLM section's registry validates `LlmModelEntry` only; no voice write path exists; the wizard validates nothing through `Settings` (`LlmEndpointConfig()` at `config/wizard_limits.py:533` reads a fallback key inside a `try`).
+
+**1.6 The registration surfaces.** No class carries `env_prefix="USAGE_"`; `Settings` has no `usage` section. A new class needs a row in `_ENV_SECTIONS` (`scripts/generate_examples_env.py:69-104`) — the generator, the `conftest-env` gate and `check_doc_counts.py` all read that list —, a wizard row in `_STEP_DEFINITIONS` (`config/wizard_generators.py:54-94`; nothing claims `USAGE_` today), and a hard override in `backend/src/conftest.py`. The ten existing budget keys are overridden there at `:133-134`, `:368-369`, `:375-376`, `:429-430` and `:489-490`; the search pair is pinned to its defaults, 50 and 200. `build_isolated_settings` (`config/settings.py:39-116`) takes a section instance per parameter and has no `usage` and no `voiceprint` parameter.
+
+**1.7 The tests that pin the numbers.** `test_config_settings.py:31` imports the constant; `:561-574` — `test_llm_daily_budget_effective_ceiling_validation` builds `LlmEndpointConfig` alone and expects the constant to pass and constant + 1 to be refused; `:577-603` — `test_daily_budget_limit_is_single_source_across_config_and_counters` reads the bound out of the four classes' field metadata and ends `assert checked == 8`. `test_voice_budget.py:37` and `:284-293` — `test_upper_bound_rejected`, through env for TTS and voiceprint. `test_llm_gateway.py:44` and `:952-959` — `test_default_usage_counter_stops_at_page_cap`: 10,200 seeded rows count as exactly the constant. `test_search_settings.py:27-73` pins the search defaults and the lower bound only. The two search loops have no test.
+
+**1.8 The documents.** `docs/backend/config.md:87-89` (「有效上限为 **10,000**」 and 「`le=10_000`」), `docs/backend/llm.md:706-707` and `:716`, `docs/backend/usage.md:61`, `docs/backend/voice.md:108-109`, `:116-117`, `:448-449`, `docs/backend/performance.md:146`. In code, the same numbers in the eight field descriptions (`config/models.py:541`, `:550`, `:1758`, `:1768`, `:1859`, `:1869`; `voice/voiceprint_models.py:193`, `:202`) — the descriptions are rendered into the generated template.
+
+## 2. Design
+
+**2.1 The key.** A new `UsageSettings(BaseSettings)` in `config/models.py`, `env_prefix="USAGE_"`, one field:
+
+| field | env key | default | bounds |
+|---|---|---|---|
+| `daily_budget_max` | `USAGE_DAILY_BUDGET_MAX` | 10,000 | `ge=1` — the budgets count calls per day, and 0 would refuse every one of them; `le=1_000_000` — a guard against a mistyped value, since a saturated count costs `ceiling / 200` sequential queries |
+
+Aggregated as `usage: UsageSettings = UsageSettings()`, with its row in the `Settings` docstring's `Attributes:` and in the module docstring's section list.
+
+**2.2 The bound — one validator on the aggregate.** The eight static `le=` arguments go; their `ge=` stay. A `@model_validator(mode="after")` on `Settings`, shaped like `_scheduler_stop_covers_tick_and_drain`, refuses any of the ten budgets above `self.usage.daily_budget_max` with a `ValueError` that names the field's real env key, its value, `USAGE_DAILY_BUDGET_MAX` and its value. It is fed by one literal module-level tuple in `config/models.py`, directly above it — ten rows of (the path to the section on `Settings`, the field, the env key): `llm`, `voice.tts`, `voice.asr`, `voiceprint`, `search`. The validator is the tuple's only production reader. No validator goes on any of the five classes (§1.3, §2.8). A budget equal to the ceiling is accepted; one above it is refused. A ceiling below the search defaults is refused the same way, naming `SEARCH_DAILY_BUDGET_GLOBAL` — never clamped.
+
+**2.3 The loader check.** `load_search_config`, right after its `model_validate` succeeds and before `runtime_search_config` is replaced (`config/search_registry.py:200-209`): the two budgets of the validated `web_search` are compared with the live ceiling — `config_models.settings.usage.daily_budget_max`, read there at call time — and one above it raises the loader's own `BusinessException` (`CONFIG_INVALID`), naming `SEARCH_DAILY_BUDGET_GLOBAL` or `SEARCH_DAILY_BUDGET_PER_PERSONA`, `USAGE_DAILY_BUDGET_MAX` and the yaml path.
+
+**2.4 The page cap.** `BUDGET_COUNT_PAGE_LIMIT` stays (a page size, not an operator's quantity). `BUDGET_COUNT_PAGE_CAP`, `DAILY_BUDGET_MAX` and `budget_count_capacity` go, with their `__all__` entries. In their place `budget_count_page_cap(daily_budget_max: int) -> int` — the ceiling divided by the page limit, rounded up. The module stays stdlib-only. **The ceiling reaches a loop only as an argument**: the two wire functions take a required keyword `page_cap: int` (no default — a wiring site that forgets it fails the type check and the call), and each of the five sites passes `budget_count_page_cap(settings.usage.daily_budget_max)` computed from the `Settings` it holds; the two search loops take the cap the same way, computed at their call sites from the singleton read at call time. No loop reads a module constant; no loop reads the singleton inside itself. The two copies of the page pair are deleted and both search loops use the shared limit and the passed cap.
+
+**2.5 The registration.** One row in `_ENV_SECTIONS`, one wizard row (`("用量预算配置", ["USAGE_"])`), one hard override in `conftest.py` with the default (`"10000"` — at least 200, for the search pair is pinned to its defaults there); the template and the generated rows regenerate.
+
+**2.6 The documents.** Every sentence that states 10,000 or the 50 × 200 formula names `USAGE_DAILY_BUDGET_MAX` and its default instead, and keeps its reason: the eight field descriptions, the documents of §1.8, `budget_limits.py`'s module docstring, the comment above the search copy. `build_isolated_settings` gains an `usage` parameter with its docstring line.
+
+**2.7 What does not change.** The page size 200 and the wire bound on `UsageQueryDTO.limit`. The defaults of the ten budgets. The five wiring sites' positions and the counters' signatures otherwise. The search loader's other checks. The frontend. The compose files. `app/api/usage.py:113`'s `le=200` is a records page size — not this ceiling.
+
+**2.8 Considered and rejected — validators on the five classes.** A validator on each class reading the built singleton's ceiling would cover every standalone validation; it fails on the import-time instances (§1.3): with `USAGE_DAILY_BUDGET_MAX=20000` and `LLM_DAILY_BUDGET_GLOBAL=15000` the module would not import. It also made a test's outcome depend on whether an earlier test had built the singleton. The aggregate covers every env-face value at first access; the one gap it leaves — the yaml face of the search budgets — is closed by the loader check (§2.3).
+
+## 3. Whitelist
+
+**Source.** `backend/src/packages/harness/config/models.py`; `config/settings.py`; `config/search_registry.py`; `config/wizard_generators.py`; `usage/budget_limits.py`; `voice/voiceprint_models.py` (the two descriptions); `llm/gateway.py`; `voice/voice_budget.py`; `search/search_service.py`; `chat/cli.py`; `backend/src/app/main.py`; `app/api/voice.py`; `app/api/realtime_voice.py`; `app/api/voiceprints.py`; `app/api/search.py`; `backend/src/conftest.py`; `scripts/generate_examples_env.py`.
+
+**Generated, never hand-edited.** `backend/.env.example`; the generated table of `docs/backend/config.md`.
+
+**Documents.** `docs/backend/config.md` (its hand-written notes at `:87-89`); `docs/backend/llm.md`; `docs/backend/usage.md`; `docs/backend/voice.md`; `docs/backend/performance.md`.
+
+**Tests.** `test_config_settings.py`; `test_voice_budget.py`; `test_llm_gateway.py`; `test_search_registry_admin.py`; `test_search_service.py`; `test_search_api.py` (the module of the search summary — it carries no case for the summary today); one of the twelve `test_app_*_lifespan.py` files for the application-factory case; and test files that import one of the three deleted names or call one of the two wire functions.
+
+**Not allowed.** The two loops' cursor logic and the page size. `usage/dtos.py`. `app/api/usage.py`. The search provider CRUD. `config/env_names.py`. The frontend. Any baseline. Git.
+
+## 4. Cases, matrix, gates
+
+**4.1 The expected values, by hand.** **The implementer checks each against the tree before pinning it and reports every discrepancy with the rule that decides it.**
+
+- The default 10,000; the key read; 0 and 1,000,001 refused.
+- `budget_count_page_cap`: 10,000 → 50; 10,001 → 51; 1 → 1; 1,000,000 → 5,000.
+- With the ceiling at 1,000: each of the ten budgets at 1,001 is refused, the message naming its env key; each at 1,000 is accepted. With the ceiling at 2,000 each at 1,500 is accepted.
+- `USAGE_DAILY_BUDGET_MAX=100` with the default search budgets is refused naming `SEARCH_DAILY_BUDGET_GLOBAL`; with both search budgets at 50 it is accepted.
+- In a subprocess with a minimal environment: `USAGE_DAILY_BUDGET_MAX=20000` and `LLM_DAILY_BUDGET_GLOBAL=15000` — the module imports and the singleton carries 15000; `USAGE_DAILY_BUDGET_MAX=1000` and `LLM_DAILY_BUDGET_GLOBAL=1500` — the module imports and the first access of the singleton is refused as `CONFIG_INVALID` naming the key.
+- A yaml `search.web_search.daily_budget_global` of 5,000 with the ceiling at 1,000 is refused naming `SEARCH_DAILY_BUDGET_GLOBAL`; of 15,000 with the ceiling at 20,000 loads.
+- The counters: with a cap of 50, 10,200 rows count as 10,000; with a cap of 51, 10,200 rows count as 10,200 and 10,400 as 10,200.
+
+**4.2 Cases.** Each asserts structure and machine values; no test name or docstring carries a slice identifier or a case code; the ten env keys are literals in the tests, never imported from the production tuple. **Every new test is `async def`.**
+
+*D — the key and its registration, in `test_config_settings.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| D1 | `test_daily_budget_max_default_and_env` | the default with the override removed; the key read; 0 and 1,000,001 refused |
+| D2 | `test_the_budget_ceiling_key_is_registered_and_claimed` | the template and the generated row carry the key with its default; the wizard's step list claims `USAGE_` |
+
+*B — the bound at the aggregate, in `test_config_settings.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| B1 | `test_each_budget_above_the_ceiling_is_refused_by_its_env_key` | a literal list of ten (section factory, field, key); the ceiling at 1,000 and one budget at 1,001 → refused, the message naming that key — every row asserted with its own message |
+| B2 | `test_each_budget_at_the_ceiling_is_accepted` | the same ten at 1,000 → accepted |
+| B3 | `test_budgets_within_a_raised_ceiling_are_accepted` | the ceiling at 2,000, the ten at 1,500 → accepted |
+| B4 | `test_a_ceiling_below_the_search_defaults_is_refused_naming_the_search_key` | the ceiling at 100 → refused naming `SEARCH_DAILY_BUDGET_GLOBAL`; both search budgets at 50 → accepted |
+| B5 | `test_the_budget_table_holds_exactly_the_ten_real_keys` | the production tuple: ten rows; its keys equal the literal ten; and for each key `monkeypatch.setenv(key, "7")` makes a fresh instance of its class report 7 |
+| B6 | `test_the_nested_override_path_accepts_a_raised_budget` | `LLM__DAILY_BUDGET_GLOBAL` at 15,000 with the ceiling at 20,000, on a fresh `Settings()` |
+
+*S — the import and the build, in `test_config_settings.py`, in the subprocess form of `test_conftest_xdist_guard.py` (`asyncio.create_subprocess_exec`, the backend root as the working directory, a minimal environment)*
+
+| id | case | what it pins |
+|---|---|---|
+| S1 | `test_a_raised_ceiling_with_a_raised_budget_imports_and_builds` | a subprocess with a minimal environment: the module imports; the singleton carries 15,000 |
+| S2 | `test_a_budget_above_the_ceiling_does_not_fail_the_import` | a subprocess: the module imports; the first access is refused as `CONFIG_INVALID` naming the key |
+
+*L — the loader, in `test_search_registry_admin.py`*
+
+| id | case | what it pins |
+|---|---|---|
+| L1 | `test_a_yaml_search_budget_above_the_ceiling_is_refused_naming_the_key` | yaml 5,000, the ceiling at 1,000 → `CONFIG_INVALID` naming `SEARCH_DAILY_BUDGET_GLOBAL` |
+| L2 | `test_a_yaml_search_budget_within_a_raised_ceiling_loads` | yaml 15,000, the ceiling at 20,000 → the runtime config carries 15,000 |
+
+*P — the page cap and the four loops*
+
+| id | case | file | what it pins |
+|---|---|---|---|
+| P1 | `test_budget_count_page_cap_derives_from_the_ceiling` | `test_config_settings.py` | 10,000 → 50; 10,001 → 51; 1 → 1; 1,000,000 → 5,000 |
+| P2 | `test_default_usage_counter_stops_at_page_cap` — rewritten, the name kept | `test_llm_gateway.py` | `page_cap=50`: 10,200 rows count as 10,000 |
+| P3 | `test_default_usage_counter_follows_the_page_cap` | `test_llm_gateway.py` | `page_cap=51`: 10,200 rows count as 10,200; 10,400 as 10,200 |
+| P4 | `test_default_voice_usage_counter_follows_the_page_cap` | `test_voice_budget.py` | the same two counts for the voice counter |
+| P5 | `test_the_search_counter_stops_at_the_page_cap` | `test_search_service.py` | `_count_today`: a cap of 50 counts 10,000 of 10,200 rows; 51 counts 10,200 |
+| P6 | `test_the_search_summary_follows_the_page_cap` | `test_search_api.py` | the same two counts in the summary |
+| P7 | `test_the_app_wires_the_page_cap_from_the_settings` | a `test_app_*_lifespan.py` file of the implementer's choosing, named in its report | the app built with an isolated `Settings` whose ceiling is 20,000 wires the LLM counter with a cap of 100 — expose the cap as an attribute of the wired counter if there is no cheaper honest way |
+
+*X — the existing pins re-pointed*: `test_llm_daily_budget_effective_ceiling_validation` and `test_daily_budget_limit_is_single_source_across_config_and_counters` are replaced by B1 to B5 and P1 to P3, each old assertion declared and mapped; `test_upper_bound_rejected` in `test_voice_budget.py` is replaced by B1's TTS and voiceprint rows, its env form kept in B5's key-reality half.
+
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the plan; the measured one is §6's.
+
+| # | mutation | must turn red |
+|---|---|---|
+| 1 | the validator's tuple loses the two TTS rows | B1, B5 |
+| 2 | the validator refuses a budget equal to the ceiling | B2 |
+| 3 | the validator admits a budget one above the ceiling | B1 |
+| 4 | the loader check is removed | L1 |
+| 5 | `budget_count_page_cap` rounds down | P1 |
+| 6 | the LLM counter keeps a literal cap of 50 | P3 |
+| 7 | the voice counter keeps a literal cap of 50 | P4 |
+| 8 | a search loop keeps a literal cap of 50 | P5, P6 |
+| 9 | the application factory passes a literal cap of 50 | P7 |
+| 10 | the ceiling's default is changed on the class | D1, D2 |
+| 11 | the ceiling's lower bound is moved (`ge=1` to `ge=0`) | D1 |
+| 12 | one row of the tuple names the class-prefix key (`VOICE_TTS_DAILY_BUDGET_GLOBAL`) | B1, B5 |
+
+**4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
+
+## 5. Not in this slice
+
+- **The wizard's cross-check.** The wizard does not validate through `Settings`; a wizard-written `.env` with a budget above its ceiling is refused at first start, by the aggregate, naming both keys. Prompting the ceiling before the budgets and cross-checking there is a separate change.
+- **A count by SQL.** The counters' cost at saturation — `ceiling / 200` sequential queries — is bounded by the ceiling's own upper bound; a single count query is a separate change.
+- **The rhythm, reminder, voice and vision keys** — S4-d and S4-e.
+
+## 6. Record of the work and the review rounds
+
+**Status.** The book is written; nothing is implemented. Measured before the fix on `8aa6925` (`/tmp/opencode/s4c-probe/c3/probe_pre.log`); the design weighed by a consultation (`/tmp/opencode/s4c-probe/c3/design-opinion.md`, its first line 「DESIGN OPINION:」, 16 calls by its own count), every line it cites re-read by the main agent before this book was written.
