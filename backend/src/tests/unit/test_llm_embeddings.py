@@ -86,6 +86,8 @@ def _client(handler: Handler) -> LlmHttpClient:
         build_llm_wire_config(_wire()),
         httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         retry_attempts=1,
+        retry_wait_seconds=0.5,
+        retry_after_max_seconds=30.0,
     )
 
 

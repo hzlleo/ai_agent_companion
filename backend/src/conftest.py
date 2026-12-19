@@ -122,6 +122,11 @@ os.environ["LLM_MODEL"] = "test-model"
 # 开发者 shell 导出的同名值不得泄入测试）
 os.environ["LLM_TOP_LOGPROBS"] = "20"
 os.environ["LLM_PROMPT_LOGPROBS"] = "20"
+# 传输重试三值（网关构建传输 client 时消费——测试固定默认值，开发者
+# shell 导出的同名值不得泄入测试）
+os.environ["LLM_RETRY_ATTEMPTS"] = "3"
+os.environ["LLM_RETRY_WAIT_SECONDS"] = "0.5"
+os.environ["LLM_RETRY_AFTER_MAX_SECONDS"] = "30.0"
 os.environ["LLM_DAILY_BUDGET_GLOBAL"] = "0"
 os.environ["LLM_DAILY_BUDGET_PERSONA"] = "0"
 # 兜底条目三个能力字段（LLM_MAX_*）——空串 = 未配置（兜底条目在测试下

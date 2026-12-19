@@ -158,12 +158,18 @@ class ExplodingStream(httpx.AsyncByteStream):
 async def make_client() -> AsyncIterator[Callable[..., LlmHttpClient]]:
     """client 工厂（每用例注入 MockTransport 共享 client；用后统一关闭）。
 
+    重试三值未传时按既有缺省（3 / 0.5 / 30.0）显式注入——传输参数
+    现为必填；关注重试语义的用例显式传自己的值。
+
     Yields:
         工厂函数——``make_client(handler, **client kwargs)``。
     """
     created: list[httpx.AsyncClient] = []
 
     def _make(handler: Handler, **kwargs: Any) -> LlmHttpClient:
+        kwargs.setdefault("retry_attempts", 3)
+        kwargs.setdefault("retry_wait_seconds", 0.5)
+        kwargs.setdefault("retry_after_max_seconds", 30.0)
         shared = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         created.append(shared)
         return LlmHttpClient(_wire(), shared, **kwargs)
@@ -219,7 +225,13 @@ async def test_chat_free_key_endpoint_no_auth_header(
     shared = httpx.MockTransport(lambda request: (captured.append(request), _ok_response())[1])
     http_client = httpx.AsyncClient(transport=shared)
     try:
-        client = LlmHttpClient(_wire(api_key=""), http_client)
+        client = LlmHttpClient(
+            _wire(api_key=""),
+            http_client,
+            retry_attempts=3,
+            retry_wait_seconds=0.5,
+            retry_after_max_seconds=30.0,
+        )
         response = await client.chat(_user_message())
         assert response.content == "你好呀"
         assert "Authorization" not in captured[0].headers

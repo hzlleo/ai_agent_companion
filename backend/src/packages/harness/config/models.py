@@ -487,6 +487,17 @@ class LlmEndpointConfig(BaseSettings):
         daily_budget_persona: 单人格每日模型调用行数上限（0 = 不限；
             有效上限 10,000——计数页帽 50 页 × 每页 200 行；仅人格
             上下文调用受此档约束）。
+        retry_attempts: 传输重试总次数上限（含首次调用；≥1，1 即
+            不重试；env ``LLM_RETRY_ATTEMPTS``；网关构建传输 client
+            时消费，注册表条目级无覆写）。
+        retry_wait_seconds: 指数退避基数秒（≥0，0 = 重试之间不等待；
+            env ``LLM_RETRY_WAIT_SECONDS``；可重试失败且无 Retry-After
+            头时按基数逐次翻倍——退避封顶为该值的 8 倍且不低于 1.0 秒，
+            属派生规则、非独立配置）。
+        retry_after_max_seconds: Retry-After 等待封顶秒数（>0；env
+            ``LLM_RETRY_AFTER_MAX_SECONDS``；端点 429 声明超长冷却时按
+            封顶执行，无该头时回落指数退避——基数见
+            ``LLM_RETRY_WAIT_SECONDS``）。
     """
 
     base_url: str = Field(default="", description="默认端点 API 基础 URL")
@@ -527,6 +538,27 @@ class LlmEndpointConfig(BaseSettings):
         description=(
             "单人格每日模型调用行数上限（0 = 不限；有效上限 10,000——计数页帽 50×200；"
             "仅人格上下文调用受约束）"
+        ),
+    )
+    retry_attempts: int = Field(
+        default=3,
+        ge=1,
+        description="传输重试总次数上限（含首次调用；≥1，1 即不重试；网关构建传输 client 时消费）",
+    )
+    retry_wait_seconds: float = Field(
+        default=0.5,
+        ge=0,
+        description=(
+            "指数退避基数秒（≥0，0 = 重试之间不等待；可重试失败且无 Retry-After 头时"
+            "按基数逐次翻倍——退避封顶为该值的 8 倍且不低于 1.0 秒，派生规则非独立配置）"
+        ),
+    )
+    retry_after_max_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        description=(
+            "Retry-After 等待封顶秒数（>0；端点 429 声明超长冷却时按封顶执行；"
+            "无该头时回落指数退避——基数见 LLM_RETRY_WAIT_SECONDS）"
         ),
     )
 

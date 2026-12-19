@@ -93,9 +93,9 @@ gateway = LlmGateway(
     usage_recorder=wire_default_usage_recorder(),  # None = 未接线（零记录）
     usage_counter=wire_default_usage_counter(),    # None = 零预算门禁（0 = 不限）
     clock=now_ms,             # 预算日桶 / 时延统计时钟（测试可注入）
-    retry_attempts=3,         # 传输重试总次数上限（含首次）
-    retry_wait_seconds=0.5,   # 指数退避基数秒（Retry-After 缺失时）
-    retry_after_max_seconds=30.0,  # Retry-After 等待封顶
+    retry_attempts=None,      # None = 读 Settings.llm.retry_attempts（env LLM_RETRY_ATTEMPTS，默认 3——传输重试总次数上限，含首次）
+    retry_wait_seconds=None,  # None = 读 Settings.llm.retry_wait_seconds（env LLM_RETRY_WAIT_SECONDS，默认 0.5——指数退避基数秒，0 = 不等待）
+    retry_after_max_seconds=None,  # None = 读 Settings.llm.retry_after_max_seconds（env LLM_RETRY_AFTER_MAX_SECONDS，默认 30.0——Retry-After 等待封顶）
     top_logprobs=20,          # 每次生成位置回传前 N 候选（None = 省略；LLM_TOP_LOGPROBS）
     prompt_logprobs=20,       # 提示词 logprobs 数（None = 省略；LLM_PROMPT_LOGPROBS；流式恒省）
     intimate_config=None,     # None = 不覆盖解析器既有路由状态；显式注入仅测试 / 局部装配
@@ -356,7 +356,7 @@ chat_by_role(role, messages, params, intimacy_level=N)
 - **共享连接**：`httpx.AsyncClient` 一律注入（pools.PoolManager 下发 / 测试 MockTransport）——无私建连接（硬规则）；per-request 超时覆盖共享 client 默认；
 - **非流式**：`POST {base_url}/chat/completions` → `ChatResponseModel`（content / finish_reason / model / usage / latency_ms）；
 - **流式**：请求体固定声明 `stream_options.include_usage`；SSE 行解析（`data:` 载荷、`[DONE]` 终止、注释 / event 行忽略）→ `ChatStreamChunkModel` 增量迭代（末块携带 usage 时归一为 usage-only 块）；流式请求**恒省略 `prompt_logprobs`**（vLLM 对 `stream=true` 且 `prompt_logprobs>0` 返回 400，且流式响应不回传该字段——见「logprobs 与置信度」节）；
-- **重试（tenacity）**：幂等安全集 = 连接错误（ConnectError / ConnectTimeout）/ HTTP 5xx / 408 / 429；429 尊重 `Retry-After` 头（秒数或 HTTP-date；封顶 `retry_after_max_seconds`），缺失回落指数退避；**流式仅「发起 → 2xx 确认」阶段可重试**（首块产出后重放非幂等）；
+- **重试（tenacity）**：幂等安全集 = 连接错误（ConnectError / ConnectTimeout）/ HTTP 5xx / 408 / 429；429 尊重 `Retry-After` 头（秒数或 HTTP-date；封顶 `retry_after_max_seconds`，env `LLM_RETRY_AFTER_MAX_SECONDS`，默认 30.0 秒），缺失回落指数退避（基数 `retry_wait_seconds`，env `LLM_RETRY_WAIT_SECONDS`，默认 0.5 秒）；**流式仅「发起 → 2xx 确认」阶段可重试**（首块产出后重放非幂等）；
 - **超时**：`settings.pools.llm_request_timeout_seconds`（env `POOLS_LLM_REQUEST_TIMEOUT_SECONDS`，默认 120）。
 
 ### 错误码映射表（复用既有 LLM_*——本域零新增）

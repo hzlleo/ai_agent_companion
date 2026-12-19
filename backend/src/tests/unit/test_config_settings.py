@@ -315,6 +315,55 @@ async def test_the_shutdown_keys_are_registered_and_claimed() -> None:
         assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
 
 
+async def test_llm_retry_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """传输重试三键：缺省 3 / 0.5 / 30.0、逐键读 LLM_RETRY_* env 面、0 / -1 边界裁决。"""
+    fields: tuple[tuple[str, str, object, object], ...] = (
+        ("retry_attempts", "LLM_RETRY_ATTEMPTS", 3, 7),
+        ("retry_wait_seconds", "LLM_RETRY_WAIT_SECONDS", 0.5, 0.25),
+        ("retry_after_max_seconds", "LLM_RETRY_AFTER_MAX_SECONDS", 30.0, 4.5),
+    )
+    for _field, env_key, _default, _distinct in fields:
+        monkeypatch.delenv(env_key, raising=False)
+    defaults = LlmEndpointConfig(env_file=None)
+    for field, _env_key, default, _distinct in fields:
+        assert getattr(defaults, field) == default
+        assert LlmEndpointConfig.model_fields[field].default == default
+
+    for field, env_key, _default, distinct in fields:
+        monkeypatch.setenv(env_key, str(distinct))
+        assert getattr(LlmEndpointConfig(env_file=None), field) == distinct
+        monkeypatch.delenv(env_key, raising=False)
+
+    assert LlmEndpointConfig(env_file=None, retry_wait_seconds=0).retry_wait_seconds == 0.0
+    for field, _env_key, _default, _distinct in fields:
+        if field != "retry_wait_seconds":
+            with pytest.raises(ValidationError):
+                LlmEndpointConfig(env_file=None, **{field: 0})
+        with pytest.raises(ValidationError):
+            LlmEndpointConfig(env_file=None, **{field: -1})
+
+
+async def test_the_llm_retry_keys_are_registered_and_claimed() -> None:
+    """三个传输重试键在模板与生成的文档分节表都携带声明默认值（登记面闭合）。"""
+    from generate_examples_env import render_env_sections_markdown
+
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    backend_dir = Path(__file__).resolve().parents[3]
+    declared = {
+        "LLM_RETRY_ATTEMPTS": "3",
+        "LLM_RETRY_WAIT_SECONDS": "0.5",
+        "LLM_RETRY_AFTER_MAX_SECONDS": "30.0",
+    }
+    fields = {f.key: f.default for f in parse_env_template(backend_dir / ".env.example")}
+    template_text = (backend_dir / ".env.example").read_text(encoding="utf-8")
+    docs_table = render_env_sections_markdown()
+    for key, default in declared.items():
+        assert fields.get(key) == default, f"{key} 模板值不是声明默认值"
+        assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
+        assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
+
+
 async def test_scheduler_wait_below_tick_plus_drain_is_refused() -> None:
     """聚合期跨值校验：调度器停机等待短于 tick + 排水之和拒绝（缺省 10 ≥ 1 + 5 通过；只差浮点误差的相等通过）。"""
     with pytest.raises(ValidationError) as exc_info:
