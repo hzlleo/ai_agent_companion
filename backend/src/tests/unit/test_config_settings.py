@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -686,8 +687,14 @@ async def test_each_budget_above_the_ceiling_is_refused_by_its_env_key() -> None
         with pytest.raises(ValidationError) as exc_info:
             Settings(**kwargs)
         message = str(exc_info.value)
-        assert f"{env_key}（当前 1001）" in message, (env_key, message)
-        assert "USAGE_DAILY_BUDGET_MAX（当前 1000）" in message, (env_key, message)
+        tokens = re.split(r"[^A-Za-z0-9_]+", message)
+        assert env_key in tokens, (env_key, message)
+        assert tokens[tokens.index(env_key) + 1] == "1001", (env_key, message)
+        assert "USAGE_DAILY_BUDGET_MAX" in tokens, (env_key, message)
+        assert tokens[tokens.index("USAGE_DAILY_BUDGET_MAX") + 1] == "1000", (
+            env_key,
+            message,
+        )
 
 
 async def test_each_budget_at_the_ceiling_is_accepted() -> None:
@@ -714,8 +721,11 @@ async def test_a_ceiling_below_the_search_defaults_is_refused_naming_the_search_
     with pytest.raises(ValidationError) as exc_info:
         Settings(usage=UsageSettings(daily_budget_max=100))
     message = str(exc_info.value)
-    assert "SEARCH_DAILY_BUDGET_GLOBAL（当前 200）" in message, message
-    assert "USAGE_DAILY_BUDGET_MAX（当前 100）" in message, message
+    tokens = re.split(r"[^A-Za-z0-9_]+", message)
+    assert "SEARCH_DAILY_BUDGET_GLOBAL" in tokens, message
+    assert tokens[tokens.index("SEARCH_DAILY_BUDGET_GLOBAL") + 1] == "200", message
+    assert "USAGE_DAILY_BUDGET_MAX" in tokens, message
+    assert tokens[tokens.index("USAGE_DAILY_BUDGET_MAX") + 1] == "100", message
 
     Settings(
         usage=UsageSettings(daily_budget_max=100),

@@ -491,6 +491,41 @@ class TestCountTodayPageCap:
         assert await raised._count_today("p-cap", _COUNT_DAY_START, page_cap=51) == 10_200
         assert all(query.limit == 200 for query in raised._usage_face.queries)
 
+    async def test_the_search_service_derives_its_page_cap_from_the_ceiling_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """预算门禁的页帽在调用点从上限键现派生（20,000 → 100），并非字面量。"""
+        from packages.harness.config import models as config_models
+        from packages.harness.config.models import UsageSettings
+        from packages.harness.config.settings import build_isolated_settings
+
+        monkeypatch.setattr(
+            config_models,
+            "settings",
+            build_isolated_settings(usage=UsageSettings(daily_budget_max=20_000)),
+            raising=False,
+        )
+        recorded: list[int] = []
+
+        async def stub(
+            _self: SearchService,
+            _persona_id: str | None,
+            _day_start: int,
+            *,
+            page_cap: int,
+        ) -> int:
+            """记录页帽关键字并返回零计数。"""
+            recorded.append(page_cap)
+            return 0
+
+        monkeypatch.setattr(SearchService, "_count_today", stub)
+        apply_search_config_to_runtime(_config())
+        usage = FakeUsageFace()
+        service = _service(_handler_by_host(), usage_face=usage)
+        await service.search("q", persona_id="7")
+        assert recorded
+        assert all(cap == 100 for cap in recorded)
+
 
 #: 计数日桶起点（UTC 零点——_count_today 的透传入参）。
 _COUNT_DAY_START: int = 1_731_000_000_000 // 86_400_000 * 86_400_000

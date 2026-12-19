@@ -106,7 +106,7 @@ Aggregated as `usage: UsageSettings = UsageSettings()`, with its row in the `Set
 
 | id | case | what it pins |
 |---|---|---|
-| B1 | `test_each_budget_above_the_ceiling_is_refused_by_its_env_key` | a literal list of ten (section factory, field, key); the ceiling at 1,000 and one budget at 1,001 → refused, the message naming that key — every row asserted with its own message |
+| B1 | `test_each_budget_above_the_ceiling_is_refused_by_its_env_key` | a literal list of ten (section factory, field, key); the ceiling at 1,000 and one budget at 1,001 → refused, the message naming that key as a whole token — never a substring, for a class-prefix key contains the real one — every row asserted with its own message |
 | B2 | `test_each_budget_at_the_ceiling_is_accepted` | the same ten at 1,000 → accepted |
 | B3 | `test_budgets_within_a_raised_ceiling_are_accepted` | the ceiling at 2,000, the ten at 1,500 → accepted |
 | B4 | `test_a_ceiling_below_the_search_defaults_is_refused_naming_the_search_key` | the ceiling at 100 → refused naming `SEARCH_DAILY_BUDGET_GLOBAL`; both search budgets at 50 → accepted |
@@ -141,6 +141,8 @@ Aggregated as `usage: UsageSettings = UsageSettings()`, with its row in the `Set
 | P8 | `test_the_module_level_voice_wirings_derive_their_page_cap_from_the_ceiling_key` | `test_voice_api.py` | the two module-level services reloaded under a ceiling of 40,000: the derivation sees 40,000 and each wiring receives a cap of 200 |
 | P9 | `test_the_realtime_voice_wiring_derives_its_page_cap_from_the_settings` | `test_app_realtime_voice.py` | `_build_voice_service` with an isolated `Settings` whose ceiling is 20,000 wires a cap of 100 |
 | P10 | `test_the_chat_cli_wiring_derives_its_page_cap_from_the_settings` | `test_chat_cli_voice.py` | the CLI's voice path under a ceiling of 20,000 wires a cap of 100 |
+| P11 | `test_the_search_summary_endpoint_derives_its_page_cap_from_the_ceiling_key` | `test_search_api.py` | the summary endpoint, with the singleton at a ceiling of 20,000, hands the loop a cap of 100 |
+| P12 | `test_the_search_service_derives_its_page_cap_from_the_ceiling_key` | `test_search_service.py` | the budget gate, with the singleton at a ceiling of 20,000, hands every count a cap of 100 |
 
 *X — the existing pins re-pointed*: `test_llm_daily_budget_effective_ceiling_validation` and `test_daily_budget_limit_is_single_source_across_config_and_counters` are replaced by B1 to B5 and P1 to P3, each old assertion declared and mapped; `test_upper_bound_rejected` in `test_voice_budget.py` is replaced by B1's TTS and voiceprint rows, its env form kept in B5's key-reality half.
 
@@ -165,6 +167,8 @@ Aggregated as `usage: UsageSettings = UsageSettings()`, with its row in the `Set
 | 15 | the voiceprint router's module-level wiring passes a literal cap of 50 | P8 |
 | 16 | the realtime voice wiring passes a literal cap of 50 | P9 |
 | 17 | the CLI's wiring passes a literal cap of 50 | P10 |
+| 18 | the search service's call site passes a literal cap of 50 | P12 |
+| 19 | the search summary's call site passes a literal cap of 50 | P11 |
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 

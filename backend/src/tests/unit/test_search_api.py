@@ -594,3 +594,29 @@ class TestUsageSummaryPageCap:
         raised = await search_api.summarize_search_usage(page_cap=51)
         assert raised.global_used == 10_200
         assert raised.day_start_ms % 86_400_000 == 0
+
+    async def test_the_search_summary_endpoint_derives_its_page_cap_from_the_ceiling_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """usage-summary 端点的页帽在调用点从上限键现派生（20,000 → 100），并非字面量。"""
+        import app.api.search as search_api
+        from packages.harness.config import models as config_models
+        from packages.harness.config.models import UsageSettings
+        from packages.harness.config.settings import build_isolated_settings
+
+        monkeypatch.setattr(
+            config_models,
+            "settings",
+            build_isolated_settings(usage=UsageSettings(daily_budget_max=20_000)),
+            raising=False,
+        )
+        recorded: list[dict[str, int]] = []
+
+        async def stub(*, page_cap: int) -> search_api.SearchUsageSummaryDTO:
+            """记录页帽关键字并返回最小总览 DTO。"""
+            recorded.append({"page_cap": page_cap})
+            return search_api.SearchUsageSummaryDTO(day_start_ms=0)
+
+        monkeypatch.setattr(search_api, "summarize_search_usage", stub)
+        await search_api.search_usage_summary()
+        assert recorded == [{"page_cap": 100}]

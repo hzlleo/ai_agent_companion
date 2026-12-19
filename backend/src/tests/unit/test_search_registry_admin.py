@@ -18,6 +18,7 @@ web_search 子块持久化（env 已合并值整体落盘）。
 from __future__ import annotations
 
 import asyncio
+import re
 import traceback
 from pathlib import Path
 
@@ -660,8 +661,11 @@ async def test_a_yaml_search_budget_above_the_ceiling_is_refused_naming_the_key(
         load_search_config(yaml_path)
     exc = exc_info.value
     assert exc.code == ErrorCode.CONFIG_INVALID
-    assert "SEARCH_DAILY_BUDGET_GLOBAL（当前 5000）" in exc.message
-    assert "USAGE_DAILY_BUDGET_MAX（当前 1000）" in exc.message
+    tokens = re.split(r"[^A-Za-z0-9_]+", exc.message)
+    assert "SEARCH_DAILY_BUDGET_GLOBAL" in tokens, exc.message
+    assert tokens[tokens.index("SEARCH_DAILY_BUDGET_GLOBAL") + 1] == "5000", exc.message
+    assert "USAGE_DAILY_BUDGET_MAX" in tokens, exc.message
+    assert tokens[tokens.index("USAGE_DAILY_BUDGET_MAX") + 1] == "1000", exc.message
     assert exc.details["source"] == str(yaml_path)
     assert search_registry.runtime_search_config.web_search.daily_budget_global != 5000
 
