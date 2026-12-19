@@ -136,7 +136,7 @@ G5 是矩阵补出来的一条用例（§6）。
 
 ## 6. 状态
 
-**状态。** Delivered on `affd336`，补了一条用例后量矩阵于 `7516ead`——三棵树四十行全部一致；第一轮评审未开始。修前实测于 `a08b4de`（`/tmp/opencode/s5-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s5-probe/pins.md`），书里引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `affd336`，补了一条用例后量矩阵于 `7516ead`——三棵树四十行全部一致；一轮评审 FAIL 的六条已改正（两处文档 `51b6019`，本书 `3ebb231` 与其后一条提交）；第二轮未开始。修前实测于 `a08b4de`（`/tmp/opencode/s5-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s5-probe/pins.md`），书里引用的每一行在入册前由核对脚本对树核过。
 
 **交付。** 实现者（category deep；报告 06:59 导出）留下十九个文件未提交——`git diff --stat` 与提交 `affd336` 的统计同为 709 行增、85 行删——恰好是 §3 白名单的十九个、没有新文件。它的报告照原样存自其会话的末条：`.omo/handoff/s5/impl-report.md`（`wc -l` 66，`REPORT:` 在第 1 行、上面没有推理块；导出 133 条消息，报告在最后一条 `message-132`；导出里没有被拒的确认）。它申报了八处断言改动（两处常量导入改为 `agent.DEFAULT_…`、六处直接调用传入两个上限）与一处非断言修补（恢复 `test_agent.py` 里被删的 `wire_models` 导入别名——`test_dead_code_removed` 用到它）；对六条读者用例（T1、T4、T6、S1、S4、G1）各做了两种变异自检（读回缺省字面量、删校验），红→绿。**一处与书的偏差，它如实报了**：弹出页上限在 `PlaywrightContext` 的构造期解析（`browser.py:623` 的读者在那个类上，不在会话上）——§2.2 只点了会话；树为准。它没有跑 `docker compose config`（不在它被允许的命令里），只做了 YAML 解析；主 Agent 补跑：主 compose 在两个必填 token 给了占位值后 rc 0，微信 GUI 的 compose rc 0，渲染出的配置带着九个键与缺省（`gatesC/compose-main.log`、`gatesC/compose-wechat.log` 为空即无错）。
 
