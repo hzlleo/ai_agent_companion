@@ -41,6 +41,8 @@
     - ``ToolsBrowserSidecarSettings`` —— 浏览器 sidecar 分节
       （``Settings.tools_browser_sidecar``；env_prefix=
       ``TOOLS_BROWSER_SIDECAR_``——tools 域）
+    - ``LookAtSettings``   —— 看图配置分节（``Settings.look_at``；
+      env_prefix=``LOOK_AT_``——multimodal 域 look_at 请求面边界）
     - ``TtsSettings`` / ``AsrSettings`` / ``VoiceSettings`` —— 语音域分节
       （``Settings.voice``；子模型 env_prefix=``VOICE_TTS_`` /
       ``VOICE_ASR_``——voice 域）
@@ -135,6 +137,7 @@ __all__ = [
     "RealtimeVoiceSettings",
     "VoiceprintSettings",
     "StickerSettings",
+    "LookAtSettings",
     "WebSearchSettings",
     "UsageSettings",
     "Settings",
@@ -1765,6 +1768,9 @@ class TtsSettings(BaseSettings):
         default_speaker: 缺省发音人（无人格 voice_profile 绑定时的回落
             值——CosyVoice 预置 speaker 名）。
         default_speed: 缺省语速（0.5-2.0；1.0 为自然语速）。
+        text_max_chars: 单次合成文本上限（字符；``min_length=1`` 的请求
+            文本面拒绝界——0 会让每一条非空文本都被拒绝，故下限 1；
+            实时语音单句帽不得高于本键，超出在聚合器构造期拒绝）。
         daily_budget_global: 全局每日 TTS 合成调用数上限（0 = 不限；
             不得高于 ``USAGE_DAILY_BUDGET_MAX``——各分面每日预算的统一
             上限键，缺省 10,000；按 usage 行计数，跨 worker 近似一致
@@ -1797,6 +1803,16 @@ class TtsSettings(BaseSettings):
         default="中文女", min_length=1, description="缺省发音人（CosyVoice 预置 speaker）"
     )
     default_speed: float = Field(default=1.0, ge=0.5, le=2.0, description="缺省语速（0.5-2.0）")
+    text_max_chars: int = Field(
+        default=500,
+        ge=1,
+        description=(
+            "单次合成文本上限（字符；0 与负值使 ``min_length=1`` 的请求"
+            "文本面恒拒绝——下限 1；实时语音单句帽"
+            " REALTIME_VOICE_SENTENCE_MAX_CHARS 不得高于本键，超出在"
+            "聚合器构造期拒绝）"
+        ),
+    )
     daily_budget_global: int = Field(
         default=0,
         ge=0,
@@ -1861,7 +1877,8 @@ class AsrSettings(BaseSettings):
         request_timeout_seconds: 单次转写请求超时秒数（音频上传 + 转写）。
         language: 缺省语言提示（None = 端点自动检测；请求级参数覆盖）。
         max_upload_bytes: ASR 上传请求体大小上限（字节；25MB 量级——
-            音频载荷体积天然大于截图，与 look_at 图像 10MB 上限同为
+            音频载荷体积天然大于截图，与 look_at 图像上限键
+            ``LOOK_AT_IMAGE_MAX_BYTES``（缺省 10485760 字节）同为
             资源面守卫但量级不同）。
         daily_budget_global: 全局每日 ASR 转写调用数上限（0 = 不限；
             不得高于 ``USAGE_DAILY_BUDGET_MAX``——各分面每日预算的统一
@@ -1877,6 +1894,11 @@ class AsrSettings(BaseSettings):
             凭据，不重复鉴权键）。
         streaming_model: 流式识别握手的 model 字段值（部署侧模型名）。
         streaming_timeout_seconds: 流式识别握手 / 事件等待超时秒数。
+        stream_send_queue_max: 喂帧发送队列上限（帧；溢出丢最旧——实时
+            识别宁丢旧帧不阻塞收帧循环；0 会在流式客户端构造期被拒绝，
+            故下限 1）。
+        stream_close_timeout_seconds: 流式连接关闭握手预算秒数（对端不回
+            关闭帧时仍须有界返回；0 会让握手零预算立即中止，故须为正）。
     """
 
     enabled: bool = Field(default=False, description="是否启用 ASR 语音识别")
@@ -1896,7 +1918,8 @@ class AsrSettings(BaseSettings):
         default=26214400,
         ge=1024,
         description="ASR 上传请求体上限（字节；25MB 量级——音频体积天然大于截图，"
-        "与 look_at 图像 10MB 上限同为资源面守卫）",
+        "与 look_at 图像上限键 LOOK_AT_IMAGE_MAX_BYTES（缺省 10485760 字节）"
+        "同为资源面守卫）",
     )
     daily_budget_global: int = Field(
         default=0,
@@ -1932,6 +1955,17 @@ class AsrSettings(BaseSettings):
     )
     streaming_timeout_seconds: float = Field(
         default=5.0, gt=0, description="流式识别握手 / 事件等待超时（秒）"
+    )
+    stream_send_queue_max: int = Field(
+        default=32,
+        ge=1,
+        le=4096,
+        description="流式识别喂帧发送队列上限（帧；溢出丢最旧——逐句 TTS 同类队列的既有界）",
+    )
+    stream_close_timeout_seconds: float = Field(
+        default=1.0,
+        gt=0,
+        description="流式连接关闭握手预算（秒；对端不回关闭帧时仍须有界返回）",
     )
 
     model_config = SettingsConfigDict(
@@ -2015,6 +2049,46 @@ class WebSearchSettings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix="SEARCH_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+class LookAtSettings(BaseSettings):
+    """看图配置（env_prefix=``LOOK_AT_``——multimodal 域 look_at 请求面）。
+
+    look_at 是视觉理解能力面（Qwen3-VL 经 OpenAI 兼容端点承接）；两键
+    约束请求面的单一校验真源 ``LookAtRequestModel``——校验运行时重建设置
+    类读生效值，env 即改即生效。图像以内存字节承接，上限是资源面守卫
+    （防无限请求体内存缓冲；调用方先行压缩 / 裁剪）。
+
+    Attributes:
+        image_max_bytes: 单次 look_at 图像上限（字节；0 会拒绝每一张
+            非空图像，故下限 1。约束（关系，非下界）：不得低于浏览器
+            sidecar 的截图上限（6 MiB——sidecar 截图经 look_at 链路
+            理解），否则每一张截图都在请求校验面被拒绝）。
+        question_max_chars: 聚焦问题上限（字符；问题是大方向提示而非
+            长指令，0 会拒绝每一个非空问题，故下限 1）。
+    """
+
+    image_max_bytes: int = Field(
+        default=10_485_760,
+        ge=1,
+        description=(
+            "单次 look_at 图像上限（字节；资源面守卫——超过由调用方先行"
+            "压缩 / 裁剪。约束：不得低于浏览器 sidecar 的截图上限"
+            "（6 MiB），否则 sidecar 截图在 look_at 请求校验面全被拒绝）"
+        ),
+    )
+    question_max_chars: int = Field(
+        default=200,
+        ge=1,
+        description="聚焦问题上限（字符；问题是大方向提示，不是长指令）",
+    )
+
+    model_config = SettingsConfigDict(
+        env_prefix="LOOK_AT_",
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
@@ -2127,6 +2201,8 @@ class Settings(BaseSettings):
             :class:`packages.harness.voice.voiceprint_models.VoiceprintSettings`）。
         sticker: 表情包库配置（默认关闭——STICKER_ env 面；物理定义在
             :class:`packages.harness.multimodal.sticker_models.StickerSettings`）。
+        look_at: 看图配置（look_at 请求面图像 / 聚焦问题边界——LOOK_AT_
+            env 面）。
         search: 联网搜索运营配置（开关 / 工具面 / 预算 / 冷却——
             SEARCH_ env 面；provider 注册表经 config.yaml ``search``
             段承载，见 :class:`SearchConfig`）。
@@ -2166,6 +2242,7 @@ class Settings(BaseSettings):
     realtime_voice: RealtimeVoiceSettings = RealtimeVoiceSettings()
     voiceprint: VoiceprintSettings = VoiceprintSettings()
     sticker: StickerSettings = StickerSettings()
+    look_at: LookAtSettings = LookAtSettings()
     search: WebSearchSettings = WebSearchSettings()
     usage: UsageSettings = UsageSettings()
     rhythm: RhythmSettings = RhythmSettings()
@@ -2275,6 +2352,33 @@ class Settings(BaseSettings):
                     f"（当前 {ceiling}）——日预算高于预算上限时预算闸永远无法"
                     "触发（计数容量按预算上限键派生）"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _realtime_sentence_cap_within_tts_cap(self) -> Settings:
+        """实时语音单句帽不得高于 TTS 单次合成文本帽（聚合期跨分节校验）。
+
+        实时语音按句送合成（逐句 TTS 分片播报）——单句帽高于 TTS 文本帽
+        时，超过文本帽的句子在 TTS 请求校验面恒拒绝，逐句播报在该句
+        永远失败；规则在聚合器统一裁决（跨分节：句帽在
+        ``RealtimeVoiceSettings``，文本帽在 ``TtsSettings``），生产模块级
+        单例与测试 / 工具的隔离构造都被覆盖。默认部署（80 对 500）通过。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: 单句帽高于文本帽（消息点名两个运维 env 键与各自
+                当前值）。
+        """
+        sentence_cap = self.realtime_voice.sentence_max_chars
+        tts_cap = self.voice.tts.text_max_chars
+        if sentence_cap > tts_cap:
+            raise ValueError(
+                f"REALTIME_VOICE_SENTENCE_MAX_CHARS（当前 {sentence_cap}）须不大于 "
+                f"VOICE_TTS_TEXT_MAX_CHARS（当前 {tts_cap}）——实时语音按句送合成，"
+                "单句帽高于 TTS 文本帽时超帽句子在合成请求面恒被拒绝"
+            )
         return self
 
 

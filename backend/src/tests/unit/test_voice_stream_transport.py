@@ -152,7 +152,7 @@ async def _silent_ws_peer() -> AsyncIterator[str]:
 
 
 async def test_close_is_bounded_when_peer_ignores_close_handshake() -> None:
-    """对端不回关闭帧：close 在有界预算内返回（缺省 = min(open, 1s)）。"""
+    """对端不回关闭帧：close 在有界预算内返回（缺省 = min(open, 生效键)）。"""
     async with _silent_ws_peer() as url:
         connector = make_websocket_connector(url, open_timeout_seconds=0.2)
         transport = await connector()
@@ -161,6 +161,30 @@ async def test_close_is_bounded_when_peer_ignores_close_handshake() -> None:
         await transport.close(STREAM_CLOSE_NORMAL, "bye")
         assert loop.time() - started < 0.5
         assert await transport.receive() is None
+
+
+async def test_the_connector_defaults_its_close_budget_to_the_settings_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """不传关闭预算时读生效配置：0.05s 预算下 close 在 0.4s 内返回。"""
+    from packages.harness.config import models as config_models
+    from packages.harness.config.models import AsrSettings, VoiceSettings
+    from packages.harness.config.settings import build_isolated_settings
+
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(
+            voice=VoiceSettings(asr=AsrSettings(stream_close_timeout_seconds=0.05))
+        ),
+    )
+    async with _silent_ws_peer() as url:
+        connector = make_websocket_connector(url, open_timeout_seconds=1.0)
+        transport = await connector()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await transport.close(STREAM_CLOSE_NORMAL, "bye")
+        assert loop.time() - started < 0.4
 
 
 async def test_close_timeout_is_injectable_for_tests() -> None:

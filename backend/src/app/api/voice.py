@@ -22,8 +22,9 @@
       引号与 RFC 2231 文件名由 stdlib 承担；字节载荷 byte 级原样透传
       ——经 httpx 原生编码体实证）。形态不符 / 缺 ``file`` 字段 →
       ``BAD_REQUEST``（400）；请求体超过 ``VOICE_ASR_MAX_UPLOAD_BYTES``
-      → ``VALIDATION_ERROR``（422——资源面守卫，与 look_at 图像 10MB
-      上限同性质；Settings 经 ``app.state.settings`` 优先解析，
+      → ``VALIDATION_ERROR``（422——资源面守卫，与 look_at 图像上限键
+      ``LOOK_AT_IMAGE_MAX_BYTES``（缺省 10485760 字节）同性质；Settings
+      经 ``app.state.settings`` 优先解析，
       缺省回落全局单例——与 channels-qq webhook 同口径）；
     - **服务装配**：模块级 :class:`VoiceService`（用量默认接线）；客户端
       在调用时经公共池共享 httpx client 瞬时构建（lifespan 已启动池——

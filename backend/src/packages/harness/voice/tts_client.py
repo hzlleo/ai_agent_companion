@@ -44,6 +44,7 @@ from typing import Any, Final
 import httpx
 from pydantic import ValidationError
 
+from packages.harness.config.models import TtsSettings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.voice.voice_models import TtsRequestModel, TtsResultModel
@@ -99,7 +100,8 @@ class CosyVoiceTtsClient:
         """合成语音（POST /tts → WAV 字节；请求体见模块 docstring 契约）。
 
         Args:
-            text: 待合成文本（1-500 字符——越界 ``VALIDATION_ERROR``）。
+            text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省
+                500 字符——越界 ``VALIDATION_ERROR``）。
             speaker: 发音人（None = 服务端缺省——wire 形态为 JSON null）。
             speed: 语速（0.5-2.0）。
             instruct_text: instruct2 模式风格指令（None = 不携带——缺省
@@ -119,7 +121,10 @@ class CosyVoiceTtsClient:
         except ValidationError as exc:
             raise BusinessException(
                 code=ErrorCode.VALIDATION_ERROR,
-                message="语音合成请求参数非法（文本 1-500 字符 / 语速 0.5-2.0）",
+                message=(
+                    f"语音合成请求参数非法（文本 1-{TtsSettings().text_max_chars} 字符"
+                    " / 语速 0.5-2.0）"
+                ),
                 details={"reason": str(exc)[:200]},
             ) from exc
         body: dict[str, Any] = {

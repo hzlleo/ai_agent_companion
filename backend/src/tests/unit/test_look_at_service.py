@@ -14,13 +14,12 @@ import pytest
 
 from packages.harness.config.model_entry import LlmModelEntry
 from packages.harness.config.model_resolver import ModelResolver
-from packages.harness.config.models import MultimodalFallbackConfig
+from packages.harness.config.models import LookAtSettings, MultimodalFallbackConfig
 from packages.harness.config.multimodal_fallback_loader import record_multimodal_fallback
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatResponseModel
 from packages.harness.multimodal.look_at import LookAtService
 from packages.harness.multimodal.mm_models import (
-    LOOK_AT_IMAGE_MAX_BYTES,
     build_data_url,
     parse_data_url,
 )
@@ -321,14 +320,16 @@ class TestFailures:
         assert "描述文本" in exc_info.value.message
 
     async def test_image_too_large_validation_error(self) -> None:
-        """图像超 10MB：VALIDATION_ERROR（调用方先行压缩）。"""
+        """图像超生效上限（LOOK_AT_IMAGE_MAX_BYTES，缺省 10485760）：VALIDATION_ERROR。"""
         gateway = ScriptedGateway([])
         service = LookAtService(
             gateway=gateway,
             resolver=_resolver_with_look_at(_entry("v", multimodal=True)),
         )
         with pytest.raises(BusinessException) as exc_info:
-            await service.describe(b"x" * (LOOK_AT_IMAGE_MAX_BYTES + 1), "image/png")
+            await service.describe(
+                b"x" * (LookAtSettings(env_file=None).image_max_bytes + 1), "image/png"
+            )
         assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
         assert gateway.calls == []
 
@@ -345,14 +346,18 @@ class TestFailures:
         assert "image/png" in str(exc_info.value.details)
 
     async def test_question_over_limit_validation_error(self) -> None:
-        """聚焦问题超 200 字符：VALIDATION_ERROR。"""
+        """聚焦问题超生效上限（LOOK_AT_QUESTION_MAX_CHARS，缺省 200）：VALIDATION_ERROR。"""
         gateway = ScriptedGateway([])
         service = LookAtService(
             gateway=gateway,
             resolver=_resolver_with_look_at(_entry("v", multimodal=True)),
         )
         with pytest.raises(BusinessException) as exc_info:
-            await service.describe(_PNG_BYTES, "image/png", "问" * 201)
+            await service.describe(
+                _PNG_BYTES,
+                "image/png",
+                "问" * (LookAtSettings(env_file=None).question_max_chars + 1),
+            )
         assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
 
     async def test_empty_image_validation_error(self) -> None:

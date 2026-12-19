@@ -153,7 +153,8 @@ class VoiceService:
         settings 缺省；仅成功调用发射 usage 行，失败 / 被拒不落行）。
 
         Args:
-            text: 待合成文本（1-500 字符——客户端边界校验）。
+            text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省
+                500 字符——客户端边界校验）。
             persona: 人格记录（None = 无人格绑定——settings 缺省参数 +
                 用量 persona_id 读请求上下文）。
             speaker: 发音人显式覆盖（None = 走人格绑定 / settings 缺省）。
@@ -426,7 +427,8 @@ class VoiceService:
         （barge-in）不落行；被预算拒绝时零建连、零出站。
 
         Args:
-            text: 待合成文本（1-500 字符——客户端边界校验）。
+            text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省
+                500 字符——客户端边界校验）。
             persona: 人格记录（None = 无人格绑定）。
             speaker: 发音人显式覆盖（None = 人格绑定 / settings 缺省）。
             speed: 语速显式覆盖（None = 人格绑定 / settings 缺省）。

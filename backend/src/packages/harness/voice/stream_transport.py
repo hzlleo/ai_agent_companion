@@ -13,8 +13,9 @@ harness 客户端（ASR / TTS 流式）只依赖协议，不 import 本模块—
 协议层行为：
 
     - 连接建立有打开超时（``open_timeout`` 与调用方 ``wait_for`` 双保险）；
-      关闭握手有界（``close_timeout`` 缺省 = ``min(open_timeout, 1s)``，
-      对端不回关闭帧时也在一秒量级内返回）；
+      关闭握手有界（``close_timeout`` 缺省 = ``min(open_timeout,
+      VOICE_ASR_STREAM_CLOSE_TIMEOUT_SECONDS)``——键缺省 1 秒，对端不回
+      关闭帧时也在一秒量级内返回）；
     - ``websockets`` 协议异常（升级被拒 / 非法 URI / 连接已关闭等）统一
       归一为 ``OSError``——客户端既有「``OSError`` → ``LLM_CALL_FAILED``」
       映射据此生效；``receive`` 的对端关闭仍是 ``None`` 语义（不抛）；
@@ -33,6 +34,7 @@ from typing import Any, Final, cast
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
+from packages.harness.config import models as config_models
 from packages.harness.voice.stream_models import (
     VoiceStreamConnector,
     VoiceStreamFrameModel,
@@ -45,8 +47,6 @@ __all__ = ["WebSocketStreamTransport", "make_websocket_connector"]
 
 #: 单帧上限（字节；None = 不限制——TTS 分片可能远大于 WebSocket 缺省 1 MiB）。
 _MAX_FRAME_BYTES: Final[int | None] = None
-#: 关闭握手缺省预算上限（秒——对端不回关闭帧时仍须有界返回）。
-_DEFAULT_CLOSE_TIMEOUT_SECONDS: Final[float] = 1.0
 
 
 def _close_code(exc: ConnectionClosed) -> int | None:
@@ -159,8 +159,9 @@ def make_websocket_connector(
         url: WebSocket 端点（``ws://`` / ``wss://``——部署契约见各流式客户端
             模块 docstring）。
         open_timeout_seconds: 打开超时秒数（连接 + 升级握手）。
-        close_timeout_seconds: 关闭握手预算秒数（None = ``min(open_timeout,
-            1.0)``；测试可注入更小值）。
+        close_timeout_seconds: 关闭握手预算秒数（None = 读生效
+            ``VOICE_ASR_STREAM_CLOSE_TIMEOUT_SECONDS``——缺省 1.0；结果仍
+            以打开超时封顶）。
 
     Returns:
         可重复调用的异步连接工厂（返回已完成升级的传输面）。
@@ -169,11 +170,11 @@ def make_websocket_connector(
         TimeoutError: 打开超时（由调用方映射为业务异常）。
         OSError: 连接被拒 / 升级被拒 / 协议异常 / 网络不可达。
     """
-    close_timeout = (
-        close_timeout_seconds
-        if close_timeout_seconds is not None
-        else min(open_timeout_seconds, _DEFAULT_CLOSE_TIMEOUT_SECONDS)
-    )
+    # 关闭预算缺省在构造期读取生效 env 值：单例经模块属性首次访问才
+    # 构建（PEP 562），连接工厂的导入期因此不承担 Settings 构建。
+    if close_timeout_seconds is None:
+        close_timeout_seconds = config_models.settings.voice.asr.stream_close_timeout_seconds
+    close_timeout = min(open_timeout_seconds, close_timeout_seconds)
 
     async def _connect() -> VoiceStreamTransportFace:
         """建立一条连接并包装为传输面（打开 / 关闭握手均硬约束）。"""

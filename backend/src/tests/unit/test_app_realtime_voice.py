@@ -438,3 +438,44 @@ async def test_the_realtime_voice_wiring_derives_its_page_cap_from_the_settings(
     service = realtime_voice._build_voice_service(settings)
     assert wirings == [{"page_cap": 100}]
     assert isinstance(service, VoiceService)
+
+
+async def test_the_assembly_hands_the_stream_settings_to_the_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """流式装配从隔离设置取值：两个连接器拿到 0.07s 关闭预算，ASR 客户端拿到 3 帧队列。"""
+    from packages.harness.voice.stream_transport import make_websocket_connector
+    from packages.harness.voice.tts_stream_client import CosyVoiceStreamClient
+    from packages.harness.voice.voice_service import VoiceService
+
+    connector_calls: list[dict[str, Any]] = []
+
+    def connector_stub(url: str, **kwargs: Any) -> Any:
+        connector_calls.append(dict(kwargs))
+        return make_websocket_connector(url, **kwargs)
+
+    client_calls: list[dict[str, Any]] = []
+    real_client = realtime_voice.Qwen3AsrStreamClient
+
+    def client_stub(*args: Any, **kwargs: Any) -> Any:
+        client_calls.append(dict(kwargs))
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(realtime_voice, "make_websocket_connector", connector_stub)
+    monkeypatch.setattr(realtime_voice, "Qwen3AsrStreamClient", client_stub)
+    settings = build_isolated_settings(
+        voice=VoiceSettings(
+            tts=TtsSettings(streaming_enabled=True),
+            asr=AsrSettings(
+                streaming_enabled=True,
+                stream_close_timeout_seconds=0.07,
+                stream_send_queue_max=3,
+            ),
+        )
+    )
+    service = realtime_voice._build_voice_service(settings)
+    assert isinstance(service, VoiceService)
+    assert [call["close_timeout_seconds"] for call in connector_calls] == [0.07, 0.07]
+    assert len(client_calls) == 1
+    assert client_calls[0]["send_queue_max"] == 3
+    assert isinstance(service._tts_stream_client, CosyVoiceStreamClient)

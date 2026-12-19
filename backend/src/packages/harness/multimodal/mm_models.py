@@ -13,9 +13,12 @@ DataUrl 助手（Unit 文件）。
       构建 / 解析助手（RFC 2397 ``data:<mime>;base64,<payload>`` 形态；
       llm 域 ``ImageContentPart`` 的 url 载荷由本助手产出）。
 
-大输入边界（文档化决策）：图像为**内存字节**，单次上限 10MB
-（:data:`LOOK_AT_IMAGE_MAX_BYTES`——超过即 ``VALIDATION_ERROR``，
-调用方先行压缩 / 裁剪）；MIME 允许清单 png / jpeg / webp / gif
+大输入边界（文档化决策）：图像为**内存字节**，单次上限经
+``LOOK_AT_IMAGE_MAX_BYTES``（缺省 10485760 字节——超过即
+``VALIDATION_ERROR``，调用方先行压缩 / 裁剪）；聚焦问题上限经
+``LOOK_AT_QUESTION_MAX_CHARS``（缺省 200 字符）。两界在校验运行时经
+:class:`~packages.harness.config.models.LookAtSettings` 重建设置类读取
+生效值（env 即改即生效）；MIME 允许清单 png / jpeg / webp / gif
 （:data:`LOOK_AT_IMAGE_MIME_ALLOWLIST`——OpenAI 兼容视觉端点的通用
 支持面）。图像字节永不落日志（observability 面仅记录尺寸 / MIME /
 条目名等元数据）。
@@ -31,6 +34,7 @@ from typing import Protocol
 from pydantic import BaseModel, Field, field_validator
 
 from packages.harness.config.model_entry import LlmModelEntry
+from packages.harness.config.models import LookAtSettings
 from packages.harness.llm.llm_models import (
     ChatMessageModel,
     ChatRequestParams,
@@ -40,8 +44,6 @@ from packages.harness.llm.llm_models import (
 
 __all__ = [
     "LOOK_AT_IMAGE_MIME_ALLOWLIST",
-    "LOOK_AT_IMAGE_MAX_BYTES",
-    "LOOK_AT_QUESTION_MAX_CHARS",
     "LookAtRequestModel",
     "LookAtResultModel",
     "LookAtToolArgsModel",
@@ -56,12 +58,6 @@ LOOK_AT_IMAGE_MIME_ALLOWLIST: frozenset[str] = frozenset(
     {"image/png", "image/jpeg", "image/webp", "image/gif"}
 )
 
-#: 单次 look_at 图像上限（字节；10MB——超过由调用方先行压缩 / 裁剪）。
-LOOK_AT_IMAGE_MAX_BYTES: int = 10 * 1024 * 1024
-
-#: 聚焦问题上限（字符；200——问题是大方向提示，不是长指令）。
-LOOK_AT_QUESTION_MAX_CHARS: int = 200
-
 #: data URL 前缀模板（RFC 2397；base64 扩展形态）。
 _DATA_URL_TEMPLATE: str = "data:{mime_type};base64,{payload}"
 
@@ -70,22 +66,26 @@ class LookAtRequestModel(BaseModel):
     """look_at 服务请求（图像理解调用面的单一校验真源）。
 
     Attributes:
-        image: 图像字节（非空；上限 :data:`LOOK_AT_IMAGE_MAX_BYTES`）。
+        image: 图像字节（非空；上限 ``LOOK_AT_IMAGE_MAX_BYTES``，缺省
+            10485760 字节）。
         mime_type: 图像 MIME 类型（png / jpeg / webp / gif——大小写与
             首尾空白归一后按允许清单校验）。
-        question: 聚焦问题（None = 整体结构化描述；≤200 字符）。
+        question: 聚焦问题（None = 整体结构化描述；上限
+            ``LOOK_AT_QUESTION_MAX_CHARS``，缺省 200 字符）。
     """
 
     image: bytes = Field(description="图像字节（内存形态）")
     mime_type: str = Field(description="图像 MIME 类型（允许清单内）")
-    question: str | None = Field(
-        default=None, max_length=LOOK_AT_QUESTION_MAX_CHARS, description="聚焦问题（可选）"
-    )
+    question: str | None = Field(default=None, description="聚焦问题（可选）")
 
     @field_validator("image")
     @classmethod
     def _check_image(cls, value: bytes) -> bytes:
         """图像字节守卫（非空 + 上限）。
+
+        长度帽在**校验运行时**经 ``LookAtSettings().image_max_bytes``
+        派生——设置类每次校验时重新构建，读到的总是生效环境值（env
+        ``LOOK_AT_IMAGE_MAX_BYTES``），而非导入期冻结的代码默认。
 
         Args:
             value: 原始图像字节。
@@ -94,12 +94,44 @@ class LookAtRequestModel(BaseModel):
             原样字节。
 
         Raises:
-            ValueError: 空载荷或超过 10MB 上限。
+            ValueError: 空载荷或超过生效 ``LOOK_AT_IMAGE_MAX_BYTES``
+                上限（缺省 10485760 字节）。
         """
         if not value:
             raise ValueError("图像字节不能为空")
-        if len(value) > LOOK_AT_IMAGE_MAX_BYTES:
-            raise ValueError(f"图像超过单次上限 {LOOK_AT_IMAGE_MAX_BYTES} 字节（10MB）")
+        image_cap = LookAtSettings().image_max_bytes
+        if len(value) > image_cap:
+            raise ValueError(
+                f"图像超过单次上限 {image_cap} 字节（生效键 LOOK_AT_IMAGE_MAX_BYTES）"
+            )
+        return value
+
+    @field_validator("question")
+    @classmethod
+    def _check_question(cls, value: str | None) -> str | None:
+        """聚焦问题长度守卫（None 直通）。
+
+        长度帽在**校验运行时**经 ``LookAtSettings().question_max_chars``
+        派生——设置类每次校验时重新构建，读到的总是生效环境值（env
+        ``LOOK_AT_QUESTION_MAX_CHARS``），而非导入期冻结的代码默认。
+
+        Args:
+            value: 聚焦问题（None = 整体结构化描述）。
+
+        Returns:
+            原样问题文本。
+
+        Raises:
+            ValueError: 问题超过生效 ``LOOK_AT_QUESTION_MAX_CHARS`` 上限
+                （缺省 200 字符）。
+        """
+        if value is None:
+            return value
+        question_cap = LookAtSettings().question_max_chars
+        if len(value) > question_cap:
+            raise ValueError(
+                f"聚焦问题超过上限 {question_cap} 字符（生效键 LOOK_AT_QUESTION_MAX_CHARS）"
+            )
         return value
 
     @field_validator("mime_type")
@@ -149,16 +181,39 @@ class LookAtToolArgsModel(BaseModel):
     Attributes:
         image_base64: 图像 base64 载荷（标准字母表；非空）。
         mime_type: 图像 MIME 类型（png / jpeg / webp / gif，缺省 png）。
-        question: 聚焦问题（None = 整体结构化描述；≤200 字符）。
+        question: 聚焦问题（None = 整体结构化描述；上限
+            ``LOOK_AT_QUESTION_MAX_CHARS``，缺省 200 字符）。
     """
 
     model_config = {"extra": "forbid"}
 
     image_base64: str = Field(min_length=1, description="图像 base64 载荷")
     mime_type: str = Field(default="image/png", description="图像 MIME 类型（缺省 png）")
-    question: str | None = Field(
-        default=None, max_length=LOOK_AT_QUESTION_MAX_CHARS, description="聚焦问题（可选）"
-    )
+    question: str | None = Field(default=None, description="聚焦问题（可选）")
+
+    @field_validator("question")
+    @classmethod
+    def _check_question(cls, value: str | None) -> str | None:
+        """聚焦问题长度守卫（与服务请求面同规则——校验运行时重建设置类）。
+
+        Args:
+            value: 聚焦问题（None = 整体结构化描述）。
+
+        Returns:
+            原样问题文本。
+
+        Raises:
+            ValueError: 问题超过生效 ``LOOK_AT_QUESTION_MAX_CHARS`` 上限
+                （缺省 200 字符）。
+        """
+        if value is None:
+            return value
+        question_cap = LookAtSettings().question_max_chars
+        if len(value) > question_cap:
+            raise ValueError(
+                f"聚焦问题超过上限 {question_cap} 字符（生效键 LOOK_AT_QUESTION_MAX_CHARS）"
+            )
+        return value
 
     @field_validator("mime_type")
     @classmethod
@@ -281,7 +336,8 @@ class LookAtFace(Protocol):
         """理解图像（字节 + MIME + 可选聚焦问题 → 结构化中文描述）。
 
         Args:
-            image: 图像字节（非空；上限 10MB）。
+            image: 图像字节（非空；上限 ``LOOK_AT_IMAGE_MAX_BYTES``，缺省
+                10485760 字节）。
             mime_type: 图像 MIME 类型（png / jpeg / webp / gif）。
             question: 聚焦问题（None = 整体结构化描述）。
             persona_id: 人格 ID（None = 读请求上下文）。

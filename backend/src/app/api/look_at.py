@@ -18,8 +18,10 @@
       （.png / .jpg / .jpeg / .webp / .gif）；仍未命中 → 透传声明值，
       由请求校验面拒绝（``VALIDATION_ERROR`` → 422）——兼容 curl
       无 Content-Type 上传与浏览器显式声明两种形态；
-    - **请求校验**：``LookAtRequestModel``（MIME 允许清单 / 10MB 上限 /
-      聚焦问题 ≤200 字符）在本层先行校验（系统边界校验——``pydantic
+    - **请求校验**：``LookAtRequestModel``（MIME 允许清单 /
+      ``LOOK_AT_IMAGE_MAX_BYTES`` 图像上限（缺省 10485760 字节）/
+      ``LOOK_AT_QUESTION_MAX_CHARS`` 聚焦问题上限（缺省 200 字符））在
+      本层先行校验（系统边界校验——``pydantic
       ValidationError`` 包裹为 ``VALIDATION_ERROR``）；服务层同模型
       复校（直调 / 工具面单一真源）；
     - **服务装配**：``LookAtService`` 按请求构造，网关经

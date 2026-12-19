@@ -557,7 +557,9 @@ class RealtimeVoiceSettings(BaseSettings):
         partial_min_speech_ms: 中途转写的最短已积累语音（低于不送）。
         segment_reorder_timeout_ms: 生成入口重排等待上限（前序语段仍在
             转写时最多等这么久，超时按可用顺序放行；0 = 不等待）。
-        sentence_max_chars: 助手文本单句上限（超过在标点 / 空格处硬切）。
+        sentence_max_chars: 助手文本单句上限（超过在标点 / 空格处硬切；
+            单句送合成——不得高于 TTS 文本帽
+            ``VOICE_TTS_TEXT_MAX_CHARS``，超出在聚合器构造期拒绝）。
         tts_chunk_bytes: 下行 TTS 音频分片字节数（WAV 字节流分片）。
         tts_queue_max: 逐句 TTS 队列上限（溢出策略：丢最旧句并计数）。
         audio_queue_max_chunks: 音频入队上限（溢出策略：丢最旧块并计数）。
@@ -571,6 +573,10 @@ class RealtimeVoiceSettings(BaseSettings):
             供无 AEC 能力的调试环境显式降级；客户端仍按实际生效值展示）。
         max_sessions: 进程内并发会话上限（超限以 1013 拒绝——进程级，
             多 worker 部署时每进程各自计数）。
+        stream_connect_buffer_frames: 流式识别握手窗口内的音频帧缓冲上限
+            （帧；握手期间的前导音不丢，超过上限丢弃最旧帧，握手完成后
+            按序回放；0 会让 ``[-0:]`` 播种整个 preroll 并让丢最旧分支
+            从空列表弹出——下限 1）。
     """
 
     enabled: bool = Field(default=False, description="实时语音总闸（False = WS 端点拒绝连接）")
@@ -609,7 +615,9 @@ class RealtimeVoiceSettings(BaseSettings):
         description="生成入口重排等待上限（毫秒；0 = 不等待，按转写完成序生成）",
     )
     sentence_max_chars: int = Field(
-        default=80, ge=10, le=500, description="助手单句字符上限"
+        default=80,
+        ge=10,
+        description="助手单句字符上限（超过在标点 / 空格处硬切；不得高于 TTS 文本帽）",
     )
     tts_chunk_bytes: int = Field(
         default=16384, ge=1024, le=1048576, description="下行 TTS 音频分片字节数"
@@ -639,6 +647,12 @@ class RealtimeVoiceSettings(BaseSettings):
     )
     max_sessions: int = Field(
         default=2, ge=1, description="进程内并发会话上限（超限 1013 拒绝）"
+    )
+    stream_connect_buffer_frames: int = Field(
+        default=50,
+        ge=1,
+        le=1000,
+        description="流式识别握手窗口内的音频帧缓冲上限（帧；超过丢弃最旧——100ms 帧即握手窗口秒数上界）",
     )
 
     model_config = SettingsConfigDict(

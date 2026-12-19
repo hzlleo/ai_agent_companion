@@ -55,7 +55,7 @@ Six numbers that bound what the companion can say and see are code constants: ho
 
 **2.5 The stream pair.** `AsrSettings` gains the two fields. `Qwen3AsrStreamClient`'s `send_queue_max` becomes `int | None = None` — `None` resolves the setting at construction, the form `ConfigSectionAdmin` keeps its backup count in — and its guard stays; `make_websocket_connector`'s `close_timeout_seconds` stays `float | None = None` with `None` resolving the setting, and the result is still bounded by the open timeout as before. The assembly passes both from the settings it holds — `send_queue_max=asr_config.stream_send_queue_max` at `app/api/realtime_voice.py:262-270` and `close_timeout_seconds=asr_config.stream_close_timeout_seconds` at both connectors (`:262-270` and `:274-283`), as the verdict asks. The two constants and their comments go; the module docstring's 「1s」 follows.
 
-**2.6 The connect buffer.** `RealtimeVoiceSettings` gains the field; the session reads `self._realtime_settings.stream_connect_buffer_frames` at its two readers (`:971`, `:1034`) — it already holds the settings. The constant and its comment go.
+**2.6 The connect buffer.** `RealtimeVoiceSettings` gains the field; the session reads its own settings at the two readers (`:971`, `:1034`) — the `RealtimeVoiceSettings` it holds (`self._settings`). The constant and its comment go.
 
 **2.7 Every bare statement.** Each of §1.10 names its key and its default and keeps its reason; the two in other modules' docstrings (`app/api/voice.py:25`, `config/models.py:1864`, `:1898-1899`) with them.
 

@@ -23,6 +23,9 @@ import asyncio
 
 import pytest
 
+from packages.harness.config import models as config_models
+from packages.harness.config.models import AsrSettings, VoiceSettings
+from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.voice.asr_stream_client import (
     ASR_STREAM_EVENT_APPEND,
@@ -61,7 +64,7 @@ def _asr_client(
     *,
     timeout_seconds: float = 1.0,
     heartbeat_interval_seconds: float = 60.0,
-    send_queue_max: int = 32,
+    send_queue_max: int | None = None,
 ) -> Qwen3AsrStreamClient:
     """构造绑定 fake 传输的流式识别客户端。
 
@@ -69,7 +72,8 @@ def _asr_client(
         transport: fake 传输。
         timeout_seconds: 握手 / 收尾超时。
         heartbeat_interval_seconds: 保活间隔。
-        send_queue_max: 喂帧队列上限。
+        send_queue_max: 喂帧队列上限（None = 客户端读生效
+            ``VOICE_ASR_STREAM_SEND_QUEUE_MAX``）。
 
     Returns:
         流式识别客户端。
@@ -468,6 +472,38 @@ async def test_asr_send_queue_overflow_drops_oldest_frame() -> None:
     await handle2.feed(b"\x05\x00\x06\x00")
     assert handle2.frames_dropped == 1
     await handle2.cancel()
+    await handle.cancel()
+
+
+async def test_the_stream_client_defaults_its_queue_to_the_settings_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """裸客户端（不传队列上限）读生效配置：1 帧上限下第二帧丢弃第一帧。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(
+            voice=VoiceSettings(asr=AsrSettings(stream_send_queue_max=1))
+        ),
+    )
+    transport = FakeStreamTransport()
+    bare = Qwen3AsrStreamClient(
+        make_stream_connector(transport),
+        endpoint="ws://asr.test/v1/realtime",
+        model="qwen3-asr-flash-realtime",
+        timeout_seconds=1.0,
+    )
+    await transport.push_event({"type": "session.created"})
+
+    async def _on_partial(text: str) -> None:
+        return None
+
+    handle = await bare.open(
+        sample_rate_hz=16000, language=None, on_partial=_on_partial
+    )
+    await handle.feed(_PCM_FRAME)
+    await handle.feed(b"\x05\x00\x06\x00")
+    assert handle.frames_dropped == 1
     await handle.cancel()
 
 

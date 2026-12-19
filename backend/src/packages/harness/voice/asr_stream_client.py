@@ -67,6 +67,7 @@ from typing import Any, Final, Protocol
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from packages.harness.config import models as config_models
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.voice.stream_models import (
@@ -112,8 +113,6 @@ _SERVER_EVENT_ERROR: Final[str] = "error"
 
 #: 协议层保活间隔（秒——控制帧，对端无需回业务消息）。
 _DEFAULT_HEARTBEAT_SECONDS: Final[float] = 5.0
-#: 喂帧发送队列上限（帧；溢出丢最旧）。
-_DEFAULT_SEND_QUEUE_MAX: Final[int] = 32
 #: 错误 details 携带的错误文本截断长度。
 _ERROR_TEXT_LIMIT: Final[int] = 300
 
@@ -220,7 +219,8 @@ class Qwen3AsrStreamClient:
         model: 握手 ``session.model`` 字段值。
         timeout_seconds: 握手 / 收尾事件等待超时秒数。
         heartbeat_interval_seconds: 协议层保活间隔（秒）。
-        send_queue_max: 喂帧发送队列上限（帧；溢出丢最旧）。
+        send_queue_max: 喂帧发送队列上限（帧；溢出丢最旧；None = 读生效
+            ``VOICE_ASR_STREAM_SEND_QUEUE_MAX``——设置类缺省 32）。
     """
 
     def __init__(
@@ -231,12 +231,16 @@ class Qwen3AsrStreamClient:
         model: str,
         timeout_seconds: float,
         heartbeat_interval_seconds: float = _DEFAULT_HEARTBEAT_SECONDS,
-        send_queue_max: int = _DEFAULT_SEND_QUEUE_MAX,
+        send_queue_max: int | None = None,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("流式识别超时必须为正")
         if heartbeat_interval_seconds <= 0:
             raise ValueError("流式识别保活间隔必须为正")
+        # 队列上限缺省在构造期读取生效 env 值：单例经模块属性首次访问才
+        # 构建（PEP 562），本客户端的导入期因此不承担 Settings 构建。
+        if send_queue_max is None:
+            send_queue_max = config_models.settings.voice.asr.stream_send_queue_max
         if send_queue_max < 1:
             raise ValueError("流式识别发送队列上限必须为正")
         self._connector = connector

@@ -372,6 +372,7 @@ os.environ["VOICE_TTS_MODEL_ENTRY"] = "cosyvoice3"
 os.environ["VOICE_TTS_REQUEST_TIMEOUT_SECONDS"] = "30"
 os.environ["VOICE_TTS_DEFAULT_SPEAKER"] = "中文女"
 os.environ["VOICE_TTS_DEFAULT_SPEED"] = "1.0"
+os.environ["VOICE_TTS_TEXT_MAX_CHARS"] = "500"
 os.environ["TTS_DAILY_BUDGET_GLOBAL"] = "0"
 os.environ["TTS_DAILY_BUDGET_PERSONA"] = "0"
 os.environ["VOICE_ASR_ENABLED"] = "false"
@@ -391,6 +392,8 @@ os.environ["VOICE_ASR_STREAMING_ENABLED"] = "false"
 os.environ["VOICE_ASR_STREAMING_BASE_URL"] = "ws://127.0.0.1:8082/v1/realtime"
 os.environ["VOICE_ASR_STREAMING_MODEL"] = "qwen3-asr-flash-realtime"
 os.environ["VOICE_ASR_STREAMING_TIMEOUT_SECONDS"] = "5.0"
+os.environ["VOICE_ASR_STREAM_SEND_QUEUE_MAX"] = "32"
+os.environ["VOICE_ASR_STREAM_CLOSE_TIMEOUT_SECONDS"] = "1.0"
 os.environ["VOICE_TTS_STREAMING_ENABLED"] = "false"
 os.environ["VOICE_TTS_STREAMING_BASE_URL"] = "ws://127.0.0.1:9880/realtime"
 os.environ["VOICE_TTS_STREAMING_MODEL"] = "cosyvoice3"
@@ -424,6 +427,14 @@ os.environ["REALTIME_VOICE_BARGE_IN_ENABLED"] = "true"
 os.environ["REALTIME_VOICE_AEC_ENABLED"] = "true"
 os.environ["REALTIME_VOICE_MAX_SESSIONS"] = "2"
 os.environ["REALTIME_VOICE_SEGMENT_REORDER_TIMEOUT_MS"] = "2000"
+os.environ["REALTIME_VOICE_STREAM_CONNECT_BUFFER_FRAMES"] = "50"
+
+# --- 看图（LOOK_AT_ 前缀 → LookAtSettings；请求校验运行时重建设置类
+#     读生效值——开发者 shell 导出的同名真实配置不得泄入测试；两值与
+#     生产默认同值，越界拒绝测试经 monkeypatch 显式覆盖注入小上限，
+#     不依赖本全局值） ---
+os.environ["LOOK_AT_IMAGE_MAX_BYTES"] = "10485760"
+os.environ["LOOK_AT_QUESTION_MAX_CHARS"] = "200"
 
 # --- 联网搜索（SEARCH_ 前缀 → WebSearchSettings；默认关闭 → 测试零真实
 #     连接（搜索 provider 为外部 API）；S3 硬覆盖模式——开发者 shell
