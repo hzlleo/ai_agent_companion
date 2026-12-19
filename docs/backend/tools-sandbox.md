@@ -203,5 +203,5 @@ docker compose up -d tool-sandbox-agent   # 127.0.0.1:8765 → 容器 8765
 | `src/tests/unit/test_wire_models.py` | wire 契约模型校验面 |
 | `src/tests/unit/test_runtime.py` | 运行时四类隔离 + 计时（注入时钟）+ 默认值物化 |
 | `src/tests/unit/test_http_fetch.py` | 允许清单矩阵 / URL 校验（含私网字面量与解析私网 fail-closed）/ 重定向逐跳 / 抓取（monkeypatch opener + 注入解析面）/ 执行器注入回路 |
-| `src/tests/unit/test_bili_tools.py` | WBI 签名确定性（测试内独立参考算法）/ nav TTL / 限速 / 412 硬冷却递增封顶 + 过期 + 归零 / -352 不重试 / code!=0 / 白名单裁剪（四工具）/ 16KB 上限（缺省 16384，env 可覆写）/ cookie 间接 + 代理禁用 / 字幕空容忍 + CDN 后缀清单 / 允许清单默认 vs 禁用 / 参数校验矩阵 / 全链默认值物化 |
+| `src/tests/unit/test_bili_tools.py` | WBI 签名确定性（测试内独立参考算法）/ nav TTL / 限速 / 412 硬冷却递增封顶 + 过期 + 归零 / -352 不重试 / code!=0 / 白名单裁剪（四工具）/ 16KB 上限（env `TOOL_SANDBOX_BILI_MAX_RESULT_BYTES` 覆写，缺省 16384）/ cookie 间接 + 代理禁用 / 字幕空容忍 + CDN 后缀清单 / 允许清单默认 vs 禁用 / 参数校验矩阵 / 全链默认值物化 |
 | `src/tests/unit/test_server.py` | ASGI 手写调用：鉴权矩阵 / 端点面 / 422 / 默认运行时全链 / fail-fast / 恒时比较 / 绑定解析 |
