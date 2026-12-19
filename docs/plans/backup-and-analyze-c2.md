@@ -93,20 +93,24 @@ Two numbers that share nothing but a slice. The config backup count — 10 — s
 
 *X — the boundaries*: X1 `test_an_override_of_zero_is_refused` in `test_config_section_admin.py` (the constructor refuses a count below 1); X2 the mirror's bounds case beside the sibling's in `test_memory_retrieval_sql.py` (the default; 1 passes; 0 refused).
 
-*P — the existing pins*: `test_backup_rotation_keeps_last_ten` keeps its assertion — the conftest override holds the default, so the module-level service keeps ten; `ToySectionAdmin`'s default becomes `None` (the setting); the two store cases keep `60_000_000` in their sequences — the fixture's config carries the default; no test names one of the three constants.
+*P — the existing pins*: `test_backup_rotation_keeps_last_ten` keeps what it asserts — ten kept — with the imported constant replaced by the literals it stood for (the conftest override's value); `ToySectionAdmin`'s default becomes `None` (the setting); the two store cases keep `60_000_000` in their sequences — the fixture's config carries the default; no test names one of the three constants.
 
-**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the plan; the measured one is §6's.
+**4.3 Matrix.** Each row names the cases that must turn red; taken in a sandbox copy by the executor of the earlier slices. The table is the measured one (§6): the plan's eight rows became twelve — the store converts the configured seconds once for both readers, so a row for the conversion stands beside the two readers', and the defaults and the bounds of the two classes took a row each; and three rows turn red one more existing case than the plan named, as §6 tells.
 
 | # | mutation | must turn red |
 |---|---|---|
 | 1 | the persist path prunes against a literal 10 again | W1, W3, W4 |
-| 2 | the persist path ignores an override | W2 |
-| 3 | the constructor admits an override of 0 | X1 (`test_an_override_of_zero_is_refused`) |
+| 2 | the persist path ignores an override | W2, the existing case that passes a count of 3 |
+| 3 | the constructor admits an override of 0 | X1 |
 | 4 | the store's fallback keeps a literal 60 seconds | W5 |
 | 5 | the store's raise keeps a literal 60 seconds | W6 |
-| 6 | `build_memory_store` drops the timeout from the mapping | W7 |
-| 7 | `resolve_seekdb_config` drops the timeout from the mapping | W8 |
-| 8 | a default is changed on a class | D1, D2, D3 |
+| 6 | the store's seconds-to-microseconds conversion is dropped | W5, W6, the three existing cases that pin the 60000000 sequences |
+| 7 | `build_memory_store` drops the timeout from the mapping | W7 |
+| 8 | `resolve_seekdb_config` drops the timeout from the mapping | W7, W8 |
+| 9 | the count's default is changed on the class | D1, D3 |
+| 10 | the timeout's default is changed on the class | D2, D3 |
+| 11 | the count's bound is moved (`ge=1` to `ge=0`) | D1 |
+| 12 | the timeout's bound is moved (`ge=1` to `ge=0`) | D2 |
 
 **4.4 Gates.** From `backend/`: `pixi run lint`, `typecheck`, `comment-gates`, `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`, then the touched test files. From the root: `pixi run gates`. The whole suite with coverage, the matrix and the baselines are the main agent's.
 
@@ -118,4 +122,16 @@ Two numbers that share nothing but a slice. The config backup count — 10 — s
 
 ## 6. Record of the work and the review rounds
 
-**Status.** The book is written; nothing is implemented. Measured before the fix on `77b0d43` (`/tmp/opencode/s4c-probe/c2/probe_pre.log`).
+**Status.** Delivered on `85a1e2d`; the matrix measured — twelve rows; the first review round is not begun. Measured before the fix on `77b0d43` (`/tmp/opencode/s4c-probe/c2/probe_pre.log`).
+
+**The delivery.** The implementer (category deep; dispatched at 21:14, its report exported at 21:29) left the tree uncommitted — twenty files, 328 insertions and 69 deletions by the main agent's `git diff --stat` — with a report that declares one assertion changed and one import removed. Its report is kept as exported from the last message of its session in `.omo/handoff/s4c2/impl-report.md` (`wc -l` 73; a reasoning block of three lines stands above the report, which begins at its line 5; the eightieth message holds the first version, sent again at the eighty-third after a todo-marking turn). The export holds eighty-four messages and no acknowledgement of a refused call: nothing was blocked and nothing was worked around. The implementer ran the main agent's probe, dry-run on the pre-fix tree first; the whole suite it did not run, as its brief forbade.
+
+**The intake**, on the working tree before the commit. The probe (`/tmp/opencode/s4c-probe/c2/probe_post.log`): two fields with the defaults and the bounds of §2.1; 0 refused and 1 accepted on each; the keys read from the environment (7 and 120.0); the base constructor's parameter defaulting to `None`, its guard present; the four constants gone; the mirror on the store's config (60.0, `ge=1`); the resolved config's field present; the persist path reading the setting; both mappings carrying the field; two overrides in `conftest.py` (`:64`, `:173`), two keys in the template (`:41`, `:242`), both in `config.md`; the two module-level construction sites unchanged. The source diffs read against §2: the count's resolution at first persist — the singleton read is the config models module's `settings` attribute, the one `app/middleware/admin_auth.py:38` imports as `global_settings`, built on first access —, the three constants and the two subclasses' `__init__` overrides deleted; the timeout's chain — the field, the carrier's field, the mirror, the two mappings —, the store converting the configured seconds once (`raised_us`) for both its readers. The tests: no comment, no sleep, no sync test, no slice identifier or case code; the singleton patched through `monkeypatch` on the config models module, restored by its teardown.
+
+**Where the delivered code stands**, on `85a1e2d`: `config/models.py` — the count's `Attributes:` entry at `:226-228` and its field at `:282-289`; the timeout's entry at `:721-723` and its field at `:752-759`. `config/section_admin.py` — the import at `:79`, the constructor at `:271`, its guard at `:284-288`, the override stored at `:295`, the resolution at `:468-475` (its read of the setting at `:474`), the pass at `:482`. `memory/seekdb_store.py` — the conversion at `:472`, the fallback at `:481`, the raise at `:491`. `memory/retrieval.py:696`; `pools/seekdb_compat.py:86` (the field) and `:134` (the mapping); `memory/retrieval_models.py:246-253`. The registration: `conftest.py:64`, `:173`; the template `:41`, `:242`; `docs/backend/config.md:46`, `:52` (and `:315`, `:343`); `docs/backend/llm.md:820`, `:844`; `docs/backend/memory.md:535`.
+
+**The cases.** Thirteen: `test_config_settings.py:367` (D1), `:381` (D2), `:395` (D3); `test_config_section_admin.py:416` (W1), `:439` (W2), `:462` (X1); `test_models_api.py:788` (W3); `test_search_registry_admin.py:621` (W4); `test_memory_seekdb_store.py:370` (W5), `:387` (W6); `test_memory_retrieval_sql.py:542` (X2); `test_pools_seekdb.py:333` (W7), `:351` (W8). Two re-pointed: `test_models_api.py:775` — `test_backup_rotation_keeps_last_ten`, its imported constant replaced by the literals 12 and 10, the conftest override's value; and `ToySectionAdmin`'s default at `test_config_section_admin.py:76`, now `None`.
+
+**Verified.** (`/tmp/opencode/s4c-probe/c2/gatesC/`, fifteen exit codes in `gatesC/rc.log`, thirteen of them 0): `lint`, `typecheck` (239 files), `comment-gates` (0 violations), `conftest-env`, `docs-truth`, `doc-counts`, `surface-check`; the directed run — twice the main agent named a neighbour file that does not exist (exit 4, no test ran), the third attempt the seven changed test files and three neighbours — 267 passed; the whole suite with coverage — 4604 passed, 24 groups (main: 4591); the todo freeze; the prose pins (71); the assertion baseline refreshed to 260 files, asserts 12750 and raises 966 (main: 12728 and 962); the root `gates` exit 0 — the sync-test ratchet with it. The commit `85a1e2d` holds 21 files, 347 insertions and 88 deletions, the baseline among them; without it 20 files, 328 and 69 — the implementer's counts.
+
+**The matrix**, on `85a1e2d` (`.omo/handoff/s4c2/rows_s4c2.py`, twelve rows; the sandbox `/tmp/opencode/s4c2`; each run's anchor check and baseline kept in files of their own — `run1-anchor-check.log`, `run1-baseline.log`, `run2-anchor-check.log`, `run2-baseline.log`, twelve anchors of twelve in each). A first run (`run1-matrix.log`) came out with nine rows consistent and three not: row 2 — an override ignored — turned the existing case that passes a count of 3; row 6 — the conversion dropped — turned the three existing cases that pin the 60000000 sequences; row 8 — the resolver's mapping dropping the timeout — turned the store-mapping case too, for the store's config comes through the resolver: each the same fact's other pin, listed since. The second run (`run2-matrix.log`, after a baseline of 186 passed): twelve rows consistent — row 1 three red (W1, W3, W4); row 2 two (W2 and the case of 3); row 3 one (X1); rows 4 and 5 one each (W5, W6); row 6 five (W5, W6 and the three sequence cases); row 7 one (W7); row 8 two (W7, W8); rows 9 and 10 two each (D1 with D3, D2 with D3); rows 11 and 12 one each (D1, D2). The real tree untouched by every row.
