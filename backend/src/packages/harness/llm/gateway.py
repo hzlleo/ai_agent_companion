@@ -195,9 +195,9 @@ class LlmGateway:
         usage_recorder: UsageRecorder | None = None,
         usage_counter: UsageCounter | None = None,
         clock: Callable[[], int] = now_ms,
-        retry_attempts: int = 3,
-        retry_wait_seconds: float = 0.5,
-        retry_after_max_seconds: float = 30.0,
+        retry_attempts: int | None = None,
+        retry_wait_seconds: float | None = None,
+        retry_after_max_seconds: float | None = None,
         top_logprobs: int | None = DEFAULT_TOP_LOGPROBS,
         prompt_logprobs: int | None = DEFAULT_PROMPT_LOGPROBS,
         intimate_config: IntimateChannelConfig | None = None,
@@ -216,9 +216,15 @@ class LlmGateway:
                 测试形态；app 装配经 wire_default_usage_counter 绑定）。
             clock: 时钟（epoch 毫秒——预算日桶 / 时延统计 / 时段路由，
                 测试注入）。
-            retry_attempts: 传输重试总次数上限（含首次）。
-            retry_wait_seconds: 指数退避基数秒。
-            retry_after_max_seconds: Retry-After 等待封顶秒数。
+            retry_attempts: 传输重试总次数上限（含首次）显式覆盖（None =
+                读 Settings.llm.retry_attempts——env ``LLM_RETRY_ATTEMPTS``，
+                默认 3）。
+            retry_wait_seconds: 指数退避基数秒显式覆盖（None = 读
+                Settings.llm.retry_wait_seconds——env
+                ``LLM_RETRY_WAIT_SECONDS``，默认 0.5）。
+            retry_after_max_seconds: Retry-After 等待封顶秒数显式覆盖
+                （None = 读 Settings.llm.retry_after_max_seconds——env
+                ``LLM_RETRY_AFTER_MAX_SECONDS``，默认 30.0）。
             top_logprobs: 每次生成位置回传的前 N 候选数（None = 省略
                 该字段；app 装配从 ``Settings.llm.top_logprobs`` 传入——
                 env ``LLM_TOP_LOGPROBS``）。
@@ -909,6 +915,9 @@ class LlmGateway:
 
         logprobs 旋钮（``top_logprobs`` / ``prompt_logprobs``）原样透传
         传输 client；流式请求的 ``prompt_logprobs`` 由 client 层强制省略。
+        重试三值（``retry_attempts`` / ``retry_wait_seconds`` /
+        ``retry_after_max_seconds``）按「构造期显式覆盖优先，否则
+        Settings.llm 同名键（env ``LLM_RETRY_*``）」解析。
 
         Args:
             entry: 模型条目（base_url / model / provider 来源）。
@@ -931,13 +940,28 @@ class LlmGateway:
             fallback_key = settings.llm.api_key.get_secret_value() or None
             wire = build_llm_wire_config(entry, fallback_api_key=fallback_key)
         timeout_seconds = settings.pools.llm_request_timeout_seconds
+        retry_attempts = (
+            self._retry_attempts
+            if self._retry_attempts is not None
+            else settings.llm.retry_attempts
+        )
+        retry_wait_seconds = (
+            self._retry_wait_seconds
+            if self._retry_wait_seconds is not None
+            else settings.llm.retry_wait_seconds
+        )
+        retry_after_max_seconds = (
+            self._retry_after_max_seconds
+            if self._retry_after_max_seconds is not None
+            else settings.llm.retry_after_max_seconds
+        )
         return LlmHttpClient(
             wire,
             self._require_pool_manager().get_http_client(),
             request_timeout_seconds=timeout_seconds,
-            retry_attempts=self._retry_attempts,
-            retry_wait_seconds=self._retry_wait_seconds,
-            retry_after_max_seconds=self._retry_after_max_seconds,
+            retry_attempts=retry_attempts,
+            retry_wait_seconds=retry_wait_seconds,
+            retry_after_max_seconds=retry_after_max_seconds,
             top_logprobs=self._top_logprobs,
             prompt_logprobs=self._prompt_logprobs,
         )

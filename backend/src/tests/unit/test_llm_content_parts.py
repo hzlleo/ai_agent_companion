@@ -220,7 +220,13 @@ async def test_client_chat_sends_parts_body() -> None:
         return _ok_response()
 
     shared = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    client = LlmHttpClient(_wire_config(), shared)
+    client = LlmHttpClient(
+        _wire_config(),
+        shared,
+        retry_attempts=3,
+        retry_wait_seconds=0.5,
+        retry_after_max_seconds=30.0,
+    )
     try:
         response = await client.chat([_parts_message()])
         assert captured[0].url == "http://127.0.0.1:9888/v1/chat/completions"
@@ -246,7 +252,13 @@ async def test_client_stream_rejects_parts_before_http() -> None:
         return _ok_response()
 
     shared = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    client = LlmHttpClient(_wire_config(), shared)
+    client = LlmHttpClient(
+        _wire_config(),
+        shared,
+        retry_attempts=3,
+        retry_wait_seconds=0.5,
+        retry_after_max_seconds=30.0,
+    )
     try:
         stream = client.stream([_parts_message()])
         with pytest.raises(BusinessException) as exc_info:

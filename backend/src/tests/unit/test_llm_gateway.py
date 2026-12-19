@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -23,6 +24,7 @@ from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.context import bind_context
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.database.engine import db_engine_holder
+from packages.harness.llm.client import LlmHttpClient
 from packages.harness.llm.gateway import (
     LlmGateway,
     UsageCounter,
@@ -168,6 +170,11 @@ def _gateway(
         retry_attempts=retry_attempts,
         retry_wait_seconds=0.0,
     )
+
+
+def _built_client(gateway: LlmGateway) -> LlmHttpClient:
+    """经网关构建传输 client（固定测试条目 + wire 密钥覆盖——读下发值专用）。"""
+    return gateway._build_client(_entry("main-chat", roles=("chat",)), wire_api_key="sk-built")
 
 
 def _messages() -> list[ChatMessageModel]:
@@ -549,6 +556,93 @@ async def test_gateway_wire_fallback_key(monkeypatch: pytest.MonkeyPatch) -> Non
         assert captured[0].headers["Authorization"] == "Bearer sk-fallback"
     finally:
         await manager.stop()
+
+
+# ---------------------------------------------------------------------------
+# 重试三值下发（Settings.llm 分节 / 显式覆盖 / 全局单例回落 / client 必填）
+# ---------------------------------------------------------------------------
+
+
+async def test_the_gateway_takes_its_retry_values_from_the_section() -> None:
+    """网关未显式覆盖重试三值时，从注入 Settings 的 llm 分节解析并下发 client。"""
+    manager = await _make_pool_manager(lambda _request: _ok_response())
+    try:
+        gateway = LlmGateway(
+            resolver=ModelResolver([_entry("main-chat", roles=("chat",))]),
+            pool_manager=manager,
+            settings=build_isolated_settings(
+                pools=PoolsConfig(cb_fail_max=2),
+                llm=LlmEndpointConfig(
+                    retry_attempts=7, retry_wait_seconds=0.25, retry_after_max_seconds=4.5
+                ),
+            ),
+        )
+        client = _built_client(gateway)
+        assert client._retry_attempts == 7
+        assert client._retry_wait_seconds == 0.25
+        assert client._retry_after_max_seconds == 4.5
+    finally:
+        await manager.stop()
+
+
+async def test_a_gateway_override_wins_over_the_section() -> None:
+    """显式覆盖仅 attempts 一键时：覆盖值生效，其余两值仍取分节。"""
+    manager = await _make_pool_manager(lambda _request: _ok_response())
+    try:
+        gateway = LlmGateway(
+            resolver=ModelResolver([_entry("main-chat", roles=("chat",))]),
+            pool_manager=manager,
+            settings=build_isolated_settings(
+                pools=PoolsConfig(cb_fail_max=2),
+                llm=LlmEndpointConfig(
+                    retry_attempts=7, retry_wait_seconds=0.25, retry_after_max_seconds=4.5
+                ),
+            ),
+            retry_attempts=2,
+        )
+        client = _built_client(gateway)
+        assert client._retry_attempts == 2
+        assert client._retry_wait_seconds == 0.25
+        assert client._retry_after_max_seconds == 4.5
+    finally:
+        await manager.stop()
+
+
+async def test_a_bare_gateway_follows_the_global_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """裸网关（无 settings / 无覆盖）回落全局单例分节——裸构造点的解析路径。"""
+    from packages.harness.llm import gateway as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module,
+        "global_settings",
+        build_isolated_settings(
+            pools=PoolsConfig(cb_fail_max=2),
+            llm=LlmEndpointConfig(
+                retry_attempts=6, retry_wait_seconds=0.75, retry_after_max_seconds=12.0
+            ),
+        ),
+    )
+    manager = await _make_pool_manager(lambda _request: _ok_response())
+    try:
+        gateway = LlmGateway(
+            resolver=ModelResolver([_entry("main-chat", roles=("chat",))]),
+            pool_manager=manager,
+        )
+        client = _built_client(gateway)
+        assert client._retry_attempts == 6
+        assert client._retry_wait_seconds == 0.75
+        assert client._retry_after_max_seconds == 12.0
+    finally:
+        await manager.stop()
+
+
+async def test_the_client_requires_its_retry_values() -> None:
+    """传输 client 的三个重试参数必填（无缺省——网关恒显式下发）。"""
+    parameters = inspect.signature(LlmHttpClient.__init__).parameters
+    for name in ("retry_attempts", "retry_wait_seconds", "retry_after_max_seconds"):
+        assert parameters[name].default is inspect.Parameter.empty
 
 
 # ---------------------------------------------------------------------------

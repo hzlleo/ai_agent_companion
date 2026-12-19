@@ -356,9 +356,9 @@ class LlmHttpClient:
         http_client: httpx.AsyncClient,
         *,
         request_timeout_seconds: float | None = None,
-        retry_attempts: int = 3,
-        retry_wait_seconds: float = 0.5,
-        retry_after_max_seconds: float = 30.0,
+        retry_attempts: int,
+        retry_wait_seconds: float,
+        retry_after_max_seconds: float,
         top_logprobs: int | None = DEFAULT_TOP_LOGPROBS,
         prompt_logprobs: int | None = DEFAULT_PROMPT_LOGPROBS,
     ) -> None:
@@ -369,10 +369,17 @@ class LlmHttpClient:
             http_client: 共享 HTTP 客户端（硬规则：不得私建连接）。
             request_timeout_seconds: 单请求超时秒数（None = 用共享 client
                 自身超时配置）。
-            retry_attempts: 重试总次数上限（含首次；下限 1 = 不重试）。
-            retry_wait_seconds: 指数退避基数秒（Retry-After 缺失时生效）。
+            retry_attempts: 重试总次数上限（含首次；下限 1 = 不重试；
+                必填——网关从 Settings.llm.retry_attempts（env
+                ``LLM_RETRY_ATTEMPTS``，默认 3）显式下发）。
+            retry_wait_seconds: 指数退避基数秒（Retry-After 缺失时生效；
+                0 = 重试之间不等待——必填，网关从 Settings.llm.
+                retry_wait_seconds（env ``LLM_RETRY_WAIT_SECONDS``，
+                默认 0.5）显式下发）。
             retry_after_max_seconds: Retry-After 等待封顶秒数（端点声明
-                超长冷却时按封顶执行——请求路径不悬挂）。
+                超长冷却时按封顶执行——请求路径不悬挂；必填，网关从
+                Settings.llm.retry_after_max_seconds（env
+                ``LLM_RETRY_AFTER_MAX_SECONDS``，默认 30.0）显式下发）。
             top_logprobs: 每次生成位置回传的前 N 候选数（缺省 20——端点
                 仅在显式声明时回传 logprob 数据；None 省略该字段）。
             prompt_logprobs: 提示词 token logprobs 数（缺省 20；None 省略）。

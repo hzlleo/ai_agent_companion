@@ -127,6 +127,9 @@ async def make_client() -> Any:
     created: list[httpx.AsyncClient] = []
 
     def _make(handler: Handler, **kwargs: Any) -> LlmHttpClient:
+        kwargs.setdefault("retry_attempts", 3)
+        kwargs.setdefault("retry_wait_seconds", 0.5)
+        kwargs.setdefault("retry_after_max_seconds", 30.0)
         shared = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         created.append(shared)
         return LlmHttpClient(_wire(), shared, **kwargs)
