@@ -48,7 +48,8 @@ mixin key 后取 md5 即 ``w_rfd``。nav 键每进程缓存（TTL 1800 秒——
        + 硬超时 + 体积上限（BILI_API_ALLOWLIST 不覆盖此面——字幕 URL
        由 B 站接口下发，后缀清单即信任面）；
     5. **响应白名单裁剪**：全部工具响应裁剪到白名单字段 + JSON 序列化
-       上限约 16KB（超限自列表尾部整项裁剪 + ``truncated`` 标记）。
+        上限约 16KB（env ``TOOL_SANDBOX_BILI_MAX_RESULT_BYTES`` 覆写，
+        缺省 16384；超限自列表尾部整项裁剪 + ``truncated`` 标记）。
 
 阻塞 I/O 下沉：stdlib urllib 在线程池执行（``asyncio.to_thread``——
 本树零 httpx 依赖，与 http_fetch 同锁定决策）。
@@ -182,11 +183,17 @@ _REFERER: str = "https://www.bilibili.com/"
 #: 单次请求硬超时秒数（API 与字幕 CDN 共用）。
 _REQUEST_TIMEOUT_SECONDS: int = 10
 
-#: 原始响应体积上限（字节——API JSON / 字幕文件共用）。
-_MAX_RESPONSE_BYTES: int = 512 * 1024
+#: 原始响应体积上限环境变量（每次调用现读——部署语义同允许清单）。
+_MAX_RESPONSE_BYTES_ENV: str = "TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES"
 
-#: 结果 JSON 序列化上限（字节——约 16KB；超限自列表尾部整项裁剪）。
-_MAX_RESULT_BYTES: int = 16384
+#: 缺省原始响应体积上限（字节——API JSON / 字幕文件共用）。
+_DEFAULT_MAX_RESPONSE_BYTES: int = 512 * 1024
+
+#: 结果 JSON 序列化上限环境变量（每次调用现读）。
+_MAX_RESULT_BYTES_ENV: str = "TOOL_SANDBOX_BILI_MAX_RESULT_BYTES"
+
+#: 缺省结果 JSON 序列化上限（字节——约 16KB；超限自列表尾部整项裁剪）。
+_DEFAULT_MAX_RESULT_BYTES: int = 16384
 
 #: 进程内最小请求间隔秒数（全部出站请求统一过闸——保守限速）。
 _MIN_INTERVAL_SECONDS: float = 1.0
@@ -620,7 +627,7 @@ def default_bili_fetch(url: str, timeout_seconds: int) -> BiliFetchResponse:
     no_proxy_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with no_proxy_opener.open(request, timeout=timeout_seconds) as response:
-            raw = response.read(_MAX_RESPONSE_BYTES)
+            raw = response.read(_max_response_bytes_from_env())
             return BiliFetchResponse(status_code=response.status, body=raw)
     except urllib.error.HTTPError as exc:
         # HTTP 错误状态（含 412）保留状态码——412 冷却语义由核心判定。
@@ -818,7 +825,8 @@ def _json_bytes(payload: Any) -> int:
 
 
 def _cap_result(result: dict[str, Any], list_field: str) -> dict[str, Any]:
-    """结果 JSON 上限约 16KB——超限自列表尾部整项裁剪 + ``truncated`` 标记。
+    """结果 JSON 上限（env ``TOOL_SANDBOX_BILI_MAX_RESULT_BYTES`` 覆写，
+    缺省 16384≈16KB）——超限自列表尾部整项裁剪 + ``truncated`` 标记。
 
     Args:
         result: 白名单裁剪后的结果 dict。
@@ -832,7 +840,8 @@ def _cap_result(result: dict[str, Any], list_field: str) -> dict[str, Any]:
         return result
     trimmed = list(items)
     capped = False
-    while trimmed and _json_bytes({**result, list_field: trimmed, "truncated": True}) > _MAX_RESULT_BYTES:
+    max_result_bytes = _max_result_bytes_from_env()
+    while trimmed and _json_bytes({**result, list_field: trimmed, "truncated": True}) > max_result_bytes:
         trimmed.pop()
         capped = True
     outcome = {**result, list_field: trimmed}
@@ -1107,7 +1116,8 @@ class _BiliClientCore:
         return payload
 
     # ------------------------------------------------------------------
-    # 工具面（白名单裁剪 + 16KB 上限——经 to_thread 下沉调用）
+    # 工具面（白名单裁剪 + 结果上限——TOOL_SANDBOX_BILI_MAX_RESULT_BYTES
+    # 缺省 16KB；经 to_thread 下沉调用）
     # ------------------------------------------------------------------
 
     def search_videos(self, *, keyword: str, page: int, page_size: int) -> dict[str, Any]:
@@ -1285,6 +1295,44 @@ def _allowlist_from_env() -> list[str]:
     if raw is None:
         return parse_allowlist(_DEFAULT_ALLOWLIST_RAW)
     return parse_allowlist(raw)
+
+
+def _max_response_bytes_from_env() -> int:
+    """从环境变量读取原始响应体积上限（字节；每次调用现读）。
+
+    Returns:
+        上限字节数（变量缺失 = 缺省 512 × 1024）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——中文指引点名环境变量）。
+    """
+    raw = os.environ.get(_MAX_RESPONSE_BYTES_ENV, str(_DEFAULT_MAX_RESPONSE_BYTES))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{_MAX_RESPONSE_BYTES_ENV} 必须是正整数（字节）") from exc
+    if value < 1:
+        raise RuntimeError(f"{_MAX_RESPONSE_BYTES_ENV} 必须是正整数（字节）")
+    return value
+
+
+def _max_result_bytes_from_env() -> int:
+    """从环境变量读取结果 JSON 序列化上限（字节；每次调用现读）。
+
+    Returns:
+        上限字节数（变量缺失 = 缺省 16384）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——中文指引点名环境变量）。
+    """
+    raw = os.environ.get(_MAX_RESULT_BYTES_ENV, str(_DEFAULT_MAX_RESULT_BYTES))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{_MAX_RESULT_BYTES_ENV} 必须是正整数（字节）") from exc
+    if value < 1:
+        raise RuntimeError(f"{_MAX_RESULT_BYTES_ENV} 必须是正整数（字节）")
+    return value
 
 
 # ---------------------------------------------------------------------------

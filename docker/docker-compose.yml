@@ -100,6 +100,12 @@ services:
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:?SANDBOX_TOKEN 未设置——导出后再启动（见 docs/backend/tools-sandbox.md）}
       # http_fetch 域名允许清单（逗号分隔域名后缀；空 / 未设 = 工具禁用·默认拒绝）。
       SANDBOX_HTTP_ALLOWLIST: ${SANDBOX_HTTP_ALLOWLIST:-}
+      # http_fetch 响应正文截断上限（字节；缺省 8192）。
+      TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES: ${TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES:-8192}
+      # B 站原始响应体积上限（字节；缺省 524288）。
+      TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES: ${TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES:-524288}
+      # B 站结果 JSON 序列化上限（字节；缺省 16384）。
+      TOOL_SANDBOX_BILI_MAX_RESULT_BYTES: ${TOOL_SANDBOX_BILI_MAX_RESULT_BYTES:-16384}
     ports:
       # 仅回环暴露：后端本机消费（127.0.0.1:8765 → 容器 8765）。
       - "127.0.0.1:8765:8765"
@@ -137,6 +143,15 @@ services:
       BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS: ${BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS:-20}
       # 生效 profile 名（context-per-profile 注册表键——持久登录态卷内目录）。
       BROWSER_SIDECAR_PROFILE: ${BROWSER_SIDECAR_PROFILE:-default}
+      # 标签页上限（个；缺省 4——工具开页拒绝 + 弹出页超出即关共用）。
+      BROWSER_SIDECAR_MAX_TABS: ${BROWSER_SIDECAR_MAX_TABS:-4}
+      # 截图宽度上限（像素 clip 裁剪；缺省 1920）。
+      BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH: ${BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH:-1920}
+      # 截图高度上限（像素 clip 裁剪；缺省 4096）。
+      BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT: ${BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT:-4096}
+      # 截图体积上限（字节；缺省 6291456 = 6MiB；不得高于后端 look_at 图像
+      # 上限 LOOK_AT_IMAGE_MAX_BYTES——跨树约束由部署侧保证）。
+      BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES: ${BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES:-6291456}
     ports:
       # 仅回环暴露：后端本机消费（127.0.0.1:8766 → 容器 8766）。
       - "127.0.0.1:8766:8766"

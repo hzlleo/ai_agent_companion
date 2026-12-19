@@ -59,6 +59,9 @@ pixi run python server.py                     # 监听 0.0.0.0:8765（缺省；S
 | `SANDBOX_HTTP_ALLOWLIST` | 否 | 空 | `http_fetch` 域名允许清单（逗号分隔域名后缀；**空 = 工具禁用 / 默认拒绝**——零配置部署永不产生出站流量） |
 | `BILI_API_ALLOWLIST` | 否 | `api.bilibili.com,app.bilibili.com` | B 站工具 API 域名允许清单（**未设置 = 默认清单**——与 http_fetch 相反；**空串 = 显式禁用** B 站工具组） |
 | `BILI_COOKIE` | 否 | 空 | B 站可选 Cookie 头原值（匿名公共访问为缺省；设置时作为原生 `Cookie` 头直发，提升限速余量。**永不落日志 / 错误响应**） |
+| `TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES` | 否 | `8192` | `http_fetch` 响应正文截断上限（字节；调用期现读，非正整数即报错） |
+| `TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES` | 否 | `524288` | B 站工具原始响应体积上限（字节；API JSON / 字幕文件共用；调用期现读） |
+| `TOOL_SANDBOX_BILI_MAX_RESULT_BYTES` | 否 | `16384` | B 站工具结果 JSON 序列化上限（字节；超限自列表尾部整项裁剪 + `truncated` 标记） |
 | `SANDBOX_HOST` | 否 | `0.0.0.0` | 监听地址（容器形态缺省；裸跑建议 `127.0.0.1`） |
 | `SANDBOX_PORT` | 否 | `8765` | 监听端口（改端口须同步 Dockerfile HEALTHCHECK 探针） |
 
@@ -89,7 +92,7 @@ POST /invoke {"tool": "http_fetch", "arguments": {"url": "https://example.com/x"
 | 参数 | `url`（http/https + 主机名，必填）、`timeout_seconds`（1-30，默认 10） |
 | 允许清单 | `SANDBOX_HTTP_ALLOWLIST` 域名后缀；点边界匹配（`api.example.com` 命中 `example.com`；`evil-example.com` 不命中） |
 | 重定向 | 30x 逐跳过允许清单 + 终态 URL 复检（防经重定向跳出清单） |
-| 正文 | 按字节截断 8192（8KB）；字符集取响应头，回退 utf-8；解码 `errors="replace"` |
+| 正文 | 按字节截断 8192（8KB；env `TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES` 覆写）；字符集取响应头，回退 utf-8；解码 `errors="replace"` |
 | 失败 | 全部归一受控失败（ok=false 终态——执行器恒不抛未受控异常） |
 | 阻塞 I/O | stdlib urllib 经 `asyncio.to_thread` 下沉（零 httpx 依赖） |
 
@@ -106,7 +109,7 @@ WBI 键 TTL 缓存）：
 | `bili_video_comments` | `/x/v2/reply`（sort=2 时间序 + pn/ps 页序） | view→aid 换算 + 页序分页（ps≤20；page 1-50） |
 | `bili_video_subtitle` | `/x/player/v2`（view→cid 换算） | 字幕清单 + 可选首个字幕正文抓取（`fetch_subtitle` 默认 false；CDN 后缀清单 `biliapi.net` / `bilivideo.com` / `hdslb.com` 管制） |
 
-- **响应白名单裁剪 + JSON 序列化上限约 16KB**（超限自列表尾部整项裁剪 + `truncated` 标记）；
+- **响应白名单裁剪 + JSON 序列化上限约 16KB**（env `TOOL_SANDBOX_BILI_MAX_RESULT_BYTES` 覆写，缺省 16384；超限自列表尾部整项裁剪 + `truncated` 标记）；
 - **JSON code -352**（风控）按不重试受控失败处理；**code!=0** 携带 code + message 入受控文案；
 - 出站**不走系统代理**（`ProxyHandler({})` 显式禁用）；UA + Referer 恒发；
 - 参数面（四 args 模型）与后端 `harness/tools/sandbox_models.py` 人为镜像（同 http_fetch 范式）。

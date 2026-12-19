@@ -41,7 +41,6 @@ __all__ = [
     "OpenChatResultModel",
     "DEFAULT_AGENT_HOST",
     "DEFAULT_AGENT_PORT",
-    "MAX_AGENT_REQUEST_BYTES",
     "TITLE_REGION_HEIGHT",
     "WECHAT_GUI_HEALTH_PATH",
     "WECHAT_GUI_INVOKE_PATH",
@@ -617,8 +616,6 @@ class StepSpec:
 DEFAULT_AGENT_HOST = "127.0.0.1"
 #: agent 监听端口（compose 仅映射到宿主回环）。
 DEFAULT_AGENT_PORT = 8090
-#: 单次 agent 请求体上限（字节；协议消息很小，超限即视为客户端异常）。
-MAX_AGENT_REQUEST_BYTES = 1_048_576
 #: 标题栏截图区域高度（像素；1280x800 布局顶部标题条）。
 TITLE_REGION_HEIGHT = 140
 

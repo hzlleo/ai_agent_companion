@@ -66,7 +66,8 @@ agent 与同树 uinputd / 门脚本一致，全异步实现：``asyncio.start_se
 ``Authorization: Bearer <token>``（token 经文件挂载；比较前转 UTF-8 字节，
 非 ASCII 不抛错）。工具级失败恒 HTTP 200 携带
 ``{"ok":false,"result":{},"error":"...","latency_ms":N}``；401（鉴权失败）/
-404（路径未知）/ 413（请求体超过 1 MiB）/ 422（请求形态非法，含深层嵌套
+404（路径未知）/ 413（请求体超过上限——env ``WECHAT_GUI_MAX_AGENT_REQUEST_BYTES``，
+缺省 1 MiB）/ 422（请求形态非法，含深层嵌套
 JSON 的 ``RecursionError``）属传输层失败；handler 顶层未预期异常回受控 500
 JSON。``/invoke`` 的工具执行由一把进程内 ``asyncio.Lock`` 串行化（单窗口
 键序不交错），``/health`` 不占锁。

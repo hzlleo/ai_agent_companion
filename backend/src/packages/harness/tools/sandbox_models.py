@@ -247,7 +247,7 @@ def build_http_fetch_spec() -> ToolSpecModel:
     """
     return ToolSpecModel(
         name=HTTP_FETCH_TOOL_NAME,
-        description="抓取 HTTP/HTTPS 页面文本（经隔离沙盒执行；域名允许清单管制；正文按字节截断 8KB）。",
+        description="抓取 HTTP/HTTPS 页面文本（经隔离沙盒执行；域名允许清单管制；正文按字节截断 8KB，沙盒侧 TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES，缺省 8192）。",
         args_schema=_HTTP_FETCH_SCHEMA,
         args_model=HttpFetchArgsModel,
     )

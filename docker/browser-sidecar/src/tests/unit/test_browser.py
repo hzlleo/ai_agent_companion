@@ -630,6 +630,48 @@ class TestBrowserSession:
         assert context.closed is True
 
 
+class TestEnvTabCap:
+    async def test_max_tabs_default_env_and_explicit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """不传参未设时 4；设 2 时 2；显式传 3 压过环境变量。"""
+        monkeypatch.delenv("BROWSER_SIDECAR_MAX_TABS", raising=False)
+        context = FakeContext()
+        session = BrowserSession(context, profile="p", clock=lambda: 0.0)
+        assert session._max_tabs == 4
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_TABS", "2")
+        session = BrowserSession(context, profile="p", clock=lambda: 0.0)
+        assert session._max_tabs == 2
+        session = BrowserSession(context, profile="p", clock=lambda: 0.0, max_tabs=3)
+        assert session._max_tabs == 3
+
+    async def test_env_cap_bounds_open_page_and_popup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """帽 2：第三页受控拒绝；第三个弹出页即关。"""
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_TABS", "2")
+        context = FakeContext(pages=[FakePage(), FakePage()])
+        session = BrowserSession(context, profile="p", clock=lambda: 0.0)
+        with pytest.raises(BrowserSidecarError, match="上限"):
+            await session.open_page()
+        popup_pages = [FakePlaywrightPage() for _ in range(3)]
+        raw = FakePlaywrightContext(pages=popup_pages)
+        PlaywrightContext(raw, allowlist_provider=lambda: [])
+        _, handler = raw.page_handlers[0]
+        handler(popup_pages[2])
+        await asyncio.sleep(0)
+        assert popup_pages[2].closed is True
+
+    async def test_invalid_max_tabs_rejected(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """非数值 / 0 / 负数：RuntimeError 点名环境变量。"""
+        for raw in ("abc", "0", "-1"):
+            monkeypatch.setenv("BROWSER_SIDECAR_MAX_TABS", raw)
+            with pytest.raises(RuntimeError, match="BROWSER_SIDECAR_MAX_TABS"):
+                BrowserSession(FakeContext(), profile="p", clock=lambda: 0.0)
+
+
 # ---------------------------------------------------------------------------
 # BrowserManager
 # ---------------------------------------------------------------------------
@@ -881,6 +923,34 @@ class TestScreenshot:
         assert response.ok is False
         assert "截图体积超上限" in (response.error or "")
 
+    async def test_env_size_caps_apply_to_clip(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """帽 100 × 200：整页截图裁为 (100, 200) 且结果携带两个数。"""
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH", "100")
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT", "200")
+        page = FakePage(content_size=(5000, 9000))
+        context = FakeContext(pages=[page])
+        runtime = _build_runtime(context)
+        response = await _invoke(runtime, "screenshot", {"full_page": True})
+        assert response.ok is True
+        assert response.result["width"] == 100
+        assert response.result["height"] == 200
+        assert page.screenshot_clips == [(100, 200)]
+
+    async def test_env_bytes_cap_rejects_oversize(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """字节帽 1000：1001 字节截图受控失败且消息带 1000。"""
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES", "1000")
+        page = FakePage(image=b"x" * 1001)
+        context = FakeContext(pages=[page])
+        runtime = _build_runtime(context)
+        response = await _invoke(runtime, "screenshot", {})
+        assert response.ok is False
+        assert "截图体积超上限" in (response.error or "")
+        assert "1000" in (response.error or "")
+
 
 class TestClickFillTabs:
     async def test_click_success(self) -> None:
@@ -1039,6 +1109,37 @@ class TestEnvReaders:
         monkeypatch.setenv("BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS", "300")
         with pytest.raises(RuntimeError, match="范围"):
             browser_module._nav_timeout_ms_from_env()
+
+    async def test_screenshot_caps_default_and_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """三个截图帽：缺省 1920 / 4096 / 6MiB；覆写 200 / 300 / 1000 生效。"""
+        monkeypatch.delenv("BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH", raising=False)
+        monkeypatch.delenv("BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT", raising=False)
+        monkeypatch.delenv("BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES", raising=False)
+        assert browser_module._max_screenshot_width_from_env() == 1920
+        assert browser_module._max_screenshot_height_from_env() == 4096
+        assert browser_module._max_screenshot_bytes_from_env() == 6 * 1024 * 1024
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH", "200")
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT", "300")
+        monkeypatch.setenv("BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES", "1000")
+        assert browser_module._max_screenshot_width_from_env() == 200
+        assert browser_module._max_screenshot_height_from_env() == 300
+        assert browser_module._max_screenshot_bytes_from_env() == 1000
+
+    async def test_screenshot_caps_invalid_values(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """三个截图帽各自非法值：RuntimeError 点名对应环境变量。"""
+        for key, reader in (
+            ("BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH", browser_module._max_screenshot_width_from_env),
+            ("BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT", browser_module._max_screenshot_height_from_env),
+            ("BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES", browser_module._max_screenshot_bytes_from_env),
+        ):
+            for raw in ("abc", "0", "-1"):
+                monkeypatch.setenv(key, raw)
+                with pytest.raises(RuntimeError, match=key):
+                    reader()
 
     async def test_profile_and_dir_from_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """profile / profiles 目录 env：缺省 default / profiles；覆写生效。"""

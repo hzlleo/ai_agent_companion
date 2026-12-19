@@ -8,7 +8,8 @@
         ↓ ToolSandboxClient.invoke（POST /invoke——Bearer 鉴权；**恒不抛**）
         ↓ 沙盒 ASGI 端点（docker/tool-sandbox-agent 树——token 恒时比较）
         ↓ 沙盒侧运行时（寻址 → 参数校验 → 执行器 → 计时；恒不抛）
-        ↓ 工具执行器（如 http_fetch——域名允许清单 + 8KB 截断）
+        ↓ 工具执行器（如 http_fetch——域名允许清单 + 8KB 截断，沙盒侧
+          env TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES，缺省 8192）
 
 设计决策：
 

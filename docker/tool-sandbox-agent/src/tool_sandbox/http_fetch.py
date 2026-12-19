@@ -16,8 +16,9 @@
        保留段）无论是否在允许清单均拒绝；域名在请求前 DNS 解析，全部
        解析地址均须公网（任一私网即拒，fail-closed——与 browser-sidecar
        导航策略同语义）；
-    4. **协议面**：仅 http/https；正文按字节截断 8192（8KB），解码
-       ``errors="replace"``（字符集取响应头，回退 utf-8——解码恒不抛）；
+    4. **协议面**：仅 http/https；正文按字节截断 8KB（env
+        ``TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES`` 覆写，缺省 8192），解码
+        ``errors="replace"``（字符集取响应头，回退 utf-8——解码恒不抛）；
     5. **不走系统代理**：opener 显式 ``ProxyHandler({})`` 禁用环境代理
        （部署机 ``http_proxy`` 等残留不得改道出站——与 bili_tools 同
        锁定决策：允许清单校验的是目标主机，出站路径须点对点直连）；
@@ -71,8 +72,11 @@ HTTP_FETCH_TOOL_NAME: str = "http_fetch"
 #: 域名允许清单环境变量（容器内注入；空 = 工具禁用）。
 _ALLOWLIST_ENV: str = "SANDBOX_HTTP_ALLOWLIST"
 
-#: 响应正文截断上限（字节）。
-_MAX_BODY_BYTES: int = 8192
+#: 响应正文截断上限环境变量（每次调用现读——部署语义同允许清单）。
+_MAX_BODY_BYTES_ENV: str = "TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES"
+
+#: 缺省响应正文截断上限（字节）。
+_DEFAULT_MAX_BODY_BYTES: int = 8192
 
 #: 允许的 URL 协议面。
 _ALLOWED_SCHEMES: tuple[str, ...] = ("http", "https")
@@ -353,7 +357,8 @@ def default_fetch(
     """stdlib urllib 同步抓取（线程池下沉由执行器 ``to_thread`` 承担）。
 
     全部失败路径归一 :class:`SandboxToolError`（受控文案）；成功返回
-    结果 dict（正文按字节截断 8KB + 字符集解码 ``errors="replace"``）。
+    结果 dict（正文按字节截断 8KB——env ``TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES``
+    覆写，缺省 8192 + 字符集解码 ``errors="replace"``）。
     出站不走系统代理：opener 携带 ``ProxyHandler({})`` 显式禁用环境
     代理（``build_opener`` 缺省会拾取 ``http_proxy`` 等 env——与
     bili_tools 同锁定决策，允许清单的信任模型按点对点直连解释）。
@@ -386,10 +391,11 @@ def default_fetch(
             final_url = response.geturl()
             final_host = validate_fetch_url(final_url, allowlist)
             ensure_host_resolves_public(final_host, resolver)
-            raw = response.read(_MAX_BODY_BYTES + 1)
-            truncated = len(raw) > _MAX_BODY_BYTES
+            max_body_bytes = _max_body_bytes_from_env()
+            raw = response.read(max_body_bytes + 1)
+            truncated = len(raw) > max_body_bytes
             if truncated:
-                raw = raw[:_MAX_BODY_BYTES]
+                raw = raw[:max_body_bytes]
             charset = response.headers.get_content_charset() or "utf-8"
             try:
                 body = raw.decode(charset, errors="replace")
@@ -427,6 +433,25 @@ def _allowlist_from_env() -> list[str]:
     return parse_allowlist(os.environ.get(_ALLOWLIST_ENV, ""))
 
 
+def _max_body_bytes_from_env() -> int:
+    """从环境变量读取响应正文截断上限（字节；每次调用现读）。
+
+    Returns:
+        上限字节数（变量缺失 = 缺省 8192）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——中文指引点名环境变量）。
+    """
+    raw = os.environ.get(_MAX_BODY_BYTES_ENV, str(_DEFAULT_MAX_BODY_BYTES))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{_MAX_BODY_BYTES_ENV} 必须是正整数（字节）") from exc
+    if value < 1:
+        raise RuntimeError(f"{_MAX_BODY_BYTES_ENV} 必须是正整数（字节）")
+    return value
+
+
 def build_http_fetch_tool(
     *,
     allowlist_provider: Callable[[], list[str]] | None = None,
@@ -457,7 +482,7 @@ def build_http_fetch_tool(
 
     spec = SandboxToolSpec(
         name=HTTP_FETCH_TOOL_NAME,
-        description="抓取 HTTP/HTTPS 页面文本（域名允许清单管制；正文按字节截断 8KB）。",
+        description="抓取 HTTP/HTTPS 页面文本（域名允许清单管制；正文按字节截断 8KB——env TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES 覆写，缺省 8192）。",
         args_model=HttpFetchArgsModel,
     )
     return spec, _execute

@@ -368,16 +368,113 @@ async def test_resolve_agent_token_env_and_file(tmp_path: Path) -> None:
     assert resolve_agent_token(token_file=tmp_path / "absent", environ={}) == ""
 
 
+async def test_resolve_caps_default_and_mapping_override() -> None:
+    """两个上限解析：缺省值；注入映射覆写生效。"""
+    assert (
+        agent.resolve_max_agent_request_bytes(environ={})
+        == agent.DEFAULT_MAX_AGENT_REQUEST_BYTES
+    )
+    assert (
+        agent.resolve_max_http_header_bytes(environ={})
+        == agent.DEFAULT_MAX_HTTP_HEADER_BYTES
+    )
+    assert (
+        agent.resolve_max_agent_request_bytes(
+            environ={agent.MAX_AGENT_REQUEST_BYTES_ENV: "100"}
+        )
+        == 100
+    )
+    assert (
+        agent.resolve_max_http_header_bytes(
+            environ={agent.MAX_HTTP_HEADER_BYTES_ENV: "200"}
+        )
+        == 200
+    )
+
+
+async def test_resolve_caps_invalid_values_rejected() -> None:
+    """非数值 / 0 / 负数：RuntimeError 点名对应环境变量。"""
+    for key, resolver in (
+        (agent.MAX_AGENT_REQUEST_BYTES_ENV, agent.resolve_max_agent_request_bytes),
+        (agent.MAX_HTTP_HEADER_BYTES_ENV, agent.resolve_max_http_header_bytes),
+    ):
+        for raw in ("abc", "0", "-1"):
+            with pytest.raises(RuntimeError, match=key):
+                resolver(environ={key: raw})
+
+
+async def test_env_header_cap_rejects_oversized_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """环境变量头帽 200：201 字节请求头得 413（服务启动期解析生效）。"""
+    monkeypatch.setenv("WECHAT_GUI_MAX_HTTP_HEADER_BYTES", "200")
+    runtime = _runtime(FakeControl(), FakeScreenshots(), FakeClipboard())
+    raw = (
+        b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: "
+        + b"a" * 155
+        + b"\r\n\r\n"
+    )
+    assert len(raw) - len(b"\r\n\r\n") == 201
+    async with _serve(runtime) as port:
+        status, payload, _ = await _raw_request(port, raw)
+    assert status == 413
+    assert payload["detail"] == "请求头超过大小上限"
+
+
+async def test_env_body_cap_rejects_and_explicit_param_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """环境变量请求体帽 100：Content-Length 101 得 413 且请求体不被读取；显式参数压过环境变量。"""
+    monkeypatch.setenv("WECHAT_GUI_MAX_AGENT_REQUEST_BYTES", "100")
+    runtime = _runtime(FakeControl(), FakeScreenshots(), FakeClipboard())
+    async with _serve(runtime) as port:
+        status, payload, _ = await _request(
+            port,
+            method="POST",
+            path="/invoke",
+            token="secret",
+            content_length=101,
+        )
+        assert status == 413
+        assert "上限" in payload["detail"]
+    server = await agent.start_server(
+        runtime,
+        "secret",
+        port=0,
+        max_agent_request_bytes=50,
+        max_http_header_bytes=agent.DEFAULT_MAX_HTTP_HEADER_BYTES,
+    )
+    sockets = server.sockets or ()
+    port = sockets[0].getsockname()[1]
+    try:
+        status, payload, _ = await _request(
+            port,
+            method="POST",
+            path="/invoke",
+            token="secret",
+            body=b"x" * 60,
+        )
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert status == 413
+    assert "上限" in payload["detail"]
+
+
 async def test_parse_http_request_matrix() -> None:
     """HTTP 解析纯函数：合法报文 + 413 / 422 边界。"""
+    caps = {
+        "max_agent_request_bytes": agent.DEFAULT_MAX_AGENT_REQUEST_BYTES,
+        "max_http_header_bytes": agent.DEFAULT_MAX_HTTP_HEADER_BYTES,
+    }
     parsed = parse_http_request(
-        b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", **caps
     )
     assert parsed == ParsedHttpRequest(
         method="GET", target="/health", headers={"host": "127.0.0.1"}, body=b""
     )
     parsed = parse_http_request(
-        b"POST /invoke HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"
+        b"POST /invoke HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", **caps
     )
     assert parsed.method == "POST" and parsed.body == b"{}"
     cases = [
@@ -394,25 +491,25 @@ async def test_parse_http_request_matrix() -> None:
     ]
     for raw in cases:
         with pytest.raises(agent.HttpRequestError) as error:
-            parse_http_request(raw)
+            parse_http_request(raw, **caps)
         assert error.value.status == 422, raw
     oversized = (
         b"POST /invoke HTTP/1.1\r\nContent-Length: "
-        + str(wire_models.MAX_AGENT_REQUEST_BYTES + 1).encode()
+        + str(agent.DEFAULT_MAX_AGENT_REQUEST_BYTES + 1).encode()
         + b"\r\n\r\n"
     )
     with pytest.raises(agent.HttpRequestError) as error:
-        parse_http_request(oversized)
+        parse_http_request(oversized, **caps)
     assert error.value.status == 413
     huge_digits = (
         b"POST /invoke HTTP/1.1\r\nContent-Length: " + b"9" * 5_000 + b"\r\n\r\n"
     )
     with pytest.raises(agent.HttpRequestError) as error:
-        parse_http_request(huge_digits)
+        parse_http_request(huge_digits, **caps)
     assert error.value.status == 413
     huge_head = b"GET /health HTTP/1.1\r\nX-Pad: " + b"a" * 70_000 + b"\r\n\r\n"
     with pytest.raises(agent.HttpRequestError) as error:
-        parse_http_request(huge_head)
+        parse_http_request(huge_head, **caps)
     assert error.value.status == 413
 
 
@@ -490,7 +587,7 @@ async def test_oversized_body_is_413_before_read() -> None:
             method="POST",
             path="/invoke",
             token="secret",
-            content_length=wire_models.MAX_AGENT_REQUEST_BYTES + 1,
+            content_length=agent.DEFAULT_MAX_AGENT_REQUEST_BYTES + 1,
         )
         assert status == 413
         assert "上限" in payload["detail"]

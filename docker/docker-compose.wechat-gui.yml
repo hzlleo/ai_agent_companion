@@ -51,6 +51,10 @@ services:
       WECHAT_GUI_AGENT_TOKEN_FILE: /run/secrets/wechat_gui_agent_token
       WECHAT_GUI_AGENT_PORT: "8090"
       WECHAT_GUI_DISPLAY: ":99"
+      # agent 请求体上限（字节；缺省 1048576，超限 413 且不读请求体）。
+      WECHAT_GUI_MAX_AGENT_REQUEST_BYTES: ${WECHAT_GUI_MAX_AGENT_REQUEST_BYTES:-1048576}
+      # agent HTTP 请求头读取上限（字节；缺省 65536，超限 413）。
+      WECHAT_GUI_MAX_HTTP_HEADER_BYTES: ${WECHAT_GUI_MAX_HTTP_HEADER_BYTES:-65536}
     secrets:
       - wechat_gui_vnc_password
       - wechat_gui_agent_token

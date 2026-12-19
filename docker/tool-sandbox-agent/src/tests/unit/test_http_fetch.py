@@ -398,6 +398,36 @@ class TestDefaultFetch:
         assert result["body"] == "ok"
 
 
+class TestMaxBodyBytesFromEnv:
+    async def test_default_and_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """缺省 8192；环境变量覆写生效。"""
+        monkeypatch.delenv("TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES", raising=False)
+        assert http_fetch_module._max_body_bytes_from_env() == 8192
+        monkeypatch.setenv("TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES", "100")
+        assert http_fetch_module._max_body_bytes_from_env() == 100
+
+    async def test_fetch_applies_env_cap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """帽 100：150 字节正文截为 100 并带标记；恰好 100 不截。"""
+        monkeypatch.setenv("TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES", "100")
+        opener = _FakeOpener(response=_FakeResponse(body=b"a" * 150))
+        _patch_opener(monkeypatch, opener)
+        result = default_fetch("http://allowed.example/big", 10, ["allowed.example"])
+        assert result["truncated"] is True
+        assert result["body"] == "a" * 100
+        opener = _FakeOpener(response=_FakeResponse(body=b"b" * 100))
+        _patch_opener(monkeypatch, opener)
+        result = default_fetch("http://allowed.example/edge", 10, ["allowed.example"])
+        assert result["truncated"] is False
+        assert result["body"] == "b" * 100
+
+    async def test_invalid_values_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """非数值 / 0 / 负数：RuntimeError 点名环境变量。"""
+        for raw in ("abc", "0", "-1"):
+            monkeypatch.setenv("TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES", raw)
+            with pytest.raises(RuntimeError, match="TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES"):
+                http_fetch_module._max_body_bytes_from_env()
+
+
 class TestRedirectHandler:
     async def test_redirect_to_disallowed_host_rejected(self) -> None:
         """重定向跳出清单：抛受控失败（不发起跳转请求）。"""
