@@ -26,6 +26,7 @@ from packages.harness.channels.channel_models import (
 )
 from packages.harness.channels.channel_service import ChannelRouter, ChatServiceFactory
 from packages.harness.chat.service import ChatService
+from packages.harness.config.models import ReminderSettings
 from packages.harness.database.engine import db_engine_holder
 from packages.harness.database.session import session_scope
 from packages.harness.llm.gateway import LlmGateway
@@ -37,7 +38,7 @@ from packages.harness.reminders.models import (
     ReminderRecordDTO,
     ReminderStatus,
 )
-from packages.harness.reminders.service import DELIVERY_FAILURE_LIMIT, ReminderService
+from packages.harness.reminders.service import ReminderService
 
 #: 注入时钟读数（epoch 毫秒——测试确定性轴）。
 NOW_MS = 1_000
@@ -222,12 +223,13 @@ async def test_scan_job_send_failure_reaches_failed_state(db_session: AsyncSessi
         clock=lambda: NOW_MS,
     )
 
-    for _ in range(DELIVERY_FAILURE_LIMIT):
+    limit = ReminderSettings().delivery_failure_limit
+    for _ in range(limit):
         await job()
 
     record = await _fetch(db_session, persona_id, reminder_id)
     assert record.status is ReminderStatus.FAILED
-    assert record.delivery_attempts == DELIVERY_FAILURE_LIMIT
+    assert record.delivery_attempts == limit
     assert record.last_error is not None
     assert "平台发送失败" in record.last_error
 

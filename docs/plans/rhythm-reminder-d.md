@@ -59,7 +59,7 @@ Eight numbers that govern how the companion paces itself are code constants: how
 
 ## 3. Whitelist
 
-**Source.** `backend/src/packages/harness/config/models.py`; `config/settings.py`; `config/wizard_generators.py`; `reminders/service.py`; `reminders/job.py`; `intent/service.py`; `intent/intent_models.py`; `rhythm/core.py`; `rhythm/rhythm_models.py`; `chat/flow_models.py`; `chat/flow_gate.py`; `channels/channel_service.py`; `backend/src/app/main.py`; `backend/src/conftest.py`; `scripts/generate_examples_env.py`.
+**Source.** `backend/src/packages/harness/config/models.py`; `config/settings.py`; `config/wizard_generators.py`; `reminders/service.py`; `reminders/job.py`; `reminders/models.py` (its one docstring line that named the old constant); `intent/service.py`; `intent/intent_models.py`; `rhythm/core.py`; `rhythm/rhythm_models.py`; `chat/flow_models.py`; `chat/flow_gate.py`; `channels/channel_service.py`; `backend/src/app/main.py`; `backend/src/conftest.py`; `scripts/generate_examples_env.py`.
 
 **Generated, never hand-edited.** `backend/.env.example`; the generated table of `docs/backend/config.md`.
 

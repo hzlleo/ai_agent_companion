@@ -19,8 +19,6 @@ from packages.harness.chat.flow_gate import (
     rhythm_state_from_gate,
 )
 from packages.harness.chat.flow_models import (
-    FLOW_ARRIVAL_HISTORY_LIMIT,
-    FLOW_BUFFERED_TEXT_LIMIT,
     FlowChatStateModel,
     FlowGateInputModel,
     FlowGateSettings,
@@ -34,6 +32,8 @@ from packages.harness.persona.relationship_models import (
 )
 
 _BASE_MS = 1_700_000_000_000
+
+_DEFAULT_FLOW_LIMITS = FlowGateSettings()
 
 
 def _settings(**overrides: object) -> FlowGateSettings:
@@ -280,20 +280,57 @@ async def test_merge_keeps_newest_messages_and_reports_drops() -> None:
 
 
 async def test_record_inbound_caps_history_and_buffer() -> None:
-    """入站记录：到达历史与缓冲均按内部上限保留最近条目。"""
+    """入站记录：到达历史与缓冲均按门控配置上限保留最近条目。"""
+    flow = FlowGateSettings()
     state = FlowChatStateModel()
-    for index in range(FLOW_BUFFERED_TEXT_LIMIT + 5):
-        state = record_inbound(state, f"m{index}", _BASE_MS + index)
-    assert len(state.recent_arrival_ms) == FLOW_ARRIVAL_HISTORY_LIMIT
-    assert len(state.buffered_texts) == FLOW_BUFFERED_TEXT_LIMIT
-    assert state.buffered_texts[-1] == f"m{FLOW_BUFFERED_TEXT_LIMIT + 4}"
-    assert state.backlog_count == FLOW_BUFFERED_TEXT_LIMIT + 5
+    for index in range(flow.buffered_text_limit + 5):
+        state = record_inbound(
+            state,
+            f"m{index}",
+            _BASE_MS + index,
+            arrival_history_limit=flow.arrival_history_limit,
+            buffered_text_limit=flow.buffered_text_limit,
+        )
+    assert len(state.recent_arrival_ms) == flow.arrival_history_limit
+    assert len(state.buffered_texts) == flow.buffered_text_limit
+    assert state.buffered_texts[-1] == f"m{flow.buffered_text_limit + 4}"
+    assert state.backlog_count == flow.buffered_text_limit + 5
+
+
+async def test_record_inbound_keeps_the_settings_limits() -> None:
+    """入站记录按调用方给定的配置上限裁剪（到达 5 条 / 缓冲 7 条）。"""
+    state = FlowChatStateModel()
+    for index in range(12):
+        state = record_inbound(
+            state,
+            f"m{index}",
+            _BASE_MS + index,
+            arrival_history_limit=5,
+            buffered_text_limit=7,
+        )
+    assert len(state.recent_arrival_ms) == 5
+    assert len(state.buffered_texts) == 7
+    assert state.buffered_texts[-1] == "m11"
+    assert state.backlog_count == 12
 
 
 async def test_record_inbound_without_user_text_keeps_arrival_only() -> None:
     """仅附件入站（has_user_text=False）：只记录到达时刻，不计未读、不追加缓冲。"""
-    state = record_inbound(FlowChatStateModel(), "旧文本", _BASE_MS)
-    state = record_inbound(state, "", _BASE_MS + 10, has_user_text=False)
+    state = record_inbound(
+        FlowChatStateModel(),
+        "旧文本",
+        _BASE_MS,
+        arrival_history_limit=_DEFAULT_FLOW_LIMITS.arrival_history_limit,
+        buffered_text_limit=_DEFAULT_FLOW_LIMITS.buffered_text_limit,
+    )
+    state = record_inbound(
+        state,
+        "",
+        _BASE_MS + 10,
+        has_user_text=False,
+        arrival_history_limit=_DEFAULT_FLOW_LIMITS.arrival_history_limit,
+        buffered_text_limit=_DEFAULT_FLOW_LIMITS.buffered_text_limit,
+    )
     assert state.buffered_texts == ["旧文本"]
     assert state.backlog_count == 1
     assert state.recent_arrival_ms == [_BASE_MS, _BASE_MS + 10]
@@ -303,10 +340,29 @@ async def test_record_inbound_counts_only_user_text_backlog() -> None:
     """积压只统计用户文本入站：纯媒体序列后接文本，积压为文本条数。"""
     state = FlowChatStateModel()
     for index in range(3):
-        state = record_inbound(state, "[图片]", _BASE_MS + index, has_user_text=False)
+        state = record_inbound(
+            state,
+            "[图片]",
+            _BASE_MS + index,
+            has_user_text=False,
+            arrival_history_limit=_DEFAULT_FLOW_LIMITS.arrival_history_limit,
+            buffered_text_limit=_DEFAULT_FLOW_LIMITS.buffered_text_limit,
+        )
     assert state.backlog_count == 0
-    state = record_inbound(state, "第一句", _BASE_MS + 10)
-    state = record_inbound(state, "第二句", _BASE_MS + 20)
+    state = record_inbound(
+        state,
+        "第一句",
+        _BASE_MS + 10,
+        arrival_history_limit=_DEFAULT_FLOW_LIMITS.arrival_history_limit,
+        buffered_text_limit=_DEFAULT_FLOW_LIMITS.buffered_text_limit,
+    )
+    state = record_inbound(
+        state,
+        "第二句",
+        _BASE_MS + 20,
+        arrival_history_limit=_DEFAULT_FLOW_LIMITS.arrival_history_limit,
+        buffered_text_limit=_DEFAULT_FLOW_LIMITS.buffered_text_limit,
+    )
     assert state.backlog_count == 2
     assert state.buffered_texts == ["第一句", "第二句"]
     assert len(state.recent_arrival_ms) == 5
@@ -314,7 +370,13 @@ async def test_record_inbound_counts_only_user_text_backlog() -> None:
 
 async def test_pending_and_backlog_state_transitions() -> None:
     """排程标记 / 清除与积压清空的状态迁移保持显式。"""
-    state = record_inbound(FlowChatStateModel(), "你好", _BASE_MS)
+    state = record_inbound(
+        FlowChatStateModel(),
+        "你好",
+        _BASE_MS,
+        arrival_history_limit=_DEFAULT_FLOW_LIMITS.arrival_history_limit,
+        buffered_text_limit=_DEFAULT_FLOW_LIMITS.buffered_text_limit,
+    )
     pending = mark_pending(state, due_ms=_BASE_MS + 2000)
     assert pending.pending is True
     assert pending.pending_due_ms == _BASE_MS + 2000

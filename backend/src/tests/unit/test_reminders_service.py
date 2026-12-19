@@ -14,6 +14,9 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import packages.harness.reminders.orm as reminders_orm  # noqa: F401  模型注册副作用导入（共享建表）
+from packages.harness.config import models as config_models
+from packages.harness.config.models import ReminderSettings
+from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.persona.service import bind_persona_context
 from packages.harness.reminders.models import (
@@ -23,11 +26,7 @@ from packages.harness.reminders.models import (
     ReminderSource,
     ReminderStatus,
 )
-from packages.harness.reminders.service import (
-    DELIVERY_FAILURE_LIMIT,
-    SCAN_BATCH_LIMIT,
-    ReminderService,
-)
+from packages.harness.reminders.service import ReminderService
 
 #: 测试用双人格上下文轴（PersonaMixin 无外键——任意字符串 ID 即隔离轴）。
 PERSONA_A = "rem-alpha"
@@ -168,7 +167,7 @@ async def test_scan_batch_cap_and_persona_isolation(db_session: AsyncSession) ->
     assert capped.scanned == 2
     assert isolated.scanned == 1
     assert isolated.due[0].title == "b"
-    assert SCAN_BATCH_LIMIT >= 2
+    assert ReminderSettings().scan_batch_limit >= 2
 
 
 async def test_mark_delivered_sets_terminal_state(db_session: AsyncSession) -> None:
@@ -195,18 +194,64 @@ async def test_mark_delivered_missing_not_found(db_session: AsyncSession) -> Non
 
 async def test_mark_failed_counts_up_to_limit(db_session: AsyncSession) -> None:
     """投递失败：attempts 递增；达上限转 failed（仍 pending 期可重试）。"""
+    limit = ReminderSettings().delivery_failure_limit
     async with bind_persona_context(PERSONA_A):
         record = await reminder_service.create(db_session, _create_model(due_at_ms=1))
         states: list[ReminderStatus] = []
-        for attempt in range(1, DELIVERY_FAILURE_LIMIT + 1):
+        for attempt in range(1, limit + 1):
             failed = await reminder_service.mark_failed(
                 db_session, record.id, error=f"第 {attempt} 次失败"
             )
             states.append(failed.status)
             assert failed.delivery_attempts == attempt
-    assert states[:-1] == [ReminderStatus.PENDING] * (DELIVERY_FAILURE_LIMIT - 1)
+    assert states[:-1] == [ReminderStatus.PENDING] * (limit - 1)
     assert states[-1] is ReminderStatus.FAILED
-    assert failed.last_error == f"第 {DELIVERY_FAILURE_LIMIT} 次失败"
+    assert failed.last_error == f"第 {limit} 次失败"
+
+
+async def test_mark_failed_retires_at_the_settings_limit(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """失败上限读配置分节：REMINDER_DELIVERY_FAILURE_LIMIT=5 → 四次 pending、第五次转 failed。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(reminders=ReminderSettings(delivery_failure_limit=5)),
+        raising=False,
+    )
+    async with bind_persona_context(PERSONA_A):
+        record = await reminder_service.create(db_session, _create_model(due_at_ms=1))
+        states: list[ReminderStatus] = []
+        for attempt in range(1, 6):
+            failed = await reminder_service.mark_failed(
+                db_session, record.id, error=f"第 {attempt} 次失败"
+            )
+            states.append(failed.status)
+    assert states[:4] == [ReminderStatus.PENDING] * 4
+    assert states[4] is ReminderStatus.FAILED
+    assert failed.delivery_attempts == 5
+
+
+async def test_the_scan_returns_at_most_the_settings_cap(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """扫描批量帽读配置分节：REMINDER_SCAN_BATCH_LIMIT=3 → 五条到期只回三条；limit=2 收窄为两条。"""
+    monkeypatch.setattr(
+        config_models,
+        "settings",
+        build_isolated_settings(reminders=ReminderSettings(scan_batch_limit=3)),
+        raising=False,
+    )
+    async with bind_persona_context(PERSONA_A):
+        for index in range(5):
+            await reminder_service.create(
+                db_session, _create_model(title=f"帽{index}", due_at_ms=1)
+            )
+        capped = await reminder_service.scan_due_reminders(db_session, now_ms=10)
+        narrowed = await reminder_service.scan_due_reminders(db_session, now_ms=10, limit=2)
+    assert capped.scanned == 3
+    assert len(capped.due) == 3
+    assert narrowed.scanned == 2
 
 
 async def test_mark_failed_truncates_long_error(db_session: AsyncSession) -> None:

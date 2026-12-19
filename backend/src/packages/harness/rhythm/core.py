@@ -17,7 +17,7 @@ service 薄门面与未来的心流层 / GUI 消费。
     is_sleeping(now, eff)            睡眠窗口判定（含 bedtime、不含 wake；
                                      窗口可跨午夜；bedtime == wake = 空窗口恒醒）
     reply_delay_ms(now, eff, rng)    拟人延迟采样（log-uniform + 快答尾）
-    typing_duration_ms(len, eff)     打字模拟（base + 每字符速度，封顶 8s）
+    typing_duration_ms(len, eff)     打字模拟（base + 每字符速度，封顶配置帽）
     next_active_window_start(now, eff)  下一个醒来时刻（严格晚于 now）
     resolve_effective(settings, override)  生效值解析（覆写合并 + 延迟缩放）
 """
@@ -27,7 +27,6 @@ from __future__ import annotations
 import math
 import random
 from datetime import datetime, timedelta
-from typing import Final
 
 from packages.harness.rhythm.rhythm_models import (
     EffectiveRhythm,
@@ -37,16 +36,12 @@ from packages.harness.rhythm.rhythm_models import (
 )
 
 __all__ = [
-    "TYPING_DURATION_CAP_MS",
     "is_sleeping",
     "reply_delay_ms",
     "typing_duration_ms",
     "next_active_window_start",
     "resolve_effective",
 ]
-
-#: 打字模拟耗时封顶毫秒（锁定 8s——超长文本不无限累计；拟人打字上限）。
-TYPING_DURATION_CAP_MS: Final[int] = 8000
 
 
 def _local_minute_of_day(now_ms: int) -> int:
@@ -160,21 +155,22 @@ def _log_uniform_int(rng: random.Random, low: int, high: int) -> int:
 
 
 def typing_duration_ms(text_len: int, effective: EffectiveRhythm) -> TypingSimulation:
-    """打字模拟耗时（base + 每字符速度累计，封顶 8s）。
+    """打字模拟耗时（base + 每字符速度累计，封顶于生效配置帽）。
 
     Args:
         text_len: 文本长度（字符数——负数按 0 夹逼）。
-        effective: 生效节律（typing_base_ms / typing_speed_ms_per_char
-            消费面）。
+        effective: 生效节律（typing_base_ms / typing_speed_ms_per_char /
+            typing_duration_cap_ms 消费面）。
 
     Returns:
         :class:`~packages.harness.rhythm.rhythm_models.TypingSimulation`
-        （duration_ms 封顶 :data:`TYPING_DURATION_CAP_MS`；chars 为
-        夹逼后的长度观测值）。
+        （duration_ms 封顶 ``effective.typing_duration_cap_ms``——
+        ``RHYTHM_TYPING_DURATION_CAP_MS`` 配置；chars 为夹逼后的长度
+        观测值）。
     """
     chars = max(0, text_len)
     raw = effective.typing_base_ms + chars * effective.typing_speed_ms_per_char
-    duration = min(raw, TYPING_DURATION_CAP_MS)
+    duration = min(raw, effective.typing_duration_cap_ms)
     return TypingSimulation(duration_ms=duration, chars=chars)
 
 
@@ -240,6 +236,7 @@ def resolve_effective(
         reply_delay_max_ms=scaled_max,
         typing_speed_ms_per_char=settings.typing_speed_ms_per_char,
         typing_base_ms=settings.typing_base_ms,
+        typing_duration_cap_ms=settings.typing_duration_cap_ms,
         burst_probability=settings.burst_probability,
         delay_scale=scale,
     )

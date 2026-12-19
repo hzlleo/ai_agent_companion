@@ -213,10 +213,7 @@ from packages.harness.persona.service import PersonaService, bind_persona_contex
 from packages.harness.persona.skills import SkillsService
 from packages.harness.persona.trait_library import preload_official_trait_library
 from packages.harness.pools.manager import PoolManager, get_pool_manager, init_pool_manager
-from packages.harness.reminders.job import (
-    REMINDER_SCAN_INTERVAL_SECONDS,
-    build_reminder_scan_job,
-)
+from packages.harness.reminders.job import build_reminder_scan_job
 from packages.harness.reminders.service import ReminderService
 from packages.harness.rhythm.core import resolve_effective
 from packages.harness.rhythm.service import RhythmService
@@ -749,7 +746,11 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
     intent_shortcut: IntentShortcutService | None = None
     if settings.intent.enabled:
         intent_shortcut = IntentShortcutService(
-            rng=rhythm_rng, effective=effective_rhythm, directive_sink=_capture_directive
+            rng=rhythm_rng,
+            effective=effective_rhythm,
+            directive_sink=_capture_directive,
+            shortcut_delay_min_ms=settings.intent.shortcut_delay_min_ms,
+            shortcut_delay_max_ms=settings.intent.shortcut_delay_max_ms,
         )
         logger.info("意图快径已装配（通道路径 ChatService 前钩；INTENT_ENABLED=true）")
     else:
@@ -1450,7 +1451,7 @@ async def _startup_scheduler(app: FastAPI, settings: Settings) -> None:
         app: 待装配的 FastAPI 应用（scheduler / scheduler_task /
             duty_service / duty_registry 上挂 ``app.state``）。
         settings: 生效 Settings（``settings.duty`` / ``settings.dream_schedule``
-            / ``settings.scheduler`` 分节）。
+            / ``settings.scheduler`` / ``settings.reminders`` 分节）。
     """
     app.state.scheduler = None
     app.state.scheduler_task = None
@@ -1556,7 +1557,10 @@ async def _startup_scheduler(app: FastAPI, settings: Settings) -> None:
         )
         scheduler.register_daily("dream", dream_job, daily_at=settings.dream_schedule.daily_at)
     if reminder_delivery_ready:
-        reminder_service = ReminderService()
+        reminder_service = ReminderService(
+            delivery_failure_limit=settings.reminders.delivery_failure_limit,
+            scan_batch_limit=settings.reminders.scan_batch_limit,
+        )
         reminder_job = build_reminder_scan_job(
             reminder_service=reminder_service,
             persona_service=PersonaService(),
@@ -1565,7 +1569,7 @@ async def _startup_scheduler(app: FastAPI, settings: Settings) -> None:
             session_factory=session_scope,
         )
         scheduler.register_interval(
-            "reminders", reminder_job, every_seconds=REMINDER_SCAN_INTERVAL_SECONDS
+            "reminders", reminder_job, every_seconds=settings.reminders.scan_interval_seconds
         )
         app.state.reminder_service = reminder_service
     task = asyncio.create_task(scheduler.run(), name="central-scheduler")

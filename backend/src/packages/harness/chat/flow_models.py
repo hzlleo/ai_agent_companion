@@ -14,14 +14,12 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from packages.harness.persona.relationship_models import RelationshipSummaryModel
 
 __all__ = [
-    "FLOW_ARRIVAL_HISTORY_LIMIT",
-    "FLOW_BUFFERED_TEXT_LIMIT",
     "FlowGateSettings",
     "FlowVerdict",
     "FlowReason",
@@ -31,12 +29,6 @@ __all__ = [
     "FlowGateDecisionModel",
     "MergedBurstModel",
 ]
-
-#: 判定面保留的最近入站时刻条数上限（密度 / 连发窗口计算原料——超出丢弃最老）。
-FLOW_ARRIVAL_HISTORY_LIMIT: int = 32
-
-#: 延迟缓冲保留的待回复文本条数上限（合并阶段再按 ``merge_max_messages`` 裁剪）。
-FLOW_BUFFERED_TEXT_LIMIT: int = 32
 
 
 class FlowGateSettings(BaseSettings):
@@ -62,6 +54,12 @@ class FlowGateSettings(BaseSettings):
         backlog_defer_max_ms: 积压延迟上限毫秒（防止无限推迟）。
         pending_grace_ms: 已排程延迟任务的宽限毫秒（排程时刻超过该宽限
             仍未执行视为任务丢失，后续入站重新排程）。
+        arrival_history_limit: 判定面保留的最近入站时刻条数上限（密度 /
+            连发窗口计算原料——超出丢弃最老；0 会保留整个历史列表而非
+            上限裁剪，拒绝）。
+        buffered_text_limit: 延迟缓冲保留的待回复文本条数上限（合并阶段
+            再按 ``merge_max_messages`` 裁剪——不得低于该值，否则缓冲
+            先于合并把待回复文本丢掉；0 同理拒绝）。
     """
 
     enabled: bool = Field(default=False, description="是否启用心流门控（False = 直通）")
@@ -90,6 +88,16 @@ class FlowGateSettings(BaseSettings):
     pending_grace_ms: int = Field(
         default=60000, ge=0, description="延迟任务丢失判定宽限毫秒"
     )
+    arrival_history_limit: int = Field(
+        default=32,
+        ge=1,
+        description="判定面保留的最近入站时刻条数上限（超出丢弃最老；0 会保留整个历史）",
+    )
+    buffered_text_limit: int = Field(
+        default=32,
+        ge=1,
+        description="延迟缓冲保留的待回复文本条数上限（不得低于 merge_max_messages）",
+    )
 
     model_config = SettingsConfigDict(
         env_prefix="FLOW_",
@@ -97,6 +105,24 @@ class FlowGateSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _validate_buffered_limit_covers_merge(self) -> FlowGateSettings:
+        """校验缓冲上限不低于合并上限（缓冲先于合并裁剪——上限须覆盖）。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: buffered_text_limit < merge_max_messages（装配
+                错误面——缓冲阶段先丢文本会使合并上限失去意义）。
+        """
+        if self.buffered_text_limit < self.merge_max_messages:
+            raise ValueError(
+                f"buffered_text_limit({self.buffered_text_limit}) 不得低于 "
+                f"merge_max_messages({self.merge_max_messages})"
+            )
+        return self
 
 
 class FlowVerdict(StrEnum):
@@ -158,10 +184,10 @@ class FlowChatStateModel(BaseModel):
 
     Attributes:
         recent_arrival_ms: 最近入站时刻列表（时间序——密度 / 连发窗口
-            计算原料；长度受 :data:`FLOW_ARRIVAL_HISTORY_LIMIT` 约束）。
+            计算原料；长度受 ``FLOW_ARRIVAL_HISTORY_LIMIT`` 配置约束）。
         backlog_count: 上次成功回复以来的未读条数（回复成功后清零）。
         buffered_texts: 待回复缓冲文本（延迟 / 合并路径累积；条数受
-            :data:`FLOW_BUFFERED_TEXT_LIMIT` 约束）。
+            ``FLOW_BUFFERED_TEXT_LIMIT`` 配置约束）。
         pending: 是否已有排程中的延迟任务（True 时新入站只入缓冲，不
             重复排程）。
         pending_due_ms: 已排程任务的计划执行时刻（epoch 毫秒；None = 无

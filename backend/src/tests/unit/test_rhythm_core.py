@@ -13,7 +13,6 @@ import random
 from datetime import datetime
 
 from packages.harness.rhythm.core import (
-    TYPING_DURATION_CAP_MS,
     is_sleeping,
     next_active_window_start,
     reply_delay_ms,
@@ -161,9 +160,9 @@ class TestTypingDurationMs:
         assert simulation.chars == 0
 
     async def test_capped_at_limit(self) -> None:
-        """封顶：超长文本耗时恒为 8s 上限（8000ms）。"""
+        """封顶：超长文本耗时恒为配置帽（缺省 8000ms）。"""
         simulation = typing_duration_ms(10000, _effective())
-        assert simulation.duration_ms == TYPING_DURATION_CAP_MS
+        assert simulation.duration_ms == RhythmSettings().typing_duration_cap_ms
         assert simulation.chars == 10000
 
     async def test_negative_len_clamped_to_zero(self) -> None:
@@ -171,6 +170,18 @@ class TestTypingDurationMs:
         simulation = typing_duration_ms(-5, _effective())
         assert simulation.chars == 0
         assert simulation.duration_ms == 800
+
+    async def test_resolve_effective_carries_the_typing_duration_cap(self) -> None:
+        """生效节律携带配置帽：RHYTHM_TYPING_DURATION_CAP_MS=5000 → 生效值 5000。"""
+        effective = resolve_effective(RhythmSettings(typing_duration_cap_ms=5000), None)
+        assert effective.typing_duration_cap_ms == 5000
+
+    async def test_typing_duration_clamps_at_the_effective_cap(self) -> None:
+        """封顶取生效帽：帽 5000 时超长文本耗时恒为 5000。"""
+        effective = resolve_effective(RhythmSettings(typing_duration_cap_ms=5000), None)
+        simulation = typing_duration_ms(10000, effective)
+        assert simulation.duration_ms == 5000
+        assert simulation.chars == 10000
 
 
 class TestNextActiveWindowStart:

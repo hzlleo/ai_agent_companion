@@ -35,8 +35,6 @@
 from __future__ import annotations
 
 from packages.harness.chat.flow_models import (
-    FLOW_ARRIVAL_HISTORY_LIMIT,
-    FLOW_BUFFERED_TEXT_LIMIT,
     FlowChatStateModel,
     FlowGateDecisionModel,
     FlowGateInputModel,
@@ -160,15 +158,21 @@ def evaluate_flow_gate(
 
 
 def record_inbound(
-    state: FlowChatStateModel, text: str, now_ms: int, *, has_user_text: bool = True
+    state: FlowChatStateModel,
+    text: str,
+    now_ms: int,
+    *,
+    has_user_text: bool = True,
+    arrival_history_limit: int,
+    buffered_text_limit: int,
 ) -> FlowChatStateModel:
     """记录一条入站消息（到达时刻 + 用户文本的积压 / 待回复缓冲）。
 
     纯函数：返回新状态，不改写入参。到达时刻保留最近
-    :data:`~packages.harness.chat.flow_models.FLOW_ARRIVAL_HISTORY_LIMIT`
-    条，缓冲保留最近
-    :data:`~packages.harness.chat.flow_models.FLOW_BUFFERED_TEXT_LIMIT` 条
-    （合并阶段的正式裁剪由 :func:`merge_buffered_texts` 按配置上限执行）。
+    ``arrival_history_limit`` 条（``FLOW_ARRIVAL_HISTORY_LIMIT`` 配置），
+    缓冲保留最近 ``buffered_text_limit`` 条（``FLOW_BUFFERED_TEXT_LIMIT``
+    配置）（合并阶段的正式裁剪由 :func:`merge_buffered_texts` 按配置
+    上限执行）。
 
     仅用户文本入站（``has_user_text=True``）递增未读积压并进入待回复缓冲；
     纯媒体入站（``has_user_text=False``）只记录到达时刻（连发窗口 / 节律
@@ -181,15 +185,19 @@ def record_inbound(
         now_ms: 入站时刻（epoch 毫秒——调用方注入）。
         has_user_text: 入站是否携带用户字面文本（媒体纯占位 / 空文本传
             False）。
+        arrival_history_limit: 到达时刻历史保留条数上限（调用方从
+            ``FLOW_ARRIVAL_HISTORY_LIMIT`` 配置取值传入）。
+        buffered_text_limit: 待回复缓冲保留条数上限（调用方从
+            ``FLOW_BUFFERED_TEXT_LIMIT`` 配置取值传入）。
 
     Returns:
         追加后的新状态（用户文本入站积压 +1；纯媒体积压保持原值）。
         ``pending`` / ``pending_due_ms`` 保持不变；has_user_text=False 时
         缓冲原样保留。
     """
-    arrivals = [*state.recent_arrival_ms, now_ms][-FLOW_ARRIVAL_HISTORY_LIMIT:]
+    arrivals = [*state.recent_arrival_ms, now_ms][-arrival_history_limit:]
     buffered = (
-        [*state.buffered_texts, text][-FLOW_BUFFERED_TEXT_LIMIT:]
+        [*state.buffered_texts, text][-buffered_text_limit:]
         if has_user_text
         else list(state.buffered_texts)
     )

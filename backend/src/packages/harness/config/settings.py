@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from packages.harness.chat.flow_models import FlowGateSettings
 from packages.harness.config.models import (
     ChannelsSettings,
     DatabaseConfig,
@@ -20,6 +21,7 @@ from packages.harness.config.models import (
     LlmEndpointConfig,
     LogConfig,
     PoolsConfig,
+    ReminderSettings,
     SchedulerSettings,
     SeekDBSettings,
     ServerConfig,
@@ -49,6 +51,7 @@ def build_isolated_settings(
     duty: DutySettings | None = None,
     dream_schedule: DreamScheduleSettings | None = None,
     scheduler: SchedulerSettings | None = None,
+    reminders: ReminderSettings | None = None,
     tools_sandbox: ToolsSandboxSettings | None = None,
     tools_browser_sidecar: ToolsBrowserSidecarSettings | None = None,
     voice: VoiceSettings | None = None,
@@ -56,6 +59,7 @@ def build_isolated_settings(
     search: WebSearchSettings | None = None,
     usage: UsageSettings | None = None,
     rhythm: RhythmSettings | None = None,
+    flow: FlowGateSettings | None = None,
     intent: IntentSettings | None = None,
 ) -> Settings:
     """构造隔离 Settings 实例（测试 / 工具专用）。
@@ -77,6 +81,8 @@ def build_isolated_settings(
             测试注入 enabled=True 形态）。
         dream_schedule: 梦境调度配置（None = 代码默认——关闭形态）。
         scheduler: 中央调度器配置（None = 代码默认——tick 1.0s）。
+        reminders: 提醒投递配置（None = 代码默认——失败上限 3 / 批量 100 /
+            间隔 60.0s；提醒装配测试注入自定义形态）。
         tools_sandbox: 工具沙盒配置（None = 代码默认——关闭形态；
             沙盒 lifespan 测试注入 enabled=True 形态）。
         tools_browser_sidecar: 浏览器 sidecar 配置（None = 代码默认——
@@ -91,6 +97,8 @@ def build_isolated_settings(
             预算上限矩阵测试注入更紧 / 更松的上限形态）。
         rhythm: 拟人节律配置（None = 代码默认——关闭形态；rhythm /
             通道装配测试注入 enabled=True 形态）。
+        flow: 心流门控配置（None = 代码默认——关闭形态；通道路由器
+            测试注入 enabled=True 形态）。
         intent: 意图快径配置（None = 代码默认——开启形态；关闭面
             测试注入 enabled=False 形态）。
 
@@ -108,6 +116,7 @@ def build_isolated_settings(
         duty=duty if duty is not None else DutySettings(),
         dream_schedule=dream_schedule if dream_schedule is not None else DreamScheduleSettings(),
         scheduler=scheduler if scheduler is not None else SchedulerSettings(),
+        reminders=reminders if reminders is not None else ReminderSettings(),
         tools_sandbox=tools_sandbox if tools_sandbox is not None else ToolsSandboxSettings(),
         tools_browser_sidecar=(
             tools_browser_sidecar if tools_browser_sidecar is not None else ToolsBrowserSidecarSettings()
@@ -117,5 +126,6 @@ def build_isolated_settings(
         search=search if search is not None else WebSearchSettings(),
         usage=usage if usage is not None else UsageSettings(),
         rhythm=rhythm if rhythm is not None else RhythmSettings(),
+        flow=flow if flow is not None else FlowGateSettings(),
         intent=intent if intent is not None else IntentSettings(),
     )

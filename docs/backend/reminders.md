@@ -35,7 +35,8 @@ duty / reminders 共用同一 Telegram 适配器读取面，不复制第三份�
   ↓   │   （不消耗失败次数——通道恢复后下一轮扫描补投）
   ↓   └─ 逐条 send_message(OutboundMessageModel(chat_id=属主, text="【提醒】{title}"))
   ↓        ├─ 成功 → 新事务 mark_delivered（status=delivered + delivered_at_ms）
-  ↓        └─ 异常 → 新事务 mark_failed（attempts++；≥3 次转 failed + last_error）
+  ↓        └─ 异常 → 新事务 mark_failed（attempts++；达 REMINDER_DELIVERY_FAILURE_LIMIT（缺省 3）
+  ↓           次转 failed + last_error）
 ```
 
 拒绝语义（锁定决策，逐条）：
@@ -43,7 +44,8 @@ duty / reminders 共用同一 Telegram 适配器读取面，不复制第三份�
 - **无通道 = 保持 pending**：提醒不丢、不消耗失败次数，通道接通的下一轮扫描补投；
 - **至少一次投递**：投递成功与终态回写之间存在进程崩溃窗口——行保持 pending，下轮
   重投（重复投递优于漏投，文档化代价）；
-- **失败上限**：连续失败 3 次后转 `failed`（不再重试，避免坏通道无限打点）；
+- **失败上限**：连续失败达 `REMINDER_DELIVERY_FAILURE_LIMIT`（缺省 3）次后转 `failed`
+  （不再重试，避免坏通道无限打点）；
 - **作业异常隔离**：人格解析 / 扫描链路残余异常由调度器 per-job 隔离兜底（日志，
   调度循环不受影响）；
 - **装配门禁**：无投递出口（Telegram 未启用 / 属主会话未配置）时作业不注册——
@@ -60,7 +62,7 @@ duty / reminders 共用同一 Telegram 适配器读取面，不复制第三份�
 | `title` | VARCHAR(200) | NOT NULL | 提醒标题（投递文案正文；服务层裁剪后 1-200 校验） |
 | `due_at_ms` | BIGINT | NOT NULL，索引 | 到期时刻（epoch 毫秒——扫描判定轴） |
 | `status` | VARCHAR(16) | NOT NULL | `pending` / `delivered` / `cancelled` / `failed`（单向推进，无回退） |
-| `delivery_attempts` | INT | NOT NULL，默认 0 | 投递失败累计次数（达 3 转 failed） |
+| `delivery_attempts` | INT | NOT NULL，默认 0 | 投递失败累计次数（达 `REMINDER_DELIVERY_FAILURE_LIMIT` 转 failed——缺省 3） |
 | `last_error` | VARCHAR(512) | NULL | 最近一次投递失败原因（落库截断 512 字符） |
 | `delivered_at_ms` | BIGINT | NULL | 投递成功时刻（NULL = 未投递） |
 | `source` | VARCHAR(16) | NOT NULL | `manual`（管理面）/ `chat`（对话捕获——观测面） |
@@ -133,8 +135,10 @@ round-trip 见 `src/tests/integration_seekdb/test_migration_chain.py`）。
 
 ## 配置面
 
-**零新增 env 键**：扫描间隔是调度器作业注册参数常量
-（`REMINDER_SCAN_INTERVAL_SECONDS = 60.0`——分钟级提醒精度），投递出口复用既有
+**`REMINDER_` env 分节（三个键）**：`REMINDER_DELIVERY_FAILURE_LIMIT`（缺省 3——连续失败
+上限，0 或 1 会在首次失败即终结提醒）、`REMINDER_SCAN_BATCH_LIMIT`（缺省 100——单轮扫描
+批量上限，0 会被服务内 `max(1, …)` 地板折成 1）、`REMINDER_SCAN_INTERVAL_SECONDS`（缺省
+60.0——扫描作业注册间隔秒，分钟级提醒精度，调度器对非正间隔拒绝注册）。投递出口复用既有
 `TELEGRAM_ENABLED` / `TELEGRAM_OWNER_CHAT_ID`。作业注册门禁 = Telegram 通道启用 +
 属主会话已配置（无出口时作业不注册——见链路顺序装配门禁）。
 

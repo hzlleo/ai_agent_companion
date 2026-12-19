@@ -44,13 +44,9 @@ from packages.harness.reminders.models import OutboundSenderFace, ReminderRecord
 from packages.harness.reminders.service import ReminderService
 
 __all__ = [
-    "REMINDER_SCAN_INTERVAL_SECONDS",
     "REMINDER_MESSAGE_TEMPLATE",
     "build_reminder_scan_job",
 ]
-
-#: 扫描作业间隔秒（锁定 60——分钟级提醒精度；调度器注册参数，非 env 键）。
-REMINDER_SCAN_INTERVAL_SECONDS: float = 60.0
 
 #: 提醒投递文案模板（``{title}`` 为提醒标题——中文「提醒」前缀标识来源）。
 REMINDER_MESSAGE_TEMPLATE: str = "【提醒】{title}"

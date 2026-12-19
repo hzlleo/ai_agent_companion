@@ -640,7 +640,12 @@ class ChannelRouter:
             settings,
         )
         state = record_inbound(
-            state, message.text, now, has_user_text=message.has_user_text
+            state,
+            message.text,
+            now,
+            has_user_text=message.has_user_text,
+            arrival_history_limit=settings.arrival_history_limit,
+            buffered_text_limit=settings.buffered_text_limit,
         )
         self._flow_states[key] = state
         logger.debug(

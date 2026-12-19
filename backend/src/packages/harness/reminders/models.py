@@ -19,7 +19,7 @@
     - 无可用通道（未装配路由器 / 未注册 Telegram 适配器 / 属主会话未
       配置）时提醒**保持 pending**，下一次扫描重试（不消耗失败次数）；
     - 通道发送异常才计入 ``delivery_attempts`` 并在达到上限后转 failed
-      （阈值见 ``reminders.service.DELIVERY_FAILURE_LIMIT``）。
+      （阈值见 ``REMINDER_DELIVERY_FAILURE_LIMIT`` 配置，缺省 3）。
 
 依赖方向：pydantic / 标准库（无 SQLAlchemy——DTO 层不触 ORM）。
 """

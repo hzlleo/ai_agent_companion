@@ -157,6 +157,42 @@ async def test_reminders_job_registered_with_owner_channel(
     assert app.state.reminder_service is None
 
 
+async def test_the_scan_job_is_registered_with_the_settings_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """REMINDER_SCAN_INTERVAL_SECONDS=90 的隔离 Settings：注册间隔携带 90。"""
+    from packages.harness.config.models import ReminderSettings
+
+    monkeypatch.setattr(app_main, "Scheduler", FakeScheduler)
+    monkeypatch.setattr(app_main, "TelegramChannelRunner", FakeRunner)
+    app = create_app()
+    settings = build_isolated_settings(
+        database=DatabaseConfig(type="sqlite", name=str(tmp_path / "app-reminders-90.db")),
+        duty=DutySettings(enabled=False),
+        dream_schedule=DreamScheduleSettings(),
+        scheduler=SchedulerSettings(tick_seconds=0.25),
+        reminders=ReminderSettings(scan_interval_seconds=90.0),
+        channels=ChannelsSettings(
+            telegram=TelegramSettings(
+                enabled=True,
+                bot_token_env="TELEGRAM_TEST_BOT_TOKEN",
+                owner_chat_id="424242",
+                state_dir=str(tmp_path / "channels-state-90"),
+            )
+        ),
+    )
+
+    await startup_app_state(app, settings, config_dir=tmp_path)
+    try:
+        scheduler = app.state.scheduler
+        assert isinstance(scheduler, FakeScheduler)
+        assert scheduler.registered == {
+            "reminders": {"kind": "interval", "every_seconds": 90.0}
+        }
+    finally:
+        await shutdown_app_state(app)
+
+
 async def test_reminders_job_skipped_without_owner_chat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

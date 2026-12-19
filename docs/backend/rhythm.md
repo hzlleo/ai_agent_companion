@@ -67,7 +67,7 @@ now_ms 参数：当前采样不消费（时钟轴一致性——将来按时段�
 
 ### 打字模拟（`typing_duration_ms`）
 
-`duration_ms = min(base + chars × speed, 8000)`（封顶 8s——超长文本不无限累计）；负长度按 0 夹逼。
+`duration_ms = min(base + chars × speed, cap)`——封顶帽 `RHYTHM_TYPING_DURATION_CAP_MS`（缺省 8000，超长文本不无限累计）；负长度按 0 夹逼。
 
 ### 下一个醒来时刻（`next_active_window_start`）
 

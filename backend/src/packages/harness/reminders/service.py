@@ -23,7 +23,8 @@
       「投递在库外、终态在库内」的窗口若进程崩溃，行保持 pending，下轮
       扫描重投（至少一次语义，文档化）。
 
-失败上限（锁定）：连续失败达到 :data:`DELIVERY_FAILURE_LIMIT` 次后行转
+失败上限（锁定）：连续失败达到 ``REMINDER_DELIVERY_FAILURE_LIMIT``（
+``settings.reminders.delivery_failure_limit``，缺省 3）次后行转
 ``failed``（``last_error`` 保留末次原因）——不再重试，避免坏通道无限
 打点。
 
@@ -38,6 +39,7 @@ from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.harness.config import models as config_models
 from packages.harness.core.dtos import PageResponse, decode_cursor, encode_cursor
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.reminders.models import (
@@ -53,17 +55,9 @@ from packages.harness.reminders.models import (
 from packages.harness.reminders.orm import ReminderRow
 
 __all__ = [
-    "DELIVERY_FAILURE_LIMIT",
-    "SCAN_BATCH_LIMIT",
     "REMINDER_TITLE_MAX_LENGTH",
     "ReminderService",
 ]
-
-#: 投递连续失败上限（达到即转 failed——见模块 docstring 锁定决策）。
-DELIVERY_FAILURE_LIMIT: int = 3
-
-#: 单轮扫描批量上限（到期行逐批投递——防一次扫描拉爆内存 / 通道限流）。
-SCAN_BATCH_LIMIT: int = 100
 
 #: 提醒标题长度上限（与 ORM 列宽一致——服务层边界复核）。
 REMINDER_TITLE_MAX_LENGTH: int = 200
@@ -98,7 +92,49 @@ def _reminder_record(row: ReminderRow) -> ReminderRecordDTO:
 
 
 class ReminderService:
-    """提醒服务（CRUD + 到期扫描 + 投递终态回写——无状态，Session 注入）。"""
+    """提醒服务（CRUD + 到期扫描 + 投递终态回写——无状态，Session 注入）。
+
+    节流数字（失败上限 / 扫描批量）缺省经全局单例
+    ``settings.reminders`` 读取（使用时点读——单例热重建即生效）；构造
+    注入的显式值优先（测试 / 装配覆写面）。
+    """
+
+    def __init__(
+        self,
+        *,
+        delivery_failure_limit: int | None = None,
+        scan_batch_limit: int | None = None,
+    ) -> None:
+        """初始化服务（节流数字缺省走 ``settings.reminders`` 分节）。
+
+        Args:
+            delivery_failure_limit: 投递连续失败上限覆写（None = 读
+                ``REMINDER_DELIVERY_FAILURE_LIMIT`` 配置）。
+            scan_batch_limit: 单轮扫描批量上限覆写（None = 读
+                ``REMINDER_SCAN_BATCH_LIMIT`` 配置）。
+        """
+        self._delivery_failure_limit = delivery_failure_limit
+        self._scan_batch_limit = scan_batch_limit
+
+    def _resolved_failure_limit(self) -> int:
+        """解析投递失败上限（构造覆写优先，否则单例分节即时读取）。
+
+        Returns:
+            失败上限次数。
+        """
+        if self._delivery_failure_limit is not None:
+            return self._delivery_failure_limit
+        return config_models.settings.reminders.delivery_failure_limit
+
+    def _resolved_scan_batch_limit(self) -> int:
+        """解析单轮扫描批量上限（构造覆写优先，否则单例分节即时读取）。
+
+        Returns:
+            批量上限条数。
+        """
+        if self._scan_batch_limit is not None:
+            return self._scan_batch_limit
+        return config_models.settings.reminders.scan_batch_limit
 
     async def create(self, session: AsyncSession, model: ReminderCreateModel) -> ReminderRecordDTO:
         """创建提醒（pending；标题裁剪后校验长度，到期时刻允许过去）。
@@ -256,7 +292,7 @@ class ReminderService:
         session: AsyncSession,
         *,
         now_ms: int,
-        limit: int = SCAN_BATCH_LIMIT,
+        limit: int | None = None,
     ) -> ReminderScanResultModel:
         """扫描到期待投递提醒（pending 且 due_at_ms <= now——快照返回）。
 
@@ -268,12 +304,14 @@ class ReminderService:
             session: 注入的异步 Session（人格上下文已绑定——扫描恒在
                 单一人格作用域内进行）。
             now_ms: 判定时刻（epoch 毫秒——注入式，测试可控）。
-            limit: 批量上限（1-:data:`SCAN_BATCH_LIMIT`）。
+            limit: 批量上限（None = 批量帽本身——``REMINDER_SCAN_BATCH_LIMIT``
+                配置；数值在帽之下进一步收窄）。
 
         Returns:
             扫描结果（``due`` 按 id 升序——投递顺序确定）。
         """
-        batch = max(1, min(limit, SCAN_BATCH_LIMIT))
+        cap = self._resolved_scan_batch_limit()
+        batch = max(1, min(cap if limit is None else limit, cap))
         stmt = (
             select(ReminderRow)
             .where(
@@ -347,7 +385,7 @@ class ReminderService:
         attempts = row.delivery_attempts + 1
         row.delivery_attempts = attempts
         row.last_error = error[:_LAST_ERROR_MAX_LENGTH]
-        if attempts >= DELIVERY_FAILURE_LIMIT:
+        if attempts >= self._resolved_failure_limit():
             row.status = ReminderStatus.FAILED.value
         await session.commit()
         await session.refresh(row)

@@ -30,6 +30,8 @@
       Cloud API 入站 / 文本出站）
     - ``DutySettings``       —— 值班轮分节（``Settings.duty``；env_prefix=
       ``DUTY_``——duty 域）
+    - ``ReminderSettings``   —— 提醒投递分节（``Settings.reminders``；
+      env_prefix=``REMINDER_``——reminders 域）
     - ``DreamScheduleSettings`` —— 梦境调度分节（``Settings.dream_schedule``；
       env_prefix=``DREAM_SCHEDULE_``——dream 域）
     - ``SchedulerSettings``  —— 中央调度器分节（``Settings.scheduler``；
@@ -122,6 +124,7 @@ __all__ = [
     "WhatsAppChannelSettings",
     "ChannelsSettings",
     "DutySettings",
+    "ReminderSettings",
     "DreamScheduleSettings",
     "SchedulerSettings",
     "ToolsSandboxSettings",
@@ -889,6 +892,48 @@ class DutySettings(BaseSettings):
             ValueError: 形态非法（装配错误面）。
         """
         return _validate_daily_at_shape(value)
+
+
+class ReminderSettings(BaseSettings):
+    """提醒投递配置（env_prefix=``REMINDER_``——``Settings.reminders`` 分节）。
+
+    承载提醒域的三个节流数字：投递失败上限、单轮扫描批量上限与扫描
+    作业间隔（此前为服务内代码常量，本分节使其经 env 面可调）。三个
+    下界都不容 0——0 会让对应机制在语义上失效（见各字段说明）。
+
+    Attributes:
+        delivery_failure_limit: 投递连续失败上限（次——达到即转 ``failed``
+            终态；0 或 1 会在首次失败就终结提醒，失去重试语义，拒绝 0）。
+        scan_batch_limit: 单轮到期扫描的批量上限（条——一次扫描拉取的
+            到期提醒数；服务内部 ``max(1, …)`` 地板会把 0 折成 1，故 0
+            不表达「不扫描」的语义，拒绝）。
+        scan_interval_seconds: 到期扫描作业的注册间隔秒（调度器
+            ``register_interval`` 参数——分钟级提醒精度；调度器对
+            非正间隔拒绝注册，0 会让应用启动失败，拒绝）。
+    """
+
+    delivery_failure_limit: int = Field(
+        default=3,
+        ge=1,
+        description="投递连续失败上限（次；0 或 1 会在首次失败即终结提醒——失去重试语义）",
+    )
+    scan_batch_limit: int = Field(
+        default=100,
+        ge=1,
+        description="单轮到期扫描的批量上限（条；0 会被服务内 max(1,…) 地板折成 1——不表达「不扫描」）",
+    )
+    scan_interval_seconds: float = Field(
+        default=60.0,
+        gt=0,
+        description="到期扫描作业的注册间隔秒（调度器对非正间隔拒绝注册——0 使应用启动失败）",
+    )
+
+    model_config = SettingsConfigDict(
+        env_prefix="REMINDER_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
 
 class DreamScheduleSettings(BaseSettings):
@@ -2065,6 +2110,8 @@ class Settings(BaseSettings):
         duty: 值班轮配置（默认关闭）。
         dream_schedule: 梦境定时调度配置（默认关闭）。
         scheduler: 中央调度器配置（tick 间隔 + 停机排水封顶）。
+        reminders: 提醒投递配置（失败上限 / 扫描批量 / 扫描间隔——
+            REMINDER_ env 面）。
         tools_sandbox: 工具沙盒配置（默认关闭；沙盒为可选
             运行时，duty 工具面在沙盒不可达时回落到内置工具）。
         tools_browser_sidecar: 浏览器 sidecar 配置（默认关闭；sidecar
@@ -2112,6 +2159,7 @@ class Settings(BaseSettings):
     duty: DutySettings = DutySettings()
     dream_schedule: DreamScheduleSettings = DreamScheduleSettings()
     scheduler: SchedulerSettings = SchedulerSettings()
+    reminders: ReminderSettings = ReminderSettings()
     tools_sandbox: ToolsSandboxSettings = ToolsSandboxSettings()
     tools_browser_sidecar: ToolsBrowserSidecarSettings = ToolsBrowserSidecarSettings()
     voice: VoiceSettings = VoiceSettings()
