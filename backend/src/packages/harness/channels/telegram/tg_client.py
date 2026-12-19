@@ -30,9 +30,10 @@
 出站 429 限流规则（单次重试）：
 
     - 响应 HTTP 429 且 JSON 体含 ``parameters.retry_after``（秒）时，
-      按该值延迟后**单次**重试同一请求；延迟夹取到 1..30 秒区间
-      （平台建议值可能远大于本通道可接受等待，夹取防一条消息阻塞
-      出站链路过久）；
+      按该值延迟后**单次**重试同一请求；延迟夹取到
+      ``TELEGRAM_RETRY_AFTER_MIN_SECONDS``..``TELEGRAM_RETRY_AFTER_MAX_SECONDS``
+      区间（默认 1..30 秒；平台建议值可能远大于本通道可接受等待，夹取
+      防一条消息阻塞出站链路过久）；
     - 重试仍非 200（或重试响应仍为限流）→ 抛既有 ``CHANNEL_API_ERROR``
       （错误码映射表不新增成员）；
     - 429 但缺 ``parameters.retry_after``（非法 / 非数字）→ 不重试，
@@ -63,7 +64,7 @@ v2 媒体发送约定（附件不流式——通道面契约，见 channel_model
     HTTP 401 / 403（token 无效）   CHANNEL_TOKEN_MISSING      否
     其余 HTTP 非 200               CHANNEL_API_ERROR          由 runner 退避
     HTTP 429 + retry_after（出站） CHANNEL_API_ERROR          客户端单次重试
-                                                            （夹取 1..30s）
+                                                            （默认夹取 1..30s）
     ok=False 响应（error_code     CHANNEL_API_ERROR          由 runner 退避
     401/403 → TOKEN_MISSING）
     httpx 传输异常（连接 / 超时）  CHANNEL_API_ERROR          由 runner 退避
@@ -503,8 +504,8 @@ class TelegramClient:
         仅请求体形态不同）。
 
         429 限流：响应含 ``parameters.retry_after`` 时按夹取后的延迟
-        （1..30 秒）单次重试——重试仍失败按既有错误映射上抛；无该字段
-        不重试。
+        （夹取区间默认 1..30 秒，两键见模块 docstring）单次重试——重试
+        仍失败按既有错误映射上抛；无该字段不重试。
 
         Args:
             api_method: Bot API 方法名。

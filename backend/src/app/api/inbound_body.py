@@ -17,7 +17,7 @@
       8 MiB——OneBot 段数组可内联 ``base64://`` 媒体载荷；按出站附件帽
       ``CHANNEL_OUTBOUND_ATTACHMENT_MAX_BYTES``（默认 8 MiB）与表情单文件
       5 MiB 的 base64 膨胀（约 6.7 MiB）留出余量，避免合法图片段被短信 /
-      WhatsApp 的 64 KiB 短文本帽误拒）；
+      WhatsApp 的短文本帽（默认 64 KiB）误拒）；
     - SmsForwarder → ``settings.channels.sms_forwarder.max_body_bytes``
       （``SMS_FORWARDER_MAX_BODY_BYTES``，64 KiB——手机端转发载荷是短文本）；
     - WhatsApp → ``settings.channels.whatsapp.max_body_bytes``
