@@ -279,9 +279,22 @@ class TestTtsEndpoint:
     async def test_validation_400_text_over_limit(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """请求校验：文本超 500 字符 → 400（VALIDATION_ERROR ResultDTO）。"""
+        """请求校验：文本超生效帽（VOICE_TTS_TEXT_MAX_CHARS，缺省 500）→ 400。"""
         monkeypatch.setattr(voice_api, "voice_service", FakeVoiceService())
-        response = await client.post("/api/v1/voice/tts", json={"text": "长" * 501})
+        response = await client.post(
+            "/api/v1/voice/tts",
+            json={"text": "长" * (TtsSettings(env_file=None).text_max_chars + 1)},
+        )
+        assert response.status_code == 400
+        assert response.json()["code"] == "VALIDATION_ERROR"
+
+    async def test_the_tts_endpoint_refuses_text_above_the_settings_cap(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """文本帽跟随生效配置：10 字符上限下 11 字符 → 400。"""
+        monkeypatch.setenv("VOICE_TTS_TEXT_MAX_CHARS", "10")
+        monkeypatch.setattr(voice_api, "voice_service", FakeVoiceService())
+        response = await client.post("/api/v1/voice/tts", json={"text": "长" * 11})
         assert response.status_code == 400
         assert response.json()["code"] == "VALIDATION_ERROR"
 

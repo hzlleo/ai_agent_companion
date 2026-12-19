@@ -3,7 +3,8 @@
 调用链（单一真相，文档化于 docs/backend/multimodal.md）::
 
     describe(image, mime_type, question)
-        ↓ ① 请求校验（LookAtRequestModel——MIME 允许清单 / 10MB 上限 /
+        ↓ ① 请求校验（LookAtRequestModel——MIME 允许清单 /
+        ↓     LOOK_AT_IMAGE_MAX_BYTES 上限（缺省 10485760 字节）/
         ↓     聚焦问题上限；ValidationError → VALIDATION_ERROR）
         ↓ ② data URL 构建（build_data_url——图像字节内联，不落盘不外发）
         ↓ ③ 消息组装（system 视觉理解任务书 + user 内容分块
@@ -100,7 +101,10 @@ _LOOK_AT_SCHEMA: ToolParametersSchema = ToolParametersSchema.model_validate(
             },
             "question": {
                 "type": "string",
-                "description": "聚焦问题（可选，≤200 字符——不填则整体结构化描述）",
+                "description": (
+                    "聚焦问题（可选，上限 LOOK_AT_QUESTION_MAX_CHARS，缺省 200 字符"
+                    "——不填则整体结构化描述）"
+                ),
             },
         },
         "required": ["image_base64"],
@@ -146,9 +150,11 @@ class LookAtService:
         """理解图像（结构化中文描述 + 可选聚焦回答；回退链逐条目尝试）。
 
         Args:
-            image: 图像字节（非空；上限 10MB——超过由调用方先行压缩）。
+            image: 图像字节（非空；上限 ``LOOK_AT_IMAGE_MAX_BYTES``，缺省
+                10485760 字节——超过由调用方先行压缩）。
             mime_type: 图像 MIME 类型（png / jpeg / webp / gif）。
-            question: 聚焦问题（None = 整体结构化描述；≤200 字符）。
+            question: 聚焦问题（None = 整体结构化描述；上限
+                ``LOOK_AT_QUESTION_MAX_CHARS``，缺省 200 字符）。
             persona_id: 人格 ID（None = 网关读请求上下文）。
             request_id: 请求追踪 ID（None = 网关读请求上下文）。
 

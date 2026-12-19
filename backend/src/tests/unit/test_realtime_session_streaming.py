@@ -393,19 +393,20 @@ async def test_transport_close_during_stream_finish_cancels_handle_and_clears_ta
 
 
 async def test_stream_asr_handshake_buffer_replays_last_fifty_once() -> None:
-    """握手窗口 >50 帧：只回放最后 50 帧且每帧恰一次（有界缓冲）。"""
+    """握手窗口超缓冲上限：只回放最后一段且每帧恰一次（有界缓冲）。"""
     harness = StreamSessionHarness(
         stream_asr=True, vad_max_segment_ms=60_000, audio_queue_max_chunks=128
     )
     harness.voice.asr_stream_open_gate = asyncio.Event()
     await harness.boot()
+    cap = harness.settings.stream_connect_buffer_frames
     frames = [pcm_frame(6000 + index) for index in range(60)]
     await harness.push_frames(frames, start_seq=0)
     session = harness.session
     assert session is not None
     await wait_until(
         lambda: (pending := session._stream_asr_pending) is not None
-        and len(pending) == 50
+        and len(pending) == cap
         and pending[-1] == frames[-1]
         and session._audio_queue.empty(),
         description="握手窗口缓冲",
@@ -415,9 +416,9 @@ async def test_stream_asr_handshake_buffer_replays_last_fifty_once() -> None:
         lambda: bool(harness.voice.asr_stream_handles), description="流式识别握手完成"
     )
     handle = harness.voice.asr_stream_handles[0]
-    await wait_until(lambda: len(handle.fed) == 50, description="缓冲回放完成")
-    assert handle.fed == frames[-50:]
-    assert len(set(handle.fed)) == 50
+    await wait_until(lambda: len(handle.fed) == cap, description="缓冲回放完成")
+    assert handle.fed == frames[-cap:]
+    assert len(set(handle.fed)) == cap
     await harness.chat.finish()
     await harness.request_end()
 
@@ -453,7 +454,7 @@ async def test_stream_asr_handshake_replay_feeds_stream_once_only() -> None:
 
 
 async def test_preroll_frames_respect_the_connect_buffer_bound() -> None:
-    """起说候选帧播种受握手缓冲上限约束：回放恰 50 帧且各恰一次。"""
+    """起说候选帧播种受握手缓冲上限约束：回放恰上限帧且各恰一次。"""
     harness = StreamSessionHarness(
         stream_asr=True,
         vad_start_consecutive_frames=60,
@@ -462,14 +463,15 @@ async def test_preroll_frames_respect_the_connect_buffer_bound() -> None:
     )
     harness.voice.asr_stream_open_gate = asyncio.Event()
     await harness.boot()
+    cap = harness.settings.stream_connect_buffer_frames
     frames = [pcm_frame(6000 + index) for index in range(60)]
     await harness.push_frames(frames, start_seq=0)
     session = harness.session
     assert session is not None
     await wait_until(
         lambda: (pending := session._stream_asr_pending) is not None
-        and len(pending) == 50
-        and pending[0] == frames[10]
+        and len(pending) == cap
+        and pending[0] == frames[60 - cap]
         and session._audio_queue.empty(),
         description="起说候选帧播种缓冲",
     )
@@ -477,15 +479,50 @@ async def test_preroll_frames_respect_the_connect_buffer_bound() -> None:
     harness.voice.asr_stream_open_gate.set()
     await wait_until(
         lambda: bool(harness.voice.asr_stream_handles)
-        and len(harness.voice.asr_stream_handles[0].fed) == 50,
+        and len(harness.voice.asr_stream_handles[0].fed) == cap,
         description="缓冲回放完成",
     )
     handle = harness.voice.asr_stream_handles[0]
-    assert handle.fed == frames[10:]
-    assert len(set(handle.fed)) == 50
+    assert handle.fed == frames[60 - cap :]
+    assert len(set(handle.fed)) == cap
     await harness.chat.finish()
     await harness.request_end()
     assert session.active_task_count == 0
+
+
+async def test_the_session_buffers_at_the_settings_frame_cap() -> None:
+    """缓冲上限跟随生效配置：上限 7 帧时 60 帧只留 7 帧、回放末 7 帧各恰一次。"""
+    harness = StreamSessionHarness(
+        stream_asr=True,
+        vad_start_consecutive_frames=60,
+        vad_max_segment_ms=60_000,
+        audio_queue_max_chunks=128,
+        stream_connect_buffer_frames=7,
+    )
+    harness.voice.asr_stream_open_gate = asyncio.Event()
+    await harness.boot()
+    frames = [pcm_frame(8000 + index) for index in range(60)]
+    await harness.push_frames(frames, start_seq=0)
+    session = harness.session
+    assert session is not None
+    await wait_until(
+        lambda: (pending := session._stream_asr_pending) is not None
+        and len(pending) == 7
+        and pending[0] == frames[53]
+        and session._audio_queue.empty(),
+        description="握手窗口缓冲",
+    )
+    harness.voice.asr_stream_open_gate.set()
+    await wait_until(
+        lambda: bool(harness.voice.asr_stream_handles)
+        and len(harness.voice.asr_stream_handles[0].fed) == 7,
+        description="缓冲回放完成",
+    )
+    handle = harness.voice.asr_stream_handles[0]
+    assert handle.fed == frames[53:]
+    assert len(set(handle.fed)) == 7
+    await harness.chat.finish()
+    await harness.request_end()
 
 
 async def test_barge_in_cancels_inflight_stream_asr_and_tts() -> None:

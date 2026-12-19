@@ -155,10 +155,6 @@ _AUDIO_CHUNK_OVERSIZE_ERROR_TYPES: frozenset[str] = frozenset(
     {AUDIO_CHUNK_TOO_LARGE_ERROR_TYPE, "string_too_long"}
 )
 
-#: 流式识别握手窗口内的音频帧缓冲上限（帧；5 秒 @100ms 帧——握手期间的
-#: 前导音不丢，超过上限丢弃最旧帧；握手完成后按序回放）。
-_STREAM_CONNECT_BUFFER_FRAMES: int = 50
-
 #: 会话内单帧时间戳推进函数类型（伪时钟测试注入）。
 type ClockFace = Callable[[], int]
 #: 会话休眠面类型（伪时钟测试注入即时返回实现）。
@@ -954,8 +950,9 @@ class RealtimeVoiceSession:
         """语段起点拉起流式识别握手（后台任务——音频工人不阻塞）。
 
         起说候选帧先于握手窗口音频播种进有界缓冲
-        （``_STREAM_CONNECT_BUFFER_FRAMES``，超出丢弃最旧）；其后的确认帧
-        由同轮循环的 ``_feed_stream_asr`` 追加——前一流式握手不在途时，
+        （``REALTIME_VOICE_STREAM_CONNECT_BUFFER_FRAMES``——settings 字段
+        ``stream_connect_buffer_frames``，缺省 50 帧，超出丢弃最旧）；其后
+        的确认帧由同轮循环的 ``_feed_stream_asr`` 追加——前一流式握手不在途时，
         流式通道按时间序收到候选帧、确认帧与握手窗口帧，各恰一次。
         握手成功后按序回放；握手失败 /
         超时的音频仍由 VAD 语段缓冲承载，切段后走既有批量转写。
@@ -968,7 +965,8 @@ class RealtimeVoiceSession:
             return
         if self._stream_asr is not None or self._stream_asr_pending is not None:
             return
-        self._stream_asr_pending = list(preroll_frames)[-_STREAM_CONNECT_BUFFER_FRAMES:]
+        connect_buffer = self._settings.stream_connect_buffer_frames
+        self._stream_asr_pending = list(preroll_frames)[-connect_buffer:]
         self._spawn(self._open_stream_asr(segment_id))
 
     async def _open_stream_asr(self, segment_id: str) -> None:
@@ -1031,7 +1029,7 @@ class RealtimeVoiceSession:
             pending = self._stream_asr_pending
             if pending is None:
                 return
-            if len(pending) >= _STREAM_CONNECT_BUFFER_FRAMES:
+            if len(pending) >= self._settings.stream_connect_buffer_frames:
                 pending.pop(0)
             pending.append(frame)
             return

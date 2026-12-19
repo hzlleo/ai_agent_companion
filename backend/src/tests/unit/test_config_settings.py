@@ -27,6 +27,7 @@ from packages.harness.config.models import (
     DatabaseConfig,
     LlmEndpointConfig,
     LogConfig,
+    LookAtSettings,
     PoolsConfig,
     ReminderSettings,
     SchedulerSettings,
@@ -44,6 +45,7 @@ from packages.harness.core.logging_models import LoggingConfig
 from packages.harness.intent.intent_models import IntentSettings
 from packages.harness.rhythm.rhythm_models import RhythmSettings
 from packages.harness.usage.budget_limits import budget_count_page_cap
+from packages.harness.voice.realtime_models import RealtimeVoiceSettings
 from packages.harness.voice.voiceprint_models import VoiceprintSettings
 
 #: backend 根（config 子进程的工作目录——模板发现的相对路径基准）。
@@ -923,6 +925,121 @@ async def test_reminder_settings_are_registered_and_claimed() -> None:
         assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
         assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
     assert any(prefixes == ["REMINDER_"] for _name, prefixes in _STEP_DEFINITIONS)
+
+
+async def test_look_at_settings_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """看图两键：缺省 10485760 / 200、env 键逐键读值、0 逐键拒绝。"""
+    monkeypatch.delenv("LOOK_AT_IMAGE_MAX_BYTES", raising=False)
+    monkeypatch.delenv("LOOK_AT_QUESTION_MAX_CHARS", raising=False)
+    assert LookAtSettings(env_file=None).image_max_bytes == 10_485_760
+    assert LookAtSettings(env_file=None).question_max_chars == 200
+    assert LookAtSettings.model_fields["image_max_bytes"].default == 10_485_760
+    assert LookAtSettings.model_fields["question_max_chars"].default == 200
+
+    monkeypatch.setenv("LOOK_AT_IMAGE_MAX_BYTES", "100")
+    monkeypatch.setenv("LOOK_AT_QUESTION_MAX_CHARS", "5")
+    section = LookAtSettings(env_file=None)
+    assert section.image_max_bytes == 100
+    assert section.question_max_chars == 5
+
+    monkeypatch.delenv("LOOK_AT_IMAGE_MAX_BYTES", raising=False)
+    monkeypatch.delenv("LOOK_AT_QUESTION_MAX_CHARS", raising=False)
+    with pytest.raises(ValidationError):
+        LookAtSettings(env_file=None, image_max_bytes=0)
+    with pytest.raises(ValidationError):
+        LookAtSettings(env_file=None, question_max_chars=0)
+
+
+async def test_look_at_settings_are_registered_and_claimed() -> None:
+    """看图两键在模板与生成的文档分节表都携带声明默认值，向导步骤按前缀认领。"""
+    from generate_examples_env import render_env_sections_markdown
+
+    from packages.harness.config.wizard_generators import _STEP_DEFINITIONS
+    from packages.harness.config.wizard_parsers import parse_env_template
+
+    declared = {
+        "LOOK_AT_IMAGE_MAX_BYTES": "10485760",
+        "LOOK_AT_QUESTION_MAX_CHARS": "200",
+    }
+    fields = {f.key: f.default for f in parse_env_template(_BACKEND_ROOT / ".env.example")}
+    template_text = (_BACKEND_ROOT / ".env.example").read_text(encoding="utf-8")
+    docs_table = render_env_sections_markdown()
+    for key, default in declared.items():
+        assert fields.get(key) == default, f"{key} 模板值不是声明默认值"
+        assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
+        assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
+    assert any(prefixes == ["LOOK_AT_"] for _name, prefixes in _STEP_DEFINITIONS)
+
+
+async def test_tts_text_max_chars_default_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TTS 文本帽键：缺省 500、env 键读值、0 拒绝（0 与请求面 min_length=1 冲突）。"""
+    monkeypatch.delenv("VOICE_TTS_TEXT_MAX_CHARS", raising=False)
+    assert TtsSettings(env_file=None).text_max_chars == 500
+    assert TtsSettings.model_fields["text_max_chars"].default == 500
+
+    monkeypatch.setenv("VOICE_TTS_TEXT_MAX_CHARS", "10")
+    assert TtsSettings(env_file=None).text_max_chars == 10
+
+    monkeypatch.delenv("VOICE_TTS_TEXT_MAX_CHARS", raising=False)
+    with pytest.raises(ValidationError):
+        TtsSettings(env_file=None, text_max_chars=0)
+
+
+async def test_asr_stream_keys_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """流式两键：缺省 32 / 1.0、env 键逐键读值、0 逐键拒绝。"""
+    monkeypatch.delenv("VOICE_ASR_STREAM_SEND_QUEUE_MAX", raising=False)
+    monkeypatch.delenv("VOICE_ASR_STREAM_CLOSE_TIMEOUT_SECONDS", raising=False)
+    assert AsrSettings(env_file=None).stream_send_queue_max == 32
+    assert AsrSettings(env_file=None).stream_close_timeout_seconds == 1.0
+    assert AsrSettings.model_fields["stream_send_queue_max"].default == 32
+    assert AsrSettings.model_fields["stream_close_timeout_seconds"].default == 1.0
+
+    monkeypatch.setenv("VOICE_ASR_STREAM_SEND_QUEUE_MAX", "1")
+    monkeypatch.setenv("VOICE_ASR_STREAM_CLOSE_TIMEOUT_SECONDS", "0.05")
+    section = AsrSettings(env_file=None)
+    assert section.stream_send_queue_max == 1
+    assert section.stream_close_timeout_seconds == 0.05
+
+    monkeypatch.delenv("VOICE_ASR_STREAM_SEND_QUEUE_MAX", raising=False)
+    monkeypatch.delenv("VOICE_ASR_STREAM_CLOSE_TIMEOUT_SECONDS", raising=False)
+    with pytest.raises(ValidationError):
+        AsrSettings(env_file=None, stream_send_queue_max=0)
+    with pytest.raises(ValidationError):
+        AsrSettings(env_file=None, stream_close_timeout_seconds=0)
+
+
+async def test_realtime_stream_connect_buffer_frames_default_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """握手缓冲键：缺省 50、env 键读值、0 拒绝（0 会播种整个 preroll）。"""
+    monkeypatch.delenv("REALTIME_VOICE_STREAM_CONNECT_BUFFER_FRAMES", raising=False)
+    assert RealtimeVoiceSettings(env_file=None).stream_connect_buffer_frames == 50
+    assert RealtimeVoiceSettings.model_fields["stream_connect_buffer_frames"].default == 50
+
+    monkeypatch.setenv("REALTIME_VOICE_STREAM_CONNECT_BUFFER_FRAMES", "7")
+    assert RealtimeVoiceSettings(env_file=None).stream_connect_buffer_frames == 7
+
+    monkeypatch.delenv("REALTIME_VOICE_STREAM_CONNECT_BUFFER_FRAMES", raising=False)
+    with pytest.raises(ValidationError):
+        RealtimeVoiceSettings(env_file=None, stream_connect_buffer_frames=0)
+
+
+async def test_a_realtime_sentence_above_the_tts_cap_is_refused() -> None:
+    """单句帽高于 TTS 文本帽：聚合器拒绝并点名两键；文本帽抬到 1000 时同值通过。"""
+    with pytest.raises(ValidationError) as exc_info:
+        build_isolated_settings(
+            realtime_voice=RealtimeVoiceSettings(env_file=None, sentence_max_chars=600)
+        )
+    message = str(exc_info.value)
+    assert "REALTIME_VOICE_SENTENCE_MAX_CHARS" in message
+    assert "VOICE_TTS_TEXT_MAX_CHARS" in message
+
+    raised = build_isolated_settings(
+        voice=VoiceSettings(tts=TtsSettings(env_file=None, text_max_chars=1000)),
+        realtime_voice=RealtimeVoiceSettings(env_file=None, sentence_max_chars=600),
+    )
+    assert raised.realtime_voice.sentence_max_chars == 600
+    assert raised.voice.tts.text_max_chars == 1000
 
 
 async def test_intent_shortcut_delay_defaults_and_env(monkeypatch: pytest.MonkeyPatch) -> None:

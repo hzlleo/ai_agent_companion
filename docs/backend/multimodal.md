@@ -52,8 +52,9 @@
 ```
 调用方（look_at API / duty 工具循环）
     ↓ LookAtService.describe(image, mime_type, question)   ① 请求校验
-      （LookAtRequestModel——MIME 允许清单 png/jpeg/webp/gif + 10MB 上限
-       + 聚焦问题 ≤200 字符；ValidationError → VALIDATION_ERROR）
+      （LookAtRequestModel——MIME 允许清单 png/jpeg/webp/gif + 图像上限键
+       `LOOK_AT_IMAGE_MAX_BYTES`（缺省 10485760 字节）+ 聚焦问题上限键
+       `LOOK_AT_QUESTION_MAX_CHARS`（缺省 200 字符）；ValidationError → VALIDATION_ERROR）
     ↓ ② build_data_url（图像字节内联——不落盘 / 不外发 / 不落日志）
     ↓ ③ 消息组装（system 视觉理解任务书 + user 内容分块
        [image, text(question 或缺省指令)]——mm_prompts Unit 文件）
@@ -116,7 +117,7 @@ llm:
 |---|---|---|
 | `image_base64` | str（必填） | 图片 base64 载荷（LLM 无法传二进制——执行器解码后委托服务） |
 | `mime_type` | str（默认 `image/png`） | 图片 MIME（png / jpeg / webp / gif；执行器不做字节嗅探） |
-| `question` | str（可选，≤200） | 聚焦问题（缺省整体结构化描述） |
+| `question` | str（可选，≤`LOOK_AT_QUESTION_MAX_CHARS`，缺省 200） | 聚焦问题（缺省整体结构化描述） |
 
 失败面（registry 异常隔离契约——**恒不抛异常**）：base64 载荷非法 / 参数校验失败 / 服务侧业务异常（回退链空 `CONFIG_INVALID`、链路失败 `LLM_CALL_FAILED` 等）均归一 `ok=False` 工具错误（错误文案反馈给模型自行调整）。
 
@@ -148,7 +149,7 @@ Content-Disposition: form-data; name="question"
 
 - **multipart 零新增依赖**（与 voice ASR 同锁定决策）：stdlib `email` 解析器解析 multipart/form-data（RFC 2046 边界 / RFC 2231 文件名由 stdlib 承担）；形态不符 / 缺 `image` 字段 → `BAD_REQUEST`（400）；
 - **MIME 解析序**：`image` 部件声明 Content-Type 在允许清单内 → 直接采用；否则按文件扩展名映射（`.png` / `.jpg` / `.jpeg` / `.webp` / `.gif`）；仍未命中 → 请求校验拒绝（`VALIDATION_ERROR` → 422）——兼容 curl 无 Content-Type 上传与浏览器显式声明两种形态；
-- **校验面**：MIME 清单 / 10MB 上限 / 聚焦问题 ≤200 字符 → `VALIDATION_ERROR`（422）；链路失败 → `LLM_CALL_FAILED`（503）等；
+- **校验面**：MIME 清单 / 图像上限键 `LOOK_AT_IMAGE_MAX_BYTES`（缺省 10485760 字节）/ 聚焦问题上限键 `LOOK_AT_QUESTION_MAX_CHARS`（缺省 200 字符）→ `VALIDATION_ERROR`（422）；链路失败 → `LLM_CALL_FAILED`（503）等；
 - **人格绑定**：缺省当前激活人格（用量 `persona_id` 归属）；无激活人格 → 未绑定形态（不因无人格而拒绝）；
 - **用量**：网关 `purpose="look_at"` 自动落账（`ff_usage_records`——token 按端点回传，时延真实）；图像字节永不落日志。
 
@@ -311,4 +312,4 @@ GET /api/v1/stickers/12/file
 
 - 视觉端点：本地 llama-server 服务 `models/Qwen3-VL-4B-Instruct-GGUF` 子模块权重（OpenAI 兼容 `/v1/chat/completions`，支持 image_url data URL 分块）；注册为 llm 条目（`multimodal: true`，绑定 `look_at` 角色）；
 - 远程兜底：公网 OpenAI 兼容多模态端点条目（`multimodal_fallback.remote`，密钥经 `api_key_env` 环境变量——密钥永不落 yaml）；
-- 图像体量边界：单次 10MB 内存字节（超过 422——调用方先行压缩 / 裁剪；TTS 大输出边界同形态的镜像决策）。
+- 图像体量边界：单次上限键 `LOOK_AT_IMAGE_MAX_BYTES`（缺省 10485760 字节 = 10MB）内存字节（超过 422——调用方先行压缩 / 裁剪；TTS 大输出边界同形态的镜像决策）。

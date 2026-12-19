@@ -256,17 +256,19 @@ def _build_voice_service(settings: Settings) -> VoiceService:
         绑定量 / 分面预算接线与流式通道的音频服务门面。
     """
     voice_settings = settings.voice
+    asr_config = voice_settings.asr
     asr_stream_client: Qwen3AsrStreamClient | None = None
-    if voice_settings.asr.streaming_enabled:
-        asr_config = voice_settings.asr
+    if asr_config.streaming_enabled:
         asr_stream_client = Qwen3AsrStreamClient(
             make_websocket_connector(
                 asr_config.streaming_base_url,
                 open_timeout_seconds=asr_config.streaming_timeout_seconds,
+                close_timeout_seconds=asr_config.stream_close_timeout_seconds,
             ),
             endpoint=asr_config.streaming_base_url,
             model=asr_config.streaming_model,
             timeout_seconds=asr_config.streaming_timeout_seconds,
+            send_queue_max=asr_config.stream_send_queue_max,
         )
     tts_stream_client: CosyVoiceStreamClient | None = None
     if voice_settings.tts.streaming_enabled:
@@ -275,6 +277,8 @@ def _build_voice_service(settings: Settings) -> VoiceService:
             make_websocket_connector(
                 tts_config.streaming_base_url,
                 open_timeout_seconds=tts_config.streaming_timeout_seconds,
+                # 关闭预算键在 ASR 分节（传输类由 TTS / ASR 流客户端共用）。
+                close_timeout_seconds=asr_config.stream_close_timeout_seconds,
             ),
             endpoint=tts_config.streaming_base_url,
             model=tts_config.streaming_model,

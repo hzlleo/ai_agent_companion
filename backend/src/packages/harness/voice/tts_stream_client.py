@@ -54,6 +54,7 @@ from typing import Any, Final, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from packages.harness.config.models import TtsSettings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.voice.stream_models import (
@@ -113,7 +114,8 @@ class TtsStreamClientFace(Protocol):
         """流式合成一句文本（逐分片产出 PCM16 字节）。
 
         Args:
-            text: 待合成文本（1-500 字符）。
+            text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省
+                500 字符）。
             speaker: 发音人（None = 服务端缺省）。
             speed: 语速（0.5-2.0）。
             instruct_text: instruct2 风格指令（None = 不携带）。
@@ -207,7 +209,8 @@ class CosyVoiceStreamClient:
         """流式合成一句文本（逐分片产出 PCM16 字节）。
 
         Args:
-            text: 待合成文本（1-500 字符——越界 ``VALIDATION_ERROR``）。
+            text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省
+                500 字符——越界 ``VALIDATION_ERROR``）。
             speaker: 发音人（None = 服务端缺省）。
             speed: 语速（0.5-2.0）。
             instruct_text: instruct2 风格指令（None = 不携带）。
@@ -297,7 +300,10 @@ class CosyVoiceStreamClient:
         except ValidationError as exc:
             raise BusinessException(
                 code=ErrorCode.VALIDATION_ERROR,
-                message="流式语音合成请求参数非法（文本 1-500 字符 / 语速 0.5-2.0）",
+                message=(
+                    f"流式语音合成请求参数非法（文本 1-{TtsSettings().text_max_chars} 字符"
+                    " / 语速 0.5-2.0）"
+                ),
                 details={"reason": str(exc)[:200]},
             ) from exc
 

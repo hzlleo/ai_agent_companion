@@ -21,19 +21,20 @@
       均满足——与 tools 域 SandboxClientFace 同约定）。
 
 大输出边界（文档化决策）：TTS 结果为**内存字节**（``audio: bytes``）——
-单次合成上限受请求文本 500 字符约束，音频体量在 MB 量级内；若后续
-需要长文本 / 流式音频，在服务层演进为流式传输面（本模型保持归一结果
-形态不变）。
+单次合成上限受请求文本 ``VOICE_TTS_TEXT_MAX_CHARS``（缺省 500 字符）
+约束，音频体量在 MB 量级内；若后续需要长文本 / 流式音频，在服务层演进
+为流式传输面（本模型保持归一结果形态不变）。
 """
 
 from __future__ import annotations
 
 from typing import Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from packages.harness.config.models import TtsSettings
 
 __all__ = [
-    "TTS_TEXT_MAX_CHARS",
     "TtsRequestModel",
     "VoiceTtsRequestDTO",
     "TtsResultModel",
@@ -44,16 +45,14 @@ __all__ = [
     "AsrClientFace",
 ]
 
-#: TTS 单次合成文本上限（字符）。
-TTS_TEXT_MAX_CHARS: int = 500
-
 
 class TtsRequestModel(BaseModel):
     """TTS 合成请求（客户端本地校验面）。
 
     Attributes:
-        text: 待合成文本（1-500 字符；上限为单次音频体量与合成时延的
-            工程约束——超长文本由调用方分段）。
+        text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省 500
+            字符；上限为单次音频体量与合成时延的工程约束——超长文本由
+            调用方分段）。
         speaker: 发音人（None = 服务端缺省发音人——CosyVoice 预置
             speaker 名或部署侧配置的默认值）。
         speed: 语速（0.5-2.0，默认 1.0——1.0 为自然语速）。
@@ -62,26 +61,52 @@ class TtsRequestModel(BaseModel):
             仅经人格语音绑定携带，请求 API 不直接暴露）。
     """
 
-    text: str = Field(min_length=1, max_length=TTS_TEXT_MAX_CHARS, description="待合成文本")
+    text: str = Field(min_length=1, description="待合成文本")
     speaker: str | None = Field(default=None, description="发音人（None = 服务端缺省）")
     speed: float = Field(default=1.0, ge=0.5, le=2.0, description="语速（0.5-2.0）")
     instruct_text: str | None = Field(
         default=None, description="instruct2 模式风格指令（None = 普通合成）"
     )
 
+    @field_validator("text")
+    @classmethod
+    def _enforce_text_cap(cls, value: str) -> str:
+        """按生效文本帽拒绝超长文本（拒绝界而非截断）。
+
+        文本帽在**校验运行时**经 ``TtsSettings().text_max_chars`` 派生
+        ——设置类每次校验时重新构建，读到的总是生效环境值（env
+        ``VOICE_TTS_TEXT_MAX_CHARS``），而非导入期冻结的代码默认。
+
+        Args:
+            value: 待合成文本（非空由 ``min_length=1`` 承担）。
+
+        Returns:
+            原样文本。
+
+        Raises:
+            ValueError: 文本超过生效 ``VOICE_TTS_TEXT_MAX_CHARS`` 上限
+                （缺省 500 字符）。
+        """
+        text_cap = TtsSettings().text_max_chars
+        if len(value) > text_cap:
+            raise ValueError(
+                f"文本超过单次合成上限 {text_cap} 字符（生效键 VOICE_TTS_TEXT_MAX_CHARS）"
+            )
+        return value
+
 
 class VoiceTtsRequestDTO(BaseModel):
     """voice API 合成请求（POST /api/v1/voice/tts 入参）。
 
     Attributes:
-        text: 待合成文本（1-500 字符）。
+        text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省 500 字符）。
         persona_id: 人格主键（None = 当前激活人格；无激活人格时以未绑定
             形态合成——settings 缺省发音人，用量 persona_id 为空）。
         speaker: 发音人显式覆盖（None = 人格绑定 / settings 缺省）。
         speed: 语速显式覆盖（None = 人格绑定 / settings 缺省）。
     """
 
-    text: str = Field(min_length=1, max_length=TTS_TEXT_MAX_CHARS, description="待合成文本")
+    text: str = Field(min_length=1, description="待合成文本")
     persona_id: int | None = Field(default=None, description="人格主键（None = 激活人格）")
     speaker: str | None = Field(
         default=None, min_length=1, max_length=128, description="发音人显式覆盖"
@@ -89,6 +114,32 @@ class VoiceTtsRequestDTO(BaseModel):
     speed: float | None = Field(
         default=None, ge=0.5, le=2.0, description="语速显式覆盖（0.5-2.0）"
     )
+
+    @field_validator("text")
+    @classmethod
+    def _enforce_text_cap(cls, value: str) -> str:
+        """按生效文本帽拒绝超长文本（与 ``TtsRequestModel`` 同规则）。
+
+        文本帽在**校验运行时**经 ``TtsSettings().text_max_chars`` 派生
+        ——设置类每次校验时重新构建，读到的总是生效环境值（env
+        ``VOICE_TTS_TEXT_MAX_CHARS``），而非导入期冻结的代码默认。
+
+        Args:
+            value: 待合成文本（非空由 ``min_length=1`` 承担）。
+
+        Returns:
+            原样文本。
+
+        Raises:
+            ValueError: 文本超过生效 ``VOICE_TTS_TEXT_MAX_CHARS`` 上限
+                （缺省 500 字符）。
+        """
+        text_cap = TtsSettings().text_max_chars
+        if len(value) > text_cap:
+            raise ValueError(
+                f"文本超过单次合成上限 {text_cap} 字符（生效键 VOICE_TTS_TEXT_MAX_CHARS）"
+            )
+        return value
 
 
 class TtsResultModel(BaseModel):
@@ -190,7 +241,8 @@ class TtsClientFace(Protocol):
         """合成语音（文本 → WAV 字节）。
 
         Args:
-            text: 待合成文本（1-500 字符）。
+            text: 待合成文本（上限 ``VOICE_TTS_TEXT_MAX_CHARS``，缺省
+                500 字符）。
             speaker: 发音人（None = 服务端缺省）。
             speed: 语速（0.5-2.0）。
             instruct_text: instruct2 风格指令（None = 普通合成）。

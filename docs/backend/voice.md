@@ -77,11 +77,11 @@ VoiceService.synthesize_stream(text, persona)
 
 ### 大输出边界（文档化决策）
 
-TTS 结果为**内存字节**（`audio: bytes`）——单次合成受请求文本 500 字符约束，音频体量在 MB 量级内；若后续需要长文本 / 流式音频，在服务层演进流式传输面（结果模型保持归一形态不变）。
+TTS 结果为**内存字节**（`audio: bytes`）——单次合成受请求文本上限键 `VOICE_TTS_TEXT_MAX_CHARS`（缺省 500 字符）约束，音频体量在 MB 量级内；若后续需要长文本 / 流式音频，在服务层演进流式传输面（结果模型保持归一形态不变）。
 
-### ASR 上传上限（资源面守卫——与 look_at 图像 10MB 上限同性质）
+### ASR 上传上限（资源面守卫——与 look_at 图像上限键 `LOOK_AT_IMAGE_MAX_BYTES` 同性质）
 
-ASR 端点对 multipart 请求体设大小上限（`VOICE_ASR_MAX_UPLOAD_BYTES`，默认 25MB）：超限在解析前拒绝（422 `VALIDATION_ERROR`，details 携带上限与实际字节数）。与 look_at 图像 10MB 上限的不对称是**文档化决策**：两者均为资源面守卫（防无限请求体内存缓冲），量级差异源于音频载荷体积天然大于截图——一段 30s WAV 即可超过 10MB。
+ASR 端点对 multipart 请求体设大小上限（`VOICE_ASR_MAX_UPLOAD_BYTES`，默认 25MB）：超限在解析前拒绝（422 `VALIDATION_ERROR`，details 携带上限与实际字节数）。与 look_at 图像上限键 `LOOK_AT_IMAGE_MAX_BYTES`（缺省 10485760 字节）的不对称是**文档化决策**：两者均为资源面守卫（防无限请求体内存缓冲），量级差异源于音频载荷体积天然大于截图——一段 30s WAV 即可超过该键缺省的 10485760 字节。
 
 ## 人格语音绑定（persona voice_profile）
 
@@ -161,7 +161,7 @@ Content-Type: application/json
 
 人格解析：`persona_id` 显式给定（缺失 → 404 `NOT_FOUND`）；缺省取当前激活人格；两者皆无 → 未绑定形态合成（settings 缺省参数 + 用量 persona_id 为空——语音是可选叠加面，不因无人格而拒绝）。`speaker` / `speed` 为请求级显式覆盖（优先级见上节）。
 
-错误（统一异常处理器 → `ResultDTO` error 形态）：TTS 未启用 → 409 `CONFLICT`；人格缺失 → 404；请求校验（文本 1-500 / 语速 0.5-2.0）→ 400 `VALIDATION_ERROR`；合成服务失败 → 503 `LLM_CALL_FAILED`。
+错误（统一异常处理器 → `ResultDTO` error 形态）：TTS 未启用 → 409 `CONFLICT`；人格缺失 → 404；请求校验（文本上限键 `VOICE_TTS_TEXT_MAX_CHARS`，缺省 500 字符 / 语速 0.5-2.0）→ 400 `VALIDATION_ERROR`；合成服务失败 → 503 `LLM_CALL_FAILED`。
 
 ### POST /api/v1/voice/asr —— 音频上传 → 转写文本
 

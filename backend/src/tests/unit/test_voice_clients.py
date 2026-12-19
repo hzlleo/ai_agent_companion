@@ -17,10 +17,13 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
+from packages.harness.config.models import TtsSettings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.voice.asr_client import Qwen3AsrClient
 from packages.harness.voice.tts_client import CosyVoiceTtsClient
+from packages.harness.voice.voice_models import TtsRequestModel
 
 #: 测试用 WAV 载荷（内容任意——客户端不做容器解析，仅透传字节）。
 _FAKE_WAV: bytes = b"RIFF-fake-wav-bytes"
@@ -107,11 +110,25 @@ class TestTtsClient:
         }
 
     async def test_text_over_limit_maps_validation_error(self) -> None:
-        """文本超 500 字符：VALIDATION_ERROR（客户端本地校验——零网络）。"""
+        """文本超生效帽（VOICE_TTS_TEXT_MAX_CHARS，缺省 500）：VALIDATION_ERROR（零网络）。"""
         client = _tts_client(lambda request: httpx.Response(200, content=b"x"))
         with pytest.raises(BusinessException) as exc_info:
-            await client.synthesize("长" * 501)
+            await client.synthesize("长" * (TtsSettings(env_file=None).text_max_chars + 1))
         assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+
+    async def test_the_tts_request_refuses_text_above_the_settings_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """文本帽跟随生效配置：10 字符上限下 11 字符在请求模型与客户端面都拒绝并点名 10。"""
+        monkeypatch.setenv("VOICE_TTS_TEXT_MAX_CHARS", "10")
+        with pytest.raises(ValidationError) as model_error:
+            TtsRequestModel(text="字" * 11)
+        assert "10" in str(model_error.value)
+        client = _tts_client(lambda request: httpx.Response(200, content=b"x"))
+        with pytest.raises(BusinessException) as client_error:
+            await client.synthesize("字" * 11)
+        assert client_error.value.code == ErrorCode.VALIDATION_ERROR
+        assert "10" in client_error.value.message
 
     async def test_speed_out_of_range_maps_validation_error(self) -> None:
         """语速越界：VALIDATION_ERROR。"""

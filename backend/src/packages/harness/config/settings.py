@@ -20,6 +20,7 @@ from packages.harness.config.models import (
     DutySettings,
     LlmEndpointConfig,
     LogConfig,
+    LookAtSettings,
     PoolsConfig,
     ReminderSettings,
     SchedulerSettings,
@@ -56,6 +57,7 @@ def build_isolated_settings(
     tools_browser_sidecar: ToolsBrowserSidecarSettings | None = None,
     voice: VoiceSettings | None = None,
     realtime_voice: RealtimeVoiceSettings | None = None,
+    look_at: LookAtSettings | None = None,
     search: WebSearchSettings | None = None,
     usage: UsageSettings | None = None,
     rhythm: RhythmSettings | None = None,
@@ -91,6 +93,8 @@ def build_isolated_settings(
             voice 测试注入 enabled=True 形态）。
         realtime_voice: 实时语音会话配置（None = 代码默认——关闭形态；
             realtime 测试注入 enabled=True 形态）。
+        look_at: 看图配置（None = 代码默认——图像 / 聚焦问题缺省边界；
+            look_at 请求面测试注入小上限形态）。
         search: 联网搜索运营配置（None = 代码默认——关闭形态；
             search lifespan 测试注入 enabled=True 形态）。
         usage: 用量预算配置（None = 代码默认——上限键取缺省 10,000；
@@ -123,6 +127,7 @@ def build_isolated_settings(
         ),
         voice=voice if voice is not None else VoiceSettings(),
         realtime_voice=realtime_voice if realtime_voice is not None else RealtimeVoiceSettings(),
+        look_at=look_at if look_at is not None else LookAtSettings(),
         search=search if search is not None else WebSearchSettings(),
         usage=usage if usage is not None else UsageSettings(),
         rhythm=rhythm if rhythm is not None else RhythmSettings(),

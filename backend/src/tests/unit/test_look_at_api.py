@@ -19,10 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 import app.api.look_at as look_at_api
 from app.api.look_at import router as look_at_router
 from app.middleware.error_handler import register_exception_handlers
+from packages.harness.config.models import LookAtSettings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.database.engine import db_engine_holder
 from packages.harness.multimodal.mm_models import (
-    LOOK_AT_IMAGE_MAX_BYTES,
     LookAtResultModel,
 )
 from packages.harness.persona.dtos import PersonaCreateDTO
@@ -197,14 +197,14 @@ class TestLookAtEndpoint:
     async def test_question_over_limit_422(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """聚焦问题超 200 字符：VALIDATION_ERROR 422。"""
+        """聚焦问题超生效上限（LOOK_AT_QUESTION_MAX_CHARS，缺省 200）：422。"""
         monkeypatch.setattr(
             look_at_api, "LookAtService", _fake_service_factory(FakeLookAtService())
         )
         response = await client.post(
             "/api/v1/look_at",
             files={"image": ("cat.png", b"bytes", "image/png")},
-            data={"question": "问" * 201},
+            data={"question": "问" * (LookAtSettings(env_file=None).question_max_chars + 1)},
         )
         assert response.status_code == 422
         assert response.json()["code"] == "VALIDATION_ERROR"
@@ -212,13 +212,19 @@ class TestLookAtEndpoint:
     async def test_oversized_image_422(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """图像超 10MB：VALIDATION_ERROR 422（系统边界先行拒绝）。"""
+        """图像超生效上限（LOOK_AT_IMAGE_MAX_BYTES，缺省 10485760）：422。"""
         monkeypatch.setattr(
             look_at_api, "LookAtService", _fake_service_factory(FakeLookAtService())
         )
         response = await client.post(
             "/api/v1/look_at",
-            files={"image": ("big.png", b"x" * (LOOK_AT_IMAGE_MAX_BYTES + 1), "image/png")},
+            files={
+                "image": (
+                    "big.png",
+                    b"x" * (LookAtSettings(env_file=None).image_max_bytes + 1),
+                    "image/png",
+                )
+            },
         )
         assert response.status_code == 422
         assert response.json()["code"] == "VALIDATION_ERROR"
