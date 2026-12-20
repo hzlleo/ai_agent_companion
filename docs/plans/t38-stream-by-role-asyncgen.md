@@ -1,6 +1,6 @@
 # 债项 T38：网关 `stream_by_role` 返回标注收紧——任务书
 
-**状态。** Delivered on `3b704e1`——三处标注收紧、包装无条件关闭、十五个替身镜像、两条用例；矩阵六行第一跑全部一致；一轮评审未开始。修前实测于 `7df8deb`（`/tmp/opencode/t38-probe/probe_pre.log`），钉点由一次调研取齐（`.omo/handoff/t38/inquiry.md`，报告从第 103 行起），设计由一次架构咨询定下（`.omo/handoff/t38/design.md`，报告在其第一行起、共 80 行），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `3b704e1`——三处标注收紧、包装无条件关闭、十五个替身镜像、两条用例；矩阵六行第一跑全部一致；一轮评审 FAIL 的两条已改正，第二轮未开始。修前实测于 `7df8deb`（`/tmp/opencode/t38-probe/probe_pre.log`），钉点由一次调研取齐（`.omo/handoff/t38/inquiry.md`，报告从第 103 行起），设计由一次架构咨询定下（`.omo/handoff/t38/design.md`，报告在其第一行起、共 80 行），本书引用的每一行在入册前由核对脚本对树核过。
 
 **一片一句话。** 用户拍板（`docs/LEDGER.md:285`；债表行 `docs/LEDGER.md:5028`）：网关 `stream_by_role` 的返回标注收紧为 `AsyncGenerator`，去掉生产代码里的运行期 `inspect.isasyncgen`（由编译器把关）；动网关与客户端契约面及其测试替身。
 
@@ -27,7 +27,7 @@
 **2.3 替身。** 凡点名旧形的替身都改：十一个 `AsyncIterator[ChatStreamChunkModel]` → `AsyncGenerator[ChatStreamChunkModel, None]`（从 `collections.abc` 导入）；四个 `AsyncIterator[Any]` → `AsyncGenerator[Any, None]`（只换形，元素类型仍是 `Any`）。三个 `Any` 的不动。测试不在 mypy 的范围里，标注只是文档——而今天它记的是 T38 退掉的契约，被照抄就会把旧契约再教一遍。四个文件里 `AsyncIterator` 没有别的用处、要离开导入行：`test_chat_cli.py:13`、`test_chat_compliance.py:22`、`test_prompt_injection_red_team.py:27`、`test_chat_cli_voice.py:15`。
 
 **2.4 用例（两条，都进既有的 `test_chat_stream_gate.py`）。**
-- （a）非生成器迭代器经真实包装被关闭：一个自定义 `__aiter__` / `__anext__` / `aclose` 的迭代器替身（顶层类、中文文档串），经 `_make_service`（`test_chat_stream_gate.py:248` 起）得到的服务直接驱动 `_stream_visible_text`——不走 `stream_reply`（其上的链是裸 `async for`，关 `stream_reply` 要晚一轮事件循环才经终结钩子到达网关流，断言会被时序绑住）。取一块、`aclose` 包装，断言替身的关闭标记为真、拉取数为 1、`("closed", 0)` 是最后一个事件。确定性的：裸迭代器没有终结钩子，只有 `finally` 能置那个标记。修前树上红。
+- （a）非生成器迭代器经真实包装被关闭：一个自定义 `__aiter__` / `__anext__` / `aclose` 的迭代器替身（顶层类、中文文档串），经 `_make_service`（`test_chat_stream_gate.py:248` 起）得到的服务直接驱动 `_stream_visible_text`——不走 `stream_reply`（其上的链是裸 `async for`，关 `stream_reply` 要晚一轮事件循环才经终结钩子到达网关流，断言会被时序绑住）。取一块、`aclose` 包装，断言替身的关闭标记为真、拉取数为 1（设计原稿还列了第三条断言——`("closed", 0)` 是最后一个事件；交付时没做：裸迭代器替身没有事件表，事件顺序的证明留在既有的重试用例——一轮评审第 1 条，§6）。确定性的：裸迭代器没有终结钩子，只有 `finally` 能置那个标记。修前树上红。
 - （b）三个面的签名：一条参数化用例、三个 id，`typing.get_type_hints(fn)["return"] == AsyncGenerator[ChatStreamChunkModel, None]`——两个模块都有 `from __future__ import annotations`（`gateway.py:68`、`client.py:50`），`inspect.signature(...).return_annotation` 今天是字符串，比字符串是要拒绝的形。这不是文案钉（`scripts/prose_pin_check.py:4-15` 的定义：断言子树里长度 ≥ 8 的字符串字面量出现在实现源码里）——解析后的类型对象没有字符串字面量。它是声明钉：对 `stream_by_role` 在 mypy 跑得到的地方多余（标注一宽、`service.py:1900` 的 `aclose()` 就过不了类型检查），对 `_stream_for_entry` 与 `client.stream` 是唯一的守卫——它们的消费者是裸 `async for`，宽化的类型静默通过。
 - 不加一条扫描生产代码里有没有 `inspect.isasyncgen` 的用例：（a）已经从行为上杀掉重新引入——包括文本扫描漏掉的变体（`isinstance`、`hasattr`）；一处符号的禁令是对源码文本的钉。既有用例一条不改期望。门测试文件今天是基线里的 117 条断言（`scripts/.assertion_baseline.json`）——加在既有文件里只涨计数，新文件在评审并入之前是红的。
 
@@ -77,12 +77,19 @@
 
 ## 6. 状态
 
-**状态。** Delivered on `3b704e1`，矩阵六行第一跑全部一致；一轮评审未开始。
+**状态。** Delivered on `3b704e1`，矩阵六行第一跑全部一致；一轮评审 FAIL 的两条已改正，第二轮未开始。
 
 **设计咨询。** 一次写出：`.omo/handoff/t38/design.md`（`wc -l` 80，结论在首行，自报 12 次；重数 24 个工具部件、6 条带工具的消息、共 7 条——`/tmp/opencode/t38-probe/recount-design.log`；导出 7 条消息，报告在末条 `message-6`）。它没跑 mypy——标注的接受与（b）的相等是从类型规则与树上的先例推出来的，由实现的门禁坐实。
 
-**实现（一个原子提交 `3b704e1`）。** 20 文件 +127 / −47，含基线；不含基线 19 文件 +124 / −44（三个源文件、十五个替身文件、门测试文件兼替身与用例、`docs/backend/chat.md`）。实现者的报告 `.omo/handoff/t38/impl1-report.md`（`wc -l` 67，结论在首行；导出 60 条消息，报告在末条 `message-59`；零被拒）：先写用例、在未改的树上取修前红——（a）的 `assert gateway.closed is True` 读到假，（b）的三个 id 全红（标注是 `AsyncIterator`）；然后改代码；五处变异自检与 §4.2 的实测逐行一致（第 1 处顺带跑了 typecheck：包装的 `aclose()` 处红——`AsyncIterator` 没有 `aclose`）；门禁全 0（门测试文件 19 条——15 条既有 + （a）+ （b）的三个 id；十四个替身文件 289 条；typecheck 241 文件；lint；注释门 0；文案钉 71；docs-truth；doc-counts）。主 Agent 整读了 diff：三处标注与两条导入行（`gateway.py:351`、`:976`、`client.py:499`）；`import inspect` 删掉；包装的 `finally` 换了注释的第一句、关掉运行期检查、裸的 `await stream.aclose()`（`service.py:1894-1898`）；十五个替身（四个 `AsyncIterator[Any]` → `AsyncGenerator[Any, None]`）；新的裸迭代器替身带中文文档串（`test_chat_stream_gate.py:714`）；用例（a）（`:754`）经 `_make_service` 直接驱动包装、取一块、`aclose`、无 sleep；用例（b）（`:784`）参数化三个面（`:776`）、`get_type_hints` 解析后比对类型对象；两份清单都补了（门测试文件的模块文档串、`docs/backend/chat.md:943` 的索引行）。探针修后读法四条全 ok（`/tmp/opencode/t38-probe/gatesC/probe_fixed.log`）：标注解析为 `AsyncGenerator[ChatStreamChunkModel, None]`、包装里没有 `isasyncgen`、两种流被早停时都关闭。断言基线在主 Agent 读过 diff 之后并入（262 文件 13149 / 1029）；覆盖门 4701 条；根门禁 0。
+**实现（一个原子提交 `3b704e1`）。** 20 文件 +127 / −47，含基线；不含基线 19 文件 +124 / −44（三个源文件、十五个替身文件、门测试文件兼替身与用例、`docs/backend/chat.md`）。实现者的报告 `.omo/handoff/t38/impl1-report.md`（`wc -l` 67，结论在首行；导出 60 条消息，报告在末条 `message-59`；零被拒）：先写用例、在未改的树上取修前红——（a）的 `assert gateway.closed is True` 读到假，（b）的三个 id 全红（标注是 `AsyncIterator`）；然后改代码；五处变异自检与 §4.2 的实测逐行一致（第 1 处顺带跑了 typecheck：包装的 `aclose()` 处红——`AsyncIterator` 没有 `aclose`）；门禁全 0（门测试文件 19 条——15 条既有 + （a）+ （b）的三个 id；十四个替身文件 289 条；typecheck 241 文件；lint；注释门 0；文案钉 71；docs-truth；doc-counts）。主 Agent 整读了 diff：三处标注与两条导入行（`gateway.py:351`、`:976`、`client.py:499`）；`import inspect` 删掉；包装的 `finally` 换了注释的第一句、关掉运行期检查、裸的 `await stream.aclose()`（`service.py:1894-1898`）；十五个替身（四个 `AsyncIterator[Any]` → `AsyncGenerator[Any, None]`）；新的裸迭代器替身带中文文档串（`test_chat_stream_gate.py:714`）；用例（a）（`:754`）经 `_make_service` 直接驱动包装、取一块、`aclose`、无 sleep；用例（b）（`:784`）参数化三个面（`:776`）、`get_type_hints` 解析后比对类型对象；两份清单都补了（门测试文件的模块文档串、`docs/backend/chat.md:943` 的索引行）。探针修后读法四条全 ok（`/tmp/opencode/t38-probe/gatesC/probe_fixed.log`）：标注解析为 `AsyncGenerator[ChatStreamChunkModel, None]`、包装里没有 `isasyncgen`、两种流被早停时都关闭。断言基线在主 Agent 读过 diff 之后、首轮评审之前并入（262 文件 13149 / 1029；门测试文件 117 → 120 条断言、总数 13146 → 13149——恰是两条用例的三条断言，首轮评审逐数核过这次并入）；覆盖门 4701 条；根门禁 0。
 
 **矩阵。** §4.2：六行，第一跑全部一致，每一行都报告真实树未被碰。
 
 **已核。**（`/tmp/opencode/t38-probe/`：`probe_pre.log`、`recount-design.log`、`refs_check.py`、`doubles.txt`、`baseline-entry.txt`、`gatesB/`、`gatesC/`、`run1/`、`impl1/`、`design/`、`inquiry/`；行定义与装配器在 `.omo/handoff/t38/`。）
+
+**评审一轮——FAIL（树 `e86da64`；P2 ×1、P3 ×1、零 P1；自报 14 次调用；38 个工具部件、12 条带工具的消息、共 13 条（`/tmp/opencode/t38-probe/recount-r1.log`）；结论不在末条的第一行——第 2 行到第 95 行是推理块（里面还有一份草稿），`VERDICT: FAIL` 在第 96 行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/t38/oracle-round-1.md`（`wc -l` 165），与导出逐字节相同。它自己重跑了探针的修后读法与 typecheck，整读了生产 diff、两条用例、替身的 diff（并解释了我给它的 `-A8` 计数为什么是 13 而不是 15——两个替身的标注离 def 超过八行，diff 才是 15 的载体）、矩阵的六行与日志、§6 逐数。两条发现，每条对载体核实后处理：
+
+1. **P2——§2.4 写用例（a）断言三件事，交付的用例只断言两件**：`("closed", 0)` 是最后一个事件这条断言 nowhere——裸迭代器替身没有事件表，那是门测试文件里 `GateScriptedGateway` 的事件形。*已改准*：§2.4 改成两条断言，并写明设计原稿的第三条交付时没做、事件顺序的证明留在既有的重试用例。用例本身是对的。
+2. **P3——§2.7 说基线评审后并入，实际并入随原子提交在首轮评审之前**（§6 写的是「主 Agent 读过 diff 之后」）。*已改准*：§6 写明并入在首轮评审之前、评审逐数核过——恰是两条用例的三条断言。
+
+它顺带指出台账分支行（`docs/LEDGER.md:147`）里「修前实测、设计与任务书待开片后做」已过时——收尾时随台账改。它列为未核：十五个既有门用例与替身文件的正文、两份报告的正文、根门禁的分步退出码、§1 的七十四处修前行号（只经核对脚本）、`LlmHttpClient.stream` 没有替身、`gateway.py` 两处裸 `async for`。
