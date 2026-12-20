@@ -132,6 +132,7 @@ class FakeWiringScheduler:
 
 
 class TestTryShortcut:
+    """快径委托契约：匹配形状与直调一致、称呼按展示名优先、内部异常归一未命中且节律与时钟可注入。"""
     async def test_pure_delegation_to_matcher(self) -> None:
         """纯委托：匹配形状与 matcher 直调完全一致。"""
         service = IntentShortcutService(clock=lambda: _at(9, 5))
@@ -193,6 +194,7 @@ class TestTryShortcut:
 
 
 class TestRealismDelay:
+    """拟真延迟的区间装配：采样域与休眠秒值对应、配置覆写直进采样域、app 装配透传分节。"""
     async def test_delay_range_and_sleep_seconds(self) -> None:
         """拟真延迟：randint 域 [800, 1500] + 休眠面收到秒值 [0.8, 1.5]（配置缺省）。"""
         rng = ScriptedRng(delay_ms=1200)
@@ -280,6 +282,7 @@ class TestRealismDelay:
 
 
 class TestIntentSettingsEnvFace:
+    """快捷意图的开关面：纯本地能力缺省开启、环境变量可关、聚合器分节嵌入。"""
     async def test_default_enabled(self) -> None:
         """缺省开启（纯本地零成本——与 search 等外部成本面开关相反）。"""
         assert IntentSettings().enabled is True

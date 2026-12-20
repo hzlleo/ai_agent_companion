@@ -98,6 +98,7 @@ def _client(
 
 
 class TestConstruction:
+    """身份与密钥装配：BotID 必填、密钥只能来自环境变量名且缺失即响亮失败，观测面绝不外泄本值。"""
     async def test_secret_missing_fails_loud(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """密钥环境变量缺失 → CHANNEL_TOKEN_MISSING（与 telegram token 缺失同语义）。"""
         monkeypatch.delenv(_SECRET_ENV, raising=False)
@@ -122,6 +123,7 @@ class TestConstruction:
 
 
 class TestSubscribeAndLifecycle:
+    """订阅与停机窗口：凭证进订阅命令、单连接不变式守住，停机落在握手或等待期都干净收尾不误报。"""
     async def test_subscribe_sent_with_credentials(self) -> None:
         """订阅命令携带 BotID + 密钥，成功后进入 READY。"""
         connector = FakeWeComConnector()
@@ -316,6 +318,7 @@ class TestSubscribeAndLifecycle:
 
 
 class TestHeartbeat:
+    """心跳保活节奏：间隔计时发应用层探测、应答缺席判死并断开，停机落在等待期则不再发出。"""
     async def test_heartbeat_ping_sent_after_interval(self) -> None:
         """心跳按配置间隔发送应用层 ping（记录熬夜节奏断言，不按墙钟）。"""
         connector = FakeWeComConnector()
@@ -376,6 +379,7 @@ class TestHeartbeat:
 
 
 class TestReconnectBackoff:
+    """重连退避曲线：握手连败按指数抬升间隔，抖动收在比例区间内，成功订阅即归零。"""
     async def test_backoff_grows_exponentially(self) -> None:
         """连续握手失败按指数退避（1s → 2s），成功订阅后复位。"""
         connector = FakeWeComConnector(failures_before_success=2)
@@ -413,6 +417,7 @@ class TestReconnectBackoff:
 
 
 class TestCommandFace:
+    """命令收发面：回复透传回调号、推送带会话目标，超时、平台拒绝、断连与重复请求号全部受控失败不悬挂。"""
     async def test_not_ready_rejected(self) -> None:
         """未连接时发送命令 → CHANNEL_API_ERROR（不悬挂）。"""
         client = _client()
@@ -547,6 +552,7 @@ class TestCommandFace:
 
 
 class TestUploadMedia:
+    """素材分片上传：初始化、分片与完成三段成形，体积越界不发命令就地拒绝，应答缺字段折为受控错误。"""
     async def test_single_chunk_upload(self) -> None:
         """单片上传：初始化 → 分片（base64 原文）→ 完成（返回 media_id）。"""
         connector = FakeWeComConnector()
@@ -645,6 +651,7 @@ class TestUploadMedia:
 
 
 class TestFrameHandling:
+    """收帧容错：坏帧与幽灵应答静默跳过循环不破，回调派发给处理器且其异常被隔离。"""
     async def test_invalid_frames_ignored(self) -> None:
         """非法 JSON / 非对象 / 未知 req_id 应答均跳过且不击穿收帧循环。"""
         connector = FakeWeComConnector()

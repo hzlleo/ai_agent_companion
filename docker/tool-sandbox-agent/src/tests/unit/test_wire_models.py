@@ -17,6 +17,7 @@ from tool_sandbox.wire_models import (
 
 
 class TestInvokeRequestModel:
+    """请求模型：调用参数缺省为空表，未知键与超长工具名拒绝，载荷任意承载。"""
     async def test_defaults_materialize(self) -> None:
         """缺省构造：arguments 空 dict（调用方可不传参）。"""
         request = InvokeRequestModel(tool="http_fetch")
@@ -42,6 +43,7 @@ class TestInvokeRequestModel:
 
 
 class TestInvokeResponseModel:
+    """响应模型：缺省即成功终态，失败带错误文案，负耗时数值拒绝。"""
     async def test_defaults_are_success_terminal(self) -> None:
         """缺省构造：成功终态（ok=True / result 空 / error None / latency 0）。"""
         response = InvokeResponseModel()
@@ -64,6 +66,7 @@ class TestInvokeResponseModel:
 
 
 class TestHealthResponseModel:
+    """健康模型：缺省构造即报告存活就绪。"""
     async def test_default_status_ok(self) -> None:
         """缺省构造：status=ok（存活判定面）。"""
         assert HealthResponseModel().status == "ok"

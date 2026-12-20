@@ -166,6 +166,7 @@ def _settings(
 
 
 class TestDisabledByDefault:
+    """QQ 关位：推送式通道不装配任何对象，三槽位空置停机幂等。"""
     async def test_qq_disabled_config_is_noop(self, tmp_path: Path) -> None:
         """QQ disabled（telegram 亦关）：零通道对象构造 + 停机幂等。"""
         app = create_app()
@@ -181,6 +182,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """QQ 启用面：适配器注册即出站可达且登录恰一次，入站 runner 有界托管，双启用共用单一路由器。"""
     async def test_qq_enabled_registers_adapter_without_runner(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -293,6 +295,7 @@ class TestEnabledWiring:
 
 
 class TestWarnAndContinue:
+    """启动校验失败不拦路：告警后照常装配适配器——与 telegram 缺 token 即抛的 fail loud 分野。"""
     async def test_startup_validation_failure_does_not_block(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -323,6 +326,7 @@ class TestWarnAndContinue:
 
 
 class TestOrderingContract:
+    """装配前置契约：公共池缺席时 QQ 装配立即抛错，不留半成品状态。"""
     async def test_qq_startup_requires_started_pools(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

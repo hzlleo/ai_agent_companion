@@ -200,6 +200,7 @@ def _reset_fake_runner_instances() -> None:
 
 
 class TestDisabledByDefault:
+    """通道默认关：装配全程零对象构造，三槽位恒空且停机幂等。"""
     async def test_disabled_config_is_noop(self, tmp_path: Path) -> None:
         """disabled：零通道对象构造 + 停机幂等（槽位恒 None）。"""
         app = create_app()
@@ -216,6 +217,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """启用装配：托管的 runner 任务接真实客户端与路由器，停机按通道先行、池库随后收口。"""
     async def test_enabled_starts_managed_runner_task(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -297,6 +299,7 @@ class TestEnabledWiring:
 
 
 class TestFailurePaths:
+    """故障路径：缺池 / 缺 token 启动即拒绝，runner 崩溃与悬挂在停机窗内收割且只报一次。"""
     async def test_channels_startup_requires_started_pools(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -708,6 +711,7 @@ class TestCommonCapsWiring:
 
 
 class TestResendBudgetWiring:
+    """重发预算接线：重试次数与预算秒数自配置面传入延迟重发适配器。"""
     async def test_the_startup_passes_the_resend_budget_to_the_adapter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -817,6 +821,7 @@ class _CapsTelegramClient:
 
 
 class TestChannelCapsWiring:
+    """各通道容量旋钮逐消费面承载：轮询边界 / 去重窗 / 超时 / 求值上限各归其主。"""
     async def test_the_startup_passes_the_channel_caps_to_every_consumer(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

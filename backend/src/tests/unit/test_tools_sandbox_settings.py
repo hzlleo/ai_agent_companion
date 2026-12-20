@@ -30,6 +30,7 @@ def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDefaults:
+    """出厂默认：无环境注入时沙盒保持停用并落在本地回环，聚合分节与隔离构建继承同一形态。"""
     async def test_code_defaults(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """代码默认值：关闭 + 回环端点 + token 间接 + 15s 超时。"""
         _clear_env(monkeypatch)
@@ -70,6 +71,7 @@ class TestDefaults:
 
 
 class TestEnvFace:
+    """覆盖通道：前缀变量逐键改写构造结果，测试桩的硬覆盖保证用例不受宿主环境牵连。"""
     async def test_env_overrides(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """env 覆写：TOOLS_SANDBOX_ 前缀逐键生效。"""
         monkeypatch.setenv("TOOLS_SANDBOX_ENABLED", "true")
@@ -90,6 +92,7 @@ class TestEnvFace:
 
 
 class TestValidation:
+    """守门规则：零或负超时即拒，空凭证名与空端点同样拦下，聚合处报错点名问题键。"""
     async def test_timeout_must_be_positive(self) -> None:
         """校验：request_timeout_seconds 非正拒绝。"""
         with pytest.raises(ValidationError):

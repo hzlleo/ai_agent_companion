@@ -150,6 +150,7 @@ def _runner(
 
 
 class TestQueueBackpressure:
+    """入站背压：队列满即丢弃并逐条计数告警且不登记去重，重复推送按首见吸收，状态回执只计数不入队。"""
     async def test_default_queue_and_worker_come_from_settings(self) -> None:
         """Settings 默认值构造：队列容量 64 / worker 2（四 runner 同面）。"""
         default = ChannelCommonSettings(env_file=None)
@@ -303,6 +304,7 @@ class TestQueueBackpressure:
 
 
 class TestServiceWindowRecord:
+    """服务窗原料：入队成功即记录发送者最近入站时刻，供出站窗判定取用。"""
     async def test_submit_records_last_inbound_for_outbound_window(self) -> None:
         """入队成功后记录会话最近入站毫秒（出站服务窗判定原料）。"""
         window = WhatsAppServiceWindow()
@@ -314,6 +316,7 @@ class TestServiceWindowRecord:
 
 
 class TestOwnerRouting:
+    """属主识别：命中属主清单的发送者在入站消息上打标记，会话键带前缀成形。"""
     async def test_owner_number_marked_on_inbound(self) -> None:
         """属主清单命中时入站消息 is_owner=True（worker 消费面可见）。"""
         router = RecordingRouter()
@@ -334,6 +337,7 @@ class TestOwnerRouting:
 
 
 class TestLifecycle:
+    """运行与收摊：消费异常不致停机，停机时在途做完、排队丢弃并告警，越限者被取消计数。"""
     async def test_worker_consumes_and_stop_leaves_no_residue(self) -> None:
         """worker 正常消费；停机后队列清空且 submit 拒绝新事件。"""
         router = RecordingRouter()
@@ -421,6 +425,7 @@ class TestLifecycle:
 
 
 class TestPeriodicObservation:
+    """队列观测节流：伪时钟推进到间隔且有积压才落一条，空转保持静默。"""
     async def test_stats_logged_after_interval_with_backlog(self) -> None:
         """推进到间隔点且有积压时输出 INFO（999 毫秒静默、1000 毫秒落一条）。"""
         clock = _Clock()
@@ -462,6 +467,7 @@ class TestPeriodicObservation:
 
 
 class TestConfiguredCommonCaps:
+    """通用帽承接：去重窗、队列容量、工作协程与观测间隔四项构造值各归其位。"""
     async def test_the_whatsapp_runner_carries_the_configured_common_caps(self) -> None:
         """构造参数逐项落位：去重窗 / 队列 / worker / 观测间隔各自承载配置值。"""
         runner = _runner(

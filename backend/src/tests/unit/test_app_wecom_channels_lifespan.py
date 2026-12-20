@@ -164,6 +164,7 @@ def _reset_fakes() -> None:
 
 
 class TestDisabledByDefault:
+    """企微关位：长连接通道零构造，停机对空槽位安全重入。"""
     async def test_disabled_config_is_noop(self, tmp_path: Path) -> None:
         """disabled：零企微对象构造 + 停机幂等（槽位恒 None）。"""
         app = create_app()
@@ -180,6 +181,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """企微启用面：凭据与端点接线齐备才起托管任务，缺密钥仅跳本通道，双启用共享路由且排水上限透传。"""
     async def test_enabled_starts_managed_runner_task(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

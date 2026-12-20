@@ -14,6 +14,7 @@ from packages.harness.config.settings import build_isolated_settings
 
 
 class TestDefaults:
+    """静默出厂：两路语音服务默认停用并各带端点与音色缺省，聚合容器承双关闭形态。"""
     async def test_tts_defaults_disabled(self) -> None:
         """TTS 缺省关闭 + CosyVoice 包装服务契约默认值。"""
         tts = TtsSettings()
@@ -41,6 +42,7 @@ class TestDefaults:
 
 
 class TestEnvOverrides:
+    """环境覆写：两条前缀键族逐项生效，空语言字串归一为空、非空则作为提示携带。"""
     async def test_tts_env_prefix_keys(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """VOICE_TTS_ 前缀逐键覆盖（enabled / base_url / speaker / speed）。"""
         monkeypatch.setenv("VOICE_TTS_ENABLED", "true")
@@ -72,6 +74,7 @@ class TestEnvOverrides:
 
 
 class TestValidation:
+    """边界裁决：语速必须落在区间之内，空服务地址同样不收——装配错误早暴露。"""
     async def test_tts_speed_out_of_bounds_rejected(self) -> None:
         """语速越界（<0.5 / >2.0）拒绝——装配错误面。"""
         with pytest.raises(ValueError):
@@ -86,6 +89,7 @@ class TestValidation:
 
 
 class TestIsolatedBuild:
+    """隔离构建传参：显式实例原样嵌入不重读环境，缺省入参保持双关闭不动既有调用面。"""
     async def test_build_isolated_settings_voice_param(self) -> None:
         """build_isolated_settings voice 参数：显式实例原样嵌入（不重读 env）。"""
         voice = VoiceSettings(tts=TtsSettings(enabled=True, default_speaker="音色X"))

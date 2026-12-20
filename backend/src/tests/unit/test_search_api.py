@@ -141,6 +141,7 @@ def _read_search_section(directory: Path) -> dict:
 
 
 class TestListProviders:
+    """列表读取契约：脱敏状态携链位次，密钥值永不出现在响应，直调同形态。"""
     async def test_masked_state_with_chain_positions(self, client: AsyncClient) -> None:
         """脱敏读取：条目 + 链位次 + 运营子块；密钥值永不出现。"""
         response = await client.get("/api/v1/search/providers")
@@ -169,6 +170,7 @@ class TestListProviders:
 
 
 class TestCreateProvider:
+    """创建链路：成功落盘且保留未知顶层键，重名冲突、未知类别与字段均拒收。"""
     async def test_create_roundtrip(self, client: AsyncClient, config_dir: Path) -> None:
         """创建：200 + 写后状态 + 落盘 + 未知顶层键保留。"""
         body = {"name": "zhipu-2", "kind": "zhipu"}
@@ -372,6 +374,7 @@ async def test_a_credentials_url_never_reaches_the_registry_or_the_disk(
 
 
 class TestUpdateProvider:
+    """部分更新语义：仅提交字段生效并落盘，改名不可、未知条目报缺失。"""
     async def test_update_partial(self, client: AsyncClient, config_dir: Path) -> None:
         """部分更新：仅出现字段生效 + 落盘。"""
         response = await client.put(
@@ -400,6 +403,7 @@ class TestUpdateProvider:
 
 
 class TestDeleteProvider:
+    """删除守卫：能力启用时最后一条不可删空，关闭后放行清空，未知条目报缺失。"""
     async def test_delete_guard_enabled_conflict(self, client: AsyncClient) -> None:
         """唯一 provider 守卫：能力启用 + 删最后一条 → 409 + fix 指引。
 
@@ -440,6 +444,7 @@ class TestDeleteProvider:
 
 
 class TestUsageSummary:
+    """用量总览：零记录全零并透出预算上限，聚合只计今日搜索行按人格降序。"""
     async def test_empty_summary_zeroes(self, client: AsyncClient) -> None:
         """零记录：全零 + 空明细 + 预算上限透出（运营子块生效值）。"""
         response = await client.get("/api/v1/search/usage-summary")
@@ -520,6 +525,7 @@ class TestUsageSummary:
 
 
 class TestSharedServiceInstance:
+    """共享服务实例：模块级单例写路径同样落盘，直调与路由消费同一把锁。"""
     async def test_module_service_writable_via_state(self, config_dir: Path) -> None:
         """模块级服务实例：处理器直调链路（写路径走同一锁——共享安全）。"""
         from app.api.search import SearchProviderCreateDTO
@@ -576,6 +582,7 @@ class _PagingUsageService:
 
 
 class TestUsageSummaryPageCap:
+    """页帽口径：汇总计数随传入帽截断，端点页帽自预算上限键现派生而非字面量。"""
     async def test_the_search_summary_follows_the_page_cap(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -101,6 +101,7 @@ def _text_response(content: str) -> ChatResponseModel:
 
 
 class TestDescribeDirectMultimodal:
+    """多模态直连路径：角色条目零回退单调用、消息装配系统任务书加分块、问题与语境参数逐项透传。"""
     async def test_multimodal_role_entry_used_directly(self) -> None:
         """角色条目多模态：零回退直连（单条目链）；结果归一。"""
         gateway = ScriptedGateway([_text_response("图中是一只橘猫")])
@@ -187,6 +188,7 @@ class TestDescribeDirectMultimodal:
 
 
 class TestFallbackChain:
+    """回退链裁决：非多模态角色交链承接、本级失败逐级后推、链缺失即配置域大声失败。"""
     async def test_non_multimodal_role_falls_back_to_chain(self) -> None:
         """非多模态角色条目：回退链 local 命中（远程不出场）。"""
         record_multimodal_fallback(
@@ -262,6 +264,7 @@ class TestFallbackChain:
 
 
 class TestFailures:
+    """失败面全景：角色未绑、入参校验与共享截断上限、单条目透传原始码、多级链汇总末次错误。"""
     async def test_role_unbound_model_not_found(self) -> None:
         """look_at 角色未绑定：MODEL_NOT_FOUND（resolver 裁决）。"""
         gateway = ScriptedGateway([])

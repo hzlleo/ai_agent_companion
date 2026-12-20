@@ -75,6 +75,7 @@ def _asr_client(
 
 
 class TestTtsClient:
+    """合成客户端：请求体三键锁定、可选指令键扩展，参数越界先拒，远端一切异常归一到调用失败并裁剪诊断片段。"""
     async def test_request_shape_locked_three_keys(self) -> None:
         """缺省请求体恰为 ``{text, speaker, speed}`` 三键（speaker null 形态）。"""
         captured: dict[str, Any] = {}
@@ -213,6 +214,7 @@ class TestTtsClient:
 
 
 class TestAsrClient:
+    """转写客户端：multipart 逐字段成形、语言提示可选，空载荷本地拒绝，远端故障与坏契约统一为调用失败。"""
     async def test_multipart_request_shape(self) -> None:
         """multipart 形状：file 字段（文件名 + 字节载荷）+ model 表单字段。"""
         captured: dict[str, Any] = {}

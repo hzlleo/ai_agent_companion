@@ -323,6 +323,7 @@ class _ResendRoutingRouter:
 
 
 class TestScheduledBudget:
+    """排程预算算术：次数与秒数双轴内放行，超限那次不开始，夹取延迟原样进排程。"""
     async def test_multi_resend_within_count_and_time_budget(self) -> None:
         """次数 4 / 预算 10：429(3) 连续三次全部放行——三次 3000ms 排程、四次发送。"""
         runner = ScriptedRunner(
@@ -425,6 +426,7 @@ class TestScheduledBudget:
 
 
 class TestNonBlockingRouterPath:
+    """非阻塞路由路径：首次限流即刻受理返回，后续聊天不受未决重发阻塞。"""
     async def test_router_path_returns_before_the_delay_elapses(self) -> None:
         """路由器路径首次 429 即返回：注入休眠零调用、作业未触发即已受理。"""
         runner = ScriptedRunner([_rate_limited(7.0), _ok_result()])
@@ -479,6 +481,7 @@ class TestNonBlockingRouterPath:
 
 
 class TestWaitingFace:
+    """等待送达面：限流时内联休眠后送达，预算耗尽则原样上抛最后一次限流。"""
     async def test_wait_face_sleeps_inline_then_delivers(self) -> None:
         """等待面 429(7) 后 200：注入休眠记录 7.0、deferred=False、两次发送。"""
         runner = ScriptedRunner([_rate_limited(7.0), _ok_result()])
@@ -516,6 +519,7 @@ class TestWaitingFace:
 
 
 class TestNotRetryable:
+    """不可重试形态：缺延迟值的限流与其他故障立即上抛，排程面零接触。"""
     async def test_not_retryable_forms_raise_without_scheduling(self) -> None:
         """无 retry_after 的 429 / 其他状态码 / 令牌缺失：立即上抛且调度器零接触。"""
         scheduler = FakeScheduler()
@@ -540,6 +544,7 @@ class TestNotRetryable:
 
 
 class TestSchedulerDegradation:
+    """调度器降级：缺失或排程抛错都退回预算内联等待，送达语义不变。"""
     async def test_missing_scheduler_degrades_to_inline_wait(self) -> None:
         """调度器缺失：降级预算内联等待——注入休眠 7.0、送达、deferred=False。"""
         runner = ScriptedRunner([_rate_limited(7.0), _ok_result()])
@@ -568,6 +573,7 @@ class TestSchedulerDegradation:
 
 
 class TestStopRequested:
+    """停机契约：请求停止后限流直接上抛不排程，未决作业到期即丢弃计数。"""
     async def test_stop_makes_429_raise_and_never_schedules(self) -> None:
         """停机后 429 直接上抛、零排程；已排程的未决作业到期即丢弃。"""
         runner = ScriptedRunner([_rate_limited(7.0), _rate_limited(7.0)])
@@ -595,6 +601,7 @@ class TestStopRequested:
 
 
 class TestAttachments:
+    """附件语义：附件限流不排程只承载失败结果，文本重发全程附件仅投一次。"""
     async def test_attachment_failure_is_contained_without_scheduling(
         self, tmp_path: Path
     ) -> None:
@@ -652,6 +659,7 @@ class TestAttachments:
 
 
 class TestRemainderResend:
+    """剩余段重发：单位是未送达段，已投首段不重复出现且续投不带引用。"""
     async def test_resend_unit_is_the_undelivered_remainder(self, tmp_path: Path) -> None:
         """三段文本第二段 429：首段文字只出现在一次 POST 体、重发不带引用回复。"""
         segment_a = "甲" * 2500
@@ -684,6 +692,7 @@ class TestRemainderResend:
 
 
 class TestDutyDelivery:
+    """值班投递：预算内送达记成功终态，持续限流收敛为失败终态。"""
     async def test_duty_report_reaches_terminal_state_within_budget(self) -> None:
         """值班：429 后 200 送达给 SENT；一直 429 预算耗尽收敛 FAILED。"""
         delivered_adapter = _make_adapter(
@@ -771,6 +780,7 @@ def _reminder_router(adapter: TelegramResendAdapter) -> ChannelRouter:
 
 
 class TestReminderDelivery:
+    """提醒投递：预算内标记已发且零失败计数，长期限流只记一次失败仍待下轮。"""
     async def test_reminder_marks_delivered_within_budget(
         self, db_session: AsyncSession
     ) -> None:

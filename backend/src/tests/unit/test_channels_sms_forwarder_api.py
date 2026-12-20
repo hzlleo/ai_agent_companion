@@ -150,6 +150,7 @@ def _auth_headers(token: str = _TEST_TOKEN) -> dict[str, str]:
 
 
 class TestHappyPath:
+    """转发收单正面：短信与通知按开关分流，属主命中标记来源，畸形字段容错确认。"""
     async def test_accepted_payload_returns_ok_shape(self) -> None:
         """接受路径：200 + 恒确认形状 + 入站归一字段（channel / chat / peer）。"""
         fake_router = FakeChannelRouter()
@@ -255,6 +256,7 @@ class TestHappyPath:
 
 
 class TestAuthMatrix:
+    """转发端点鉴权：缺失 401、错值 403 且不触去重，空令牌关闸放行。"""
     async def test_missing_token_401(self) -> None:
         """token 配置时缺失鉴权：401（UNAUTHORIZED ResultDTO）。"""
         fake_router = FakeChannelRouter()
@@ -347,6 +349,7 @@ class TestAuthMatrix:
 
 
 class TestBodyValidation:
+    """转发体校验：媒体类型 / 烂体 / 非对象 / 超帽 / 超深一律 400 且零路由。"""
     @pytest.mark.parametrize("media_type", ["text/plain", "application/x-www-form-urlencoded", ""])
     async def test_non_json_content_type_400(self, media_type: str) -> None:
         """非 application/json（含缺失）：400 BAD_REQUEST。"""
@@ -522,6 +525,7 @@ class TestBoundedBodyRead:
 
 
 class TestConfiguredWebhookCap:
+    """转发体帽取自配置：帽内载荷整收，声明越界即拒且 ASGI 流零读取。"""
     async def test_the_sms_forwarder_webhook_cap_comes_from_settings(self) -> None:
         """体帽来自隔离 Settings：帽内体通过；声明超帽一个字节即拒（零读取）。"""
         cap = 4096
@@ -570,6 +574,7 @@ class TestConfiguredWebhookCap:
 
 
 class TestDirectPathWindow:
+    """直调路径内容窗：零窗放行重投重路由，宽窗把同文重投吸收为一次。"""
     async def test_the_direct_path_takes_the_content_window_from_settings(self) -> None:
         """直调路径（未挂 runner）的内容窗口来自隔离 Settings：0 = 重投重路由；宽窗口吸收一次。"""
         zero_router = FakeChannelRouter()
@@ -600,6 +605,7 @@ class TestDirectPathWindow:
 
 
 class TestRouterNotAssembled:
+    """关闭形态上报：无路由器也照常确认，短文本端点不因配置缺位报错。"""
     async def test_router_missing_acks_and_drops(self) -> None:
         """通道路由器未装配（通道关闭形态）：确认丢弃（不 5xx）。"""
         app = _app(_settings(enabled=False))

@@ -59,6 +59,7 @@ def _registered_registry(client: FakeSandboxClient) -> ToolRegistry:
 
 
 class TestRegisterSandboxTool:
+    """单工具代理注册：执行结果经注册表透传，失败保留客户端错误码，非法参数就地拒绝不触达沙盒。"""
     async def test_proxy_round_trip_success(self) -> None:
         """代理回路（成功）：registry.execute → fake invoke → ok=True 结果透传。"""
         client = FakeSandboxClient()
@@ -124,6 +125,7 @@ class TestRegisterSandboxTool:
 
 
 class TestHttpFetchArgsModel:
+    """抓取参数约束：协议限、主机必填与超时上下限齐备，缺省超时十秒、未知键禁入。"""
     async def test_valid_and_default(self) -> None:
         """合法参数：url 直读 + timeout 默认 10。"""
         args = HttpFetchArgsModel.model_validate({"url": "https://example.com/page"})
@@ -170,6 +172,7 @@ class TestHttpFetchArgsModel:
 
 
 class TestWireModels:
+    """线契约模型：请求缺省参数、名字长度受限，应答终态成形且时延非负、健康载荷自带默认。"""
     async def test_invoke_request_defaults_and_extra_forbid(self) -> None:
         """请求模型：arguments 默认空 dict；未知键拒绝。"""
         request = InvokeRequestModel(tool="http_fetch")

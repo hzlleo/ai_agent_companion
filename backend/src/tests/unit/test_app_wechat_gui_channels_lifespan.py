@@ -130,6 +130,7 @@ def _reset_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDisabledByDefault:
+    """GUI 通道关位：runner 与任务槽全空，装配停机皆空操作。"""
     async def test_disabled_config_is_noop(self, tmp_path: Path) -> None:
         """disabled：零通道对象构造 + 停机幂等。"""
         app = create_app()
@@ -146,6 +147,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """GUI 通道启用：凭据齐备才起托管任务且适配器共享锁与窗态，缺凭据或零联系人按形态降级装配。"""
     async def test_enabled_starts_managed_runner_and_adapter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -219,6 +221,7 @@ class TestEnabledWiring:
 
 
 class TestProbeFailure:
+    """健康探测不可达：告警记录后跳过本通道，启动不抛且其余通道不受牵连。"""
     async def test_unreachable_health_skips_only_wechat_gui(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

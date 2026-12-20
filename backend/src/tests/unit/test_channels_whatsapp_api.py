@@ -187,6 +187,7 @@ async def _post(
 
 
 class TestHubVerification:
+    """hub 握手协议：订阅模式与回显令牌齐备才回 challenge，错缺一律 403，空配置关校验。"""
     async def test_valid_handshake_echoes_challenge_plaintext(self) -> None:
         """合法 hub 握手：200 纯文本回显 challenge。"""
         app = _app(_settings())
@@ -303,6 +304,7 @@ class TestHubVerification:
 
 
 class TestSignatureVerification:
+    """签名防线：体篡改 / 缺头 / 错密钥皆 403 且不触去重，合法同标识重推仅路由一次。"""
     async def test_valid_signature_routes_message(self) -> None:
         """合法签名：200 确认 + 入站归一字段（会话键 / peer）。"""
         fake_router = FakeChannelRouter()
@@ -413,6 +415,7 @@ class TestSignatureVerification:
 
 
 class TestBodyValidation:
+    """云推体校验：媒体类型 / 烂体 / 非对象 / 超帽归一 400，无长度头凭签名照常收。"""
     @pytest.mark.parametrize("media_type", ["text/plain", "application/x-www-form-urlencoded", ""])
     async def test_non_json_content_type_400(self, media_type: str) -> None:
         """非 application/json（含缺失）：400 BAD_REQUEST。"""
@@ -586,6 +589,7 @@ class TestBoundedBodyRead:
 
 
 class TestConfiguredWebhookCap:
+    """云推体帽出自配置：帽内推送整收，声明越界一字节即拒且流零消费。"""
     async def test_the_whatsapp_webhook_cap_comes_from_settings(self) -> None:
         """体帽来自隔离 Settings：帽内体通过；声明超帽一个字节即拒（零读取）。"""
         cap = 4096
@@ -632,6 +636,7 @@ class TestConfiguredWebhookCap:
 
 
 class TestRouterNotAssembled:
+    """通道未装配：云推端点确认即弃，配置缺位不升级为服务端故障。"""
     async def test_router_missing_acks_and_drops(self) -> None:
         """通道路由器未装配（通道关闭形态）：确认丢弃（不 5xx）。"""
         app = _app(_settings(enabled=False))

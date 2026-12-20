@@ -104,6 +104,7 @@ def _outbound(chat_id: str, text: str = "你好") -> OutboundMessageModel:
 
 
 class TestChatIdGrammar:
+    """会话标识文法路由：私聊与群聊前缀各调对应动作并解析目标号，底层客户端可观测。"""
     async def test_private_form_routes_send_private_msg(self) -> None:
         """private grammar：send_private_msg(user_id) + 投递结果归一。"""
         client = FakeNapCatClient()
@@ -134,6 +135,7 @@ class TestChatIdGrammar:
 
 
 class TestDeliveryMapping:
+    """投递结果归一：平台凭据缺省时空列表、字符串形态原样承载。"""
     async def test_missing_message_id_yields_empty_ids(self) -> None:
         """wire 未回传 message_id：送达成功但 message_ids 空（无引用凭据）。"""
         client = FakeNapCatClient(response=Ob11ApiResponseModel(status="ok", retcode=0, data=None))
@@ -152,6 +154,7 @@ class TestDeliveryMapping:
 
 
 class TestGrammarValidation:
+    """目标地址校验拒绝：未知前缀、裸编号、非数字与非正整数目标一律校验错误。"""
     async def test_unknown_prefix_rejected(self) -> None:
         """未知前缀：VALIDATION_ERROR（grammar 契约面）。"""
         adapter = NapCatQQAdapter(client=FakeNapCatClient())
@@ -182,6 +185,7 @@ class TestGrammarValidation:
 
 
 class TestFailurePropagation:
+    """适配器不吞错：客户端发送失败原样上抛，隔离兜底归路由器。"""
     async def test_client_failure_propagates_for_router_isolation(self) -> None:
         """客户端失败上抛（适配器协议契约——路由器 handle_inbound 兜底）。"""
         client = FakeNapCatClient(
@@ -196,6 +200,7 @@ class TestFailurePropagation:
 
 
 class TestAttachmentSegmentsV2:
+    """协议 v2 段数组发射：文本段先媒体段后、来源封装策略、文件类文档化失败不拦文本、静默优雅忽略。"""
     async def test_image_attachment_emits_segment_array(self) -> None:
         """image + url 附件：段数组形态（文本段先 + image 段后，file=url 直传）。"""
         client = FakeNapCatClient()

@@ -75,6 +75,7 @@ def _registry_with_fake() -> tuple[ToolRegistry, FakeBrowserSidecarClient]:
 
 
 class TestRegistration:
+    """注册面：七工具按约定顺序入注册表，evaluate 默认裁出、仅显式 opt-in 才进 LLM 面。"""
     async def test_protocol_surface_is_llm_surface_plus_evaluate(self) -> None:
         """协议能力面常量与 LLM 面 + evaluate 的派生关系一致（文档 / 测试对照源）。"""
         assert (*BROWSER_LLM_TOOL_NAMES, EVALUATE_TOOL_NAME) == BROWSER_TOOL_NAMES
@@ -114,6 +115,7 @@ class TestRegistration:
 
 
 class TestProxyLoop:
+    """代理回路：fake 客户端结果按工具整形透传——read_text 包不可信标注、screenshot 配视觉提示，失败按码归一且非法参数零调用。"""
     async def test_navigate_success_passthrough(self) -> None:
         """navigate 回路：ok=True 结果原样透传（无非工具级格式化）。"""
         registry, fake = _registry_with_fake()
@@ -205,6 +207,7 @@ class TestProxyLoop:
 
 
 class TestSpecPresentation:
+    """规格呈现：每工具描述声明隔离执行与配对面——read_text 标不可信、screenshot 指 look_at。"""
     async def test_spec_names_and_descriptions(self) -> None:
         """规格呈现面：七工具名 + 描述含隔离执行说明（LLM 呈现锚点）。"""
         for spec in build_browser_specs():

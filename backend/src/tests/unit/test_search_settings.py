@@ -24,6 +24,7 @@ from packages.harness.config.settings import build_isolated_settings
 
 
 class TestWebSearchSettingsEnvFace:
+    """运营配置面：两级开关与预算冷却缺省定型，前缀逐键覆写，零预算拒绝。"""
     async def test_defaults(self) -> None:
         """缺省值：两级开关关闭 + 预算 50/200 + 冷却 60s。"""
         settings = WebSearchSettings()
@@ -74,6 +75,7 @@ class TestWebSearchSettingsEnvFace:
 
 
 class TestSearchProviderEntry:
+    """条目模型：空槽按类别物化官方端点与变量名，显式值保留，凭据地址拒绝。"""
     async def test_kind_defaults_materialized(self) -> None:
         """kind 缺省物化：空三缝按 kind 落官方端点 / 变量名 / 模型码。"""
         bocha = SearchProviderEntry(name="b", kind="bocha")
@@ -152,6 +154,7 @@ class TestSearchProviderEntry:
 
 
 class TestSearchConfigSection:
+    """配置节分层：yaml 子块键压过环境变量，空节合法，provider 列表可回读。"""
     async def test_yaml_subblock_overrides_env(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

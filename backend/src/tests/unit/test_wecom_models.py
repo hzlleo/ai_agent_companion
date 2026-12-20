@@ -73,6 +73,7 @@ def _frame(body: dict, *, cmd: str = "aibot_msg_callback", req_id: str = "req-cb
 
 
 class TestChatIdGrammar:
+    """会话键文法：单聊与群聊前缀解析成目标，无分隔、空目标或陌生前缀一律判非法。"""
     async def test_single_chat_parses(self) -> None:
         """single:<userid> 解析为单聊目标（chat_type=1）。"""
         target = parse_wecom_chat_id("single:zhangsan")
@@ -99,6 +100,7 @@ class TestChatIdGrammar:
 
 
 class TestInboundMapping:
+    """入站映射全景：各类消息折成统一回合——文本、转写、混排占位与附件齐备，无排重键或未知形态不予路由。"""
     async def test_text_single_chat_maps(self) -> None:
         """单聊文本 → single: 会话键 + 非群聊 + 非合成来源。"""
         inbound = map_wecom_callback_to_inbound(
@@ -305,6 +307,7 @@ class TestInboundMapping:
 
 
 class TestFlattenAndExtract:
+    """文本拍平与附件摘取：混排逐项拼接，附件按既有次序收集并略过无源项。"""
     async def test_flatten_text_and_mixed(self) -> None:
         """文本 / 混排归一（混排逐项拼接且无分隔符）。"""
         text_body = _frame(
@@ -352,6 +355,7 @@ class TestFlattenAndExtract:
 
 
 class TestCommandBuilding:
+    """出站命令构造：订阅、心跳、回复、推送与上传三步逐命令核对线形态，视频素材拒入附件通道。"""
     async def test_subscribe_payload_shape(self) -> None:
         """订阅命令 wire 形状（bot_id + secret；无多余字段）。"""
         payload = json.loads(
@@ -481,6 +485,7 @@ class TestCommandBuilding:
 
 
 class TestAttachmentKindMapping:
+    """素材类型对表：附件类别翻成上传类别且贴纸并入图片，各类体积上限与官方口径一致。"""
     @pytest.mark.parametrize(
         ("kind", "expected"),
         [
@@ -508,6 +513,7 @@ class TestAttachmentKindMapping:
 
 
 class TestMarkdownSplitting:
+    """长文分段：优先换行落刀、无行则按字节硬切不破汉字，缺省上限贴平台帽。"""
     async def test_short_text_single_segment(self) -> None:
         """未超限不切分。"""
         assert split_wecom_markdown_text("你好") == ["你好"]
@@ -540,6 +546,7 @@ class TestMarkdownSplitting:
 
 
 class TestAckModel:
+    """应答帧判读：零错误码即成功并解析上传载荷，非零码判败——type 别名照收。"""
     async def test_ack_success_flag_and_upload_body(self) -> None:
         """应答成功判定 + 上传载荷（type 别名）解析。"""
         ack = WeComAckModel.model_validate(

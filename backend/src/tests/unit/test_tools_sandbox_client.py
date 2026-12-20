@@ -70,6 +70,7 @@ def _wire_response(payload: InvokeResponseModel) -> httpx.Response:
 
 
 class TestConstruction:
+    """沙盒凭证装配：token 从 token_env 命名的变量间接取得，缺失视同未配且 invoke 直短路。"""
     async def test_token_env_indirection(self) -> None:
         """token 环境变量间接：token_env 指向的变量本值生效。"""
         client = _client(lambda request: _wire_response(InvokeResponseModel()))
@@ -106,6 +107,7 @@ class TestConstruction:
 
 
 class TestInvokeWireShape:
+    """出站请求形状：鉴权头带 Bearer、工具名入 JSON 体，端点尾斜杠亦拼接干净。"""
     async def test_auth_header_and_body_shape(self) -> None:
         """请求形状：Authorization Bearer 头 + JSON 请求体 wire 形态。"""
         captured: dict[str, Any] = {}
@@ -139,6 +141,7 @@ class TestInvokeWireShape:
 
 
 class TestInvokeMapping:
+    """应答映射契约：成败、超时、连接拒绝与坏契约统统折成结果对象且不抛，超长诊断入日志前裁剪。"""
     async def test_wire_success_maps_to_tool_result(self) -> None:
         """wire ok=True → ToolResultModel ok=True + result 透传 + 沙盒时延。"""
         client = _client(
@@ -235,6 +238,7 @@ class TestInvokeMapping:
 
 
 class TestHealthProbe:
+    """存活探测矩阵：仅健康端点 200 且载荷达标判活，坏状态、坏载荷与断连一律判死且不抛。"""
     async def test_probe_success(self) -> None:
         """探测成功：200 + status=ok → True。"""
         client = _client(lambda request: httpx.Response(200, json={"status": "ok"}))
@@ -284,6 +288,7 @@ class TestHealthProbe:
 
 
 class TestFactory:
+    """装配入口：build_sandbox_client 以真实沙盒配置实例化客户端并逐项继承。"""
     async def test_build_sandbox_client_from_settings_face(self) -> None:
         """build_sandbox_client：真实 ToolsSandboxSettings（face 协议满足）
         + 配置透传。"""

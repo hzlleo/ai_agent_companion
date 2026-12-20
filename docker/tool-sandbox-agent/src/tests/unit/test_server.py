@@ -140,6 +140,7 @@ def _stub_runtime() -> SandboxToolRuntime:
 
 
 class TestHealth:
+    """健康端点：无需凭据即可探活并返回就绪载荷。"""
     async def test_health_no_auth(self) -> None:
         """/health 无鉴权：200 + status ok（存活面）。"""
         app = create_app(runtime=_stub_runtime())
@@ -149,6 +150,7 @@ class TestHealth:
 
 
 class TestInvokeAuth:
+    """鉴权矩阵：缺头、错形态与错令牌统一 401 且文案相同，小写协议头亦认，正确凭据放行。"""
     async def test_missing_authorization_header_rejected(self) -> None:
         """鉴权：头缺失 → 401（统一 detail——无 oracle）。"""
         app = create_app(runtime=_stub_runtime())
@@ -214,6 +216,7 @@ class TestInvokeAuth:
 
 
 class TestInvokeSemantics:
+    """端点语义：失败恒在载荷内表达不换状态码，请求体坏形态返 422，默认装配可走通抓取全链。"""
     async def test_unknown_tool_terminal(self) -> None:
         """未知工具：恒 200 + ok=False 终态（载荷内表达失败）。"""
         app = create_app(runtime=_stub_runtime())
@@ -326,6 +329,7 @@ class TestInvokeSemantics:
 
 
 class TestAppFactory:
+    """工厂装配：令牌缺失或全空白即拒绝启动，报错点名对应环境变量。"""
     async def test_token_missing_fails_fast(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """token 缺失：app 工厂 fail fast（RuntimeError + 中文指引）。"""
         monkeypatch.delenv("SANDBOX_TOKEN", raising=False)
@@ -340,6 +344,7 @@ class TestAppFactory:
 
 
 class TestHelpers:
+    """入口辅助：恒时比较真值表、绑定地址缺省与覆写解析、启动参数接线到服务器。"""
     async def test_constant_time_token_matches_truth_table(self) -> None:
         """恒时比较真值表：一致 / 不一致 / 长度不等 / 非 ASCII。"""
         assert constant_time_token_matches("abc", "abc") is True
@@ -392,6 +397,7 @@ class TestHelpers:
 
 
 class TestWireRoundTrip:
+    """模型往返：请求与响应载荷序列化后再还原仍逐字段相等。"""
     async def test_invoke_request_model_round_trip(self) -> None:
         """wire 模型经 ASGI 反序列化等价（请求模型 ↔ JSON 形态）。"""
         request = InvokeRequestModel(tool="echo", arguments={"value": 3})

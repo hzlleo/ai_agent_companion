@@ -125,6 +125,7 @@ def _reset_webhook_dedup() -> None:
 
 
 class TestHappyPath:
+    """webhook 正常收单：接受与忽略类事件一律即时确认，仅消息体进路由。"""
     async def test_accepted_event_returns_ok_shape(
         self, client: AsyncClient, qq_app: tuple[FastAPI, FakeChannelRouter]
     ) -> None:
@@ -153,6 +154,7 @@ class TestHappyPath:
 
 
 class TestAuthMatrix:
+    """推送鉴权矩阵：缺头 / 错 scheme / 值不匹配皆 401 且不触路由，空环境变量整体放行。"""
     async def test_missing_authorization_header_401(self, client: AsyncClient) -> None:
         """token 配置时缺失 Authorization 头：401（UNAUTHORIZED ResultDTO）。"""
         response = await client.post(
@@ -210,6 +212,7 @@ class TestAuthMatrix:
 
 
 class TestBodyValidation:
+    """体合法性分界：非对象 / 烂 JSON / 超深嵌套归一 400，字段畸形仍确认不进 4xx。"""
     async def test_non_object_json_body_400(
         self, client: AsyncClient, qq_app: tuple[FastAPI, FakeChannelRouter]
     ) -> None:
@@ -410,6 +413,7 @@ class TestBoundedBodyRead:
 
 
 class TestConfiguredWebhookCap:
+    """体帽自配置面生效：帽内整收，声明超限一字节即拒且零字节读取。"""
     async def test_the_qq_webhook_cap_comes_from_settings(self) -> None:
         """体帽来自隔离 Settings：帽内体通过；声明超帽一个字节即拒（零读取）。"""
         cap = 4096
@@ -453,6 +457,7 @@ class TestConfiguredWebhookCap:
 
 
 class TestRouterNotAssembled:
+    """未装配形态：端点照常确认丢弃，配置缺失不演变成服务端错误。"""
     async def test_router_missing_acks_and_drops(self) -> None:
         """通道路由器未装配（通道关闭形态）：确认丢弃（不 5xx——webhook
         端点不因配置缺失而失败）。"""

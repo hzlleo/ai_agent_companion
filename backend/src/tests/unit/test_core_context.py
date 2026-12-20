@@ -27,6 +27,7 @@ from packages.harness.core.context import (
 
 
 class TestContextVarDefaults:
+    """上下文轴缺省：追踪类变量全空而语言轴落 zh-CN，快照同形。"""
     async def test_defaults(self) -> None:
         """缺省：追踪/用户/会话/人格 None，locale zh-CN。"""
         assert request_id_var.get() is None
@@ -41,6 +42,7 @@ class TestContextVarDefaults:
 
 
 class TestBindContext:
+    """绑定作用域：显式覆盖、退出复位、嵌套继承合并，任务间互不渗漏。"""
     async def test_overrides_specified_fields(self) -> None:
         """显式字段覆盖，未指定字段继承外层。"""
         async with bind_context(request_id="req-1", user_id="u-1") as ctx:
@@ -101,6 +103,7 @@ class TestBindContext:
 
 
 class TestContextLogFields:
+    """日志字段投影：未绑轴出占位符保持键恒在，绑定后如实透出实值。"""
     async def test_placeholder_when_unset(self) -> None:
         """未设置轴输出 ``-`` 占位（字段恒在，聚合系统可解析）。"""
         fields = context_log_fields()

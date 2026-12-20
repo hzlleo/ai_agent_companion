@@ -130,6 +130,7 @@ async def client(look_at_app: FastAPI) -> AsyncIterator[AsyncClient]:
 
 
 class TestLookAtEndpoint:
+    """视觉理解端点契约：multipart 往返、MIME 解析序（声明优先/扩展兜底）、输入校验四类拒绝与服务故障映射。"""
     async def test_success_multipart_roundtrip(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:

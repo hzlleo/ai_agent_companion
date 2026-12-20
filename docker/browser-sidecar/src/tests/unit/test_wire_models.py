@@ -17,6 +17,7 @@ from browser_sidecar.wire_models import (
 
 
 class TestInvokeRequestModel:
+    """调用请求模型：参数缺省为空对象，未知键与越界工具名拒绝，任意载荷原样承载。"""
     async def test_defaults_materialize(self) -> None:
         """缺省构造：arguments 空 dict（调用方可不传参）。"""
         request = InvokeRequestModel(tool="navigate")
@@ -42,6 +43,7 @@ class TestInvokeRequestModel:
 
 
 class TestInvokeResponseModel:
+    """调用响应模型：缺省即成功终态，失败经错误文案表达，负耗时值拒绝。"""
     async def test_defaults_are_success_terminal(self) -> None:
         """缺省构造：成功终态（ok=True / result 空 / error None / latency 0）。"""
         response = InvokeResponseModel()
@@ -64,6 +66,7 @@ class TestInvokeResponseModel:
 
 
 class TestHealthResponseModel:
+    """健康响应模型：缺省构造即存活就绪状态。"""
     async def test_default_status_ok(self) -> None:
         """缺省构造：status=ok（存活判定面）。"""
         assert HealthResponseModel().status == "ok"

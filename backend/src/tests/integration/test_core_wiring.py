@@ -50,6 +50,7 @@ def integration_logging_config(tmp_path: Path) -> LoggingConfig:
 
 
 class TestCoreWiringIntegration:
+    """核心装配集成：上下文轴贯穿日志与线程池链路，脱敏落 JSON sink，退出后轴复位。"""
     async def test_context_logging_manager_pool_chain(
         self, integration_logging_config: LoggingConfig
     ) -> None:

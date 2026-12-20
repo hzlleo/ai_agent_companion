@@ -269,6 +269,7 @@ async def _usage_rows(purpose: UsagePurpose) -> list[UsageRecordRow]:
 
 
 class TestBudgetConfig:
+    """预算档位读取：三组日预算环境键按名生效，构造器同名字段覆盖等效。"""
     async def test_env_keys_and_constructor_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """三组 env 键按 name 直接生效；构造器按字段名覆盖同样生效。"""
         monkeypatch.setenv("TTS_DAILY_BUDGET_GLOBAL", "3")
@@ -326,6 +327,7 @@ async def test_default_voice_usage_counter_follows_the_page_cap(
 
 
 class TestVoiceBudgetGate:
+    """出站前置闸门：人格与全局两档超限即拒并零出站零记账，临界放行、双零不限、失败与被拒均不落行。"""
     async def test_tts_persona_exceeded_zero_outbound_zero_usage(self) -> None:
         """TTS persona 档超限：RATE_LIMITED + details，零出站零记账。"""
         client = FakeTtsClient()
@@ -486,6 +488,7 @@ class TestVoiceBudgetGate:
 
 
 class TestVoiceprintBudget:
+    """声纹配额面：注册与校验先闸后出站，批量中途超限连文件带样本行整体回滚，成功恰好一次一记。"""
     async def test_persona_exceeded_rejects_before_embed(
         self, db_session: AsyncSession, tmp_path: Path
     ) -> None:

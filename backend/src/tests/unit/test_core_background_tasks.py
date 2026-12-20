@@ -40,6 +40,7 @@ def _termination_records(records: list[Any], *, level: str | None = None) -> lis
 
 
 class TestBackgroundTaskManagerRegistration:
+    """注册面：任务登记幂等且完成后自动摘除，异常终态恰报一次、正常与取消零日志。"""
     async def test_register_and_tasks_view(self) -> None:
         """注册后 tasks 视图可见。"""
         mgr = BackgroundTaskManager()
@@ -124,6 +125,7 @@ class TestBackgroundTaskManagerRegistration:
 
 
 class TestBackgroundTaskManagerShutdown:
+    """停机收口：宽限窗内自然排空，逾时强取消且迟到注册一并清点，读数如实回填。"""
     async def test_shutdown_without_tasks_returns(self) -> None:
         """无在途任务直接返回。"""
         mgr = BackgroundTaskManager()
@@ -440,6 +442,7 @@ class TestBackgroundTaskManagerShutdown:
 
 
 class TestDeadCodeRemovalFace:
+    """死代码裁定面：队列与缓存旧公开名不再导出，活接口保持可导入。"""
     async def test_background_tasks_module_no_longer_exposes_queue_names(self) -> None:
         """模块仅暴露活的管理器面（队列四名字按死代码裁定不再导出）。"""
         import packages.harness.core.background_tasks as module

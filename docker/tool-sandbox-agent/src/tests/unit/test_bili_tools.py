@@ -305,6 +305,7 @@ def _default_fetches(fetch: _ScriptedFetch) -> None:
 
 
 class TestWbiSigning:
+    """签名链：混排键与查询串签名对齐测试内参考算法，键提取含失败面，签名键有效期内只取一次。"""
     async def test_mixin_key_matches_reference(self) -> None:
         """mixin key：模块实现 == 测试内独立打乱表推导（32 位截断）。"""
         expected = _reference_mixin_key(_FIXED_IMG_KEY, _FIXED_SUB_KEY)
@@ -412,6 +413,7 @@ class TestWbiSigning:
 
 
 class TestArgsModels:
+    """参数矩阵：页参缺省与上下界、视频号形态、字幕开关缺省，未知键与越界一律拒绝。"""
     async def test_search_defaults_and_bounds(self) -> None:
         """搜索参数：默认 page=1 / page_size=20；越界拒绝。"""
         args = BiliSearchVideosArgsModel.model_validate({"keyword": "测试"})
@@ -479,6 +481,7 @@ class TestArgsModels:
 
 
 class TestAllowlist:
+    """接口清单：未设变量取默认域、空串即显式禁用，清单空或不中均在出站前拒绝。"""
     async def test_env_default_when_unset(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -535,6 +538,7 @@ class TestAllowlist:
 
 
 class TestTrimHelpers:
+    """裁剪辅助：时长串解析含容错归零，标题高亮标签清理，字幕地址协议相对形态补全。"""
     async def test_duration_parsing(self) -> None:
         """时长解析：mm:ss / h:mm:ss / 容错零。"""
         assert bili_module._parse_duration_seconds("10:30") == 630
@@ -611,6 +615,7 @@ class _ProxyCapture:
 
 
 class TestDefaultBiliFetch:
+    """默认抓取面：系统代理禁用与请求头直发，错误状态码保留，各类传输失败归一受控异常。"""
     async def test_no_system_proxy_and_headers(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -681,6 +686,7 @@ class TestDefaultBiliFetch:
 
 
 class TestDefaultNavFetch:
+    """键获取实现：风控状态转内部信号，非成功状态与坏报文受控失败，成功载荷原样透传。"""
     async def test_412_raises_internal_signal(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -762,6 +768,7 @@ class _FixedOpener:
 
 
 class TestBiliEnvCaps:
+    """体积上限：原始响应帽作用于读取量、结果序列化帽自列表尾部裁剪，两帽的非法值都点名变量。"""
     async def test_response_cap_default_and_read_amount(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -816,6 +823,7 @@ class TestBiliEnvCaps:
 
 
 class TestIntervalGating:
+    """最小间隔限速：首请求零等待，同刻再请求补足一秒，部分流逝只等剩余。"""
     async def test_first_request_no_wait(self) -> None:
         """首请求零等待（无上次请求水位）。"""
         fetch = _ScriptedFetch()
@@ -874,6 +882,7 @@ class TestIntervalGating:
 
 
 class TestCooldown412:
+    """硬冷却：风控状态从六百秒起翻倍递增并封顶，过期恢复出站，成功重置连击，键路径同样入冷却。"""
     async def test_first_412_enters_600s_cooldown(self) -> None:
         """首个 412：600 秒硬冷却（文案可观测）+ 后续请求零网络快速失败。"""
         fetch = _ScriptedFetch()
@@ -1002,6 +1011,7 @@ class TestCooldown412:
 
 
 class TestPayloadCodes:
+    """载荷判定：风控码不重试也不入冷却，业务错码连消息入文案，坏报文矩阵全部受控失败。"""
     async def test_code_minus_352_no_retry_no_cooldown(self) -> None:
         """code -352：不重试受控失败 + 零冷却（后续请求照常出站）。"""
         fetch = _ScriptedFetch()
@@ -1089,6 +1099,7 @@ class TestPayloadCodes:
 
 
 class TestSearchTrimming:
+    """搜索裁剪：结果按白名单字段重建并换算时长，序列化超限时自列表尾部整项剔除。"""
     async def test_whitelist_and_duration_parsing(self) -> None:
         """搜索裁剪：白名单字段 + 高亮清理 + 时长解析 + 隐藏播放量 None。"""
         fetch = _ScriptedFetch()
@@ -1159,6 +1170,7 @@ class TestSearchTrimming:
 
 
 class TestVideoInfoTrimming:
+    """详情裁剪：返回字段与白名单逐项精确相等，多余字段全数剔除。"""
     async def test_whitelist_fields_only(self) -> None:
         """详情裁剪：白名单字段精确相等（face / his_rank / dynamic 全裁）。"""
         fetch = _ScriptedFetch()
@@ -1193,6 +1205,7 @@ class TestVideoInfoTrimming:
 
 
 class TestComments:
+    """评论链路：标识换算与页序参数正确下发，返回按白名单重建，空列表容忍而换算缺失受控失败。"""
     async def test_cursor_params_and_trimming(self) -> None:
         """评论全链：view→aid 换算 + reply 端点 pn/ps/sort 参数 + 白名单裁剪。"""
         fetch = _ScriptedFetch()
@@ -1284,6 +1297,7 @@ class TestComments:
 
 
 class TestSubtitle:
+    """字幕工具：默认只列清单，开启开关后限内容源后缀内抓取，清单外与坏报文受控，空清单容忍。"""
     async def test_list_only_without_fetch(self) -> None:
         """字幕清单（fetch_subtitle 缺省 False）：URL 归一 + 零 CDN 抓取。"""
         fetch = _ScriptedFetch()
@@ -1417,6 +1431,7 @@ class TestSubtitle:
 
 
 class TestRegisterBiliTools:
+    """工具装配：四个只读工具按序注册，缺省参数经校验物化进请求，非法参数归一失败且零出站。"""
     async def test_registers_four_tools(self) -> None:
         """注册面：四工具齐备（注册序）。"""
         runtime = _registered_runtime(

@@ -24,6 +24,7 @@ from packages.harness.core.dtos import (
 
 
 class TestResultDTO:
+    """统一响应封套：成功与失败两构造各有缺省，JSON 键集值域契约锁定。"""
     async def test_ok_defaults(self) -> None:
         """ok 构造：success=True / code=200 / message=成功。"""
         dto = ResultDTO.ok()
@@ -79,6 +80,7 @@ class TestResultDTO:
 
 
 class TestPageResponse:
+    """分页封套双模式：偏移与游标各司其职，续页推导与下界校验一并锁定。"""
     async def test_of_offset_mode(self) -> None:
         """offset 模式：items/total/page/page_size 填充，无游标。"""
         page = PageResponse.of(items=[1, 2, 3], total=9, page=2, page_size=3)
@@ -143,6 +145,7 @@ class TestPageResponse:
 
 
 class TestCursorCodec:
+    """游标编解码：往返等价输出 URL 安全字母表，一切畸形输入容错为空。"""
     async def test_roundtrip(self) -> None:
         """encode → decode 往返等价（键序无关）。"""
         payload = {"id": "abc", "ts": 1690000000000}

@@ -135,6 +135,7 @@ async def test_delivery_result_defaults() -> None:
 
 
 class TestAttachmentModelV2:
+    """附件模型恰一源约束：三源形态互斥且空串视同缺省，线索字段可选承载。"""
     async def test_attachment_kind_value_domain(self) -> None:
         """ChannelAttachmentKind：值域 = image / audio / file / sticker。"""
         assert [member.value for member in ChannelAttachmentKind] == [
@@ -218,6 +219,7 @@ class TestAttachmentModelV2:
 
 
 class TestMessageFieldsV2:
+    """消息字段向后兼容缺省：附件 / 合成 / 静音标记可设可缺省，投递结果携带逐附件成败。"""
     async def test_inbound_v2_defaults(self) -> None:
         """入站 v2 字段缺省：attachments=[] / synthetic=False / silent=False
         （缺省即 v1 纯文本形态——向后兼容证明面）。"""

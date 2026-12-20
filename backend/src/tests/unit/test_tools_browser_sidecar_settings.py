@@ -32,6 +32,7 @@ def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDefaults:
+    """缺省面：清空环境后代码默认值锁定为关闭与回环端点，聚合与隔离构造两条装配路径同形。"""
     async def test_code_defaults(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """代码默认值：关闭 + 回环端点 + token 间接 + 30s 超时。"""
         _clear_env(monkeypatch)
@@ -72,6 +73,7 @@ class TestDefaults:
 
 
 class TestEnvFace:
+    """环境面：前缀 env 键逐键覆写生效，conftest 硬覆盖在无注入时仍锁定关闭与测试 token。"""
     async def test_env_overrides(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """env 覆写：TOOLS_BROWSER_SIDECAR_ 前缀逐键生效。"""
         monkeypatch.setenv("TOOLS_BROWSER_SIDECAR_ENABLED", "true")
@@ -92,6 +94,7 @@ class TestEnvFace:
 
 
 class TestValidation:
+    """校验闸：超时非正、端点与 token 变量名留空一律拒绝，聚合层点名违规键。"""
     async def test_timeout_must_be_positive(self) -> None:
         """校验：request_timeout_seconds 非正拒绝。"""
         with pytest.raises(ValidationError):

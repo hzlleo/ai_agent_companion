@@ -199,6 +199,7 @@ async def client(voice_app: FastAPI) -> AsyncIterator[AsyncClient]:
 
 
 class TestTtsEndpoint:
+    """合成端点面：字节直出并携时延头，人格三路解析齐备，未启用、越界与下游故障各归其错误码。"""
     async def test_success_bytes_response_contract(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -331,6 +332,7 @@ class TestTtsEndpoint:
 
 
 class TestAsrEndpoint:
+    """转写端点面：multipart 解析与空语言归一，缺文件、错形态一律四百，上传上限按字节精确裁决。"""
     async def test_success_multipart_roundtrip(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -476,6 +478,7 @@ class TestAsrEndpoint:
 
 
 class TestDirectHandlerContract:
+    """处理器直调契约：不经路由仍守住返回形态——合成给完整响应对象，转写走统一包装、坏形态抛业务异常。"""
     async def test_tts_handler_response_contract(
         self, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
     ) -> None:

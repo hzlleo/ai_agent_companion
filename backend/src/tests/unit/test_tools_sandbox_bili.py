@@ -71,6 +71,7 @@ def _registered_registry(client: FakeSandboxClient) -> ToolRegistry:
 
 
 class TestRegisterSandboxToolsForBili:
+    """B 站代理注册回路：四工具注册序锁定，成功透传、默认值进 wire，失败按客户端码转业务异常，非法参数本地拦截零调用。"""
     async def test_registers_four_tools_in_order(self) -> None:
         """注册面：四工具齐备（注册序 = BILI_TOOL_NAMES）。"""
         client = FakeSandboxClient()
@@ -157,6 +158,7 @@ class TestRegisterSandboxToolsForBili:
 
 
 class TestBiliArgsModels:
+    """参数模型矩阵：关键词长度、翻页边界与 BV 号正则逐项拒绝越界，JSON Schema 锚点镜像字段集与枚举。"""
     async def test_search_defaults_and_bounds(self) -> None:
         """搜索参数：默认 page=1 / page_size=20；keyword / page / page_size 越界拒绝。"""
         args = BiliSearchVideosArgsModel.model_validate({"keyword": "测试"})
@@ -228,6 +230,7 @@ class TestBiliArgsModels:
 
 
 class TestBiliSpecShapes:
+    """规格出厂形态：四个工厂产物名称与参数模型一一对应，LLM 定义携带必填、枚举与正则约束。"""
     async def test_spec_names_and_models(self) -> None:
         """规格形态：四工厂名称 + args_model 锚点 + 描述非空。"""
         for spec, name, model in (

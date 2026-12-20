@@ -52,6 +52,7 @@ def _clock_factory(values: list[int]) -> Any:
 
 
 class TestRegistration:
+    """工具注册：列举按注册顺序返回，同名后写覆盖前写保证装配唯一。"""
     async def test_tool_names_in_registration_order(self) -> None:
         """列举：注册序工具名列表。"""
         runtime = BrowserSidecarRuntime()
@@ -76,6 +77,7 @@ class TestRegistration:
 
 
 class TestInvokeIsolation:
+    """调用隔离：未知工具、参数越界、受控失败与执行器异常四类不上抛，缺省参数物化进执行器。"""
     async def test_unknown_tool_isolated(self) -> None:
         """未知工具：ok=False + error 携带工具名与可用清单；不上抛。"""
         runtime = BrowserSidecarRuntime()
@@ -166,6 +168,7 @@ class TestInvokeIsolation:
 
 
 class TestTiming:
+    """耗时计量：注入时钟下成败两路的毫秒差精确断言，响应四字段形态齐备。"""
     async def test_success_latency_via_injected_clock(self) -> None:
         """成功路径 latency：注入时钟精确断言（epoch 毫秒差）。"""
         runtime = BrowserSidecarRuntime(clock=_clock_factory([1000, 1050]))
@@ -204,6 +207,7 @@ class TestTiming:
 
 
 class TestSpecValidation:
+    """工具规格校验：名称空串与超长均注册面前置拒绝。"""
     async def test_spec_name_bounds(self) -> None:
         """规格工具名边界：空串 / 超 64 字符拒绝（注册面前置）。"""
         with pytest.raises(ValidationError):

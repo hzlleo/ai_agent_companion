@@ -23,6 +23,7 @@ from packages.harness.rhythm.rhythm_models import (
 
 
 class TestRhythmSettingsEnvFace:
+    """配置缺省与环境覆写面：前缀逐键生效，时刻形态与延迟、概率值域非法即拒。"""
     async def test_defaults(self) -> None:
         """缺省值：关闭 + 23:30/08:00 + 1500/45000 + 45/800 + 0.12。"""
         settings = RhythmSettings()
@@ -83,6 +84,7 @@ class TestRhythmSettingsEnvFace:
 
 
 class TestPersonaRhythmOverride:
+    """人格级覆写模型：三字段全可选缺省不覆写，缩放越界与时刻形态即拒。"""
     async def test_all_optional_defaults(self) -> None:
         """全可选缺省：None / None / None（不覆写任何面）。"""
         override = PersonaRhythmOverride()
@@ -103,6 +105,7 @@ class TestPersonaRhythmOverride:
 
 
 class TestResolveEffective:
+    """生效值合并：无覆写直通，人格时刻覆写优先，延迟按缩放系数同乘并保下限。"""
     async def test_no_override_passthrough(self) -> None:
         """无覆写：全局面直通 + 分钟物化 + delay_scale 1.0。"""
         settings = RhythmSettings()
@@ -148,6 +151,7 @@ class TestResolveEffective:
 
 
 class TestSettingsAggregate:
+    """聚合与隔离构造：全局配置嵌入节律分节，显式实例原样透传不重读环境。"""
     async def test_settings_embeds_rhythm(self) -> None:
         """Settings 聚合器嵌入 rhythm 分节（缺省构造读 env 面）。"""
         settings = Settings()

@@ -60,6 +60,7 @@ class FakeSearchService:
 
 
 class TestFormatSearchResults:
+    """结果渲染格式：编号中文块逐条拼行，空结果出占位符，缺摘要条目省行。"""
     async def test_blocks_with_title_url_snippet(self) -> None:
         """紧凑中文块：【N】标题 / 链接 / 摘要 逐行 + 空行分隔。"""
         response = SearchResponseModel(
@@ -94,6 +95,7 @@ class TestFormatSearchResults:
 
 
 class TestRegisterAndExecute:
+    """工具注册与执行：registry 暴露规格，执行器回三键载荷，服务异常隔离不上抛。"""
     async def test_register_exposes_tool_in_registry(self) -> None:
         """注册面：registry 出现 web_search + list_specs 携带 schema。"""
         registry = ToolRegistry()

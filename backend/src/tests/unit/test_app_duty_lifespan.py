@@ -141,6 +141,7 @@ def _reset_fake_scheduler_instances() -> None:
 
 
 class TestDisabledByDefault:
+    """调度全关：零调度器构造、四槽位空置，停机可安全重复调用。"""
     async def test_all_disabled_is_noop(self, tmp_path: Path) -> None:
         """全 disabled：零调度器对象构造 + 停机幂等（槽位恒 None）。"""
         app = create_app()
@@ -158,6 +159,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """值班接线：启用面注册每日作业并起托管任务，梦整理单开只挂自身，真实调度器烟雾装配可优雅收口。"""
     async def test_duty_enabled_registers_daily_job(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -246,6 +248,7 @@ class TestEnabledWiring:
 
 
 class TestChannelsInteraction:
+    """值班与通道联动：服务持有路由器使出站可达，停机先收调度再收通道（顺序锚定）。"""
     async def test_duty_with_channels_holds_router(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

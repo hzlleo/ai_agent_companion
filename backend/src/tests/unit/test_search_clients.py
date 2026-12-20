@@ -137,6 +137,7 @@ def _zhipu_client(
 
 
 class TestBochaClient:
+    """博查客户端：请求体四键锁定、结果字段归一，网络与结构故障一律映射为调用失败。"""
     async def test_request_shape_locked(self) -> None:
         """请求形状锁定：URL + Bearer + 四键体 + 超时透传。"""
         captured: dict[str, Any] = {}
@@ -297,6 +298,7 @@ class TestBochaClient:
 
 
 class TestZhipuClient:
+    """智谱客户端：五键请求体加长查询截断、引擎码透传，异常响应同样收口到失败码。"""
     async def test_request_shape_locked(self) -> None:
         """请求形状锁定：URL + Bearer + 五键体 + request_id 形态 + 超时。"""
         captured: dict[str, Any] = {}

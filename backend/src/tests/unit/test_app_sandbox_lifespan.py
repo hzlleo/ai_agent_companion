@@ -156,6 +156,7 @@ def _install_fake_client(
 
 
 class TestWiringMatrix:
+    """沙盒装配矩阵：未启用 / 探测失败 / 缺凭据一律零注册，健康且 duty 在位才挂抓取与站点工具。"""
     async def test_disabled_skips_sandbox(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

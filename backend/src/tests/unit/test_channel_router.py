@@ -99,6 +99,7 @@ def _router(
 
 
 class TestSessionLifecycle:
+    """会话生命周期：按聊天懒建复用，身份键定标题，持久化与纯内存两形态分工。"""
     async def test_session_created_once_per_chat_and_reused(self) -> None:
         """每聊天会话懒建复用：同聊天两条消息一次 create、两次 reply 同态。"""
         service = FakeChatService()
@@ -157,6 +158,7 @@ class TestSessionLifecycle:
 
 
 class TestReplyFlow:
+    """回复主链路：执行期绑人格上下文，出站引用原消息，注册面可观测。"""
     async def test_persona_context_bound_during_reply(self) -> None:
         """人格绑定：reply 执行期 persona_id_var == 会话人格（字符串形态）。"""
         service = FakeChatService()
@@ -191,6 +193,7 @@ class TestReplyFlow:
 
 
 class TestErrorIsolation:
+    """错误隔离铁律：服务侧任何失败不向通道抛出，兜底短回复或指引透传，且失败会话不入缓存。"""
     async def test_llm_error_sends_short_fallback(self) -> None:
         """LLM/网关失败：短中文兜底回发（细节只进日志）——不引用原消息。"""
         service = FakeChatService(
@@ -296,7 +299,7 @@ class TestErrorIsolation:
 
 
 class TestPerChatSerialization:
-    """per-chat 串行化回归（QQ 推送式并发入站面——锁语义锚）。"""
+    """同聊天并发首消息严格串行且只建一次会话，不同聊天互不阻塞。"""
 
     async def test_same_chat_concurrent_first_messages_serialize(self) -> None:
         """同聊天并发首消息：恰一次建会话 + 回复严格串行（无交错）。
@@ -368,6 +371,7 @@ class TestPerChatSerialization:
 
 
 class TestV2PassThrough:
+    """附件协议 v2 透传：路由器全程不消耗不剥离入站附件，回复面恒纯文本。"""
     async def test_inbound_attachments_pass_through_unmodified(self) -> None:
         """v2 附件透传：入站消息经路由器全程不被消耗 / 剥离（回复循环
         纯文本——附件供未来消费者（贴纸 / 语音、前端事件）从 InboundMessageModel 读取；

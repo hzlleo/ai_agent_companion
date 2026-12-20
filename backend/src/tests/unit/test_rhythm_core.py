@@ -74,6 +74,7 @@ class ScriptedRng:
 
 
 class TestIsSleeping:
+    """睡眠判定：跨午夜与同日窗口的端点契约——入睡含 bedtime、醒来不含 wake，空窗恒醒。"""
     async def test_cross_midnight_window_boundaries(self) -> None:
         """跨午夜窗口（23:30→08:00）：含 bedtime / 不含 wake / 窗外清醒。"""
         effective = _effective()
@@ -102,6 +103,7 @@ class TestIsSleeping:
 
 
 class TestReplyDelayMs:
+    """回复延迟采样：种子化区间夹逼与确定性，burst 触发落快尾并被配置上界收口。"""
     async def test_bounded_within_min_max(self) -> None:
         """边界夹逼：种子化大量采样恒在 [min, max] 内。"""
         effective = _effective()
@@ -147,6 +149,7 @@ class TestReplyDelayMs:
 
 
 class TestTypingDurationMs:
+    """打字模拟耗时：按字符数线性累计并以生效帽封顶，负长度在入口夹取为零。"""
     async def test_linear_accumulation(self) -> None:
         """线性累计：base + chars × speed（20 字 → 800 + 900 = 1700）。"""
         simulation = typing_duration_ms(20, _effective())
@@ -185,6 +188,7 @@ class TestTypingDurationMs:
 
 
 class TestNextActiveWindowStart:
+    """下一醒来窗口：结果恒严格晚于参考时刻——未醒取今日，已过点或恰在点顺延明日。"""
     async def test_sleeping_before_wake_today(self) -> None:
         """入睡中（00:30，wake 08:00）：下一个醒来 = 今日 08:00。"""
         effective = _effective()
