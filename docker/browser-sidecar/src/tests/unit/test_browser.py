@@ -373,6 +373,7 @@ async def _invoke(runtime: BrowserSidecarRuntime, tool: str, arguments: dict[str
 
 
 class TestPlaywrightPageAdapter:
+    """原生页面适配：导航毫秒超时与等待形态透传、动作十秒超时、尺寸兜底、截图裁剪与关闭直通。"""
     async def test_goto_maps_timeout_and_wait(self) -> None:
         """goto：毫秒超时 + domcontentloaded 等待形态透传。"""
         raw = FakePlaywrightPage()
@@ -424,6 +425,7 @@ class TestPlaywrightPageAdapter:
 
 
 class TestPlaywrightContextAdapter:
+    """上下文适配：创建期装配路由拦截，清单外与私网一律中止，弹出页超额即关，包装与关闭透传。"""
     async def test_route_and_page_handlers_registered(self) -> None:
         """创建期装配：route("**/*") + on("page") 双注册。"""
         raw = FakePlaywrightContext()
@@ -498,6 +500,7 @@ class TestPlaywrightContextAdapter:
 
 
 class TestLaunchProfileContext:
+    """持久化启动接线：用户数据目录拼接 profile、启动参数与视口固定、路由守卫一并装配。"""
     async def test_launch_wires_user_data_dir_and_args(self) -> None:
         """持久化启动：user_data_dir / chromium 参数 / 视口 + 路由装配。"""
         raw = FakePlaywrightContext()
@@ -516,6 +519,7 @@ class TestLaunchProfileContext:
 
 
 class TestAddrinfoHelper:
+    """DNS 解析辅助：getaddrinfo 产物按出现顺序去重，查询参数原样传递。"""
     async def test_addrinfo_ips_dedup_keeps_order(self) -> None:
         """getaddrinfo 解析：去重保持序（fake loop 驱动）。"""
 
@@ -547,6 +551,7 @@ class TestAddrinfoHelper:
 
 
 class TestBrowserSession:
+    """会话面：活动页取存活末位、无页按需重开、开页上限拒绝，空闲收割关超阈值与未触碰页。"""
     async def test_active_page_picks_latest(self) -> None:
         """活动页 = 存活末位（最新页）。"""
         first = FakePage(url="https://a.example/1")
@@ -631,6 +636,7 @@ class TestBrowserSession:
 
 
 class TestEnvTabCap:
+    """标签页上限：显式传参压过环境变量、缺省四页，帽值同约束开页与弹出页，非法值即拒绝。"""
     async def test_max_tabs_default_env_and_explicit(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -678,6 +684,7 @@ class TestEnvTabCap:
 
 
 class TestBrowserManager:
+    """会话管理器：同档案复用单例，收割循环按间隔运转至取消收尾，重复启动幂等，巡检只关空闲页。"""
     async def test_session_get_or_create_singletons(self) -> None:
         """会话 get-or-create：同 profile 复用同一会话（context-per-profile 池）。"""
         context = FakeContext()
@@ -771,6 +778,7 @@ async def _never_sleep(seconds: float) -> None:
 
 
 class TestNavigatePolicyChain:
+    """导航策略链：协议、私网、空清单与清单外逐层受控拒绝，公网字面量免解析直放，导航异常归一。"""
     async def test_navigate_success_full_chain(self) -> None:
         """成功链：DNS 解析 → 允许清单 → goto（超时透传）→ url/title。"""
         page = FakePage()
@@ -853,6 +861,7 @@ class TestNavigatePolicyChain:
 
 
 class TestReadText:
+    """正文读取：文本零包装原样返回，截断与字符数如实标注，缺省上限物化，超界参数受控拒绝。"""
     async def test_read_text_raw_passthrough_no_wrapping(self) -> None:
         """原始文本零包装（不可信标注由后端消费层承担——分侧锚点）。"""
         page = FakePage(text="a" * 100)
@@ -889,6 +898,7 @@ class TestReadText:
 
 
 class TestScreenshot:
+    """截图工具：视口与整页两种裁剪形态，尺寸与体积双上限受控失败，环境变量覆写即时生效。"""
     async def test_screenshot_viewport_form(self) -> None:
         """视口截图：clip = 视口尺寸 + base64 往返。"""
         page = FakePage(viewport_size=(1280, 720), image=b"\x89PNG-fake")
@@ -953,6 +963,7 @@ class TestScreenshot:
 
 
 class TestClickFillTabs:
+    """交互四工具：点击填充参数透传、异常转受控失败，标签列举与按索引关闭，越界负索引拒绝。"""
     async def test_click_success(self) -> None:
         """点击成功：选择器透传 + url/title 结果。"""
         page = FakePage()
@@ -1018,6 +1029,7 @@ class TestClickFillTabs:
 
 
 class TestEvaluate:
+    """页面求值：结果原样回传并标注规模，超限不截断而受控失败，异常与超时归一，空脚本前置拒绝。"""
     async def test_evaluate_returns_result_and_size(self) -> None:
         """求值成功：脚本透传 + 结果 JSON 原样 + 序列化字符数。"""
         page = FakePage()
@@ -1084,6 +1096,7 @@ class TestEvaluate:
 
 
 class TestEnvReaders:
+    """环境变量读取面：允许清单归一，超时与截图帽缺省及覆写，非法值一律点名变量快速失败。"""
     async def test_allowlist_from_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """允许清单 env 读取：conftest 空 → 空；覆写 → 归一清单。"""
         assert browser_module._allowlist_from_env() == []
@@ -1156,6 +1169,7 @@ class TestEnvReaders:
 
 
 class TestBuildDefault:
+    """默认装配：全部工具一次注册齐备，档案与导航超时取自环境变量并透传到执行面。"""
     async def test_build_default_registers_all_tools(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

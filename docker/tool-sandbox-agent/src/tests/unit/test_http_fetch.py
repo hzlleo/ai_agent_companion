@@ -36,6 +36,7 @@ from tool_sandbox.wire_models import InvokeRequestModel
 
 
 class TestAllowlistParsing:
+    """清单解析与匹配：空与纯分隔符得空表，归一保序，点边界命中而前缀仿冒不误中。"""
     async def test_empty_raw_yields_empty_list(self) -> None:
         """空串 / 纯分隔符：空清单（禁用语义）。"""
         assert parse_allowlist("") == []
@@ -66,6 +67,7 @@ class TestAllowlistParsing:
 
 
 class TestArgsModel:
+    """抓取参数模型：地址协议与主机必验，超时一至三十秒且缺省十秒，未知键拒绝。"""
     async def test_valid_url_and_default_timeout(self) -> None:
         """合法参数：url 直读 + timeout 默认 10。"""
         args = HttpFetchArgsModel.model_validate({"url": "https://example.com/page"})
@@ -106,6 +108,7 @@ class TestArgsModel:
 
 
 class TestValidateFetchUrl:
+    """地址校验：命中返回归一主机，私网字面量虽在清单也拒绝，公网字面量精确命中放行。"""
     async def test_allowed_host_returned_normalized(self) -> None:
         """合法 URL：返回归一化主机（小写 / 去尾点）。"""
         host = validate_fetch_url("https://WWW.Example.com./page", ["example.com"])
@@ -212,6 +215,7 @@ def _patch_opener(monkeypatch: pytest.MonkeyPatch, opener: _FakeOpener) -> None:
 
 
 class TestDefaultFetch:
+    """默认抓取：成功形态齐备，正文按帽截断带标记，字符集回退，异常全归一，校验先于请求。"""
     async def test_success_shape(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -399,6 +403,7 @@ class TestDefaultFetch:
 
 
 class TestMaxBodyBytesFromEnv:
+    """正文帽配置：缺省八千字节，环境覆写即时生效，恰好等于帽值不截断，非法值点名变量。"""
     async def test_default_and_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """缺省 8192；环境变量覆写生效。"""
         monkeypatch.delenv("TOOL_SANDBOX_HTTP_FETCH_MAX_BODY_BYTES", raising=False)
@@ -429,6 +434,7 @@ class TestMaxBodyBytesFromEnv:
 
 
 class TestRedirectHandler:
+    """重定向守卫：跳转目标逐跳复检，出清单即受控拒绝，清单内构造新请求放行。"""
     async def test_redirect_to_disallowed_host_rejected(self) -> None:
         """重定向跳出清单：抛受控失败（不发起跳转请求）。"""
         handler = http_fetch_module._AllowlistRedirectHandler(["example.com"])
@@ -465,6 +471,7 @@ class TestRedirectHandler:
 
 
 class TestExecutor:
+    """抓取执行器：空清单即禁用且零出站，地址超时清单三参齐传，失败经运行时归一为载荷终态。"""
     async def test_disabled_by_empty_allowlist(self) -> None:
         """空清单 = 工具禁用：受控失败（fetch 零调用）。"""
         calls: list[tuple[str, int, list[str]]] = []

@@ -17,6 +17,7 @@ from browser_sidecar import policy
 
 
 class TestParseAllowlist:
+    """清单解析：空与纯分隔符得空表，条目去空白小写去点且顺序保持，领先点表达通配意图。"""
     async def test_empty_raw_returns_empty_list(self) -> None:
         """空串 / 纯分隔符：空清单（navigate 拒绝一切语义）。"""
         assert policy.parse_allowlist("") == []
@@ -40,6 +41,7 @@ class TestParseAllowlist:
 
 
 class TestDomainMatchesAllowlist:
+    """域名匹配：精确与子域按点边界命中，形近反例不误命中，空清单恒不通过，大小写尾点归一。"""
     async def test_exact_match(self) -> None:
         """精确命中。"""
         assert policy.domain_matches_allowlist("example.com", ["example.com"]) is True
@@ -65,6 +67,7 @@ class TestDomainMatchesAllowlist:
 
 
 class TestUrlScheme:
+    """协议闸门：仅明文与加密网页协议放行，脚本注入、本地文件与数据形态一律拒绝。"""
     async def test_http_https_allowed(self) -> None:
         """http / https 通过。"""
         assert policy.url_scheme_is_allowed("http://example.com/x") is True
@@ -81,6 +84,7 @@ class TestUrlScheme:
 
 
 class TestExtractUrlHost:
+    """主机提取：小写去尾点、剔除端口，缺主机名受控拒绝，括号地址取括号内字面量。"""
     async def test_host_normalized(self) -> None:
         """主机归一：小写 + 去尾点。"""
         assert policy.extract_url_host("https://Example.COM./x") == "example.com"
@@ -100,6 +104,7 @@ class TestExtractUrlHost:
 
 
 class TestParseIpLiteral:
+    """地址字面量识别：四段与六段裸写及括号形态可解析，域名与垃圾文本一律判非。"""
     async def test_ipv4_literal(self) -> None:
         """IPv4 字面量解析。"""
         assert policy.parse_ip_literal("192.168.1.1") is not None
@@ -118,6 +123,7 @@ class TestParseIpLiteral:
 
 
 class TestPrivateRefusal:
+    """私网判定：回环与内网段全命中，公网与域名放行至清单层，无法解析的垃圾文本按私网处理。"""
     async def test_ip_literal_private_matrix(self) -> None:
         """私网字面量矩阵：loopback / RFC1918 / link-local / ULA / 保留。"""
         for host in (
@@ -160,6 +166,7 @@ class TestPrivateRefusal:
 
 
 class TestRequireHostAllowed:
+    """导航宿主校验：空清单默认拒绝一切，命中后缀放行，清单外主机抛受控违规。"""
     async def test_empty_allowlist_refuses_all(self) -> None:
         """空清单：拒绝一切（默认拒绝——零配置零出站）。"""
         with pytest.raises(policy.PolicyViolationError, match="默认拒绝"):
@@ -176,6 +183,7 @@ class TestRequireHostAllowed:
 
 
 class TestRequestHostAllowed:
+    """路由拦截判定：清单内子资源放行，清单外、私网字面量、坏协议与空清单全部阻断。"""
     async def test_allowed_request_passes(self) -> None:
         """路由拦截：清单内请求放行（主文档 / 子资源 / 重定向同判定）。"""
         assert (

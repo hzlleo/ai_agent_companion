@@ -164,6 +164,7 @@ async def _never_sleep(seconds: float) -> None:
 
 
 class TestHealth:
+    """存活探针：健康端点免鉴权返回固定状态载荷。"""
     async def test_health_no_auth(self) -> None:
         """/health 无鉴权：200 + status ok（存活面）。"""
         app = create_app(runtime=_stub_runtime())
@@ -173,6 +174,7 @@ class TestHealth:
 
 
 class TestInvokeAuth:
+    """调用鉴权：头缺失、非 Bearer 形态与错令牌统一拒绝且文案一致，小写协议头可用，正确令牌放行。"""
     async def test_missing_authorization_header_rejected(self) -> None:
         """鉴权：头缺失 → 401（统一 detail——无 oracle）。"""
         app = create_app(runtime=_stub_runtime())
@@ -238,6 +240,7 @@ class TestInvokeAuth:
 
 
 class TestInvokeSemantics:
+    """调用语义：未知工具恒返成功码且失败入载荷，体非法返 422，默认运行时可走通导航全链。"""
     async def test_unknown_tool_terminal(self) -> None:
         """未知工具：恒 200 + ok=False 终态（载荷内表达失败）。"""
         app = create_app(runtime=_stub_runtime())
@@ -415,6 +418,7 @@ class TestInvokeSemantics:
 
 
 class TestAppFactory:
+    """应用工厂：令牌缺失或纯空白时启动即失败并点名环境变量。"""
     async def test_token_missing_fails_fast(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """token 缺失：app 工厂 fail fast（RuntimeError + 中文指引）。"""
         monkeypatch.delenv("BROWSER_SIDECAR_TOKEN", raising=False)
@@ -429,6 +433,7 @@ class TestAppFactory:
 
 
 class TestLifespan:
+    """生命周期：默认运行时的会话管理器随应用起停接线，注入运行时不触任何浏览器面。"""
     async def test_default_runtime_lifespan_starts_and_stops_manager(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -456,6 +461,7 @@ class TestLifespan:
 
 
 class TestHelpers:
+    """辅助函数：恒时令牌比较真值表，绑定地址缺省回环与覆写解析，入口把解析结果交给服务器。"""
     async def test_constant_time_token_matches_truth_table(self) -> None:
         """恒时比较真值表：一致 / 不一致 / 长度不等 / 非 ASCII。"""
         assert constant_time_token_matches("abc", "abc") is True
@@ -508,6 +514,7 @@ class TestHelpers:
 
 
 class TestWireRoundTrip:
+    """契约往返：请求与响应模型经序列化还原后逐值相等。"""
     async def test_invoke_request_model_round_trip(self) -> None:
         """wire 模型经 ASGI 反序列化等价（请求模型 ↔ JSON 形态）。"""
         request = InvokeRequestModel(tool="echo", arguments={"value": 3})
