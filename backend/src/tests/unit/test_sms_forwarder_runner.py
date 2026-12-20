@@ -124,6 +124,7 @@ def _runner(
 
 
 class TestQueueBackpressure:
+    """入站背压与去重：满队丢弃计数留痕，重投与同文窗口吸收，丢弃不占登记。"""
     async def test_default_queue_capacity_matches_qq_style(self) -> None:
         """Settings 默认值构造：队列容量 64（四 runner 同面）。"""
         default = ChannelCommonSettings(env_file=None)
@@ -239,6 +240,7 @@ class TestQueueBackpressure:
 
 
 class TestOwnerRouting:
+    """属主路由：命中属主号码清单的入站消息携带属主标记进入消费面。"""
     async def test_owner_number_marked_on_inbound(self) -> None:
         """属主清单命中时入站消息 is_owner=True（worker 消费面可见）。"""
         router = RecordingRouter()
@@ -259,6 +261,7 @@ class TestOwnerRouting:
 
 
 class TestLifecycle:
+    """生命周期：worker 消费与异常隔离不停机，停机清空队列并拒收新事件。"""
     async def test_worker_consumes_and_stop_leaves_no_residue(self) -> None:
         """worker 正常消费；停机后队列清空且 submit 拒绝新事件。"""
         router = RecordingRouter()
@@ -318,6 +321,7 @@ class TestLifecycle:
 
 
 class TestPeriodicObservation:
+    """周期观测：间隔到达且有积压才落一条统计，无积压静默，未到点节流。"""
     async def test_stats_logged_after_interval_with_backlog(self) -> None:
         """推进到间隔点且有积压时输出 INFO（999 毫秒静默、1000 毫秒落一条）。"""
         clock = _Clock()
@@ -373,6 +377,7 @@ class TestPeriodicObservation:
 
 
 class TestConfiguredCommonCaps:
+    """通用容量落位：构造入参逐项承载到去重、队列、worker 与观测间隔。"""
     async def test_the_sms_forwarder_runner_carries_the_configured_common_caps(self) -> None:
         """构造参数逐项落位：去重窗 / 队列 / worker / 观测间隔各自承载配置值。"""
         runner = _runner(
@@ -390,6 +395,7 @@ class TestConfiguredCommonCaps:
 
 
 class TestConfiguredContentWindow:
+    """内容窗口来源：窗口为零时同文重投全收，宽窗口吸收重复一次。"""
     async def test_the_content_dedup_window_comes_from_settings(self) -> None:
         """内容窗口来自构造入参：0 = 同载荷重投两次都入队；宽窗口吸收一次。"""
         zero_clock = _Clock()

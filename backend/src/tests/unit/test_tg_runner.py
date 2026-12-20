@@ -319,6 +319,7 @@ async def _run_until(task: asyncio.Task[None], predicate: Any, *, timeout: float
 
 
 class TestStartupValidation:
+    """启动校验分野：令牌无效立即失败不进循环，暂态故障告警后照常轮询。"""
     async def test_invalid_token_fails_fast(self, tmp_path: Path) -> None:
         """getMe token 无效：run() 即抛 CHANNEL_TOKEN_MISSING（fail fast）。"""
         client = FakeTgClient(
@@ -355,6 +356,7 @@ class TestStartupValidation:
 
 
 class TestOffsetHandling:
+    """游标推进与持久化：批末加一原子落盘，重启续读，损坏文件降级首拉。"""
     async def test_offset_advances_and_persists(self, tmp_path: Path) -> None:
         """offset 推进：批内最大 update_id + 1，并原子落盘状态文件。"""
         client = FakeTgClient(batches=[[_update(5), _update(8)]])
@@ -412,6 +414,7 @@ class TestOffsetHandling:
 
 
 class TestUpdateProcessing:
+    """更新处理：重复更新只路由一次，非文本跳过仍推进，身份与时间戳归一。"""
     async def test_duplicate_update_routed_once(self, tmp_path: Path) -> None:
         """去重：同 update_id 重投（服务端未确认形态）只路由一次。"""
         client = FakeTgClient(batches=[[_update(5)], [_update(5), _update(6, text="第二条")]])
@@ -492,6 +495,7 @@ class TestUpdateProcessing:
 
 
 class TestConfiguredDedupWindow:
+    """已见窗口容量：登记超容后最旧者淘汰，窗口内重复仍被识别。"""
     async def test_the_telegram_runner_carries_the_configured_dedup_window(
         self, tmp_path: Path
     ) -> None:
@@ -548,6 +552,7 @@ class _BlockingLockRouter:
 
 
 class TestInboundQueueAndWorkers:
+    """入站队列与 worker：容量注入落位，同聊天保序、跨聊天并行，停机有界回收。"""
     async def test_default_queue_and_worker_come_from_settings(self, tmp_path: Path) -> None:
         """公共设置缺省构造：队列容量 64 / worker 2（五 runner 同面）。"""
         default = ChannelCommonSettings(env_file=None)
@@ -700,6 +705,7 @@ class TestInboundQueueAndWorkers:
 
 
 class TestBackoff:
+    """轮询退避节奏：失败按基数指数抬升到帽，恢复后复位，循环不因失败终止。"""
     async def test_exponential_backoff_capped(self, tmp_path: Path) -> None:
         """退避节奏：基数指数 → 封顶（2, 4, 8, 8）；恢复成功后不再退避。"""
         client = FakeTgClient(batches=[[_update(1)]], fail_first_polls=4)
@@ -738,6 +744,7 @@ class TestBackoff:
 
 
 class TestGracefulStop:
+    """优雅停机与写盘降级：停止请求干净退出循环，游标落盘失败仅告警不死。"""
     async def test_request_stop_exits_loop_cleanly(self, tmp_path: Path) -> None:
         """优雅停机：request_stop → 循环退出（任务正常完成无异常）。"""
         client = FakeTgClient()
@@ -774,6 +781,7 @@ class TestGracefulStop:
 
 
 class TestSendAdapterFace:
+    """发送面适配：出站模型映射为客户端调用形状并归一成投递结果。"""
     async def test_send_message_maps_delivery_result(self, tmp_path: Path) -> None:
         """发送面适配：Outbound → client 调用形状 → 投递结果归一。"""
         client = FakeTgClient()
@@ -832,6 +840,7 @@ def _media_update(
 
 
 class TestInboundMediaV2:
+    """媒体入站协议：说明文字兜底文本，附件按伪方案引用，纯媒体归一空文本。"""
     async def test_photo_with_caption_routes_and_carries_attachment(self, tmp_path: Path) -> None:
         """媒体 + caption：caption 兜底为文本 + 附件伪方案引用（v2 入站）。"""
         update = _media_update(
@@ -952,6 +961,7 @@ class TestInboundMediaV2:
 
 
 class TestOutboundV2:
+    """出站协议扩展：静音透传，附件按类型分流到各媒体方法，部分失败聚合不抛。"""
     async def test_silent_passes_disable_notification(self, tmp_path: Path) -> None:
         """silent=True：文本调用携带 disable_notification（v1 缺省不传参）。"""
         client = FakeTgClient()

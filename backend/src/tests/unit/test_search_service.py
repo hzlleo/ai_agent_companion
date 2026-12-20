@@ -177,6 +177,7 @@ def _handler_by_host(
 
 
 class TestInputAndEnabledGates:
+    """入参与启用门：超长查询与越界条数本地拒收，未启用或缺 provider 拒绝服务。"""
     async def test_query_over_limit_rejected(self) -> None:
         """query 超 256 字符：VALIDATION_ERROR（本地校验——零网络）。"""
         apply_search_config_to_runtime(_config())
@@ -214,6 +215,7 @@ class TestInputAndEnabledGates:
 
 
 class TestFailoverChain:
+    """故障转移链：主败落兜底，降级窗口内跳过、过期复活，密钥缺失响亮失败不降级。"""
     async def test_primary_success_no_fallback(self) -> None:
         """主 provider 成功：直接命中（provider_used = 主条目名）。"""
         apply_search_config_to_runtime(_config())
@@ -354,6 +356,7 @@ class TestFailoverChain:
 
 
 class TestBudgetGates:
+    """预算门禁：人格与全局两档超限拒绝携明细，恰好达限放行，拒绝不落用量行。"""
     async def test_persona_over_budget_rejected_with_details(self) -> None:
         """persona 档超限：SEARCH_BUDGET_EXCEEDED + details {used, limit, scope, persona_id}。"""
         apply_search_config_to_runtime(_config(per_persona=2))
@@ -418,6 +421,7 @@ class TestBudgetGates:
 
 
 class TestUsageRows:
+    """用量行契约：成败尝试各落一行且身份字段按命中条目归属，计数查询限今日。"""
     async def test_success_row_shape(self) -> None:
         """成功行：purpose=search / tokens 0/0/0 / model_entry=条目名 / provider=kind。"""
         apply_search_config_to_runtime(_config())
@@ -482,6 +486,7 @@ class TestUsageRows:
 
 
 class TestCountTodayPageCap:
+    """计数页帽：今日行计数随传入帽截断，门禁页帽自预算上限键现派生。"""
     async def test_the_search_counter_stops_at_the_page_cap(self) -> None:
         """预算计数页帽随传入值收放：50 帽把 10,200 行截断为 10,000；51 帽全额计出。"""
         capped = _service(_handler_by_host(), usage_face=_PagingUsageFace(10_200))

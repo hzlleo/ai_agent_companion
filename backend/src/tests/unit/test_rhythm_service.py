@@ -46,6 +46,7 @@ def _service(*, enabled: bool = True, rng: random.Random | None = None) -> Rhyth
 
 
 class TestGateReply:
+    """门判定矩阵：关闭直通零延迟，窗内拒绝附距醒毫秒，清醒放行走采样延迟。"""
     async def test_disabled_passthrough(self) -> None:
         """直通形态（enabled=False）：睡眠时段也放行 + 零延迟 + 说明文案。"""
         service = _service(enabled=False)
@@ -96,6 +97,7 @@ class TestGateReply:
 
 
 class TestShouldReplyNow:
+    """布尔投影面：睡窗判否、清醒与直通皆判真，与放行门三种形态逐一对应。"""
     async def test_boolean_projection_of_gate(self) -> None:
         """布尔投影：睡眠 False / 清醒 True / 直通 True。"""
         sleeping = await _service().should_reply_now(_at(0, 30))
@@ -107,6 +109,7 @@ class TestShouldReplyNow:
 
 
 class TestObservationFace:
+    """观测面：effective 属性透出生效节律字段，供界面与日志直接消费。"""
     async def test_effective_property_exposes_resolved(self) -> None:
         """观测面：effective 属性透出生效节律（GUI / 日志消费面）。"""
         service = _service()

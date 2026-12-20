@@ -84,6 +84,7 @@ def _read_search_section(path: Path) -> dict:
 
 
 class TestCrudRoundTrip:
+    """增删改查全回环：落盘与热重建同步，缺省按类别物化，节外键与备份字节不损。"""
     async def test_create_persist_rebuild_roundtrip(self, tmp_path: Path) -> None:
         """创建：落盘 + 热重建（运行时从磁盘换血）+ 备份字节一致 + 节外保留。"""
         yaml_path = tmp_path / "config.yaml"
@@ -206,6 +207,7 @@ class TestCrudRoundTrip:
 
 
 class TestGuardsAndValidation:
+    """守卫与校验：重名冲突零副作用、未知条目报缺失，末条删除按能力开关裁决。"""
     async def test_create_duplicate_conflict(self, tmp_path: Path) -> None:
         """唯一名：重复创建 → CONFLICT + 零磁盘副作用。"""
         yaml_path = tmp_path / "config.yaml"
@@ -318,6 +320,7 @@ class TestGuardsAndValidation:
 
 
 class TestFailurePaths:
+    """故障路径：原子写失败不留临时文件且字节不变，重建失败回滚运行时快照。"""
     async def test_atomic_write_failure_leaves_no_temp_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -390,6 +393,7 @@ class TestFailurePaths:
 
 
 class TestConcurrencyAndLoad:
+    """并发与加载：写锁内读改写无丢失条目，缺文件走默认，脱敏面只回变量名。"""
     async def test_write_lock_serializes_read_modify_write(self, tmp_path: Path) -> None:
         """锁内读改写：并发两条 create 全部落盘（无丢失更新）。"""
         yaml_path = tmp_path / "config.yaml"

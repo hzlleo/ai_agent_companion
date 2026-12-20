@@ -103,6 +103,7 @@ def _client(
 
 
 class TestConstruction:
+    """构造期守卫：令牌缺失或纯空白即快速失败并点名变量，方法路径嵌令牌段。"""
     async def test_token_missing_fails_fast(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """构造期 token 缺失：CHANNEL_TOKEN_MISSING + 中文指引（变量名入消息）。"""
         monkeypatch.delenv(_TEST_TOKEN_ENV, raising=False)
@@ -134,6 +135,7 @@ class TestConstruction:
 
 
 class TestGetUpdates:
+    """长轮询拉取：超时加裕量与游标入参，故障分野在 401 归令牌缺失、余者归接口错误。"""
     async def test_request_shape_timeout_and_offset(self) -> None:
         """长轮询请求形状：timeout 参数 + offset 游标 + 请求超时含裕量。"""
         captured: dict[str, Any] = {}
@@ -263,6 +265,7 @@ class TestGetUpdates:
 
 
 class TestSendMessage:
+    """文本发送：请求体三键定型，超长按换行优先分段且引用只挂首段，空文本拒收。"""
     async def test_happy_path_body_shape(self) -> None:
         """快乐路径：POST body（chat_id / text / reply_to）+ 单段结果。"""
         bodies: list[dict[str, Any]] = []
@@ -360,6 +363,7 @@ class TestSendMessage:
 
 
 class TestGetMe:
+    """机器人自检：账号信息归一返回，失败与载荷不完整同归接口错误。"""
     async def test_happy_path(self) -> None:
         """getMe 快乐路径：bot 信息归一（username / id）。"""
         client = _client(
@@ -388,6 +392,7 @@ class TestGetMe:
 
 
 class TestSplitFunction:
+    """切分纯函数：短文原样返回，零或负上限入口即拒，窗口首字符换行走硬切。"""
     async def test_short_text_single_part(self) -> None:
         """短文本：单段原样返回。"""
         assert split_tg_message_text("hello") == ["hello"]
@@ -409,6 +414,7 @@ class TestSplitFunction:
 
 
 class TestSendMessageV2:
+    """静音发送扩展：布尔为真时各段请求体携带禁通知字段，假值与缺省省略。"""
     async def test_disable_notification_true_in_body(self) -> None:
         """silent=True：各段请求体携带 disable_notification: true。"""
         bodies: list[dict[str, Any]] = []
@@ -439,6 +445,7 @@ class TestSendMessageV2:
 
 
 class TestMediaSendV2:
+    """媒体出站：引用走 JSON 体、字节走 multipart 表单，空引用与空文件名拒收。"""
     async def test_send_media_ref_json_shape(self) -> None:
         """媒体引用形态：方法 URL + JSON 体（chat_id / photo=URL / caption）。"""
         captured: dict[str, Any] = {}
