@@ -51,6 +51,7 @@ def _settings(
 
 
 class TestDisabledByDefault:
+    """转发通道关位：路由器与 runner 均不构造，停机空跑安全。"""
     async def test_sms_disabled_config_is_noop(self, tmp_path: Path) -> None:
         """SmsForwarder disabled（全通道关闭）：零通道对象构造 + 停机幂等。"""
         app = create_app()
@@ -66,6 +67,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """转发通道启用：入站适配器与有界 runner 托管上挂，属主清单接线，出站恒空投递。"""
     async def test_sms_enabled_registers_inbound_only_adapter_and_runner(
         self, tmp_path: Path
     ) -> None:

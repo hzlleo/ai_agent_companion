@@ -115,6 +115,7 @@ async def probe_client() -> AsyncIterator[AsyncClient]:
 
 
 class TestDependencyMatrix:
+    """Bearer 鉴权判定矩阵：空值即整体关闭，缺头 / 错 scheme / 不匹配一律 401，正确值经恒时比较放行且响应不泄密。"""
     async def test_disabled_when_env_empty(
         self, probe_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -400,6 +401,7 @@ class TestDisabledMode:
 
 
 class TestStartupNotice:
+    """启动通告：关闭 / 启用各记一条中文说明，密钥本值永不入日志，装配时恰发一次。"""
     async def test_disabled_mode_logs_single_info_line(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

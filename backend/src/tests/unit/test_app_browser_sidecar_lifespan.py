@@ -190,6 +190,7 @@ def _write_search_config(tmp_path: Path, *, tool_enabled: bool) -> Path:
 
 
 class TestWiringMatrix:
+    """浏览器 sidecar 接线矩阵：关停 / 探测失败 / 缺 token 均零注册，健康则进 duty 与 chat 槽位（可并入搜索注册表）。"""
     async def test_disabled_skips_sidecar(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -158,6 +158,7 @@ def _write_config(
 
 
 class TestDisabledByDefault:
+    """搜索零配置形态：关位与缺段皆合法空置，装配与停机均为空操作。"""
     async def test_all_disabled_is_noop(self, tmp_path: Path) -> None:
         """全 disabled：零搜索对象构造 + 停机幂等（槽位恒 None）。"""
         app = create_app()
@@ -187,6 +188,7 @@ class TestDisabledByDefault:
 
 
 class TestStartupValidation:
+    """启用前置校验：无提供者拒绝启动，错误码与中文提示点名缺口。"""
     async def test_enabled_without_providers_fails_fast(self, tmp_path: Path) -> None:
         """启动校验：enabled + 零 provider → CONFIG_INVALID 清晰中文错误。"""
         app = create_app()
@@ -200,6 +202,7 @@ class TestStartupValidation:
 
 
 class TestEnabledWiring:
+    """搜索启用面：服务可单独装配，工具面开则挂 chat 注册表并绑定通道工厂，duty 表尾追加检索。"""
     async def test_enabled_service_without_tool_surface(self, tmp_path: Path) -> None:
         """enabled + 工具面关：service 装配 + 工具槽位 None。"""
         app = create_app()

@@ -71,6 +71,7 @@ def _settings(
 
 
 class TestDisabledByDefault:
+    """云通道关位：webhook 入站组件零构造，停机幂等不残留。"""
     async def test_whatsapp_disabled_config_is_noop(self, tmp_path: Path) -> None:
         """WhatsApp disabled（全通道关闭）：零通道对象构造 + 停机幂等。"""
         app = create_app()
@@ -86,6 +87,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """云通道启用：入站登记与出站适配共享同一服务窗实例，窗未开时发送即拒且零网络调用。"""
     async def test_whatsapp_enabled_registers_adapter_runner_and_window(
         self, tmp_path: Path
     ) -> None:

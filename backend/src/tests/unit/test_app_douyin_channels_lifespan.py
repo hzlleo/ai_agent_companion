@@ -182,6 +182,7 @@ def _install_sidecar(monkeypatch: pytest.MonkeyPatch) -> FakeSidecarClient:
 
 
 class TestDisabledByDefault:
+    """抖音关位：装配零构造且停机幂等，双槽位保持空置。"""
     async def test_disabled_config_is_noop(self, tmp_path: Path) -> None:
         """disabled：零抖音对象构造 + 停机幂等（槽位恒 None）。"""
         app = create_app()
@@ -197,6 +198,7 @@ class TestDisabledByDefault:
 
 
 class TestEnabledWiring:
+    """抖音启用面：底座就绪才起任务挂适配，缺底座只跳过本通道，企微并存时同一路由器分载。"""
     async def test_enabled_starts_managed_runner_task(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

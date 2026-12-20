@@ -11,6 +11,7 @@ from packages.harness.core.enums import (
 
 
 class TestLocale:
+    """语言枚举真源：双语值域即字符串，支持集恰含两成员。"""
     async def test_values(self) -> None:
         """Locale 值域：zh-CN / en。"""
         assert Locale.ZH_CN == "zh-CN"
@@ -27,6 +28,7 @@ class TestLocale:
 
 
 class TestTaskStatus:
+    """任务状态五态：值域与活跃集锚定，裸字符串可比对成员。"""
     async def test_values(self) -> None:
         """TaskStatus 五态值域。"""
         assert TaskStatus.PENDING == "pending"

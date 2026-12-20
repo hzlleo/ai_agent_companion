@@ -150,6 +150,7 @@ def _web_search_spec() -> ToolSpecModel:
 
 
 class TestConstruction:
+    """工具面成对装配：缺执行面或缺定义、乃至空列表配执行面，一律启动即拒。"""
     async def test_tools_without_executor_rejected(self) -> None:
         """装配错误：tools 无 executor → INTERNAL_ERROR。"""
         with pytest.raises(BusinessException) as exc_info:
@@ -175,6 +176,7 @@ class TestConstruction:
 
 
 class TestToolLoopMechanics:
+    """工具循环机械：调用配 id 反馈并定界包裹，中间步不入回合与落库，结果正文紧凑渲染。"""
     async def test_tool_calls_then_final_content(self) -> None:
         """循环机械：tool_calls → 执行 + tool 轮反馈（id 配对）→ 最终文本。"""
         gateway = FakeGateway(
@@ -337,6 +339,7 @@ class TestToolLoopMechanics:
 
 
 class TestStepCap:
+    """步数上限收束：连续调用触顶后强令无工具收尾，未触顶不加干预。"""
     async def test_step_cap_forces_final_report(self) -> None:
         """步数上限：连续 tool_calls 超限 → 收尾指令 + 无工具面最终调用。"""
         storm = [
@@ -380,6 +383,7 @@ class TestStepCap:
 
 
 class TestZeroToolRegression:
+    """零工具形态回归：直答单次调用不带工具键，空回复仍按调用失败处理。"""
     async def test_tools_none_single_call_no_tools_param(self) -> None:
         """tools=None 零变更回归：单次调用 + kwargs 无 tools 键。"""
         gateway = FakeGateway([_text_response("直答")])
@@ -408,6 +412,7 @@ class TestZeroToolRegression:
 
 
 class TestBudgetGuard:
+    """结果预算护栏：超大工具结果按条目预算裁剪，最旧者以标记占位保收束。"""
     async def test_tool_loop_blanks_oldest_results_to_fit_the_entry_budget(self) -> None:
         """四个 5000 字工具结果在 16384 条目上收敛——回复返回，
         靠后请求在最早结果处携带预算标记。"""
