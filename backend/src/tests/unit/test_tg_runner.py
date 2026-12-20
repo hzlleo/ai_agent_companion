@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +118,8 @@ class FakeTgClient:
                 回归测试用）。
         """
         self.polls: list[int | None] = []
+        self.polled = asyncio.Event()
+        self.repolled = asyncio.Event()
         self._batches = list(batches or [])
         self._fail_first = fail_first_polls
         self.get_me_error = get_me_error
@@ -140,6 +143,10 @@ class FakeTgClient:
                 code=ErrorCode.CHANNEL_API_ERROR, message="轮询失败（测试注入）"
             )
         self.polls.append(offset)
+        if len(self.polls) == 1:
+            self.polled.set()
+        elif len(self.polls) == 2:
+            self.repolled.set()
         if self._batches:
             return self._batches.pop(0)
         return []
@@ -232,11 +239,16 @@ class FakeRouter:
 
     def __init__(self) -> None:
         self.handled: list[InboundMessageModel] = []
+        self.first_handled = asyncio.Event()
+        self.second_handled = asyncio.Event()
 
     async def handle_inbound(self, message: InboundMessageModel) -> ChannelDeliveryResultModel:
         """fake 路由（记录 + 恒成功投递形态）。"""
         await asyncio.sleep(0)
         self.handled.append(message)
+        self.first_handled.set()
+        if len(self.handled) >= 2:
+            self.second_handled.set()
         return ChannelDeliveryResultModel(
             channel=message.channel, chat_id=message.chat_id, message_ids=["900"]
         )
@@ -334,8 +346,8 @@ class TestStartupValidation:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(client.polls) >= 1)
-            await _run_until(task, lambda: len(router.handled) >= 1)
+            await asyncio.wait_for(client.polled.wait(), timeout=5.0)
+            await asyncio.wait_for(router.first_handled.wait(), timeout=5.0)
             assert len(router.handled) == 1
         finally:
             runner.request_stop()
@@ -350,8 +362,8 @@ class TestOffsetHandling:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(client.polls) >= 2)
-            await _run_until(task, lambda: len(router.handled) >= 2)
+            await asyncio.wait_for(client.repolled.wait(), timeout=5.0)
+            await asyncio.wait_for(router.second_handled.wait(), timeout=5.0)
             assert client.polls[0] is None
             assert all(offset == 9 for offset in client.polls[1:])
             assert runner.offset == 9
@@ -368,7 +380,7 @@ class TestOffsetHandling:
         first_client = FakeTgClient(batches=[[_update(5)]])
         first_runner = _runner(first_client, FakeRouter(), state_dir=tmp_path)
         first_task = asyncio.create_task(first_runner.run())
-        await _run_until(first_task, lambda: len(first_client.polls) >= 1)
+        await asyncio.wait_for(first_client.polled.wait(), timeout=5.0)
         first_runner.request_stop()
         await asyncio.wait_for(first_task, timeout=5.0)
 
@@ -376,7 +388,7 @@ class TestOffsetHandling:
         second_runner = _runner(second_client, FakeRouter(), state_dir=tmp_path)
         second_task = asyncio.create_task(second_runner.run())
         try:
-            await _run_until(second_task, lambda: len(second_client.polls) >= 1)
+            await asyncio.wait_for(second_client.polled.wait(), timeout=5.0)
             assert second_client.polls[0] == 6
             assert all(offset == 6 for offset in second_client.polls)
         finally:
@@ -391,7 +403,7 @@ class TestOffsetHandling:
         runner = _runner(client, FakeRouter(), state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(client.polls) >= 1)
+            await asyncio.wait_for(client.polled.wait(), timeout=5.0)
             assert client.polls[0] is None
             assert runner.offset is None
         finally:
@@ -407,7 +419,7 @@ class TestUpdateProcessing:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(router.handled) >= 2)
+            await asyncio.wait_for(router.second_handled.wait(), timeout=5.0)
             assert [message.text for message in router.handled] == ["你好", "你好"]
             assert runner.offset == 7
         finally:
@@ -429,8 +441,8 @@ class TestUpdateProcessing:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(client.polls) >= 2)
-            await _run_until(task, lambda: len(router.handled) >= 1)
+            await asyncio.wait_for(client.repolled.wait(), timeout=5.0)
+            await asyncio.wait_for(router.first_handled.wait(), timeout=5.0)
             assert len(router.handled) == 1
             assert router.handled[0].message_id == "30"
             assert runner.offset == 4
@@ -445,7 +457,7 @@ class TestUpdateProcessing:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(router.handled) >= 1)
+            await asyncio.wait_for(router.first_handled.wait(), timeout=5.0)
             message = router.handled[0]
             assert message.channel is ChannelType.TELEGRAM
             assert message.chat_id == "20000"
@@ -472,7 +484,7 @@ class TestUpdateProcessing:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(router.handled) >= 1)
+            await asyncio.wait_for(router.first_handled.wait(), timeout=5.0)
             assert router.handled[0].sender_id == "0"
         finally:
             runner.request_stop()
@@ -503,6 +515,9 @@ class _BlockingLockRouter:
         self._locks: dict[str, asyncio.Lock] = {}
         self.first_entered = asyncio.Event()
         self.release = asyncio.Event()
+        self.second_call_handled = asyncio.Event()
+        self.second_chat_handled = asyncio.Event()
+        self.first_chat_id: str | None = None
         self.blocked_handler_cancelled = False
 
     def _lock_for(self, chat_id: str) -> asyncio.Lock:
@@ -515,6 +530,7 @@ class _BlockingLockRouter:
         """首条消息阻塞在 Event 上（release 置位前不记录）。"""
         async with self._lock_for(message.chat_id):
             if not self.first_entered.is_set():
+                self.first_chat_id = message.chat_id
                 self.first_entered.set()
                 try:
                     await self.release.wait()
@@ -522,6 +538,10 @@ class _BlockingLockRouter:
                     self.blocked_handler_cancelled = True
                     raise
             self.handled.append(f"{message.chat_id}:{message.message_id}")
+            if len(self.handled) >= 2:
+                self.second_call_handled.set()
+            if message.chat_id != self.first_chat_id:
+                self.second_chat_handled.set()
         return ChannelDeliveryResultModel(
             channel=message.channel, chat_id=message.chat_id, message_ids=["900"]
         )
@@ -574,7 +594,7 @@ class TestInboundQueueAndWorkers:
             await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
             assert router.handled == []
             router.release.set()
-            await _run_until(task, lambda: len(router.handled) >= 2)
+            await asyncio.wait_for(router.second_call_handled.wait(), timeout=5.0)
             assert router.handled == ["10086:10", "10086:20"]
         finally:
             runner.request_stop()
@@ -592,7 +612,7 @@ class TestInboundQueueAndWorkers:
         task = asyncio.create_task(runner.run())
         try:
             await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
-            await _run_until(task, lambda: "20086:20" in router.handled)
+            await asyncio.wait_for(router.second_chat_handled.wait(), timeout=5.0)
             assert "10086:10" not in router.handled
             assert "20086:20" in router.handled
         finally:
@@ -604,9 +624,10 @@ class TestInboundQueueAndWorkers:
         self, tmp_path: Path
     ) -> None:
         """整批入队后 offset 推进并持久化一次——先于处理函数放行。"""
+        client = FakeTgClient(batches=[[_update(5)]])
         router = _BlockingLockRouter()
         runner = _runner(
-            FakeTgClient(batches=[[_update(5)]]),
+            client,
             router,
             state_dir=tmp_path,
         )
@@ -614,7 +635,7 @@ class TestInboundQueueAndWorkers:
         try:
             await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
             state_file = tmp_path / TG_OFFSET_STATE_FILENAME
-            await _run_until(task, lambda: state_file.is_file())
+            await asyncio.wait_for(client.repolled.wait(), timeout=5.0)
             assert router.handled == []
             assert runner.offset == 6
             assert json.loads(state_file.read_text(encoding="utf-8")) == {"offset": 6}
@@ -670,6 +691,8 @@ class TestInboundQueueAndWorkers:
                 and record["function"] == "stop_inbound_workers"
             ]
             assert len(stop_warnings) == 1
+            dropped_counts = re.findall(r"\d+", stop_warnings[0]["message"])
+            assert [int(count) for count in dropped_counts] == [1]
         finally:
             if not task.done():
                 runner.request_stop()
@@ -692,7 +715,7 @@ class TestBackoff:
         task = asyncio.create_task(runner.run())
         try:
             # 恢复成功的首个 poll 落地后，失败计数已冻结为 4（后续无退避）
-            await _run_until(task, lambda: len(client.polls) >= 1 and runner.offset == 2)
+            await asyncio.wait_for(client.repolled.wait(), timeout=5.0)
             assert sleep.delays == [2.0, 4.0, 8.0, 8.0]
             assert client.polls[0] is None
             assert all(offset == 2 for offset in client.polls[1:])
@@ -720,7 +743,7 @@ class TestGracefulStop:
         client = FakeTgClient()
         runner = _runner(client, FakeRouter(), state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
-        await _run_until(task, lambda: len(client.polls) >= 1)
+        await asyncio.wait_for(client.polled.wait(), timeout=5.0)
         assert runner.stop_requested is False
         runner.request_stop()
         await asyncio.wait_for(task, timeout=5.0)
@@ -742,7 +765,7 @@ class TestGracefulStop:
         monkeypatch.setattr(tg_runner_module, "run_blocking_ops", _explode)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(client.polls) >= 2)
+            await asyncio.wait_for(client.repolled.wait(), timeout=5.0)
             assert runner.offset == 6
             assert not (tmp_path / TG_OFFSET_STATE_FILENAME).is_file()
         finally:
@@ -824,7 +847,7 @@ class TestInboundMediaV2:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(router.handled) >= 1)
+            await asyncio.wait_for(router.first_handled.wait(), timeout=5.0)
             message = router.handled[0]
             assert message.text == "看看这只猫"
             assert len(message.attachments) == 1
@@ -844,7 +867,7 @@ class TestInboundMediaV2:
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
-            await _run_until(task, lambda: len(router.handled) >= 2)
+            await asyncio.wait_for(router.second_handled.wait(), timeout=5.0)
             assert [message.text for message in router.handled] == ["", "你好"]
             assert router.handled[0].has_user_text is False
             assert router.handled[1].has_user_text is True

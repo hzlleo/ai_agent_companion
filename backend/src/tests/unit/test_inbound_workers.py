@@ -84,7 +84,7 @@ async def _worker_loop(
     stop: InboundStop,
     handler: _Handler,
 ) -> None:
-    """被测 worker 循环（停机感知取数——与三个 runner 同一形态）。"""
+    """被测 worker 循环（停机感知取数——与四个 runner 同一形态）。"""
     while True:
         message = await next_inbound_or_stop(queue, stop)
         if message is None:
