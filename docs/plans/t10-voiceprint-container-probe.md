@@ -1,6 +1,6 @@
 # 债项 T10：声纹不可解析容器回落声明值——任务书
 
-**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`）：四种容器的头探测、分派从魔数起、声明回落删除；矩阵三十五行第十跑与第十一跑全部一致；两轮评审的发现已改正，第三轮未开始。
+**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`、三轮修正 `990116d`）：四种容器的头探测、分派从魔数起、声明回落删除；矩阵三十六行第十四跑与第十五跑全部一致；三轮评审 PASS（它的两条 P3 放行前改掉），第四轮未开始。
 
 **一片一句话。** 债项 T10（R5-2；债表行 `docs/LEDGER.md:5025`、缓解表行 `docs/LEDGER.md:5095`、审计记录 P2-9 `docs/LEDGER.md:2345`）：零依赖的声纹音频探测面对 MP3 / OGG / WebM / MP4 不解析、时长与采样率沿用上传方的声明值——声明值能过一个真实的短文件的门禁。修法：容器头探测（纯 `struct` 手写，与 WAV 路径同形），声明值不再到达门禁。
 
@@ -29,7 +29,7 @@
 
 **2.3 来源的取值。** 两个新成员——`CONTAINER_HEADER = "container_header"`（采样率与时长都从结构读出）与 `CONTAINER_ESTIMATE = "container_estimate"`（采样率仍精确、时长是下界）——并**删掉 `DECLARED`**。不按容器分成员：voice 包里没有东西读 `probe.source`、ORM 行没有这一列，枚举只是契约。没有 Xing 的 VBR MP3 不需要估——每帧都数、时长精确；估的状态只在三种情形出现：到了扫描上界、末个 granule 是 −1、WebM 没有 Duration。两道门禁（`voiceprint_service.py:766`、`:773`）原样不动、不按 `source` 分支：两道都吃实测值，下界 ≥ 下限是可靠的通过，下界只会拒、不会放——要紧的那个方向关上了。
 
-**2.4 分派与错误契约。** 五种形态一律从魔数起、MIME 作家族校验；一切失败都是 `PAYLOAD_INVALID`。`probe_audio` 内的顺序：（1）`audio[:4] == b"RIFF"` → `_probe_wav_header`，不变；（2）`_sniff_container(audio)` → 一个探测结果或 `None`（认出 = 魔数 + 解析成功）：结果的家族 ≠ 声明 MIME 的家族 → 抛；相符 → 返回；（3）`None` 且 WAV 系 MIME → `_probe_raw_pcm`，不变；（4）`None` 且容器 MIME → 抛。于是：MP3 字节声明成 `audio/wav` 被拒（今天被当裸 PCM 按声明采样率量错）、损坏或截断的容器像损坏的 WAV 一样被拒、**声明回落不复存在**。不符之所以拒收而不是照量：声明的 MIME 是供应商与磁盘收到的东西——`VOICEPRINT_MIME_EXTENSIONS[sample.content_type.lower()]`（`voiceprint_service.py:347`）给存盘文件与 multipart 文件名、`sample.content_type` 是 multipart 的内容类型（`backend/src/packages/harness/voice/voiceprint_embedding.py:140`）——那里撒谎会变成下游解码器的错误提示。**要宣告的行为变化**：WAV 字节配非 WAV 的 MIME 今天被接受（RIFF 检查在 MIME 检查之前），以后拒收。残留、按设计不变：非 RIFF 字节配 WAV 系 MIME、没有任何解析器认出——仍是裸 PCM 按声明采样率换算。一个错误码、不加新的 `VoiceprintRejectReason`（`voiceprint_models.py:429` 起）。`declared_duration_ms` 参数从 `probe_audio`（`voiceprint_audio.py:144`）与调用处（`voiceprint_service.py:756`）删掉——它没有读者了；`declared_sample_rate_hz` 的文档收窄到裸 PCM 的用途（`voiceprint_audio.py:145`）。
+**2.4 分派与错误契约。** 五种形态一律从魔数起、MIME 作家族校验；一切失败都是 `PAYLOAD_INVALID`。`probe_audio` 内的顺序：（1）`audio[:4] == b"RIFF"` → `_probe_wav_header`，不变；（2）`_sniff_container(audio)` → 一个探测结果或 `None`（认出 = 魔数 + 解析成功）：结果的家族 ≠ 声明 MIME 的家族 → 抛；相符 → 返回；（3）`None` 且 WAV 系 MIME → `_probe_raw_pcm`，不变；（4）`None` 且容器 MIME → 抛。于是：MP3 字节声明成 `audio/wav` 被拒（今天被当裸 PCM 按声明采样率量错）、损坏或截断的容器像损坏的 WAV 一样被拒、**声明回落不复存在**。不符之所以拒收而不是照量：声明的 MIME 是供应商与磁盘收到的东西——`VOICEPRINT_MIME_EXTENSIONS[sample.content_type.lower()]`（`voiceprint_service.py:347`）给存盘文件与 multipart 文件名、`sample.content_type` 是 multipart 的内容类型（`backend/src/packages/harness/voice/voiceprint_embedding.py:140`）——那里撒谎会变成下游解码器的错误提示。**要宣告的行为变化**：WAV 字节配非 WAV 的 MIME 今天被接受（RIFF 检查在 MIME 检查之前），以后拒收。残留、按设计不变：非 RIFF 字节配 WAV 系 MIME、没有任何解析器认出——仍是裸 PCM 按声明采样率换算。三轮评审后补的一条：探测模型的时长与采样率按落库列的容量设上界（`Integer`，32 位有符号）——一个声称离谱但有限时长的容器以前能到落库那一步才溢出；现在模型校验就拒（校验错误是 `ValueError` 的子类，嗅探接住），一处守住所有容器的路径。一个错误码、不加新的 `VoiceprintRejectReason`（`voiceprint_models.py:429` 起）。`declared_duration_ms` 参数从 `probe_audio`（`voiceprint_audio.py:144`）与调用处（`voiceprint_service.py:756`）删掉——它没有读者了；`declared_sample_rate_hz` 的文档收窄到裸 PCM 的用途（`voiceprint_audio.py:145`）。
 
 **2.5 用例与夹具。** 内联构造器、不入库二进制夹具（照 `_wav_bytes` 的先例；确定性的；每个损坏用例就是构造器坏一个字段；入库的二进制对评审不透明）。容器构造器放在 `test_voiceprint_service.py` 的 `_wav_bytes` 旁边、保持既有的单向导入（`test_voiceprint_audio.py:14` 从服务用例文件导入）。因为构造器与分析器建立在同一批记忆的格式事实上，关账前的一次**真实文件通过**是必做（§2.6）。既有的 `test_probe_non_wav_container_falls_back_to_declared`（`:62` 起）变成 `test_probe_corrupt_container_rejected` 的 MP3 行：`b"ID3-not-really-parsed"` 正是 ID3 魔数、没有合法的标签、没有帧，必须抛 `ValueError`。用例不钉错误句（只用文件里已有的短 `match=` 记号）、不钉私有助手名与参数个数、不钉写成数字的上界——导入常量。
 - 探测用例（`test_voiceprint_audio.py`，全 `async def`、一行中文文档串）：MP3 三帧 → 78 毫秒 / 44100 / `CONTAINER_HEADER`；MPEG 2 的 576 采样帧；VBR 流逐帧数；载荷内的假同步被忽略；扫描上界 → `CONTAINER_ESTIMATE`、时长 = N × 1152 × 1000 // 44100。OGG Vorbis 441 采样 @ 44100 → 10 毫秒；Opus 480 + 312 → 48000 下 10 毫秒。WebM 读 Duration 与 SamplingFrequency；没有 Duration 时从末块取下界。MP4 读 mdhd 与 mp4a（441 / 44100 → 10 毫秒）；`moov` 在 `mdat` 之后；分片 MP4 被拒。参数化的损坏容器拒收（每种容器一个坏头；旧的 `:62-72` 字节是 MP3 行）；容器声明成 `audio/wav` 被拒；WAV 声明成容器 MIME 被拒；含容器魔数的 WAV 字节仍是 WAV；容器 MIME 下没有容器魔数被拒。
@@ -71,7 +71,7 @@
 
 **4.1 用例。** §2.5 的探测用例与服务用例；既有用例里只有 `test_probe_non_wav_container_falls_back_to_declared` 换形成拒收用例的 MP3 行——其余不改期望；`probe_audio` 的既有调用点随参数删除机械地少一个关键字。全部 `async def`、零真实等待、不钉错误句、不钉私有名、不钉数字上界。
 
-**4.2 矩阵（实测值；树 `b077763`，基线 87——两个测试文件）。** 三十五行（编号 1–25 与 27–36：第 26 行撤了——见下），行定义 `.omo/handoff/t10/rows_t10.py`，锚点是交付代码的原文、各命中一次；执行器跑探测用例与服务用例两个文件；参数化用例按实例比对。§2.9 的十三行归并里：嗅探跑到 RIFF 检查之前那一行经实现者的变异自检判为等价变异（嗅探按位置锚定），不设行；四处修复、矩阵第一跑的发现、一轮评审的七处检查、二轮评审与走读总预算的检查各加行。第十跑与第十一跑全部一致、逐行的红数相同（`/tmp/opencode/t10-probe/run10/`、`run11/`）；更早的几跑改了必红列、行与锚点（§6）。
+**4.2 矩阵（实测值；树 `990116d`，基线 89——两个测试文件）。** 三十六行（编号 1–25 与 27–37：第 26 行撤了——见下），行定义 `.omo/handoff/t10/rows_t10.py`，锚点是交付代码的原文、各命中一次；执行器跑探测用例与服务用例两个文件；参数化用例按实例比对。§2.9 的十三行归并里：嗅探跑到 RIFF 检查之前那一行经实现者的变异自检判为等价变异（嗅探按位置锚定），不设行；四处修复、矩阵第一跑的发现、三轮评审与走读总预算的检查各加行。第十四跑与第十五跑全部一致、逐行的红数相同（`/tmp/opencode/t10-probe/run14/`、`run15/`）；更早的几跑改了必红列、行与锚点（§6）。
 
 | # | 变异 | 必红（实测——红数） |
 |---|---|---|
@@ -82,18 +82,18 @@
 | 5 | ID3v2 跳过去掉（从 0 扫） | MP3 三帧、MPEG 2、VBR、假同步、被后继背书的假同步（5——标签里的诱饵帧头被首帧背书） |
 | 6 | MP3 扫描上界去掉 | 扫描上界用例（1） |
 | 7 | MP3 接受后不从后继继续扫 | 被后继背书的假同步用例（1） |
-| 8 | OGG granule 字节序错 | 三条 OGG 用例 + 容器声明成 WAV 的 OGG 行 + 注册容器声明谎的 OGG 行（5） |
+| 8 | OGG granule 字节序错 | 三条 OGG 用例 + 容器声明成 WAV 的 OGG 行 + 注册容器声明谎的 OGG 行 + 注册 OGG 声明采样率谎（6——字节序错让时长离谱，上界把它拒了，最后那条拿到的拒收原因随之变了） |
 | 9 | Opus 的固定 48000 换成 OpusHead 输入率 | Opus 用例（1） |
 | 10 | OGG 末页负 granule 记成精确 | 末页负 granule 用例（1） |
 | 11 | WebM 的 Duration 分支去掉 | WebM 三条 + 容器声明成 WAV 的 WebM 行 + 注册容器声明谎的 WebM 行（5） |
 | 12 | WebM 末块分支去掉 | 无 Duration 用例（1） |
 | 13 | WebM 有 Duration 仍走 Cluster | 长 Cluster 用例（1） |
 | 14 | WebM 采样率缺省 8000 去掉 | 缺省 8000 用例（1） |
-| 15 | MP4 mp4a 采样率不移位 | MP4 三条（3） |
+| 15 | MP4 mp4a 采样率不移位 | MP4 三条 + 容器声明成 WAV 的 MP4 行 + 注册容器声明谎的 MP4 行（5——不移位的采样率越过上界，两条服务用例随之红） |
 | 16 | MP4 走读停在 `mdat` | `moov` 在尾用例（1） |
 | 17 | MP4 音频轨不在首位时拒收 | 视频在前的用例（1） |
 | 18 | MP4 的 `mvex` 检查去掉 | 分片用例（1） |
-| 19 | 容器 MIME 下无魔数不拒（当裸 PCM） | 无魔数被拒、分片、垃圾前缀用例、塞满空 box 的用例、损坏参数化十七行、服务层损坏四行（25） |
+| 19 | 容器 MIME 下无魔数不拒（当裸 PCM） | 无魔数被拒、分片、垃圾前缀用例、塞满空 box 的用例、损坏参数化十九行、服务层损坏四行（27） |
 | 20 | 不符检查去掉 | 注册容器声明成 WAV + 探测层容器声明成 WAV 四行（5） |
 | 21 | WAV 与容器 MIME 不符不拒 | WAV 声明成容器 MIME 被拒（1） |
 | 22 | MP3 到上界不记估 | 扫描上界用例（1） |
@@ -111,6 +111,7 @@
 | 34 | WebM 父边界检查去掉 | 损坏参数化的一行：Info 声明超出 Segment 但没超出文件（1——没有这道检查文件照量） |
 | 35 | WebM EBML 头缺 DocType 的检查去掉 | 损坏参数化的一行：没有 DocType（1） |
 | 36 | 走读总预算去掉 | 塞满空 box 的 MP4 用例（1——没有预算时它量出 10 毫秒而不是抛） |
+| 37 | 探测模型按时长 / 采样率的落库列容量设的上界去掉 | 损坏参数化的两行：离谱但有限的时长（TimestampScale 取最大值配 Duration 1.0）、离谱但有限的采样率（1e300）（2——没有上界时两个都被量出来） |
 
 ## 5. 不在本片
 
@@ -118,7 +119,7 @@
 
 ## 6. 状态
 
-**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`），矩阵三十五行第十跑与第十一跑全部一致；两轮评审的发现已改正，第三轮未开始。
+**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`、三轮修正 `990116d`），矩阵三十六行第十四跑与第十五跑全部一致；三轮评审 PASS（它的两条 P3 放行前改掉），第四轮未开始。
 
 **钉点与设计。** 调研一次写成：`.omo/handoff/t10/inquiry.md`（`wc -l` 212，`REPORT:` 在第 82 行，标记在第 2 与 81 行；导出 9 条消息，报告在末条 `message-8`）；它纠正了主 Agent 三处行号（开片插入分支行后台账各行下移一行）。设计由一次咨询写成：`.omo/handoff/t10/design.md`（`wc -l` 102，`DESIGN:` 在首行，自报 16 次；重数 24 个工具部件、4 条带工具的消息、共 5 条——`/tmp/opencode/t10-probe/recount-design.log`；导出里 `message-3` 是一条 527 行、只有推理块、没有报告的未完成消息——它第一次落笔撞了上限，`message-4` 以 `DESIGN:` 起，取末条 `message-4`，与留存件逐字节相同）。修前实测于 `1ef1148`（`/tmp/opencode/t10-probe/probe_pre.log`）。
 
@@ -130,9 +131,18 @@
 
 **主 Agent 自己的修正。** 探针：`--fixed` 按签名决定传不传被删的关键字；WebM 构造器改成真正的 EBML（大小带 vint 标志位、带 Tracks / Audio / SamplingFrequency）；修后读法不再引用已删的 `declared`——四条全 ok（`/tmp/opencode/t10-probe/gatesC/probe_fixed.log`：78 / 10 / 10 / 10 毫秒、采样率 44100、门禁看到真相）——探针的四个构造器独立于实现者的，两套构造器量出的值相同。任务书 §1 那句四个真实的容器头改准。门禁（`/tmp/opencode/t10-probe/gatesC/`、`gatesD/`）：typecheck 241 文件；lint；注释门 0；docs-truth；doc-counts；文案钉 71；覆盖门 4739 条；根门禁 0。断言基线在主 Agent 整读交付代码之后并入——262 文件 13219 / 1034（修前 13149 / 1029）。
 
-**交付的行（树 `b077763`）。** `backend/src/packages/harness/voice/voiceprint_audio.py`（994 行）：扫描上界 `:71`、候选上界 `:75`、走页上界 `:78`、走读上界 `:81`、总预算上界 `:85`、`_WalkBudget` `:88` 起；MP3 数帧 `:285` 起、候选上界的检查 `:319`、接受后从后继继续扫 `:333` 与 `:346`；OGG 走页 `:364` 起、末页负 granule `:429`、EOS 之前截断 `:438`；MP4 的音频项 `:536` 起、走 box `:576` 起、`mvex` 整遍走 `:605`、音频轨缺 mdhd `:623`；EBML 子元素走读 `:700` 起、父边界 `:731`；浮点宽度守卫 `:743` 起、宽度检查 `:748`；WebM 采样率缺省 `:805`、非有限守卫 `:815`、走元素 `:824` 起、缺 DocType `:862`、Segment 超出实际字节 `:871`、TimestampScale 体宽 `:888`、只在无 Duration 时进 Cluster `:901`、乘积非有限 `:912`；嗅探 `:928` 起；分派 `:955` 起——WAV 与声明 MIME 不符 `:981`、嗅探家族与声明不符 `:987`、容器 MIME 下无魔数 `:994`。`backend/src/packages/harness/voice/voiceprint_models.py`：两个成员 `:362-363`、估的三种情形 `:373`。`backend/src/packages/harness/voice/voiceprint_service.py`：模块说明 `:26`、`_validate_sample` 的文档串 `:707`、调用点 `:753-756`。构造器在 `backend/src/tests/unit/test_voiceprint_service.py`：`_mp3_bytes` `:95` 起（垃圾前缀开关 `:103`）、`_ogg_vorbis_bytes` `:171`、`_ogg_opus_bytes` `:208`、`_webm_bytes` `:258` 起（宽度开关 `:261`、Segment 声明偏小开关 `:274`）、`_mp4_bytes` `:360` 起（无 mdhd 开关 `:369`、塞满空 box 开关 `:370`）；服务用例 `:978`、`:1004`、`:1030`、`:1064`、`:1087`。探测用例在 `backend/src/tests/unit/test_voiceprint_audio.py`：`:104`、`:140`、`:151`、`:173`、`:201`、`:232`、`:243`、`:272`、`:281`、`:342`、`:358`、`:364`、`:370`、`:379`。`docs/backend/voice.md`：`:35`、`:315`、`:329`、`:337`、`:455`。
+**交付的行（树 `990116d`）。** `backend/src/packages/harness/voice/voiceprint_audio.py`（994 行）：扫描上界 `:71`、候选上界 `:75`、走页上界 `:78`、走读上界 `:81`、总预算上界 `:85`、`_WalkBudget` `:88` 起；MP3 数帧 `:285` 起、候选上界的检查 `:319`、接受后从后继继续扫 `:333` 与 `:346`；OGG 走页 `:364` 起、末页负 granule `:429`、EOS 之前截断 `:438`；MP4 的音频项 `:536` 起、走 box `:576` 起、`mvex` 整遍走 `:605`、音频轨缺 mdhd `:623`；EBML 子元素走读 `:700` 起、父边界 `:731`；浮点宽度守卫 `:743` 起、宽度检查 `:748`；WebM 采样率缺省 `:805`、非有限守卫 `:815`、走元素 `:824` 起、缺 DocType `:862`、Segment 超出实际字节 `:871`、TimestampScale 体宽 `:888`、只在无 Duration 时进 Cluster `:901`、乘积非有限 `:912`；嗅探 `:928` 起；分派 `:955` 起——WAV 与声明 MIME 不符 `:981`、嗅探家族与声明不符 `:987`、容器 MIME 下无魔数 `:994`。`backend/src/packages/harness/voice/voiceprint_models.py`：两个成员 `:362-363`、落库列容量的上界 `:368`、估的三种情形 `:378`、按上界设的两个字段 `:388-389`。`backend/src/packages/harness/voice/voiceprint_service.py`：模块说明 `:26`、`_validate_sample` 的文档串 `:707`、调用点 `:753-756`。构造器在 `backend/src/tests/unit/test_voiceprint_service.py`：`_mp3_bytes` `:95` 起（垃圾前缀开关 `:103`）、`_ogg_vorbis_bytes` `:171`、`_ogg_opus_bytes` `:208`、`_webm_bytes` `:258` 起（宽度开关 `:261`、采样率开关 `:264`、Segment 声明偏小开关 `:275`）、`_mp4_bytes` `:365` 起（无 mdhd 开关 `:374`、塞满空 box 开关 `:375`）；服务用例 `:983`、`:1009`、`:1035`、`:1069`、`:1092`。探测用例在 `backend/src/tests/unit/test_voiceprint_audio.py`：`:104`、`:140`、`:151`、`:173`、`:201`、`:232`、`:243`、`:272`、`:281`、`:346`、`:362`、`:368`、`:374`、`:383`。`docs/backend/voice.md`：`:35`、`:315`、`:329`、`:337`、`:455`。
 
-**提交。** `6c0de35`——一个原子提交：探测模块 165 → 913 行、枚举、服务层的调用点与两处说明、两个测试文件、`voice.md`、本书的一句、基线（8 文件 +1472 / −72；不含基线 7 文件 +1465 / −65）；`23576a2`——钉子（3 文件 +25 / −5；不含基线 2 文件 +22 / −2）；`95a0173`——一轮评审的修正（7 文件 +134 / −48；不含基线 6 文件 +131 / −45；模块 913 → 939 行）；`47a6f4c`——二轮修正与走读总预算（4 文件 +156 / −41；不含基线 3 文件 +153 / −38；模块 939 → 998 行）；`7cc4988`——钉父边界检查、删不可达的检查（3 文件 +16 / −5）；`b077763`——删冗余的元素级非有限检查（1 文件、2 行删除；模块 994 行）。
+**提交。** `6c0de35`——一个原子提交：探测模块 165 → 913 行、枚举、服务层的调用点与两处说明、两个测试文件、`voice.md`、本书的一句、基线（8 文件 +1472 / −72；不含基线 7 文件 +1465 / −65）；`23576a2`——钉子（3 文件 +25 / −5；不含基线 2 文件 +22 / −2）；`95a0173`——一轮评审的修正（7 文件 +134 / −48；不含基线 6 文件 +131 / −45；模块 913 → 939 行）；`47a6f4c`——二轮修正与走读总预算（4 文件 +156 / −41；不含基线 3 文件 +153 / −38；模块 939 → 998 行）；`7cc4988`——钉父边界检查、删不可达的检查（3 文件 +16 / −5）；`b077763`——删冗余的元素级非有限检查（1 文件、2 行删除；模块 994 行）；`990116d`——三轮评审后的修正（4 文件 +20 / −6）。
+
+**评审三轮——PASS（树 `f3fefc0`；P3 ×2、零 P1、零 P2；自报 14 次；44 个工具部件、15 条带工具的消息、共 16 条（`/tmp/opencode/t10-probe/recount-r3.log`）；结论在末条的第一行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/t10/oracle-round-3.md`（`wc -l` 69），与导出逐字节相同。它按四类清单（每个调用点的输入域、两个读数相乘的乘积、声明的大小与实际字节、走读的总量）把模块 hunted 了一遍，跑了五条单行探针（一条被安全网拒掉——动态拼的 shell 源——如实报了）、typecheck 与两文件 87 条；判两处删除成立（没有输入因此被接受或抛别的异常）；三十五行逐数成立。两条 P3，放行前都改掉：
+
+1. **离谱但有限的值能到落库**：TimestampScale 取 2^64−1 配 Duration 1.0 → `duration_ms` 为 18446744073709；Cluster 时间戳 129 字节 → 一个 1032 位的估算；有限的 SamplingFrequency 1e300。评审者说插入会不会溢出取决于列的类型、它没读——主 Agent 读了：`voiceprint_orm.py` 的两列都是 `Integer`（32 位有符号），所以这条按 P2 对待。*已根修*：探测模型的两个字段按列的容量设上界 `PROBE_COLUMN_MAX`——一处守住所有容器的路径；两行损坏参数化修前红（两个 `DID NOT RAISE`）。
+2. **两处入口的 Raises 漏了总预算的抛错**。*已补齐*。
+
+修正由一个自洽提示词的实现者完成（导出 `impl9/`，32 条，报告在末条 `message-31`）：`.omo/handoff/t10/impl9-report.md`（`wc -l` 16，`REPORT:` 在首行）。提交 `990116d`；四个文件 103 → 105；覆盖门 4757 条；基线 262 文件 13219 / 1036；根门禁 0（`/tmp/opencode/t10-probe/gatesK/`）。**矩阵随之上界重跑**：加第 37 行；第 19 行的损坏参数化长到十九行；第 8 行与第 15 行的必红集合各多两条服务用例——字节序错与采样率不移位会让数值离谱、现在被上界拒掉，那几条服务用例拿到的拒收原因随之变了。第十二跑与第十三跑两行与预填不符（都是这两处）；第十四跑与第十五跑三十六行全部一致、逐行红数相同（基线 89）。
+
+它列为未核：行定义文件（第 19 行的必红列、锚点、撤行的注释）；二轮报告的其余部分（第 3、4 条发现、它对矩阵行的复述、它的未核清单）；`impl6-report.md` 与 `impl7-report.md` 的正文；`gatesH/`、`gatesI/`、`gatesJ/` 里两个耗时日志之外的日志与 95 → 103、4753 → 4755 的计数；`duration_ms` / `sample_rate_hz` 的列类型与插入路径（主 Agent 此后读了、改了）；格式事实（mp4a 的偏移、EBML vint 的长度、pydantic 的 `ValidationError` 基类）来自记忆、没读规范；其余测试正文与另外三个 voiceprint 测试文件。
 
 **评审二轮——FAIL（树 `5dac5eb`；P1 ×2、P2 ×1、P3 ×1；自报 14 次；32 个工具部件、9 条带工具的消息、共 10 条（`/tmp/opencode/t10-probe/recount-r2.log`）；结论在末条的第一行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/t10/oracle-round-2.md`（`wc -l` 96），与导出逐字节相同。它核了一轮的九条修正、矩阵的七行新行与三十一行逐数、一轮记录的每个数，跑了 typecheck 与两文件 79 条，并用四条单行探针喂畸形载荷。四条发现，每条对载体核实后处理：
 
