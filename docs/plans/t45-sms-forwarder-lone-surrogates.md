@@ -1,0 +1,77 @@
+# 债项 T45：SmsForwarder 载荷含孤立代理项时解析面抛异常——任务书
+
+**状态。** 已写出，未实现。修前实测于 `6cfbc00`（`/tmp/opencode/t45-probe/probe_pre.log`），钉点由主 Agent 直接读取齐（`.omo/handoff/t45/inquiry.md`，40 行），设计由一次架构咨询定下（`.omo/handoff/t45/design.md`，报告在其第一行起、共 48 行），本书引用的每一行在入册前由核对脚本对树核过。
+
+**一片一句话。** 债项 T45（`docs/LEDGER.md:5083`；审计 T13 二审「不计入」的一条）：SmsForwarder 转发载荷的字符串字段含孤立代理项（手机端以 JSON 转义 `\ud800` 发来）时，解析面 `parse_sms_forwarder_payload` 抛异常——它承诺的「不可路由返回 None」不成立，端点写明的「恒 200」也不成立。修法：解析面在 `model_validate` 之后对载荷模型的每一个字符串字段扫一遍，含孤立代理项的载荷按不可路由事件确认丢弃（与其它非法载荷同一出口）。
+
+## 1. 修前实测（`6cfbc00`）
+
+**1.1 机制。** `parse_sms_forwarder_payload`（`backend/src/packages/harness/channels/sms_forwarder/sms_models.py:398` 起）的 `try` 只包着第一步 `model_validate`（`:432-438`，`ValidationError` → `None`）；之后的全在外面：无 `msgid` 的内容模式走去重键的 `.encode()`（`:468` 调 `:394`）——孤立代理项编码不了 UTF-8，`UnicodeEncodeError`；发送者带代理项时入站模型 `InboundMessageModel(...)`（`:477` 起）的 `chat_id` 过不了校验，`ValidationError`。两个写着「恒不抛」的包装都没包解析调用：`process_sms_forwarder_payload`（`:516` 起，解析在 `:540`，`except Exception` 只在 `:554-556` 包路由）、`SmsForwarderWebhookRunner.submit`（`backend/src/packages/harness/channels/sms_forwarder/sms_runner.py:115` 起，解析在 `:128`，`try` 只在 `:143` 包入队）。端点 `backend/src/app/api/channels_sms_forwarder.py:167` 起：装配了 runner 走 `submit`（`:198`），否则直调（`:207`）；它的模块文档串 `:9-13` 写明恒 200 确认语义——仅三类请求形态错误走 4xx。`docs/backend/channels.md:1450-1451`：「SmsForwarderWebhookRunner.submit（……同步、恒不抛）① parse_sms_forwarder_payload（不可路由事件不登记去重）」。
+
+**1.2 修前探针**（`/tmp/opencode/t45-probe/probe_pre.py`，日志 `probe_pre.log`；从 `backend/` 以 `pixi run python` 跑；`--fixed` 即修后读法）。孤立代理项以 JSON 转义出现——手机端就是这样发的；httpx 客户端自己编码不了孤立代理项，探针发 `json.dumps(...).encode("ascii")` 的原始字节。四条解析层检查全中（三个形态抛、一个放行），八条端点检查全中（三次 500 × 两条路、一次 200 放行 × 两条路）：
+
+| 形态 | 解析层 | 端点 · 直调 | 端点 · runner |
+|---|---|---|---|
+| 正文、无 msgid | `UnicodeEncodeError` | 500 | 500 |
+| 正文、有 msgid | 量出来了（带着代理项往下游走） | 200、路由 1 条 | 200、入队 1 条 |
+| 发送者、无 msgid | `UnicodeEncodeError` | 500 | 500 |
+| 发送者、有 msgid | `ValidationError` | 500 | 500 |
+
+台账债表行的描述（无 msgid 时编码错、有 msgid 时校验错）只覆盖发送者那一对；正文 + msgid 是第三种结果——不抛、放行。**端点今天返回 500**——手机端对非 200 会重投，每次重投再 500。
+
+**1.3 同一个洞在别的通道**（一次性量测 `/tmp/opencode/t45-probe/other_channels.py`，日志 `other_channels.log`）。QQ `parse_webhook_event`（`backend/src/packages/harness/channels/qq/qq_webhook.py:311`）：文本含孤立代理项——不抛、量出来、带下游（调用方的 `except Exception` 兜住路由失败）。WhatsApp `parse_whatsapp_webhook_payload`（`backend/src/packages/harness/channels/whatsapp/whatsapp_models.py:751`）：正文含孤立代理项不抛、量出来；发送者含孤立代理项——`ValidationError` 逃出解析面。后者与本片同类，在本片债表行之外——记成新债（§5）。
+
+**1.4 载荷模型与用例的既有搭法。** 载荷模型的字符串字段（`sms_models.py:132` 起）：`from_value` / `sender` / `contact` / `body` / `content` / `message` / `text` / `device` / `kind` / `sim` / `msgid`。用例：`backend/src/tests/unit/test_sms_forwarder_models.py`（直调路径的「不可路由不占去重」先例 `test_direct_path_unroutable_does_not_consume_dedup`，`:675`）、`backend/src/tests/unit/test_channels_sms_forwarder_api.py`（`_app` 在 `:103`——路由 + 异常处理器 + `app.state` 注入；真实 runner 的构造在 `:443` 起）、`backend/src/tests/unit/test_sms_forwarder_runner.py`。
+
+## 2. 设计（架构咨询定下；每条附理由）
+
+**2.1 拒绝放在解析面、只此一处。** 在 `parse_sms_forwarder_payload` 里紧接那段 `try/except`（`sms_models.py:438` 之后、`:439` 之前）调用一个私有助手：扫载荷模型的每一个声明的字符串字段，第一个编码不成 UTF-8 的字段名（或 `None`）；命中 → 记一条 WARNING、`return None`——与其它非法载荷同一出口：不登记去重、不路由、不入队。不加兜底的 `except Exception`：那会把解析面以后出的每个缺陷都改写成「不可路由」——一条真实短信被确认丢弃，而今天它是一个响亮的 500；修完之后 `sms_models.py:439` 到 `:488` 之间没有任何编码（strip / lower / 正则都是码点操作），兜底只会是遮掩。不清洗（静默改写消息）；不逐点设守卫（两处会漂移，且 `device` / `sim` / `msgid` 没人守）。
+
+**2.2 谓词与范围。** 经 `SmsForwarderPayloadModel.model_fields` + `getattr` 遍历、只看 `str` 值——不维护名单（`sms_models.py:155-168` 的 `field_validator` 名单就是手工维护、会漂移的先例），不用 `model_dump()`（每条消息多造一个 dict；`extra="ignore"` 已让校验后的模型就是全部消费面）。谓词是 `value.encode("utf-8")` 抛 `UnicodeEncodeError`——对孤立代理项恰真（合法的 emoji 编得过去）。`device` / `sim` 只有观测用途，但任一声明的字段都算，是一条规则、不是一张名单——只有这两个字段带代理项的载荷今天能路由、修后被拒，是可接受的行为变化（§2.7）。`kind` 的 `.strip().lower()` 对代理项无害，带代理项的 kind 本来就走「未知消息类型」退出——修后改走 WARNING 那条。助手是 `sms_models.py` 的私有函数、不进 `__all__`——WhatsApp 那片落地时再提升到 `channel_models.py`（今天不为假想的需求做抽象）。
+
+**2.3 日志行。** WARNING，与既有「载荷非法（隔离确认）」同一家族，只记字段名（ASCII）、不记原值：既有的那行把原始字符串经 `{}` 送进日志，值里带代理项时日志行本身就不是 UTF-8——现实的后果是丢一条日志或乱码，不是异常（凭记忆：loguru 的 sink 出错会被接住报在 stderr 上）；字段名经 `{}` 在任何 sink 里都安全，不依赖 sink 的错误处理。
+
+**2.4 用例。** 三层：
+- 解析层（`test_sms_forwarder_models.py`，挨着 `:675`）：（i）四个形态（正文 / 发送者 × 有无 msgid，字面量 `"\ud800"`）参数化 → `parse_sms_forwarder_payload` 返回 `None`；（ii）按 `model_fields` 派生、逐个字符串字段参数化——最小合法载荷、只把那一个字段换成 `"a\ud800b"` → `None`（四个形态钉不住 `device` / `sim` / `msgid` / `contact` / `content` / `message` / `text`）；（iii）照 `:675` 的形、四个形态——被拒后路由器什么都没收到，同 `msgid` 的干净孪生照常收到 1 条。
+- 端点层（`test_channels_sms_forwarder_api.py`，挨着 `test_invalid_field_isolated_ack`）：四形态 × 两条路（直调带假路由器；runner 带真实 runner、不启动）→ 200、`{"status": "ok"}`、没路由也没入队（`runner.pending_inbound == 0`）；随后干净孪生——直调路由 1 条、runner 入队 1 条。请求体用 `content=json.dumps(payload).encode("ascii")` 加 `content-type: application/json`（缺了会 400）。
+- runner 层（`test_sms_forwarder_runner.py`）：一条参数化用例——端点丢弃了 `submit` 的返回值，`False` 只在这里看得见；随后孪生 → `True`、入队 1。
+- 用例不钉：日志文本 / 级别 / 字段名、去重键的字符串、助手的名字、是哪条退出返回的 `None`、扫描与校验的先后、异常类型（断言值，不用 `pytest.raises`）、`message_id` 的格式、4xx 家族。
+
+**2.5 矩阵的行（量过之后填实测值）。**
+
+| # | 变异 | 必红（预填） |
+|---|---|---|
+| 1 | 扫描去掉 | 解析层四个形态都重新抛；端点 4 × 2 返回 500；runner 用例抛 |
+| 2 | 扫描收窄到正文候选字段 | 发送者形态在（i）/（iii）/ 端点 / runner 里红；（ii）在每个非正文字段上红 |
+| 3 | 扫描收窄到发送者字段 | 正文形态红；（ii）在其余字段上红 |
+| 4 | 扫描收窄到路由会消费的字段 | （ii）在 `device`、`sim` 上红 |
+| 5 | 提前返回换成清洗 | （i）四个形态都返回模型；端点的路由 / 入队计数不为 0 |
+| 6 | 扫描挪到去重登记之后 | （iii）与两处孪生步在 msgid 形态上红；无 msgid 形态因抛而红 |
+| 7 | 扫描挪到入站构造之后 | 发送者 + msgid 形态红（`ValidationError`） |
+| 8 | 谓词的编码改成 `errors="ignore"` / `"replace"` | 同第 1 行 |
+
+**2.6 文档里跟着改的句子。** `sms_models.py:408-410` 的不可路由清单加「载荷非法——含任一字符串字段带孤立代理项」；`channels_sms_forwarder.py:9-10` 的忽略类事件清单加「载荷非法——含孤立代理项」（`:29-30` 那句对象内字段的合法性由处理器容错解析承担、修后成真，不改）；`sms_runner.py:10` 与 `docs/backend/channels.md:1451` 的「不可路由事件不登记去重」点名带孤立代理项的载荷；`channels.md` 的校验链里 SmsForwarder 的忽略类清单与三个测试文件的用例清单。台账在收尾时改（§5）。
+
+**2.7 风险。** 行为变化：只有 `device` / `sim` 带代理项的载荷今天能路由、修后 200 确认丢弃；带代理项的 `kind` 改走 WARNING 而不是 DEBUG——都可接受（观测用途的字段；现实成因是模板编码坏了），要在 PR 里说明，因为债表行只点了发送者 / 正文。成本：每条消息十来次 `getattr` + 短字符串的 `encode`——微秒级，远小于 JSON 解析与校验，不设 bench 行。pydantic 会放行孤立代理项（实测；字段是普通 `str`、`extra="ignore"`）——这道扫描是唯一的守卫，用例必须用 `"\ud800"` 字面量或 ASCII 转义的字节。HTTP 层不改：`inbound_body.py` 只拒 JSON 语法错误，`\ud800` 转义是合法 JSON；在那里给 400 更糟——破坏「仅三类请求形态错误走 4xx」与「字段合法性由处理器容错解析承担」，手机端对任何非 200 都重投，且读取器服务三个通道、得对 `dict[str, object]` 做递归扫描。
+
+## 3. 白名单
+
+**源码**：`backend/src/packages/harness/channels/sms_forwarder/sms_models.py`（私有助手、解析函数里的一次调用、文档串）、`backend/src/packages/harness/channels/sms_forwarder/sms_runner.py`（只改模块文档串第 10 行）、`backend/src/app/api/channels_sms_forwarder.py`（只改模块文档串的忽略类清单）。两个「恒不抛」的包装、`inbound_body.py`、`channel_models.py` 一行不动。
+
+**测试**：`backend/src/tests/unit/test_sms_forwarder_models.py`、`backend/src/tests/unit/test_channels_sms_forwarder_api.py`、`backend/src/tests/unit/test_sms_forwarder_runner.py`、`scripts/.assertion_baseline.json`。
+
+**文档**：`docs/backend/channels.md`、`docs/LEDGER.md`（收尾时——债表行转已修、新增 WhatsApp 的新债行）、本书。
+
+## 4. 用例与矩阵
+
+**4.1 用例。** §2.4 的三层用例；既有用例一条不改期望。
+
+**4.2 矩阵。** §2.5 的八行——量过之后填实测值。
+
+## 5. 不在本片
+
+**WhatsApp 的同类洞**（`whatsapp_models.py:751`——发送者含孤立代理项时 `ValidationError` 逃出；正文含孤立代理项不抛、带下游）：另开一片，照本片的形修、修完把谓词提升到 `channel_models.py`；台账收尾时记成新债行（P3；来源 = 本片的量测），排期由用户定。QQ 的放行（`qq_webhook.py:311`——不抛、带下游、下游的编码点没量）作为那条新债行里的邻接观察，不单开行。HTTP 层读取器不改（§2.7）。两个包装层的「恒不抛」不加兜底（§2.1）。
+
+## 6. 状态
+
+已写出，未实现。实现、矩阵与评审的记录在交付时写在这里。
