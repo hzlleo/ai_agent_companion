@@ -1,6 +1,6 @@
 # 债项 T45：SmsForwarder 载荷含孤立代理项时解析面抛异常——任务书
 
-**状态。** Delivered on `c11df9b`：解析面一道私有扫描守住孤立代理项、三层用例、文档同步；矩阵七行第二跑与第三跑全部一致；一轮评审 FAIL 的三条已改正，第二轮未开始。
+**状态。** Delivered on `c11df9b`：解析面一道私有扫描守住孤立代理项、三层用例、文档同步；矩阵七行第二跑与第三跑全部一致；两轮评审的发现已改正，第三轮未开始。
 
 **一片一句话。** 债项 T45（`docs/LEDGER.md:5083`；审计 T13 二审「不计入」的一条）：SmsForwarder 转发载荷的字符串字段含孤立代理项（手机端以 JSON 转义 `\ud800` 发来）时，解析面 `parse_sms_forwarder_payload` 抛异常——它承诺的「不可路由返回 None」不成立，端点写明的「恒 200」也不成立。修法：解析面在 `model_validate` 之后对载荷模型的每一个字符串字段扫一遍，含孤立代理项的载荷按不可路由事件确认丢弃（与其它非法载荷同一出口）。
 
@@ -27,7 +27,7 @@
 
 **2.1 拒绝放在解析面、只此一处。** 在 `parse_sms_forwarder_payload` 里紧接那段 `try/except`（`sms_models.py:438` 之后、`:439` 之前）调用一个私有助手：扫载荷模型的每一个声明的字符串字段，第一个编码不成 UTF-8 的字段名（或 `None`）；命中 → 记一条 WARNING、`return None`——与其它非法载荷同一出口：不登记去重、不路由、不入队。不加兜底的 `except Exception`：那会把解析面以后出的每个缺陷都改写成「不可路由」——一条真实短信被确认丢弃，而今天它是一个响亮的 500；修完之后 `sms_models.py:439` 到 `:488` 之间没有任何编码（strip / lower / 正则都是码点操作），兜底只会是遮掩。不清洗（静默改写消息）；不逐点设守卫（两处会漂移，且 `device` / `sim` / `msgid` 没人守）。
 
-**2.2 谓词与范围。** 经 `SmsForwarderPayloadModel.model_fields` + `getattr` 遍历、只看 `str` 值——不维护名单（`sms_models.py:155-168` 的 `field_validator` 名单就是手工维护、会漂移的先例），不用 `model_dump()`（每条消息多造一个 dict；`extra="ignore"` 已让校验后的模型就是全部消费面）。谓词是 `value.encode("utf-8")` 抛 `UnicodeEncodeError`——对孤立代理项恰真（合法的 emoji 编得过去）。`device` / `sim` 只有观测用途，但任一声明的字段都算，是一条规则、不是一张名单——今天能路由而修后被拒的，是代理项只落在解析不消费的位置上的载荷：`device` / `sim`，未被选中的 `sender` / `contact` / 正文候选，以及字符串形态的 `timestamp`（助手按运行期类型扫，它不在 §1.4 的十一个字段里）——可接受的行为变化（§2.7）。`kind` 的 `.strip().lower()` 对代理项无害，带代理项的 kind 本来就走「未知消息类型」退出——修后改走 WARNING 那条。助手是 `sms_models.py` 的私有函数、不进 `__all__`——WhatsApp 那片落地时再提升到 `channel_models.py`（今天不为假想的需求做抽象）。
+**2.2 谓词与范围。** 经 `SmsForwarderPayloadModel.model_fields` + `getattr` 遍历、只看 `str` 值——不维护名单（`sms_models.py:155-168` 的 `field_validator` 名单就是手工维护、会漂移的先例），不用 `model_dump()`（每条消息多造一个 dict；`extra="ignore"` 已让校验后的模型就是全部消费面）。谓词是 `value.encode("utf-8")` 抛 `UnicodeEncodeError`——对孤立代理项恰真（合法的 emoji 编得过去）。`device` / `sim` 只有观测用途，但任一声明的字段都算，是一条规则、不是一张名单——今天能路由而修后被拒的载荷有两类：代理项只落在解析不消费的位置上的——`device` / `sim`，未被选中的 `sender` / `contact` / 正文候选，以及字符串形态的 `timestamp`（助手按运行期类型扫，它不在 §1.4 的十一个字段里）；另有 §1.2 的正文 + msgid 形态——代理项落在被消费的正文上，今天 200 且路由 / 入队 1 条，修后被拒。都可接受（§2.7）。`kind` 的 `.strip().lower()` 对代理项无害，带代理项的 kind 本来就走「未知消息类型」退出——修后改走 WARNING 那条。助手是 `sms_models.py` 的私有函数、不进 `__all__`——WhatsApp 那片落地时再提升到 `channel_models.py`（今天不为假想的需求做抽象）。
 
 **2.3 日志行。** WARNING，与既有「载荷非法（隔离确认）」同一家族，只记字段名（ASCII）、不记原值：既有的那行把原始字符串经 `{}` 送进日志，值里带代理项时日志行本身就不是 UTF-8——现实的后果是丢一条日志或乱码，不是异常（凭记忆：loguru 的 sink 出错会被接住报在 stderr 上）；字段名经 `{}` 在任何 sink 里都安全，不依赖 sink 的错误处理。
 
@@ -52,7 +52,7 @@
 
 **2.6 文档里跟着改的句子。** `sms_models.py:408-410` 的不可路由清单加「载荷非法——含任一字符串字段带孤立代理项」；`channels_sms_forwarder.py:9-10` 的忽略类事件清单加「载荷非法——含孤立代理项」（`:29-30` 那句对象内字段的合法性由处理器容错解析承担、修后成真，不改）；`sms_runner.py:10` 与 `docs/backend/channels.md:1451` 的「不可路由事件不登记去重」点名带孤立代理项的载荷；`channels.md` 的校验链里 SmsForwarder 的忽略类清单与三个测试文件的用例清单。台账在收尾时改（§5）。
 
-**2.7 风险。** 行为变化：今天能路由而修后 200 确认丢弃的，是代理项只落在解析不消费的位置上的载荷——`device` / `sim`，未被选中的 `sender` / `contact` / 正文候选，以及字符串形态的 `timestamp`；带代理项的 `kind` 改走 WARNING 而不是 DEBUG——都可接受（这些位置不参与路由；现实成因是模板编码坏了），要在 PR 里说明，因为债表行只点了发送者 / 正文。成本：每条消息十来次 `getattr` + 短字符串的 `encode`——微秒级，远小于 JSON 解析与校验，不设 bench 行。pydantic 会放行孤立代理项（实测；字段是普通 `str`、`extra="ignore"`）——这道扫描是唯一的守卫，用例必须用 `"\ud800"` 字面量或 ASCII 转义的字节。HTTP 层不改：`inbound_body.py` 只拒 JSON 语法错误，`\ud800` 转义是合法 JSON；在那里给 400 更糟——破坏「仅三类请求形态错误走 4xx」与「字段合法性由处理器容错解析承担」，手机端对任何非 200 都重投，且读取器服务三个通道、得对 `dict[str, object]` 做递归扫描。
+**2.7 风险。** 行为变化：今天能路由而修后 200 确认丢弃的载荷有两类——代理项只落在解析不消费的位置上的：`device` / `sim`，未被选中的 `sender` / `contact` / 正文候选，以及字符串形态的 `timestamp`；另有 §1.2 的正文 + msgid 形态——代理项落在被消费的正文上，今天 200 且路由 / 入队 1 条，修后被拒。带代理项的 `kind` 改走 WARNING 而不是 DEBUG——都可接受（前一类不参与路由；现实成因是模板编码坏了），要在 PR 里说明，因为债表行只点了发送者 / 正文。成本：每条消息十来次 `getattr` + 短字符串的 `encode`——微秒级，远小于 JSON 解析与校验，不设 bench 行。pydantic 会放行孤立代理项（实测；字段是普通 `str`、`extra="ignore"`）——这道扫描是唯一的守卫，用例必须用 `"\ud800"` 字面量或 ASCII 转义的字节。HTTP 层不改：`inbound_body.py` 只拒 JSON 语法错误，`\ud800` 转义是合法 JSON；在那里给 400 更糟——破坏「仅三类请求形态错误走 4xx」与「字段合法性由处理器容错解析承担」，手机端对任何非 200 都重投，且读取器服务三个通道、得对 `dict[str, object]` 做递归扫描。
 
 ## 3. 白名单
 
@@ -84,7 +84,7 @@
 
 ## 6. 状态
 
-**状态。** Delivered on `c11df9b`，矩阵七行第二跑与第三跑全部一致；一轮评审 FAIL 的三条已改正，第二轮未开始。
+**状态。** Delivered on `c11df9b`，矩阵七行第二跑与第三跑全部一致；两轮评审的发现已改正，第三轮未开始。
 
 **钉点与设计。** 钉点由主 Agent 直接读取齐（片小、位置明确）：`.omo/handoff/t45/inquiry.md`（`wc -l` 40，`INQUIRY:` 在首行）。修前实测于 `6cfbc00`（`/tmp/opencode/t45-probe/probe_pre.log`）。设计一次写出：`.omo/handoff/t45/design.md`（`wc -l` 48，`DESIGN:` 在首行，自报 8 次；重数 18 个工具部件、5 条带工具的消息、共 6 条——`/tmp/opencode/t45-probe/recount-design.log`；`message-5` 以 `DESIGN:` 起（`message-4` 的推理段内另有一份草稿），取末条 `message-5`，与留存件逐字节相同）。它没读 `phone_numbers.py`、`inbound_timestamp.py`、`channel_models.py`（`chat_id` 规则的背后）与日志 sink 的配置——loguru 的 sink 出错会被接住这一条是凭记忆说的。
 
@@ -96,10 +96,18 @@
 
 **评审一轮——FAIL（树 `b8daf8b`；P2 ×1、P3 ×2、零 P1；自报 12 次；24 个工具部件、6 条带工具的消息、共 7 条（`/tmp/opencode/t45-probe/recount-r1.log`）；结论在末条的第一行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/t45/oracle-round-1.md`（`wc -l` 80），与导出逐字节相同。它整读了生产 diff（判 `sms_models.py:465` 之后没有能抛的路径——strip / lower / isdigit / 正则都是码点操作，唯一一处 `.encode()` 的输入来自可编码的字段）、三层用例（（ii）的十一个字段对着载荷模型的十一个 `str` 字段；四处 `pytest.raises` 全是既有的；`kind` 实例钉的是未知类型退出、该存在）、矩阵七行逐数、§6 的每个数，自己跑了 typecheck 与三文件 115，并用三条探针狩猎——没找到越过扫描还能抛的载荷。三条发现，每条对载体核实后处理——都是改字，主 Agent 自己改的：
 
-1. **P2——本书把行为变化的范围写窄了**：§2.2 与 §2.7 说只有 `device` / `sim` 带代理项的载荷今天能路由、修后被拒；它的探针证明没被选中的 `contact`（`from` 干净时胜出）与字符串形态的 `timestamp`（解析器从不读它、非法时回落时钟）也一样——代理项只落在解析不消费的位置上的载荷都属这一类。*已改准*（两处）。
+1. **P2——本书把行为变化的范围写窄了**：§2.2 与 §2.7 说只有 `device` / `sim` 带代理项的载荷今天能路由、修后被拒；它的探针证明没被选中的 `contact`（`from` 干净时胜出）与字符串形态的 `timestamp`（解析器读它只为定时间，`int` / `float` 失败即回落时钟）也一样——代理项只落在解析不消费的位置上的载荷都属这一类。*已改准*（两处）。
 2. **P3——`channels.md` 新增的三条用例清单行比邻行的标准薄**（WhatsApp 的三行逐家族枚举）。*已补齐*：通知发送者家族、直调路径内容窗；端点的属主命中 / 自定义头与查询参数令牌 / 被拒不消耗去重 / 非对象与超深嵌套 / 公开入站体有界 / 体帽取自配置 / 直调内容窗 / 路由器未装配 / runner 立即确认；runner 的属主路由 / 通用容量落位 / 配置的内容窗口。
 3. **P3——「`message-4` 与 `message-5` 都以 `DESIGN:` 起」在字面上不真**：`message-4` 以推理块起、草稿在推理段内。*已改准*。
 
 它列为未核：修前红的计数与实现者的六处变异（取自报告与矩阵日志）；§1.3 的 QQ / WhatsApp 量测（`other_channels.log` 没读）；端点模块 diff 之外的正文（含 §2.6 说修后成真的 `channels_sms_forwarder.py:30-31`）；`str(exc)` 会不会把原始代理项带进 `sms_models.py:456` 的日志（§2.3 的断言——三条探针的额度用完了）；lint / 注释门 / docs-truth / doc-counts / 文案钉 / 覆盖门（只读了 `gatesC` 的尾巴）；实现者导出的「零被拒」；三个测试文件里既有用例的正文（只列了名字）；WhatsApp 与 QQ 的扫描命中没有重判——其中 `channels.md:1675` / `:1681` / `:1731` / `:1733` / `:1874` 的 WhatsApp 恒不抛 / 恒 200 在这棵树上因发送者含孤立代理项而不真（片外、§5）。
+
+**评审二轮——FAIL（树 `4c71c26`；窄——只确认一轮的三条修正与其记录；P2 ×2、P3 ×1、零 P1；自报 7 次；15 个工具部件、4 条带工具的消息、共 6 条（`/tmp/opencode/t45-probe/recount-r2.log`）；末条 `git status --porcelain` 为空）。** 这个会话首跑没落笔：两条消息都是推理块、没有结论行（10 个工具部件、3 条）；主 Agent 按规矩续接同一会话、要它不再读、现在就写——报告才在第六条的第一行：`.omo/handoff/t45/oracle-round-2.md`（`wc -l` 59），与导出逐字节相同。它判一轮的三条修正成立（两条替换的原文、清单行里一轮点名的每个家族都在、设计导出那句对着三处 `DESIGN:`），核了一轮记录的每个数与两边各八项的未核清单。三条发现，每条对载体核实后处理——都是改字，主 Agent 自己改的：
+
+1. **P2——一轮改出来的那句作为穷尽陈述仍不精确**：它说今天能路由而修后被拒的就是代理项只落在解析不消费的位置上的载荷——§1.2 表第二行「正文、有 msgid」今天 200 且路由 1 条、修后被拒（（i）钉着），代理项落在**被消费的**正文上，不在这句的类里；而这正是书自己说债表行没描述的第三种结果，PR 恰恰要说明它。*已改准*（§2.2 与 §2.7 改成两类并列——一轮评审给的示例措辞本身就是窄的）。
+2. **P2——§6 的「解析器从不读它」在字面上不真**：解析函数把字符串形态的 `timestamp` 交给时间戳助手，助手的字符串分支试 `int` / `float`、失败才回落时钟。*已改准*。
+3. **P3——`channels.md:2047` 的模型用例清单行漏了通知开关门**（`test_sms_forwarder_models.py:155`）——一轮没列、这是残留。*已补*。
+
+它列为未核：`6cfbc00` 上的修前消费点（`from_value or sender or contact`、`_resolve_body`、时间戳助手的字符串分支）与 HEAD 上扫描的位置——它的 `git grep` 链在 `git diff --stat` 之后断了、又被要求不再读，`kind` 那句的真假靠一轮报告的第 24 行；句中清单里有没有被解析器消费的项（`device` / `sim`、没被选中的候选）——只凭一轮判实的事实判；`message-4` 的推理标记行；`channels.md:2048` 的「64 KiB」没有对着代码里的上限比；`channels_sms_forwarder.py:30-31` 在 HEAD 上没读、只经核对脚本；一轮列为未核的一切原样。
 
 **交付的行（树 `c11df9b`）。** `backend/src/packages/harness/channels/sms_forwarder/sms_models.py`：去重键的编码 `:381` 起；助手 `:398` 起——遍历 `:407`、只看 `str` `:409`、谓词 `:412`；解析函数 `:418` 起——文档串的不可路由清单 `:428`、扫描调用 `:459`、命中判定 `:460`；直调路径 `:542` 起（逻辑未动）。`backend/src/packages/harness/channels/sms_forwarder/sms_runner.py:10`（模块文档串；逻辑未动）；`backend/src/app/api/channels_sms_forwarder.py:9-11`（恒 200 契约的忽略类清单；逻辑未动）。用例：`backend/src/tests/unit/test_sms_forwarder_models.py` 的字段清单 `:712`、（i）`:728`、（ii）`:740`、（iii）`:761`（既有先例 `:676`）；`backend/src/tests/unit/test_channels_sms_forwarder_api.py` 的端点用例 `:286`；`backend/src/tests/unit/test_sms_forwarder_runner.py` 的 runner 用例 `:224`。`docs/backend/channels.md`：`:1451`、`:1569`、`:2047-2049`。
