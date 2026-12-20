@@ -278,6 +278,17 @@ async def test_probe_mp4_measures_the_audio_track_when_video_comes_first() -> No
     assert probe.channels == 2
 
 
+async def test_probe_mp4_packed_with_empty_boxes_is_bounded() -> None:
+    """塞满空 box 的 MP4：元素总数超过健全上界 → ValueError（最坏耗时与载荷大小无关）。"""
+    from packages.harness.voice.voiceprint_audio import WALK_MAX_ELEMENTS
+
+    with pytest.raises(ValueError):
+        probe_audio(
+            _mp4_bytes(packed_boxes=(11, WALK_MAX_ELEMENTS - 1)),
+            content_type="audio/mp4",
+        )
+
+
 async def test_probe_fragmented_mp4_rejected() -> None:
     """分片 MP4（moov 内 mvex）→ ValueError 拒收。"""
     with pytest.raises(ValueError, match="MIME"):
@@ -297,6 +308,14 @@ async def test_probe_fragmented_mp4_rejected() -> None:
         (_ogg_vorbis_bytes(final_negative_granule=True)[:-10], "audio/ogg"),
         (_mp4_bytes(video_first=True, audio_without_mdhd=True), "audio/mp4"),
         (_mp4_bytes(corrupt=True), "audio/mp4"),
+        (_webm_bytes(timestamp_scale_body=b"\xff" * 129), "audio/webm"),
+        (
+            _webm_bytes(timestamp_scale_body=b"\x01" + b"\xff" * 7, duration_value=1e300),
+            "audio/webm",
+        ),
+        (_webm_bytes(info_last=True, cut=3), "audio/webm"),
+        (_webm_bytes(cut=3), "audio/webm"),
+        (_webm_bytes(omit_doctype=True), "audio/webm"),
     ],
     ids=[
         "mp3",
@@ -309,6 +328,11 @@ async def test_probe_fragmented_mp4_rejected() -> None:
         "ogg-cut-before-eos",
         "mp4-audio-no-mdhd",
         "mp4",
+        "webm-scale-129ff",
+        "webm-scale-max-duration-huge",
+        "webm-cut-in-duration",
+        "webm-cut-in-tracks",
+        "webm-no-doctype",
     ],
 )
 async def test_probe_corrupt_container_rejected(audio: bytes, content_type: str) -> None:

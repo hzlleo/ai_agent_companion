@@ -265,6 +265,11 @@ def _webm_bytes(
     corrupt: bool = False,
     long_cluster: bool = False,
     omit_sampling_frequency: bool = False,
+    timestamp_scale_body: bytes | None = None,
+    duration_value: float | None = None,
+    cut: int = 0,
+    info_last: bool = False,
+    omit_doctype: bool = False,
 ) -> bytes:
     """构造真实 WebM 载荷（EBML 头 + Segment/Info/Tracks；无 Duration 时两个 Cluster）。
 
@@ -283,14 +288,32 @@ def _webm_bytes(
             （长簇形态——有 Duration 时探测不得下走 Cluster）。
         omit_sampling_frequency: True = Audio 元素省略 SamplingFrequency
             （Matroska 缺省 8000Hz）。
+        timestamp_scale_body: TimestampScale 元素体原始字节（None = 按
+            timestamp_scale_ns 编码；非 None 时直写——129 字节全 0xFF、
+            2⁶⁴−1 等超宽无符号形态）。
+        duration_value: Duration 元素体直写的 float64 值（None = 按
+            duration_ms 折算；1e300 等非平常值形态）。
+        cut: 构造完成后从尾部截掉的字节数（声明大小保持原样——截断
+            形态，落点须在末个元素的体内）。
+        info_last: True = Segment 内 Tracks 先于 Info（缺省 Info 先——
+            走读在 Tracks 处遇缓冲尽头）。
+        omit_doctype: True = EBML 头不含 DocType（空头形态）。
 
     Returns:
         完整 WebM 字节。
     """
     doctype = b"mkvx" if corrupt else b"webm"
-    ebml = _ebml_element(0x1A45DFA3, _ebml_element(0x4282, doctype))
-    info_body = _ebml_element(0x2AD7B1, _ebml_uint_payload(timestamp_scale_ns))
-    if duration_ms is not None:
+    ebml = _ebml_element(
+        0x1A45DFA3,
+        b"" if omit_doctype else _ebml_element(0x4282, doctype),
+    )
+    if timestamp_scale_body is not None:
+        info_body = _ebml_element(0x2AD7B1, timestamp_scale_body)
+    else:
+        info_body = _ebml_element(0x2AD7B1, _ebml_uint_payload(timestamp_scale_ns))
+    if duration_value is not None:
+        info_body += _ebml_element(0x4489, struct.pack(">d", duration_value))
+    elif duration_ms is not None:
         if duration_inf:
             info_body += _ebml_element(0x4489, struct.pack(">d", float("inf")))
         elif duration_body_width is not None:
@@ -311,7 +334,7 @@ def _webm_bytes(
     )
     track = _ebml_element(0xAE, _ebml_element(0x83, b"\x02") + audio)
     tracks = _ebml_element(0x1654AE6B, track)
-    segment_body = info + tracks
+    segment_body = tracks + info if info_last else info + tracks
     if long_cluster:
         blocks = b"".join(_ebml_element(0xA3, b"\x81\x00\x00\x00") for _ in range(4200))
         segment_body += _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(0)) + blocks)
@@ -321,7 +344,8 @@ def _webm_bytes(
         first = _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(0)) + block)
         last = _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(400)) + last_block)
         segment_body += first + last
-    return ebml + _ebml_element(0x18538067, segment_body)
+    out = ebml + _ebml_element(0x18538067, segment_body)
+    return out[: len(out) - cut] if cut else out
 
 
 def _mp4_bytes(
@@ -334,6 +358,7 @@ def _mp4_bytes(
     corrupt: bool = False,
     video_first: bool = False,
     audio_without_mdhd: bool = False,
+    packed_boxes: tuple[int, int] | None = None,
 ) -> bytes:
     """构造真实 MP4 (ISO-BMFF) 载荷（ftyp + moov/mvhd + trak/mdia/mdhd + minf/stbl/stsd/mp4a）。
 
@@ -348,6 +373,9 @@ def _mp4_bytes(
             探测须取音频轨的 mdhd / mp4a）。
         audio_without_mdhd: True = 音频 trak 的 mdia 省略 mdhd（时长不可测
             的非法形态——探测须拒收而非回落他轨 mdhd）。
+        packed_boxes: (空 trak 数, 每 trak 内空 mdia 数)——设置时 moov 在
+            真实 trak 之前塞入这些只装空 ``mdia`` box 的 trak（走读须先
+            遍历全部垃圾轨才到达真实轨——总量上界的靶形）。
 
     Returns:
         完整 MP4 字节。
@@ -381,6 +409,10 @@ def _mp4_bytes(
     trak = box(b"trak", mdia)
     mvhd = box(b"mvhd", b"\x00" * 12 + struct.pack(">IIII", rate_hz, samples, 0, 0x00010000) + b"\x00" * 80)
     moov_payload = mvhd + trak
+    if packed_boxes is not None:
+        packed_traks, packed_mdias = packed_boxes
+        empty_mdia = struct.pack(">I", 8) + b"mdia"
+        moov_payload = mvhd + box(b"trak", empty_mdia * packed_mdias) * packed_traks + trak
     if video_first:
         video_mdhd = box(b"mdhd", b"\x00\x00\x00\x00" + b"\x00" * 8 + struct.pack(">IIII", 30_000, 666, 0, 0x55C40000))
         video_mp4v = box(b"mp4v", b"\x00" * 6 + struct.pack(">H", 1) + b"\x00" * 16 + b"\x00" * 4 + b"avcC")

@@ -14,7 +14,8 @@ MIME 不符抛 ``ValueError``，不回落声明值。
       自帧头精确读出）；OGG 取 BOS 流末个非负
       granule（Opus 固定 48000 并扣除 pre_skip）；WebM 取 Info 的
       Duration 与 Tracks 音轨采样率（缺 Duration 时自末 Cluster 时间戳
-      合成下界）；MP4 取 mdhd 时长与 stsd/mp4a 采样率、声道。数帧 /
+      合成下界）；MP4 取 mdhd 时长与 stsd/mp4a 采样率、声道；BMFF /
+      EBML 走读的元素总数另有上界。数帧 /
       走页各有上界（``MP3_MAX_SCAN_FRAMES`` / ``OGG_MAX_SCAN_PAGES``）：
       到上界（或 WebM 缺 Duration、BOS 流末页 granule 为负）时时长为
       可证下界，记 ``container_estimate``；其余 ``container_header``
@@ -78,6 +79,38 @@ OGG_MAX_SCAN_PAGES: int = 20_000
 
 #: BMFF / EBML 走读的元素数健全上界（防畸形 box / 元素环）。
 WALK_MAX_ELEMENTS: int = 4096
+
+#: 一次探测内走读的元素总数上界（每层各有上界之外，总量也设上界——
+#: 防塞满空 box 的载荷；按实测每个元素约 0.45 微秒，最坏约 18 毫秒）。
+_WALK_MAX_TOTAL: int = 40_000
+
+
+class _WalkBudget:
+    """一次探测内可走读的元素总数预算。"""
+
+    __slots__ = ("_label", "_remaining")
+
+    def __init__(self, label: str) -> None:
+        """初始化预算：记超额信息前缀，余量从总额起扣。
+
+        Args:
+            label: 超额信息前缀（``f"{label}总数超过健全上界"``）。
+        """
+        self._label = label
+        self._remaining = _WALK_MAX_TOTAL
+
+    def spend(self, count: int) -> None:
+        """扣除一层走读的元素数；累计余量为负即超总额。
+
+        Args:
+            count: 本层走读的元素数。
+
+        Raises:
+            ValueError: 累计元素总数超过健全上界。
+        """
+        self._remaining -= count
+        if self._remaining < 0:
+            raise ValueError(f"{self._label}总数超过健全上界")
 
 _RIFF_MAGIC = b"RIFF"
 _WAVE_MAGIC = b"WAVE"
@@ -422,7 +455,7 @@ def _probe_ogg_header(audio: bytes) -> VoiceprintAudioProbeModel:
     )
 
 
-def _bmff_children(audio: bytes, start: int, end: int) -> list[tuple[bytes, int, int]]:
+def _bmff_children(audio: bytes, start: int, end: int, budget: _WalkBudget) -> list[tuple[bytes, int, int]]:
     """ISO-BMFF 直接子 box 走读：返回（类型, 载荷起点, 载荷终点）列表。
 
     支持 largesize（size=1 → 64 位）与 size=0（至父边界）；每层至多
@@ -433,6 +466,7 @@ def _bmff_children(audio: bytes, start: int, end: int) -> list[tuple[bytes, int,
         audio: 完整音频字节。
         start: 父区域起点。
         end: 父区域终点。
+        budget: 本次探测共用的元素总数预算（本层走读即记一笔）。
 
     Returns:
         直接子 box 列表（不递归）。
@@ -460,6 +494,7 @@ def _bmff_children(audio: bytes, start: int, end: int) -> list[tuple[bytes, int,
             raise ValueError("MP4 box 大小非法或超出父边界")
         boxes.append((kind, pos + header_len, pos + size))
         pos += size
+    budget.spend(len(boxes))
     return boxes
 
 
@@ -498,13 +533,14 @@ def _mp4_mdhd_duration_ms(audio: bytes, start: int, end: int) -> int:
     return ticks * 1000 // timescale
 
 
-def _mp4_audio_entry(audio: bytes, start: int, end: int) -> tuple[int, int] | None:
+def _mp4_audio_entry(audio: bytes, start: int, end: int, budget: _WalkBudget) -> tuple[int, int] | None:
     """从 minf→stbl→stsd 的首个 ``mp4a`` 读采样率（16.16 定点）与声道数。
 
     Args:
         audio: 完整音频字节。
         start: minf 载荷起点。
         end: minf 载荷终点。
+        budget: 本次探测共用的元素总数预算（本层走读即记一笔）。
 
     Returns:
         (采样率赫兹, 声道数) 二元组；本 minf 无 ``mp4a``（如视频轨）时
@@ -513,16 +549,16 @@ def _mp4_audio_entry(audio: bytes, start: int, end: int) -> tuple[int, int] | No
     Raises:
         ValueError: stsd 载荷截断；样本项截断；版本 2 样本项。
     """
-    for kind1, start1, end1 in _bmff_children(audio, start, end):
+    for kind1, start1, end1 in _bmff_children(audio, start, end, budget):
         if kind1 != b"stbl":
             continue
-        for kind2, start2, end2 in _bmff_children(audio, start1, end1):
+        for kind2, start2, end2 in _bmff_children(audio, start1, end1, budget):
             if kind2 != b"stsd":
                 continue
             entries_start = start2 + 8
             if entries_start + 8 > end2:
                 raise ValueError("MP4 stsd 载荷截断")
-            for kind3, entry_start, entry_end in _bmff_children(audio, entries_start, end2):
+            for kind3, entry_start, entry_end in _bmff_children(audio, entries_start, end2, budget):
                 if kind3 != b"mp4a":
                     continue
                 if entry_end - entry_start < 36:
@@ -554,8 +590,9 @@ def _probe_iso_bmff_header(audio: bytes) -> VoiceprintAudioProbeModel:
     """
     if len(audio) < 8 or audio[4:8] != b"ftyp":
         raise ValueError("MP4 头非法：缺 ftyp")
+    budget = _WalkBudget("MP4 box ")
     moov: tuple[int, int] | None = None
-    for kind, box_start, box_end in _bmff_children(audio, 0, len(audio)):
+    for kind, box_start, box_end in _bmff_children(audio, 0, len(audio), budget):
         if kind == b"moov":
             moov = (box_start, box_end)
             break
@@ -564,22 +601,22 @@ def _probe_iso_bmff_header(audio: bytes) -> VoiceprintAudioProbeModel:
     duration_ms: int | None = None
     rate_hz = 0
     channels = 1
-    for kind, _moov_start, _moov_end in _bmff_children(audio, moov[0], moov[1]):
+    for kind, _moov_start, _moov_end in _bmff_children(audio, moov[0], moov[1], budget):
         if kind == b"mvex":
             raise ValueError("MP4 为分片流（mvex）：时长不可测")
-    for kind, moov_start, moov_end in _bmff_children(audio, moov[0], moov[1]):
+    for kind, moov_start, moov_end in _bmff_children(audio, moov[0], moov[1], budget):
         if kind != b"trak":
             continue
         track_ms: int | None = None
         audio_entry: tuple[int, int] | None = None
-        for kind2, trak_start, trak_end in _bmff_children(audio, moov_start, moov_end):
+        for kind2, trak_start, trak_end in _bmff_children(audio, moov_start, moov_end, budget):
             if kind2 != b"mdia":
                 continue
-            for kind3, mdia_start, mdia_end in _bmff_children(audio, trak_start, trak_end):
+            for kind3, mdia_start, mdia_end in _bmff_children(audio, trak_start, trak_end, budget):
                 if kind3 == b"mdhd" and track_ms is None:
                     track_ms = _mp4_mdhd_duration_ms(audio, mdia_start, mdia_end)
                 elif kind3 == b"minf" and audio_entry is None:
-                    audio_entry = _mp4_audio_entry(audio, mdia_start, mdia_end)
+                    audio_entry = _mp4_audio_entry(audio, mdia_start, mdia_end, budget)
         if audio_entry is not None:
             rate_hz, channels = audio_entry
             if track_ms is None:
@@ -660,20 +697,21 @@ def _ebml_read_size(data: bytes, pos: int) -> tuple[int, int] | None:
     return value, length
 
 
-def _ebml_children(audio: bytes, start: int, end: int) -> list[tuple[int, int, int]]:
+def _ebml_children(audio: bytes, start: int, end: int, budget: _WalkBudget) -> list[tuple[int, int, int]]:
     """走读 EBML 父元素的直接子元素：返回（ID, 载荷起点, 载荷终点）列表。
 
     Args:
         audio: 完整音频字节。
         start: 父区域起点。
         end: 父区域终点。
+        budget: 本次探测共用的元素总数预算（本层走读即记一笔）。
 
     Returns:
         直接子元素列表（不递归；未知大小的子元素不支持）。
 
     Raises:
-        ValueError: ID / 大小非法或未知；子元素体超出父边界；元素数超过
-            健全上界。
+        ValueError: ID / 大小非法或未知；子元素体超出父边界或实际字节
+            （截断）；元素数超过健全上界。
     """
     children: list[tuple[int, int, int]] = []
     pos = start
@@ -691,8 +729,11 @@ def _ebml_children(audio: bytes, start: int, end: int) -> list[tuple[int, int, i
         body_start = pos + id_len + size_len
         if body_start + size > end:
             raise ValueError("WebM 元素体超出父边界")
+        if body_start + size > len(audio):
+            raise ValueError("WebM Segment 超出实际字节：截断")
         children.append((eid, body_start, body_start + size))
         pos = body_start + size
+    budget.spend(len(children))
     return children
 
 
@@ -703,20 +744,22 @@ def _ebml_uint(audio: bytes, start: int, end: int) -> int:
 
 def _ebml_float(audio: bytes, start: int, end: int) -> float:
     """读 EBML 浮点元素体（4 或 8 字节大端）。"""
-    width = end - start
+    body = audio[start:end]
+    width = len(body)
     if width not in (4, 8):
         raise ValueError("WebM 浮点元素宽度非法（须 4 或 8 字节）")
     fmt = ">d" if width == 8 else ">f"
-    return float(struct.unpack(fmt, audio[start:end])[0])
+    return float(struct.unpack(fmt, body)[0])
 
 
-def _webm_cluster_span(audio: bytes, start: int, end: int) -> tuple[int, int]:
+def _webm_cluster_span(audio: bytes, start: int, end: int, budget: _WalkBudget) -> tuple[int, int]:
     """读 Cluster 的（Timestamp, 块最大相对时间码）——均按 TimestampScale 单位。
 
     Args:
         audio: 完整音频字节。
         start: Cluster 载荷起点。
         end: Cluster 载荷终点。
+        budget: 本次探测共用的元素总数预算（本层走读即记一笔）。
 
     Returns:
         (时间戳, SimpleBlock/Block 子元素最大 int16 相对时间码) 二元组。
@@ -726,7 +769,7 @@ def _webm_cluster_span(audio: bytes, start: int, end: int) -> tuple[int, int]:
     """
     timestamp = 0
     max_rel: int | None = None
-    for eid, body_start, body_end in _ebml_children(audio, start, end):
+    for eid, body_start, body_end in _ebml_children(audio, start, end, budget):
         if eid == _EBML_ID_TIMESTAMP:
             timestamp = _ebml_uint(audio, body_start, body_end)
         elif eid in (_EBML_ID_SIMPLE_BLOCK, _EBML_ID_BLOCK):
@@ -742,13 +785,14 @@ def _webm_cluster_span(audio: bytes, start: int, end: int) -> tuple[int, int]:
     return timestamp, max_rel if max_rel is not None else 0
 
 
-def _webm_audio_track(audio: bytes, start: int, end: int) -> tuple[int, int] | None:
+def _webm_audio_track(audio: bytes, start: int, end: int, budget: _WalkBudget) -> tuple[int, int] | None:
     """在 Tracks 内找首个音频轨（TrackType=2），返回（采样率, 声道数）；无则 None。
 
     Args:
         audio: 完整音频字节。
         start: Tracks 载荷起点。
         end: Tracks 载荷终点。
+        budget: 本次探测共用的元素总数预算（本层走读即记一笔）。
 
     Returns:
         (采样率赫兹, 声道数) 二元组；无 TrackType=2 的轨时 None。
@@ -756,17 +800,17 @@ def _webm_audio_track(audio: bytes, start: int, end: int) -> tuple[int, int] | N
     Raises:
         ValueError: 采样率非法。
     """
-    for eid, entry_start, entry_end in _ebml_children(audio, start, end):
+    for eid, entry_start, entry_end in _ebml_children(audio, start, end, budget):
         if eid != _EBML_ID_TRACK_ENTRY:
             continue
         track_type: int | None = None
         rate_hz = 8_000
         channels = 1
-        for child_id, child_start, child_end in _ebml_children(audio, entry_start, entry_end):
+        for child_id, child_start, child_end in _ebml_children(audio, entry_start, entry_end, budget):
             if child_id == _EBML_ID_TRACK_TYPE:
                 track_type = _ebml_uint(audio, child_start, child_end)
             elif child_id == _EBML_ID_AUDIO:
-                for audio_id, audio_start, audio_end in _ebml_children(audio, child_start, child_end):
+                for audio_id, audio_start, audio_end in _ebml_children(audio, child_start, child_end, budget):
                     if audio_id == _EBML_ID_SAMPLING_FREQUENCY:
                         frequency = _ebml_float(audio, audio_start, audio_end)
                         if not math.isfinite(frequency):
@@ -782,7 +826,7 @@ def _webm_audio_track(audio: bytes, start: int, end: int) -> tuple[int, int] | N
 def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
     """WebM（EBML）容器头探测：Info Duration 精确；缺 Duration 从末 Cluster 合成下界。
 
-    EBML 头 DocType 须为 ``webm`` / ``matroska``；Info 与 Tracks 须出现在
+    EBML 头须含 DocType 且为 ``webm`` / ``matroska``；Info 与 Tracks 须出现在
     首个 Cluster 之前且存在音频轨（TrackType=2）；时长 = Duration ×
     TimestampScale ÷ 10⁶（毫秒）——无 Duration（直播 / MediaRecorder 形态）
     时取末 Cluster 时间戳加其块最大相对时间码，记 ``container_estimate``。
@@ -794,7 +838,9 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
         实测元数据。
 
     Raises:
-        ValueError: DocType 不支持；Segment 缺 Info / Tracks；Cluster 先于
+        ValueError: DocType 缺失或不支持；TimestampScale 体过宽或
+            Duration × TimestampScale 乘积超出可表示范围；Segment / 元素体
+            超出实际字节（截断）；Segment 缺 Info / Tracks；Cluster 先于
             Info / Tracks；无音频轨；既无 Duration 也无 Cluster；元素走读
             越界。
     """
@@ -807,9 +853,15 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
     if header_size is None or header_size[0] < 0 or magic[1] + header_size[1] + header_size[0] > len(audio):
         raise ValueError("WebM EBML 头截断")
     header_end = magic[1] + header_size[1] + header_size[0]
-    for eid, body_start, body_end in _ebml_children(audio, magic[1] + header_size[1], header_end):
-        if eid == _EBML_ID_DOCTYPE and audio[body_start:body_end] not in _WEBM_DOCTYPES:
-            raise ValueError("WebM DocType 不支持（仅 webm / matroska）")
+    budget = _WalkBudget("WebM 元素 ")
+    saw_doctype = False
+    for eid, body_start, body_end in _ebml_children(audio, magic[1] + header_size[1], header_end, budget):
+        if eid == _EBML_ID_DOCTYPE:
+            saw_doctype = True
+            if audio[body_start:body_end] not in _WEBM_DOCTYPES:
+                raise ValueError("WebM DocType 不支持（仅 webm / matroska）")
+    if not saw_doctype:
+        raise ValueError("WebM EBML 头缺 DocType")
     segment_id = _ebml_read_id(audio, header_end)
     if segment_id is None or segment_id[0] != _EBML_ID_SEGMENT:
         raise ValueError("WebM 缺 Segment 元素")
@@ -817,6 +869,8 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
     if segment_size is None:
         raise ValueError("WebM Segment 大小非法")
     segment_body_start = header_end + segment_id[1] + segment_size[1]
+    if segment_size[0] >= 0 and segment_body_start + segment_size[0] > len(audio):
+        raise ValueError("WebM Segment 超出实际字节：截断")
     segment_end = len(audio) if segment_size[0] < 0 else segment_body_start + segment_size[0]
     scale_ns = 1_000_000
     duration: float | None = None
@@ -825,13 +879,15 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
     saw_cluster = False
     saw_info = False
     saw_tracks = False
-    for eid, body_start, body_end in _ebml_children(audio, segment_body_start, segment_end):
+    for eid, body_start, body_end in _ebml_children(audio, segment_body_start, segment_end, budget):
         if eid == _EBML_ID_INFO:
             saw_info = True
             if saw_cluster:
                 raise ValueError("WebM Info 出现在首个 Cluster 之后")
-            for child_id, child_start, child_end in _ebml_children(audio, body_start, body_end):
+            for child_id, child_start, child_end in _ebml_children(audio, body_start, body_end, budget):
                 if child_id == _EBML_ID_TIMESTAMP_SCALE:
+                    if child_end - child_start > 8:
+                        raise ValueError("WebM TimestampScale 非法")
                     scale_ns = _ebml_uint(audio, child_start, child_end) or 1_000_000
                 elif child_id == _EBML_ID_DURATION:
                     duration = _ebml_float(audio, child_start, child_end)
@@ -839,13 +895,13 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
             saw_tracks = True
             if saw_cluster:
                 raise ValueError("WebM Tracks 出现在首个 Cluster 之后")
-            audio_track = _webm_audio_track(audio, body_start, body_end)
+            audio_track = _webm_audio_track(audio, body_start, body_end, budget)
         elif eid == _EBML_ID_CLUSTER:
             saw_cluster = True
             if not saw_info or not saw_tracks:
                 raise ValueError("WebM Cluster 出现在 Info / Tracks 之前")
             if duration is None:
-                clusters.append(_webm_cluster_span(audio, body_start, body_end))
+                clusters.append(_webm_cluster_span(audio, body_start, body_end, budget))
     if not saw_info or not saw_tracks:
         raise ValueError("WebM Segment 缺 Info 或 Tracks")
     if audio_track is None:
@@ -855,7 +911,10 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
     if duration is not None:
         if not math.isfinite(duration):
             raise ValueError("WebM Duration 非有限值")
-        duration_ms = int(duration * scale_ns) // 1_000_000
+        total_ns = duration * scale_ns
+        if not math.isfinite(total_ns):
+            raise ValueError("WebM Duration 超出可表示范围")
+        duration_ms = int(total_ns) // 1_000_000
     else:
         if not clusters:
             raise ValueError("WebM 既无 Duration 也无 Cluster：时长不可测")
