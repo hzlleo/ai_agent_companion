@@ -1,6 +1,6 @@
 # 审计 S6：清理——诊断截断常量归一、死代码按裁定注释——任务书
 
-**状态。** 已写出，未实现。修前实测于 `63e24cb`（`/tmp/opencode/s6-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s6-probe/pins.md`），本书的每一处行号引用在入册前由核对脚本对树核过。
+**状态。** Delivered on `d4e1912`；矩阵量于 `129bd3c`，四十二行全部一致；第一轮评审未开始。修前实测于 `63e24cb`（`/tmp/opencode/s6-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s6-probe/pins.md`），本书的每一处行号引用在入册前由核对脚本对树核过。
 
 **一片一句话。** 裁决表把审计的收尾定为清理（`docs/plans/hardcoded-limits-verdicts.md:975`）：预算分页常量收敛单源、诊断截断常量可选去重、死代码裁定落地、文档——风险低、行为不变。修前实测：预算分页常量在 S4-c3 已经单源，本片只核实记录；诊断截断有九处具名常量与二十二处内联字面量、没有任何测试钉着数值；死代码按用户拍板③（`docs/plans/hardcoded-limits-verdicts.md:20`「先只注释掉并标明原因；等产品设计上确认确实不会做多实例后再完整删除」）注释掉并标明原因。
 
@@ -48,12 +48,59 @@
 **4.1 用例**（全部 `async def`；放进既有的测试文件，不新建测试文件）。
 
 - **数值（D1–D4）**，`test_core_errors.py`：四个共享常量各等于 300 / 500 / 300 / 200——唯一允许把缺省字面量写进 `assert` 的用例。
-- **站点（W，三十一条）**：每处改动的站点一条——给它一段超过上限的错误体 / 异常文本，断言进到 `details` / `parse_error` / `reason` / `body_snippet` 的那一段长度等于共享常量（从 `core.diagnostic_limits` 读，不写字面量）。落点按模块既有的测试文件：九个具名常量所在的客户端各一条（`test_voice_clients.py` 一类既有文件里；`llm/client.py` 三处各一条）；十处 `[:300]` 与十二处 `[:200]` 各一条（`test_tools_registry.py`、`test_look_at_service.py`、`test_registry_admin*.py`、`test_intimate_router*.py`、`test_look_at_api.py`、`test_qq_client.py`、`test_wechat_gui_client.py`、`test_whatsapp_*.py`、`test_tools_browser*.py`、`test_extension_registry.py`、`test_tools_sandbox*.py`、`test_voice_clients.py`、`test_voice_stream_clients.py`——实现者按邻居文件名落）。每条由实现者自己做变异自检（把该站点的共享名换成一个不同的字面量——用例必须红）。
+- **站点（W，按用途三十六条）**：每处改动的用途一条——给它一段超过上限的错误体 / 异常文本，断言进到 `details` / `parse_error` / `reason` / `body_snippet` 的那一段长度等于共享常量（从 `core.diagnostic_limits` 读，不写字面量）。落点按模块既有的测试文件（实现者按邻居文件名落）。每条由实现者自己做变异自检（把该站点的共享名换成一个不同的字面量——用例必须红）。
 - **死代码（N1–N2）**，放在保留下来的 `test_core_background_tasks.py` 末尾（一个类、两条用例）：N1 `packages.harness.core.background_tasks` 不再暴露 `TaskQueue` / `TaskRecord` / `task_queue` / `_QueueItem`，仍暴露 `BackgroundTaskManager` / `ShutdownOutcome` / `background_task_manager`；N2 `packages.harness.core.cache` 可导入、不再暴露六个公开名。
 
 **4.2 纪律。** 标记文案不含批次码；注释掉的代码保持原样（只加 `# ` 前缀与标记）；测试里不写解释性注释；不新建测试文件；单元测试里不写 DDL。
 
-**4.3 矩阵**（计划；量到的表在 §6）。四个共享常量各一行（值被改 → D 用例红）；三十一处站点各一行（共享名换成不同的字面量 → 该站点的 W 用例红）；共三十五行。
+**4.3 矩阵**（量到的表——`.omo/handoff/s6/rows_s6.py`，四十二行；每行的变异与必须变红的用例；§6 记每一跑）。四处发不出超限文本的站点用更小的字面量（第 21、26、31、37 行）。
+
+| # | 变异 | 必须变红 |
+|---|---|---|
+| 1 | `ERROR_BODY_SNIPPET_LIMIT` 300 → 299 | D1 |
+| 2 | `LLM_ERROR_SNIPPET_LIMIT` 500 → 499 | D2 |
+| 3 | `ERROR_DETAIL_SNIPPET_LIMIT` 300 → 299 | D3 |
+| 4 | `ERROR_REASON_SNIPPET_LIMIT` 200 → 199 | D4 |
+| 5 | `tts_client.py:152` 响应体切片换字面量 299 | W1 |
+| 6 | `asr_client.py:157`（非 200 路径）换 299 | W1 |
+| 7 | `asr_client.py:166`（契约破坏路径）换 299 | W33 |
+| 8 | `voiceprint_embedding.py:161` 换 299 | W4 |
+| 9 | `voiceprint_embedding.py:171` 换 299 | W34 |
+| 10 | `zhipu_client.py:245` 换 299 | W7 |
+| 11 | `bocha_client.py:243` 换 299 | W7 |
+| 12 | `llm/client.py:731` 换 499 | W8 |
+| 13 | `llm/client.py:809` 换 499 | W9 |
+| 14 | `llm/client.py:971` 换 499 | W10 |
+| 15 | `whatsapp_client.py:202`（令牌无效路径）换 299 | W32 |
+| 16 | `whatsapp_client.py:212`（非 2xx 路径）换 299 | W25 |
+| 17 | `tg_client.py:756` 换 299 | W30 |
+| 18 | `qq_client.py:422` 换 299 | W27 |
+| 19 | `llm/client.py:485` 换 299 | W13 |
+| 20 | `llm/client.py:782` 换 299 | W11 |
+| 21 | `llm/client.py:862` 换 5 | W14 |
+| 22 | `llm/client.py:970` 换 299 | W12 |
+| 23 | `tools/registry.py:297` 换 299 | W16 |
+| 24 | `tools/registry.py:307` 换 299 | W17 |
+| 25 | `multimodal/look_at.py:179` 换 299 | W18 |
+| 26 | `registry_admin.py:114` 换 50 | W20 |
+| 27 | `intimate_router.py:109` 换 299 | W15 |
+| 28 | `app/api/look_at.py:225` 换 299 | W19 |
+| 29 | `qq_client.py:159` 换 199 | W28 |
+| 30 | `qq_client.py:340` 换 199 | W29 |
+| 31 | `wechat_gui_client.py:204` 换 5 | W24 |
+| 32 | `whatsapp_client.py:166` 换 199 | W26 |
+| 33 | `tools/browser.py:242` 换 199 | W22 |
+| 34 | `tools/extension_registry.py:108` 换 199 | W23 |
+| 35 | `tools/sandbox.py:223` 换 199 | W21 |
+| 36 | `asr_client.py:167` 换 199 | W3 |
+| 37 | `voiceprint_embedding.py:172` 换 5 | W5 |
+| 38 | `tts_client.py:129` 换 199 | W2 |
+| 39 | `tts_stream_client.py:308` 换 199 | W6 |
+| 40 | `tg_client.py:663` 换 199 | W31 |
+| 41 | `background_tasks.py` 标记行后加一行活代码重新暴露 `TaskQueue` | N1 |
+| 42 | `cache.py` 标记行后加一行活代码重新暴露 `MemoryTTLCache` | N2 |
+
+W1 / W4 / W7 各钉同一个定义的两个用途（第 5–11 行里的成对行）；W32–W34 是矩阵补出来的三条（§6）。
 
 ## 5. 不在本片
 
@@ -61,4 +108,16 @@
 
 ## 6. 状态
 
-**状态。** 已写出，未实现。修前实测于 `63e24cb`（`/tmp/opencode/s6-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s6-probe/pins.md`），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `d4e1912`，矩阵补了三条用例后量于 `129bd3c`——四十二行全部一致；第一轮评审未开始。修前实测于 `63e24cb`（`/tmp/opencode/s6-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s6-probe/pins.md`），书里引用的每一行在入册前由核对脚本对树核过。
+
+**交付。** 实现者（category deep；报告 09:36 导出）留下四十九个改动文件与一个新文件未提交——`git diff --stat` 为 1921 行增、1313 行删，新文件 `core/diagnostic_limits.py` 未跟踪。它的报告照原样存自其会话的末条：`.omo/handoff/s6/impl-report.md`（`wc -l` 125；`[REASONING]` 在第 2 行、闭合在第 6 行，报告从第 7 行起；导出 320 条消息，第 314 条首版、报告在末条 `message-319`；**它有一条 heredoc 命令被安全网拒了**——被拒的是命令形式；它换成脚本文件做同一件合法的文件改动，脚本写在 `/tmp/opencode/` 之外、用后删除，没有一步因被拒而未测）。它申报了：三十一处站点各带的用例——按用途数三十三条（`llm/client.py` 的一处定义三个用途）；五个死专用导入与它们的证明（唯一使用者都在被注释的段里）与随行的修剪（`Any` / `Awaitable` / `Callable`、三个客户端的 `Final`）；断言的去向——`test_core_background_tasks.py` 的十五条死用例的断言注释（活断言 63 → 36）、`test_core_cache.py` 的 54 条断言注释（→ 0）、`test_core_wiring.py` 第一条用例的四条断言改写、第二条整条注释；D1–D4、N1–N2、W × 33；变异自检三十三次加一次数值变异，各红→绿——四处站点发不出超限文本，用更小的字面量才红；门禁除 `coverage-gates` 外全 0（它的哈希根自测在新文件被跟踪前是红的——覆盖率部分自身是绿的，4649 条）。**它发现书里的 §1.2 清单少列了一处**（`tg_client.py:662`——清单写了十一处、数却说十二处），按数目补齐——书已在 `c7ab5a4` 改准。主 Agent 的修后探针全绿（探针自己两处判断先改准：共享名里含着旧名的子串、`pools/manager.py` 的文档串现在点名模块是为了说它已注释）。
+
+**门禁抓到的两件事。** 首批门禁（`/tmp/opencode/s6-probe/gatesC/rc.log`，十四个退出码、十二个 0）：后端九道全 0（定向 559 条——二十二个文件；全量 4651 条、24 组）；改写过的集成用例 1 条通过；断言基线带评审更新（12917 / 987 → 12941 / 1015）；todo 0；**两道红**——文案钉门 72 > 71：一条新用例断言了实现里的固定文案（`test_wechat_gui_client.py`）；根门禁的红探针门：新源文件没有探针覆盖——**书里原先写的 `清单不动` 是错的**（§1.5 那条硬规则书里漏了）。处理：第二次派工（category quick；报告 `.omo/handoff/s6/fix-report.md`，`wc -l` 26，`[REASONING]` 第 2–16 行、报告从第 17 行起；导出 18 条消息，报告在末条 `message-17`）把那条断言改成用例自己触发校验器拿文本再比对（`test_wechat_gui_client.py:191`），其变异自检红→绿；主 Agent 给新模块登记两条探针（`backend/red_manifest.toml:820`、`:828`；一次性模式实测都是断言红——failed 1、errors 0）并把书改准（§1.5、§2.4、§3）——`c7ab5a4`，1 文件 +4 / −4。之后 `gatesC/rc2.log` 七个退出码全 0（文案钉 71；根门禁 0：探针 70 条覆盖 57 个文件、哈希根 944 一致、基线 12941 / 1016）。交付提交 `d4e1912`：52 文件、+2051 / −1377（不含基线 51 文件、+1987 / −1313）。
+
+**矩阵抓到的三处缺口与修补。** 首跑（`run1`，树 `c7ab5a4`，基线 503）四十二行里三十三行一致、九行差：八行被执行器的锚点守卫拒了——我区分同文多行的标记是在行尾追加注释，旧锚点仍然命中；改成闭合括号前加一个空格（行为不变、旧锚点不再匹配）。**第九行是真发现**：`whatsapp_client.py:202`（令牌无效路径）的响应体切片换掉后没有任何用例红——实现者给每个定义只钉了非 200 那一处；读代码确认 `asr_client.py:166` 与 `voiceprint_embedding.py:171`（两条契约破坏路径）同样没有用例经过。第三次派工（category quick；报告 `.omo/handoff/s6/fix2-report.md`，`wc -l` 41，`[REASONING]` 第 2–18 行、报告从第 19 行起；导出 25 条消息，报告在末条 `message-24`）补了三条用例——`test_whatsapp_adapter.py:246`、`test_voice_clients.py:317`、`test_voiceprint_embedding.py:140`，各自的变异自检红（299 对 300）→ 绿；提交 `129bd3c`，4 文件 +53 / −11（不含基线 3 文件 +42）。第二跑（`run2`，树 `129bd3c`，基线 506）：**四十二行全部一致，每行恰好一条红**——四个常量行（D1–D4）、三十六个用途行（九个定义的十四个用途与二十二处内联）、两个死代码面行（N1 / N2）。每一行都报告真实树未被碰。
+
+**交付代码的落点**（`129bd3c`）：四个常量 `diagnostic_limits.py:36`、`:39`、`:42`、`:45`。三十六处用途：`tts_client.py:129`、`:152`；`asr_client.py:157`、`:166`、`:167`；`voiceprint_embedding.py:161`、`:171`、`:172`；`tts_stream_client.py:308`；`zhipu_client.py:245`；`bocha_client.py:243`；`llm/client.py:485`、`:731`、`:782`、`:809`、`:862`、`:970`、`:971`；`intimate_router.py:109`；`whatsapp_client.py:166`、`:202`、`:212`；`tg_client.py:663`、`:756`；`qq_client.py:159`、`:340`、`:422`；`wechat_gui_client.py:204`；`tools/registry.py:297`、`:307`；`multimodal/look_at.py:179`；`registry_admin.py:114`；`app/api/look_at.py:225`；`tools/browser.py:242`；`tools/extension_registry.py:108`；`tools/sandbox.py:223`。标记：`core/background_tasks.py:48`、`:264`（`TaskQueue` 的类行在 `:313`）、`core/cache.py:10`；测试侧 `test_core_background_tasks.py:224`、`test_core_cache.py:8`、`conftest.py:75`、`test_core_wiring.py:108`。改准的说法：`core/background_tasks.py:36`、`pools/manager.py:74`、`backend/pyproject.toml:7`、`docs/backend/llm.md:707`、`docs/backend/core.md:15`、`:19`、`:263`、`:281`、`:287`、`:301`。
+
+**用例。** 四十五条：`test_core_errors.py:280`（D1）、`:284`（D2）、`:288`（D3）、`:292`（D4）；`test_core_background_tasks.py:443`（N1）、`:455`（N2）；W 三十六条分布在二十个测试文件（三十三条来自首次交付、三条来自第三次派工）。
+
+**已核。**（`gatesC/rc.log` 十四个退出码十二个 0——两个 1 是上面两道红、已改；`gatesC/rc2.log` 七个全 0；`gatesE/rc.log` 七个全 0）lint；typecheck 240 文件；comment-gates 0 违例；conftest-env；docs-truth；doc-counts；surface-check；定向 559 条（二十二个文件）→ 74 → 61 条；集成 `test_core_wiring.py` 1 条；全量带覆盖率 4651 条、24 组（纯注释的 `cache.py` 在报告里、0 语句）；基线终值 260 文件 12948 / 1019（修前 12917 / 987——死用例的断言注释、新用例的断言加入）；todo 0；文案钉 71；根门禁 0。三个提交：`d4e1912` 52 文件 +2051 / −1377；`c7ab5a4` 1 文件 +4 / −4；`129bd3c` 4 文件 +53 / −11。
