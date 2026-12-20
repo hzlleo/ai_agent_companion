@@ -907,8 +907,6 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
     rate_hz, channels = audio_track
     source = VoiceprintAudioProbeSource.CONTAINER_HEADER
     if duration is not None:
-        if not math.isfinite(duration):
-            raise ValueError("WebM Duration 非有限值")
         total_ns = duration * scale_ns
         if not math.isfinite(total_ns):
             raise ValueError("WebM Duration 超出可表示范围")
