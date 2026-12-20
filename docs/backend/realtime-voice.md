@@ -8,13 +8,13 @@
 
 | 环节 | 批量取材（默认，开关关） | 流式取材（R4-3 增强，开关开且握手成功） |
 |---|---|---|
-| 转写 | `VoiceService.transcribe` → Qwen3-ASR 批量 audio 端点；**中途 partial** 由节流的中途批量转写产生（最终稿以切段完整音频转写为准） | `VoiceService.open_asr_stream` → Qwen3-ASR 实时事件族；语段起点后台握手、起说候选帧与握手窗口音频有界缓冲回放，**partial 为真增量**（服务端 partial 事件即时下行），切段后 `finish` 取最终稿进入生成 |
+| 转写 | `VoiceService.transcribe` → Qwen3-ASR 批量 audio 端点；**中途 partial** 由节流的中途批量转写产生（最终稿以切段完整音频转写为准） | `VoiceService.open_asr_stream` → Qwen3-ASR 实时事件族；每个语段起点各起自己的后台握手、起说候选帧与握手窗口音频有界缓冲回放，**partial 为真增量**（服务端 partial 事件即时下行），切段后 `finish` 取最终稿进入生成 |
 | 合成 | `VoiceService.synthesize` → CosyVoice 整句 WAV（按字节分片下发，半句永不下发） | `VoiceService.synthesize_stream` → CosyVoice 逐分片 PCM16 流；会话层整句缓冲后用既有 `pcm16_to_wav` 封装，再按既有 `audio_chunk` WAV 契约分片下行（wire 与前端解码路径不变） |
 | 打断 | 服务端任务取消 + 下行 `interrupted` / `state(listening)`；取消生成与逐句合成、清空未合成句队列 | 同左，**并额外取消在途流式 ASR 连接与流式 TTS 连接**（生成器 `aclose` → 发 `tts.cancel` 并关闭；ASR 句柄 `cancel`）——双轨连接零残留 |
 | 回声消除（AEC） | 前端 `getUserMedia` 固定请求 `echoCancellation` / `noiseSuppression` / `autoGainControl` 全开并回读实际生效值；`ready.aec` 公告服务端期望 | 同左（服务端公告 `aec=false` 仅用于调试环境显式降级展示） |
 | 移动端采集 | `AudioWorklet` 优先（模块加载 / 建节点失败回退 `ScriptProcessor`），后台切换暂停采集、前台 / 点击恢复（WS 会话不重连） | 同左（与转写 / 合成通道选择无关） |
 
-流式通道默认关闭；开关开启但握手失败 / 中途断流 / 收尾失败时，本会话**自动回退**上列批量列（一次告警 + 指标计数），会话不中断。
+流式通道默认关闭；开关开启但握手失败 / 中途断流 / 收尾失败时，本会话**自动回退**上列批量列（一次告警 + 指标计数），会话不中断；语段在握手完成前已切段时仅该段回退批量，不降级会话。
 
 ## 模块一览
 
@@ -234,6 +234,7 @@ VoiceService.synthesize_stream → CosyVoice 流式（PCM16 分片→整句 WAV 
 |---|---|---|
 | ASR 流式握手失败 / 超时 | 指标 `stream_asr_fallbacks` + 一次 warning（含 reason） | 本会话降级批量转写；进行中连接取消；会话与后续语段照常 |
 | ASR 流式中途断流 / 收尾失败 | 同上 | 当前语段回退批量转写；成功后继续会话 |
+| 切段时握手仍在途 | 指标 `stream_asr_fallbacks` + 一条 info | 该语段回退批量；会话不降级，后续语段照常握手 |
 | TTS 流式握手 / 分片失败 / 空音频 | 指标 `stream_tts_fallbacks` + 一次 warning | 当前句回退整句批量合成（音频照常下发）；后续句走批量 |
 | 预算拒绝（`RATE_LIMITED`） | 既有可恢复 error | 零建连、零出站；ASR 段 / TTS 句按 R4-2 语义收尾，不再重复回退查询 |
 | 开关关闭 | 零额外连接 | 批量主链（R2f 行为）完全不变 |

@@ -573,3 +573,143 @@ async def test_session_close_cancels_open_stream_on_discarded_segment() -> None:
     assert harness.session is not None
     assert harness.session.metrics.segments_discarded == 1
     assert harness.session.active_task_count == 0
+
+
+async def test_next_segment_gets_its_own_stream_while_an_earlier_handshake_is_in_flight() -> None:
+    """前段握手仍在途且已切段：下一段起说立即得到自己的握手（残留句柄零帧取消）。"""
+    harness = StreamSessionHarness(stream_asr=True)
+    gate_a = asyncio.Event()
+    harness.voice.asr_stream_open_gates = [gate_a]
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await harness.push_frames([loud_frame(), loud_frame()], start_seq=0)
+    await wait_until(
+        lambda: harness.voice.asr_stream_open_started.is_set(), description="seg-1 握手在途"
+    )
+    await harness.push_frames([silence_frame()], start_seq=2)
+    await harness.wait_for_type("final_transcript")
+    assert harness.voice.asr_calls == ["seg-1.wav"]
+    await harness.chat.push("好。")
+    await harness.chat.finish()
+    await wait_until(
+        lambda: session._machine.phase.value == "listening", description="seg-1 轮次收尾回到聆听"
+    )
+    await harness.push_frames([loud_frame(), loud_frame()], start_seq=10)
+    await wait_until(
+        lambda: len(harness.voice.asr_stream_open_calls) == 2
+        and session.metrics.stream_asr_connections == 1,
+        description="第二段握手开启并建连",
+    )
+    assert len(harness.voice.asr_stream_open_calls) == 2
+    assert session.metrics.stream_asr_connections == 1
+    await harness.voice.push_partial("第二段中途字幕")
+    await harness.wait_for_type("partial_transcript")
+    partial = harness.messages("partial_transcript")[0]
+    assert partial["segment_id"] == "seg-2"
+    assert partial["text"] == "第二段中途字幕"
+    gate_a.set()
+    await wait_until(
+        lambda: harness.voice.asr_stream_handles[0].cancelled,
+        description="残留握手完成并取消",
+    )
+    assert harness.voice.asr_stream_handles[0].fed == []
+    await harness.push_frames([silence_frame()], start_seq=12)
+    await harness.wait_for_type("final_transcript", count=2)
+    assert "seg-2.wav" not in harness.voice.asr_calls
+    await harness.chat.finish()
+    await harness.request_end()
+    assert session.active_task_count == 0
+
+
+async def test_earlier_handshake_completing_first_leaves_the_later_segment_buffer_intact() -> None:
+    """先放开的残留握手不取走后段缓冲：残留零帧取消，后段只回放自己的窗口帧。"""
+    harness = StreamSessionHarness(stream_asr=True)
+    gate_a = asyncio.Event()
+    gate_b = asyncio.Event()
+    harness.voice.asr_stream_open_gates = [gate_a, gate_b]
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    seg1_frames = [loud_frame(amplitude=6000), loud_frame(amplitude=6000)]
+    await harness.push_frames(seg1_frames, start_seq=0)
+    await wait_until(
+        lambda: len(harness.voice.asr_stream_open_calls) == 1, description="seg-1 握手在途"
+    )
+    await harness.push_frames([silence_frame()], start_seq=2)
+    await harness.wait_for_type("final_transcript")
+    await harness.chat.push("好。")
+    await harness.chat.finish()
+    await wait_until(
+        lambda: session._machine.phase.value == "listening", description="seg-1 轮次收尾回到聆听"
+    )
+    seg2_frames = [loud_frame(amplitude=8000), loud_frame(amplitude=8000)]
+    await harness.push_frames(seg2_frames, start_seq=10)
+    await wait_until(
+        lambda: len(harness.voice.asr_stream_open_calls) == 2, description="seg-2 握手在途"
+    )
+    gate_a.set()
+    await wait_until(
+        lambda: bool(harness.voice.asr_stream_handles)
+        and harness.voice.asr_stream_handles[0].cancelled,
+        description="残留握手完成并取消",
+    )
+    assert harness.voice.asr_stream_handles[0].fed == []
+    seg2_more = [loud_frame(amplitude=8000), loud_frame(amplitude=8000)]
+    await harness.push_frames(seg2_more, start_seq=12)
+    await wait_until(
+        lambda: session.metrics.audio_chunks_received
+        == len(seg1_frames) + 1 + len(seg2_frames) + len(seg2_more)
+        and session._audio_queue.empty(),
+        description="seg-2 后续帧已入握手缓冲",
+    )
+    gate_b.set()
+    await wait_until(
+        lambda: len(harness.voice.asr_stream_handles) == 2
+        and len(harness.voice.asr_stream_handles[1].fed)
+        == len(seg2_frames) + len(seg2_more),
+        description="seg-2 缓冲回放完成",
+    )
+    assert harness.voice.asr_stream_handles[1].fed == seg2_frames + seg2_more
+    await harness.push_frames([silence_frame()], start_seq=14)
+    await harness.wait_for_type("final_transcript", count=2)
+    await harness.chat.finish()
+    await harness.request_end()
+    assert session.active_task_count == 0
+
+
+async def test_segment_cut_before_its_handshake_completes_counts_the_fallback() -> None:
+    """切段时握手仍在途：计一次 stream_asr_fallbacks 且该段走批量，下一段照常握手。"""
+    harness = StreamSessionHarness(stream_asr=True)
+    gate_a = asyncio.Event()
+    harness.voice.asr_stream_open_gates = [gate_a]
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await harness.push_frames([loud_frame(), loud_frame()], start_seq=0)
+    await wait_until(
+        lambda: harness.voice.asr_stream_open_started.is_set(), description="seg-1 握手在途"
+    )
+    await harness.push_frames([silence_frame()], start_seq=2)
+    await harness.wait_for_type("final_transcript")
+    assert session.metrics.stream_asr_fallbacks == 1
+    assert "seg-1.wav" in harness.voice.asr_calls
+    await harness.chat.push("好。")
+    await harness.chat.finish()
+    await wait_until(
+        lambda: session._machine.phase.value == "listening", description="seg-1 轮次收尾回到聆听"
+    )
+    await harness.push_frames([loud_frame(), loud_frame()], start_seq=10)
+    await wait_until(
+        lambda: len(harness.voice.asr_stream_open_calls) == 2
+        and session.metrics.stream_asr_connections == 1,
+        description="第二段握手照常开启",
+    )
+    assert len(harness.voice.asr_stream_open_calls) == 2
+    assert session.metrics.stream_asr_connections == 1
+    gate_a.set()
+    await harness.push_frames([silence_frame()], start_seq=12)
+    await harness.wait_for_type("final_transcript", count=2)
+    await harness.chat.finish()
+    await harness.request_end()
+    assert session.active_task_count == 0
