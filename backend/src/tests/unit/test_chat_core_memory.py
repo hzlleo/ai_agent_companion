@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 import pytest
@@ -88,7 +88,7 @@ class FakeGateway:
 
     async def stream_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         """流式假调用（单块产出——既有测试面同形态）。"""
         self.chat_calls.append({"role": role, "messages": list(messages), **kwargs})
         yield ChatStreamChunkModel(content="假回复")

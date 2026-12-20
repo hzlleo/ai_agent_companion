@@ -12,7 +12,7 @@ real TTS 服务）。
 from __future__ import annotations
 
 import sys
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ class FakeGateway:
 
     async def stream_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """流式假调用（逐块产出）。"""
         for part in self.stream_parts:
             yield ChatStreamChunkModel(content=part)

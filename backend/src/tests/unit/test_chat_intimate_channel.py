@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 import pytest
@@ -127,7 +127,7 @@ class ScriptedGateway:
 
     async def stream_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """记录流式请求并产出预设文本。"""
         self.stream_calls.append({"role": role, "messages": list(messages), **kwargs})
         yield ChatStreamChunkModel(content=self._stream_text)

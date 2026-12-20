@@ -13,14 +13,15 @@
 字符帽恰在 120 时触发放行 / 短违规回复（无句末边界）重试 /
 放行后违规留下一轮提醒 / 收尾检测按配置阈值判定 /
 重试禁用且放行后违规：仅收尾记一条日志、不留提醒 / 重试流不二次检测 /
-待发提醒一次性消费 / 待发提醒在重试中不双重出现。
+待发提醒一次性消费 / 待发提醒在重试中不双重出现 /
+非生成器流替身经真实包装在早退时被关闭 / 三个流式面的返回标注是异步生成器。
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
 from loguru import logger
@@ -38,8 +39,11 @@ from packages.harness.config.model_entry import ModelRole
 from packages.harness.core.dtos import PageResponse
 from packages.harness.core.time_utils import now_ms
 from packages.harness.database.engine import db_engine_holder
+from packages.harness.llm.client import LlmHttpClient
+from packages.harness.llm.gateway import LlmGateway
 from packages.harness.llm.limits import ContextBudgetModel, limits_for_request
 from packages.harness.llm.llm_models import (
+    ChatMessageModel,
     ChatMessageRole,
     ChatResponseModel,
     ChatStreamChunkModel,
@@ -102,7 +106,7 @@ class GateScriptedGateway:
         messages: Sequence[Any],
         params: Any = None,
         **kwargs: Any,
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """记录流式请求并按当前调用的分块脚本逐块产出（调用 / 关闭事件入 ``events``）。"""
         plan = self._plans[min(len(self.calls), len(self._plans) - 1)]
         record: dict[str, Any] = {
@@ -705,3 +709,81 @@ async def test_pending_reminder_is_not_duplicated_on_stream_retry() -> None:
     assert retry_messages[-1].content == nudge
     assert sum(1 for message in retry_messages if message.content == nudge) == 1
     assert state.pending_compliance_nudge is False
+
+
+class PlainIteratorStreamDouble:
+    """非生成器流替身——裸迭代器对象（``__anext__`` 逐块产出、``aclose`` 记关闭标记，无终结钩子）。"""
+
+    def __init__(self, plan: Sequence[str]) -> None:
+        """初始化分块脚本与拉取 / 关闭标记。
+
+        Args:
+            plan: 本流产出的分块列表（按序取用）。
+        """
+        self._plan: list[str] = list(plan)
+        self.pulled: int = 0
+        self.closed: bool = False
+
+    def stream_by_role(
+        self,
+        role: Any,
+        messages: Sequence[Any],
+        params: Any = None,
+        **kwargs: Any,
+    ) -> PlainIteratorStreamDouble:
+        """返回流替身本身（``def`` 返回裸迭代器——网关替身与流对象同一实例）。"""
+        return self
+
+    def __aiter__(self) -> PlainIteratorStreamDouble:
+        """返回自身（裸迭代器形态——非异步生成器）。"""
+        return self
+
+    async def __anext__(self) -> ChatStreamChunkModel:
+        """产出下一个分块并计数拉取（脚本耗尽即停止迭代）。"""
+        if self.pulled >= len(self._plan):
+            raise StopAsyncIteration
+        part = self._plan[self.pulled]
+        self.pulled += 1
+        return ChatStreamChunkModel(content=part)
+
+    async def aclose(self) -> None:
+        """记录关闭标记（裸迭代器没有终结钩子——只有包装的 ``finally`` 能到达）。"""
+        self.closed = True
+
+
+async def test_non_generator_stream_is_closed_by_the_wrapper_on_early_exit() -> None:
+    """非生成器流替身经真实包装在早退时被关闭：裸迭代器没有终结钩子，只有包装的 ``finally`` 能置关闭标记。"""
+    gateway = PlainIteratorStreamDouble(["今天", "也很想你。"])
+    service, state = await _make_service(gateway)
+    messages: list[ChatMessageModel] = [
+        ChatMessageModel(role=ChatMessageRole.USER, content="在吗")
+    ]
+
+    wrapper = service._stream_visible_text(
+        messages, persona_id=str(state.persona_id), intimacy_level=None
+    )
+    pieces: list[str] = []
+    async for piece in wrapper:
+        pieces.append(piece)
+        break
+    await wrapper.aclose()
+
+    assert gateway.closed is True
+    assert gateway.pulled == 1
+
+
+#: (b) 用例的三个流式面（键即 pytest 参数化 id 与报告名；值 = 定义类与方法名）。
+_GATE_STREAM_FACES: dict[str, tuple[type[Any], str]] = {
+    "LlmGateway.stream_by_role": (LlmGateway, "stream_by_role"),
+    "LlmGateway._stream_for_entry": (LlmGateway, "_stream_for_entry"),
+    "LlmHttpClient.stream": (LlmHttpClient, "stream"),
+}
+
+
+@pytest.mark.parametrize("face_id", _GATE_STREAM_FACES)
+async def test_stream_faces_are_annotated_as_async_generators(face_id: str) -> None:
+    """流式面标注为异步生成器：解析后的返回类型对象等于 ``AsyncGenerator[ChatStreamChunkModel, None]``（不比字符串形态）。"""
+    owner, method_name = _GATE_STREAM_FACES[face_id]
+    resolved = get_type_hints(getattr(owner, method_name))["return"]
+
+    assert resolved == AsyncGenerator[ChatStreamChunkModel, None]

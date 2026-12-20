@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
 import pytest
@@ -221,7 +221,7 @@ class _FakeGateway:
         purpose: str | None = None,
         request_id: str | None = None,
         **kwargs: Any,
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """记录请求并逐块产出固定回复。"""
         self.stream_calls.append({"role": role, "messages": list(messages), **kwargs})
         yield ChatStreamChunkModel(content=self._reply)

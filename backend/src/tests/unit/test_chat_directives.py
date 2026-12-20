@@ -8,7 +8,7 @@ ChatService 持久化会话读取现行指令并注入（注入服务未接线 /
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Any
 
 import pytest
@@ -61,7 +61,7 @@ class FakeGateway:
 
     async def stream_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         """流式假调用（单块产出——现有测试面同形态）。"""
         from packages.harness.llm.llm_models import ChatStreamChunkModel
 

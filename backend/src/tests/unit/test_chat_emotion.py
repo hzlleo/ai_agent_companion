@@ -9,7 +9,7 @@ meta 落库（thought / deltas / snapshot）与会话详情 DTO 读侧 / M 态�
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Any
 
 import pytest
@@ -73,7 +73,7 @@ class ScriptedGateway:
 
     async def stream_by_role(
         self, role: ModelRole | str, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """流式假调用（按块回放）。"""
         self.chat_calls.append({"role": role, "messages": list(messages), **kwargs})
         for part in self.stream_parts:
