@@ -1,6 +1,6 @@
 # 债项 T10：声纹不可解析容器回落声明值——任务书
 
-**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`、三轮修正 `990116d`、钉子 `6190a7a`、`6017dc3`）：四种容器的头探测、分派从魔数起、声明回落删除；矩阵三十六行第十六跑与第十七跑全部一致；三轮评审 PASS（它的两条 P3 放行前改掉），四轮与五轮评审的发现已改正，第六轮未开始。
+**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`、三轮修正 `990116d`、钉子 `6190a7a`、五轮措辞 `6017dc3`）：四种容器的头探测、分派从魔数起、声明回落删除；矩阵三十六行第十六至十九跑全部一致；三轮与六轮评审 PASS（三轮的两条 P3 与六轮的一条 P3 都在放行前改掉），四轮与五轮评审的发现已改正。
 
 **一片一句话。** 债项 T10（R5-2；债表行 `docs/LEDGER.md:5025`、缓解表行 `docs/LEDGER.md:5095`、审计记录 P2-9 `docs/LEDGER.md:2345`）：零依赖的声纹音频探测面对 MP3 / OGG / WebM / MP4 不解析、时长与采样率沿用上传方的声明值——声明值能过一个真实的短文件的门禁。修法：容器头探测（纯 `struct` 手写，与 WAV 路径同形），声明值不再到达门禁。
 
@@ -119,7 +119,7 @@
 
 ## 6. 状态
 
-**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`、三轮修正 `990116d`、钉子 `6190a7a`、`6017dc3`），矩阵三十六行第十六跑与第十七跑全部一致；三轮评审 PASS（它的两条 P3 放行前改掉），四轮与五轮评审的发现已改正，第六轮未开始。
+**状态。** Delivered on `6c0de35`（钉子 `23576a2`、一轮修正 `95a0173`、二轮修正 `47a6f4c`、钉子 `7cc4988`、`b077763`、三轮修正 `990116d`、钉子 `6190a7a`、五轮措辞 `6017dc3`），矩阵三十六行第十六至十九跑全部一致；三轮与六轮评审 PASS（三轮的两条 P3 与六轮的一条 P3 都在放行前改掉），四轮与五轮评审的发现已改正。
 
 **钉点与设计。** 调研一次写成：`.omo/handoff/t10/inquiry.md`（`wc -l` 212，`REPORT:` 在第 82 行，标记在第 2 与 81 行；导出 9 条消息，报告在末条 `message-8`）；它纠正了主 Agent 三处行号（开片插入分支行后台账各行下移一行）。设计由一次咨询写成：`.omo/handoff/t10/design.md`（`wc -l` 102，`DESIGN:` 在首行，自报 16 次；重数 24 个工具部件、4 条带工具的消息、共 5 条——`/tmp/opencode/t10-probe/recount-design.log`；导出里 `message-3` 是一条 527 行、只有推理块、没有报告的未完成消息——它第一次落笔撞了上限，`message-4` 以 `DESIGN:` 起，取末条 `message-4`，与留存件逐字节相同）。修前实测于 `1ef1148`（`/tmp/opencode/t10-probe/probe_pre.log`）。
 
@@ -200,4 +200,8 @@
 
 **真实文件的通过没做。** 这台机器没有任何编码器（`/tmp/opencode/t10-probe/encoders.log`）；装不装 ffmpeg 由用户定。构造器与分析器同源于设计咨询记忆的格式事实——所以主 Agent 的探针另写了一套构造器作交叉验证，四个解析器对两套构造器量出的值相同。
 
-**已核。**（`/tmp/opencode/t10-probe/`：`probe_pre.log`、`recount-design.log`、`refs_check.py`、`encoders.log`、`exploit_mp3.py` 与 `.log`、`gatesB/`、`gatesC/`、`gatesD/`、`run1/`–`run4/`、`impl1/`、`impl1-run2/`、`impl1-run3/`、`impl3/`、`design/`、`inquiry/`；行定义与装配器在 `.omo/handoff/t10/`。）
+**评审六轮——PASS（树 `b4660ea`；窄——只确认五轮的三条措辞修正、记录与最终树上的矩阵；P3 ×1、零 P1、零 P2；自报 7 次；19 个工具部件、6 条带工具的消息、共 7 条（`/tmp/opencode/t10-probe/recount-r6.log`）；结论不在末条的第一行——第 2 行到第 145 行是推理块，`VERDICT: PASS` 在第 146 行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/t10/oracle-round-6.md`（`wc -l` 192），与导出逐字节相同。它判五轮的三条修正成立：拒收的范围对四条路径逐一为真（容器 MIME 下的容器 → 嗅探接住后拒；WAV 头与裸 PCM → 原样抛出、服务层接住；容器字节配 WAV 系 MIME → 量成裸 PCM、不拒——§2.4 写明的残留）；§4.2 第 15 行对着 `row-15.log` 的五个 id；抄过来的清单八项全在；最终树上的矩阵 `run16` 至 `run19` 四份逐字节相同；五轮记录逐句成立。一条 P3：两段状态句把只改注释的 `6017dc3` 归在钉子里——*已改准*（「五轮措辞」）。它列为未核：执行器在脏树上的那次拒绝没有载体——主 Agent 如实记：被拒绝的那份日志被随后的成功重跑覆盖了，只留在会话的命令输出里；`run18` / `run19` 的锚点核对日志；`gatesM/` 的注释门 / docs-truth / doc-counts / todo / typecheck / 核对脚本日志；`_sniff_container` 的 `except` 没重读（取自它的文档串与 `row-15.log`）；`row-15.log` 的五个 id 读自 `FAILED` 行、不是回溯；`oracle-round-4.md` 只读第 136–153 行、本书第 181–203 行没读（阅读器截在 180 行）；没跑 pytest、门禁、矩阵执行器与 `verify-slice`。
+
+**通过轮。** 第六次派出，评审树 `b4660ea`；六轮里三轮与六轮 PASS、一轮 / 二轮 / 四轮 / 五轮 FAIL。代码缺陷在前三轮修完——四条 P1——两轮各两条非 `ValueError` 的异常逃出嗅探；后三轮只剩措辞与记录。
+
+**已核。**（`/tmp/opencode/t10-probe/`：`probe_pre.log`、`recount-design.log`、`refs_check.py`、`encoders.log`、`exploit_mp3.py`、`mp3_cost.py`、`mp4_cost.py` 与各自的日志、`gatesB/` 至 `gatesM/`、`run1/` 至 `run19/`、`recount-r1.log` 至 `recount-r6.log`、`reports-identical.log`、`impl1/`、`impl1-run2/`、`impl1-run3/`、`impl3/` 至 `impl9/`、`design/`、`inquiry/`、`oracle1/` 至 `oracle6/`；行定义与装配器在 `.omo/handoff/t10/`。）
