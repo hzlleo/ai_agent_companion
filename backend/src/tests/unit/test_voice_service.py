@@ -195,6 +195,7 @@ def _persona(profile: VoiceProfileModel | None = None) -> PersonaRecordDTO:
 
 
 class TestSynthesizeResolution:
+    """合成参数裁决：请求级显式值压过人格绑定、人格绑定压过全局缺省，开关未启先拒并点名旗标。"""
     async def test_settings_defaults_when_no_persona(self) -> None:
         """无人格绑定：settings 缺省 speaker / speed（无 instruct）。"""
         client = FakeTtsClient()
@@ -252,6 +253,7 @@ class TestSynthesizeResolution:
 
 
 class TestSynthesizeUsage:
+    """用量发射口径：成功合成恰好一条事件并绑齐人格与模型，失败不落行、观测面崩溃不伤主链路。"""
     async def test_success_row_emitted(self) -> None:
         """成功行：purpose=tts / model_entry / persona 绑定 / 真实时延。"""
         recorder = RecordingRecorder()
@@ -314,6 +316,7 @@ class TestSynthesizeUsage:
 
 
 class TestTranscribe:
+    """转写编排：语言缺省取配置、显式入参可覆盖，未启用即冲突，成功事件带齐分面归属。"""
     async def test_language_resolution_settings_default(self) -> None:
         """语言解析：缺省 settings.voice.asr.language。"""
         client = FakeAsrClient()
@@ -360,6 +363,7 @@ class TestTranscribe:
 
 
 class TestLazyClientBuild:
+    """客户端惰性取用：注入优先短路，未注入时公共池就绪则现取现建，池缺席报内部错误。"""
     async def test_pool_missing_maps_internal_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -444,6 +448,7 @@ class TestLazyClientBuild:
 
 
 class TestDefaultUsageWiring:
+    """默认接线落库：缺省记录器把语音事件写成真实用量行，令牌三栏恒零、时延与状态如实。"""
     async def test_wire_default_recorder_persists_usage_row(
         self, shared_db_engine: AsyncEngine
     ) -> None:

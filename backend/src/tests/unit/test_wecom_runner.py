@@ -285,6 +285,7 @@ def _real_client(connector: FakeWeComConnector) -> WeComLongConnectionClient:
 
 
 class TestInbound:
+    """入站链路：回调折成路由回合并按消息号去重，事件与未知形态不投递，队列溢出丢弃计数且不误锁后续重投。"""
     async def test_single_chat_message_routed(self) -> None:
         """单聊文本 → 路由器收到 single: 会话键的入站消息。"""
         router = FakeRouter()
@@ -468,6 +469,7 @@ class TestInbound:
 
 
 class TestReplyContext:
+    """回复上下文登记：回调号与会话挂钩并具时限，过窗即隐——降级走主动推送。"""
     async def test_context_registered_and_exposed(self) -> None:
         """消息回调登记回复上下文（req_id + 到达时刻）。"""
         client = FakeWeComClient()
@@ -502,6 +504,7 @@ class TestReplyContext:
 
 
 class TestOutboundText:
+    """文本出站择路：新鲜上下文走回复命令，缺席或过期改主动推送，超帽文本分首续两段投递。"""
     async def test_reply_uses_fresh_context(self) -> None:
         """新鲜上下文 → 首段走回复命令（透传回调 req_id）。"""
         client = FakeWeComClient()
@@ -585,6 +588,7 @@ class TestOutboundText:
 
 
 class TestOutboundAttachments:
+    """附件出站链：三种来源取字节后上传推送，重定向逐跳复审守卫，任何一环失败都逐附件承载不拖累文本。"""
     async def test_base64_image_uploaded_and_pushed(self) -> None:
         """base64 图片 → 上传（image 类型）+ 附件推送（image 消息）。"""
         client = FakeWeComClient()
@@ -908,6 +912,7 @@ class TestOutboundAttachments:
 
 
 class TestLifecycle:
+    """停机编排：先停接单、在途回复收尾后客户端才停，越限即取消，强制取消把协程全部收干净不留残任务。"""
     async def test_stop_keeps_the_client_until_inflight_replies_finish(self) -> None:
         """停机三步：接单即停、在途回复做完（连接与收帧循环仍在服务）、客户端随后才停机。"""
         connector = FakeWeComConnector()
@@ -1142,6 +1147,7 @@ class TestLifecycle:
 
 
 class TestDedupWindow:
+    """去重窗口容量：超容按先进先出淘汰，被淘汰的旧消息号重新放行。"""
     async def test_window_eviction_allows_old_msgid_again(self) -> None:
         """窗口超容按 FIFO 淘汰（淘汰后的旧 msgid 可以再次通过）。"""
         router = FakeRouter()
@@ -1165,6 +1171,7 @@ class TestDedupWindow:
 
 
 class TestObservationSurface:
+    """观测面与事件边界：底层客户端可被检视，断开事件帧只归状态机消费不产回合。"""
     async def test_client_property_exposes_connection_client(self) -> None:
         """client 属性暴露底层长连接客户端（装配观测面）。"""
         client = FakeWeComClient()
@@ -1199,6 +1206,7 @@ class TestObservationSurface:
 
 
 class TestAttachmentFailureSurfaces:
+    """附件故障面：上传、下载、读盘与越帽的失败统统折进逐附件结果，异常不上抛、文本投递不受累。"""
     async def test_unexpected_upload_error_reported_per_attachment(self) -> None:
         """非业务异常（传输中断等）同样逐附件承载，不上抛。"""
 
@@ -1386,6 +1394,7 @@ class TestPeriodicObservation:
 
 
 class TestConfiguredCommonCaps:
+    """构造帽逐项落位：队列、工作线程、去重容量与观测间隔各就各位，附件字节帽与重定向上限经下载面实证。"""
     async def test_the_wecom_runner_carries_the_configured_common_caps(self) -> None:
         """构造参数逐项落位；附件字节帽经 url 下载面真实生效（恰帽过、超帽拒）。"""
         cap = 4096

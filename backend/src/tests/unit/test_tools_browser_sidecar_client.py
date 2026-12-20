@@ -73,6 +73,7 @@ def _wire_response(payload: InvokeResponseModel) -> httpx.Response:
 
 
 class TestConstruction:
+    """构造与 token 解析：token_env 指向的变量间接生效，缺失或纯空白判缺失、invoke 短路零请求。"""
     async def test_token_env_indirection(self) -> None:
         """token 环境变量间接：token_env 指向的变量本值生效。"""
         client = _client(lambda request: _wire_response(InvokeResponseModel()))
@@ -107,6 +108,7 @@ class TestConstruction:
 
 
 class TestInvokeWireShape:
+    """调用请求线形态：Bearer 鉴权头与 JSON 体精确到字节，base_url 尾斜杠不产生双斜杠。"""
     async def test_auth_header_and_body_shape(self) -> None:
         """请求形状：Authorization Bearer 头 + JSON 请求体 wire 形态。"""
         captured: dict[str, Any] = {}
@@ -140,6 +142,7 @@ class TestInvokeWireShape:
 
 
 class TestInvokeMapping:
+    """调用映射：wire 成败终态连同传输异常、坏报文一律归一为 ToolResultModel 且恒不抛，错型载荷日志截断到共享上限。"""
     async def test_wire_success_maps_to_tool_result(self) -> None:
         """wire ok=True → ToolResultModel ok=True + result 透传 + sidecar 时延。"""
         client = _client(
@@ -223,6 +226,7 @@ class TestInvokeMapping:
 
 
 class TestHealthProbe:
+    """健康探测：GET /health 不带鉴权头，200 且 status 为 ok 方判活，其余一律 False 且不抛。"""
     async def test_probe_success(self) -> None:
         """探测成功：200 + status=ok → True。"""
         client = _client(lambda request: httpx.Response(200, json={"status": "ok"}))
@@ -272,6 +276,7 @@ class TestHealthProbe:
 
 
 class TestFactory:
+    """工厂装配：build_browser_sidecar_client 接受真实 settings 构造客户端，配置逐项透传。"""
     async def test_build_client_from_settings_face(self) -> None:
         """build_browser_sidecar_client：真实 ToolsBrowserSidecarSettings（face
         协议满足）+ 配置透传。"""
