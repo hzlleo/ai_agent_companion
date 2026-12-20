@@ -261,6 +261,7 @@ def _webm_bytes(
     duration_body_width: int | None = None,
     duration_inf: bool = False,
     sampling_frequency_inf: bool = False,
+    sampling_frequency_value: float | None = None,
     timestamp_scale_ns: int = 500_000,
     corrupt: bool = False,
     long_cluster: bool = False,
@@ -285,6 +286,8 @@ def _webm_bytes(
         duration_inf: True = Duration 元素体写 float64 +inf（非有限值形态）。
         sampling_frequency_inf: True = SamplingFrequency 元素体写 float64 +inf
             （非有限值形态）。
+        sampling_frequency_value: SamplingFrequency 元素体直写的 float64 值
+            （None = 按 44100.0 写；1e300 等非平常值形态）。
         corrupt: True = DocType 换成 mkvx——非法形态。
         long_cluster: True = 单一 Cluster 塞入超过健全上界的极小 SimpleBlock
             （长簇形态——有 Duration 时探测不得下走 Cluster）。
@@ -330,6 +333,8 @@ def _webm_bytes(
         audio_body = b""
     elif sampling_frequency_inf:
         audio_body = _ebml_element(0xB5, struct.pack(">d", float("inf")))
+    elif sampling_frequency_value is not None:
+        audio_body = _ebml_element(0xB5, struct.pack(">d", sampling_frequency_value))
     else:
         audio_body = _ebml_element(0xB5, struct.pack(">d", 44_100.0))
     audio = _ebml_element(

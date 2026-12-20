@@ -363,6 +363,11 @@ class VoiceprintAudioProbeSource(StrEnum):
     CONTAINER_ESTIMATE = "container_estimate"
 
 
+#: 落库列（``Integer``，32 位有符号）能存的最大值；超出即拒（校验错误是
+#: ``ValueError`` 的子类，嗅探接住后按 payload_invalid 拒收）。
+PROBE_COLUMN_MAX: int = 2_147_483_647
+
+
 class VoiceprintAudioProbeModel(BaseModel):
     """音频实测元数据（时长 / 采样率 / 声道——注册与校验的门槛依据）。
 
@@ -374,14 +379,14 @@ class VoiceprintAudioProbeModel(BaseModel):
     为负），采样率仍精确。
 
     Attributes:
-        duration_ms: 实测时长毫秒。
-        sample_rate_hz: 实测采样率赫兹。
+        duration_ms: 实测时长毫秒；上限为落库列的容量。
+        sample_rate_hz: 实测采样率赫兹；上限为落库列的容量。
         channels: 实测声道数（raw_pcm 固定 1；容器取头内声道）。
         source: 元数据来源（见值域说明）。
     """
 
-    duration_ms: int = Field(ge=0, description="实测时长（毫秒）")
-    sample_rate_hz: int = Field(ge=0, description="实测采样率（赫兹）")
+    duration_ms: int = Field(ge=0, le=PROBE_COLUMN_MAX, description="实测时长（毫秒）")
+    sample_rate_hz: int = Field(ge=0, le=PROBE_COLUMN_MAX, description="实测采样率（赫兹）")
     channels: int = Field(ge=1, description="实测声道数")
     source: VoiceprintAudioProbeSource = Field(description="元数据来源")
 

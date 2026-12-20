@@ -317,6 +317,8 @@ async def test_probe_fragmented_mp4_rejected() -> None:
         (_webm_bytes(cut=3), "audio/webm"),
         (_webm_bytes(info_last=True, cut=3, segment_size_unknown=True), "audio/webm"),
         (_webm_bytes(segment_size_short=20), "audio/webm"),
+        (_webm_bytes(timestamp_scale_body=b"\xff" * 8, duration_value=1.0), "audio/webm"),
+        (_webm_bytes(sampling_frequency_value=1e300), "audio/webm"),
         (_webm_bytes(omit_doctype=True), "audio/webm"),
     ],
     ids=[
@@ -336,6 +338,8 @@ async def test_probe_fragmented_mp4_rejected() -> None:
         "webm-cut-in-tracks",
         "webm-cut-in-duration-unknown-segment",
         "webm-info-overflows-segment",
+        "webm-duration-huge",
+        "webm-rate-huge",
         "webm-no-doctype",
     ],
 )

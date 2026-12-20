@@ -586,7 +586,7 @@ def _probe_iso_bmff_header(audio: bytes) -> VoiceprintAudioProbeModel:
         实测元数据（时长 × 1000 // timescale 向下取整）。
 
     Raises:
-        ValueError: 缺 moov / mdhd / mp4a；分片流；box 走读越界。
+        ValueError: 缺 moov / mdhd / mp4a；分片流；box 走读越界；元素总数超过健全上界。
     """
     if len(audio) < 8 or audio[4:8] != b"ftyp":
         raise ValueError("MP4 头非法：缺 ftyp")
@@ -840,7 +840,7 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
             Duration × TimestampScale 乘积超出可表示范围；Segment / 元素体
             超出实际字节（截断）；Segment 缺 Info / Tracks；Cluster 先于
             Info / Tracks；无音频轨；既无 Duration 也无 Cluster；元素走读
-            越界。
+            越界；元素总数超过健全上界。
     """
     if len(audio) < 4 or audio[:4] != b"\x1a\x45\xdf\xa3":
         raise ValueError("WebM 头非法：缺 EBML 魔数")
