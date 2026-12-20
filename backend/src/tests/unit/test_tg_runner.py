@@ -414,13 +414,13 @@ class TestOffsetHandling:
 class TestUpdateProcessing:
     async def test_duplicate_update_routed_once(self, tmp_path: Path) -> None:
         """去重：同 update_id 重投（服务端未确认形态）只路由一次。"""
-        client = FakeTgClient(batches=[[_update(5)], [_update(5), _update(6)]])
+        client = FakeTgClient(batches=[[_update(5)], [_update(5), _update(6, text="第二条")]])
         router = FakeRouter()
         runner = _runner(client, router, state_dir=tmp_path)
         task = asyncio.create_task(runner.run())
         try:
             await asyncio.wait_for(router.second_handled.wait(), timeout=5.0)
-            assert [message.text for message in router.handled] == ["你好", "你好"]
+            assert [message.text for message in router.handled] == ["你好", "第二条"]
             assert runner.offset == 7
         finally:
             runner.request_stop()
