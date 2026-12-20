@@ -7,7 +7,7 @@
     POST /api/v1/channels/sms-forwarder
         ↓ token 校验（app/api/channels_sms_forwarder）
     SmsForwarderWebhookRunner.submit(payload)   ← 本模块（同步、恒不抛）
-        ① parse_sms_forwarder_payload（不可路由事件不登记去重）
+        ① parse_sms_forwarder_payload（不可路由事件——含字段带孤立代理项的载荷——不登记去重）
         ② 去重窗（msgid 常驻 FIFO；无 msgid 按内容 + 时间窗）
         ③ 入站队列（有界）put_nowait
             └─ 队列满 → 丢弃并计数（ERROR 日志含 msgid / 队列深度；

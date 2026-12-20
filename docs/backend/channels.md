@@ -1448,7 +1448,7 @@ app/api/channels_sms_forwarder（鉴权 → 体校验 → 入队 → 立即 200�
       SMS_FORWARDER_MAX_BODY_BYTES → 400，默认 65536 = 64 KiB）；
     ↓         非法 JSON / 非对象 → 400
 SmsForwarderWebhookRunner.submit（sms_forwarder/sms_runner.py——同步、恒不抛）
-    ① parse_sms_forwarder_payload（不可路由事件不登记去重）
+    ① parse_sms_forwarder_payload（不可路由事件——含字段带孤立代理项的载荷——不登记去重）
     ② kind 过滤（短信默认接收；notification 由 SMS_FORWARDER_NOTIFICATIONS_ENABLED 决定）
     ③ 去重登记（msgid 常驻 FIFO；无 msgid 按发送者 + 正文内容 + 时间窗）
     ④ 有界入站队列 put_nowait
@@ -1565,8 +1565,9 @@ SmsForwarderAdapter.send_message（仅入站边界——空投递结果，不发
 ### webhook 确认与鉴权（铁律）
 
 **端点只做鉴权 / 体校验 / 入队，随后恒 200 确认**——LLM 回合耗时由后台
-worker 承担。解析 / 去重 / 路由面恒不抛异常；接受 / 忽略类事件（通知关闭 /
-空正文 / 未知 kind）/ 隔离失败均返回 `200 {"status": "ok"}`（手机端对非 200
+worker 承担。解析 / 去重 / 路由面恒不抛异常；接受 / 忽略类事件（载荷非法——
+含孤立代理项 / 通知关闭 / 空正文 / 未知 kind）/ 隔离失败均返回
+`200 {"status": "ok"}`（手机端对非 200
 会重投）。仅请求形态错误走 4xx：
 
 | 失败类别 | 错误码 | HTTP | 说明 |
@@ -2043,6 +2044,9 @@ settings = build_isolated_settings(
 | `tests/wecom_fakes.py` | 共享 fake 基建：wire 级连接替身（自动应答 / 错误注入 / 断连注入）/ 连接工厂（失败窗口）/ 逐次放行伪休眠 / fake 客户端 / fake 路由器 |
 | `tests/douyin_fakes.py` | 共享 fake 基建：浏览器调用面（navigate 成败 / evaluate 脚本化队列）/ fake 路由器（逐消息异常注入）/ 记录式休眠闸门 |
 | `tests/unit/test_phone_numbers.py` | 发送者归一矩阵（SMS 中国码前缀口径 + WhatsApp 保国家码口径 / 分隔符 / 联系名小写 / 空值）/ 包名形态判定矩阵 / 通知发送者归一矩阵（包名取原串、其余电话归一）/ 两侧属主清单解析（逗号分隔 / 空项跳过） |
+| `tests/unit/test_sms_forwarder_models.py` | 载荷解析矩阵（字段别名 / kind 过滤 / 通知开关门 / 正文优先级 / 空正文丢弃 / 时间戳回落 / 发送者归一与属主命中 / msgid 与内容去重键）/ 通知发送者家族（包名按点位置各归各会话、保留大小写、号码与联系名走电话归一、含点的短信联系名、两 App 无 msgid 不互去、包名永不是属主、缺 kind 的包名发送者每进程告警一次）/ 去重窗口 TTL 与 FIFO / 直调路径内容窗取自配置 / 直调路径去重与异常隔离 / 孤立代理项载荷逐字符串字段隔离确认（返回 None——不登记去重，干净孪生照常路由） |
+| `tests/unit/test_channels_sms_forwarder_api.py` | ASGITransport：恒 200 确认形状 / 属主命中 / 自定义头与查询参数令牌 / 通知开关 / 畸形字段容错确认 / 鉴权矩阵（401 / 403 / 关闭、被拒不消耗去重）/ 体校验 400（非对象 / 超深嵌套）/ 公开入站体有界（64 KiB）/ 体帽取自配置（声明越界零读取）/ 直调路径内容窗 / 路由器未装配照常确认 / 满队丢弃仍 200 / runner 入队立即确认 / 孤立代理项载荷两条路（直调 + runner）恒 200 隔离确认（不路由不入队——干净孪生照常） |
+| `tests/unit/test_sms_forwarder_runner.py` | 有界队列背压 / 满队丢弃计数与腾位重投 / msgid 与内容窗口去重 / 不可路由事件不登记 / 通知跨 App 投递 / 属主路由 / 生命周期收尾 / 周期观测 / 通用容量落位 / 配置的内容窗口 / 孤立代理项载荷 submit 拒收不入队（干净孪生照常入队） |
 | `tests/unit/test_whatsapp_models.py` | 载荷模型化与归一：文本 / 媒体 caption 与占位 / 位置与按钮与交互回退 / 状态回执计数 / 缺字段丢弃 / 秒级与非法与非有限时间戳 / 含国家码 wa_id 的会话键与属主命中 / 非中国号码不变 / 多 entry 展平 / 服务窗边界 / wamid 去重 FIFO / 直调路径去重与异常隔离 |
 | `tests/unit/test_whatsapp_runner.py` | 有界队列过载丢弃（不登记去重）/ wamid 重复推送吸收 / 状态计数 / 多消息推送 / 服务窗入站登记 / 属主落档 / 停机零残留 / worker 隔离 / 周期观测 / 批内满队逐条计数与告警 |
 | `tests/unit/test_channels_whatsapp_api.py` | GET hub 握手矩阵（mode / token / challenge / 恒时比较 / 空 token 关闭）；POST 签名矩阵（合法 / 篡改 / 缺失 / 错密钥 / 空密钥关闭 / 被拒不消耗去重）；非 JSON / 非法 JSON / 非对象 / 超限（声明与实读）/ Content-Length 缺失；chunked 逐块上限（超限即停 / 声明超限不读流）；恒 200 ack / runner 立即确认 / 未装配确认丢弃 / 直调路径国家码属主命中 |

@@ -254,6 +254,82 @@ class TestHappyPath:
         assert response.json() == {"status": "ok"}
         assert fake_router.handled == []
 
+    @pytest.mark.parametrize(
+        ("path_kind", "refused_kwargs", "twin_kwargs"),
+        [
+            ("direct", {"content": "a\ud800b", "msgid": ""}, {"content": "ab", "msgid": ""}),
+            (
+                "direct",
+                {"content": "a\ud800b", "msgid": "t45-ep-body"},
+                {"content": "ab", "msgid": "t45-ep-body"},
+            ),
+            ("direct", {"sender": "a\ud800b", "msgid": ""}, {"sender": "ab", "msgid": ""}),
+            (
+                "direct",
+                {"sender": "a\ud800b", "msgid": "t45-ep-sender"},
+                {"sender": "ab", "msgid": "t45-ep-sender"},
+            ),
+            ("runner", {"content": "a\ud800b", "msgid": ""}, {"content": "ab", "msgid": ""}),
+            (
+                "runner",
+                {"content": "a\ud800b", "msgid": "t45-ep-body"},
+                {"content": "ab", "msgid": "t45-ep-body"},
+            ),
+            ("runner", {"sender": "a\ud800b", "msgid": ""}, {"sender": "ab", "msgid": ""}),
+            (
+                "runner",
+                {"sender": "a\ud800b", "msgid": "t45-ep-sender"},
+                {"sender": "ab", "msgid": "t45-ep-sender"},
+            ),
+        ],
+    )
+    async def test_surrogate_payload_isolated_ack_then_clean_twin(
+        self, path_kind: str, refused_kwargs: dict[str, Any], twin_kwargs: dict[str, Any]
+    ) -> None:
+        """带孤立代理项的载荷恒 200 隔离确认（不路由不入队）——干净孪生照常。"""
+        if path_kind == "direct":
+            fake_router = FakeChannelRouter()
+            app = _app(_settings(), router=fake_router)
+        else:
+            runner_router = FakeChannelRouter()
+            runner = SmsForwarderWebhookRunner(
+                router=runner_router,
+                notifications_enabled=False,
+                owner_numbers=frozenset(),
+                content_dedup_window_ms=120_000,
+                dedup_capacity=8,
+                inbound_queue_size=1,
+                worker_count=1,
+                stats_interval_ms=1_000,
+            )
+            app = _app(_settings(), runner=runner)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/api/v1/channels/sms-forwarder",
+                content=json.dumps(_payload(**refused_kwargs)).encode("ascii"),
+                headers={"content-type": "application/json", **_auth_headers()},
+            )
+            assert response.status_code == 200
+            assert response.json() == {"status": "ok"}
+            if path_kind == "direct":
+                assert fake_router.handled == []
+            else:
+                assert runner_router.handled == []
+                assert runner.pending_inbound == 0
+            twin_response = await client.post(
+                "/api/v1/channels/sms-forwarder",
+                content=json.dumps(_payload(**twin_kwargs)).encode("ascii"),
+                headers={"content-type": "application/json", **_auth_headers()},
+            )
+        assert twin_response.status_code == 200
+        assert twin_response.json() == {"status": "ok"}
+        if path_kind == "direct":
+            assert len(fake_router.handled) == 1
+        else:
+            assert runner.pending_inbound == 1
+            assert runner_router.handled == []
+
 
 class TestAuthMatrix:
     """转发端点鉴权：缺失 401、错值 403 且不触去重，空令牌关闸放行。"""

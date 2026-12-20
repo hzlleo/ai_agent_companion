@@ -24,6 +24,7 @@ from packages.harness.channels.channel_models import (
 from packages.harness.channels.sms_forwarder.sms_models import (
     SmsForwarderDedupWindow,
     SmsForwarderKind,
+    SmsForwarderPayloadModel,
     build_sms_forwarder_dedup_key,
     normalize_sms_forwarder_kind,
     normalize_sms_sender,
@@ -702,6 +703,82 @@ async def test_direct_path_router_exception_isolated() -> None:
         _payload(msgid="err-1"),
         router,
         notifications_enabled=False,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+    )
+    assert len(router.received) == 1
+
+
+_STR_FIELD_NAMES: list[str] = [
+    name
+    for name, field in SmsForwarderPayloadModel.model_fields.items()
+    if field.annotation is str
+]
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {"content": "a\ud800b"},
+        {"content": "a\ud800b", "msgid": "t45-body-id"},
+        {"from": "a\ud800b"},
+        {"from": "a\ud800b", "msgid": "t45-sender-id"},
+    ],
+)
+async def test_parse_payload_with_lone_surrogate_returns_none(shape: dict[str, Any]) -> None:
+    """正文 / 发送者带孤立代理项（有无 msgid）的载荷按不可路由返回 None。"""
+    parsed = parse_sms_forwarder_payload(
+        _payload(**shape),
+        notifications_enabled=False,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+    )
+    assert parsed is None
+
+
+@pytest.mark.parametrize("field_name", _STR_FIELD_NAMES)
+async def test_parse_payload_surrogate_in_any_str_field_returns_none(field_name: str) -> None:
+    """载荷模型任一字符串字段带孤立代理项（其余字段合法）→ None。"""
+    payload_key = "from" if field_name == "from_value" else field_name
+    parsed = parse_sms_forwarder_payload(
+        _payload(**{payload_key: "a\ud800b"}),
+        notifications_enabled=False,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+    )
+    assert parsed is None
+
+
+@pytest.mark.parametrize(
+    "refused_shape",
+    [
+        {"content": "a\ud800b"},
+        {"content": "a\ud800b", "msgid": "t45-twin-body"},
+        {"from": "a\ud800b"},
+        {"from": "a\ud800b", "msgid": "t45-twin-sender"},
+    ],
+)
+async def test_direct_path_surrogate_refusal_does_not_consume_dedup(
+    refused_shape: dict[str, Any],
+) -> None:
+    """带孤立代理项的载荷被拒后不登记去重——干净孪生照常路由一条。"""
+    router = RecordingRouter()
+    await process_sms_forwarder_payload(
+        _payload(**refused_shape),
+        router,
+        notifications_enabled=False,
+        owner_numbers=frozenset(),
+        content_dedup_window_ms=_WINDOW_MS,
+    )
+    assert router.received == []
+    twin = {
+        key: value.replace("\ud800", "") if isinstance(value, str) else value
+        for key, value in _payload(**refused_shape).items()
+    }
+    await process_sms_forwarder_payload(
+        twin,
+        router,
+        notifications_enabled=True,
         owner_numbers=frozenset(),
         content_dedup_window_ms=_WINDOW_MS,
     )
