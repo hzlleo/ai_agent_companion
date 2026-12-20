@@ -1,6 +1,6 @@
 # 切片 R5-1b：实时语音两个既有缺陷（T36 + T35）——任务书
 
-**状态。** Delivered on `4c0f965`——T36 在 `2df5eda`、T35 在 `4c0f965`，六条新用例，矩阵九行第二跑全部一致；一轮评审未开始。修前实测于 `3ecd3a8`（`/tmp/opencode/r51b-probe/probe_pre.log`），钉点由一次调研取齐（`.omo/handoff/r51b/inquiry.md`，报告从第 59 行起），设计由一次架构咨询定下（`.omo/handoff/r51b/design.md`，报告在其第一行起、共 48 行；首条撞了长度上限，续接后写出——§6），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `4c0f965`——T36 在 `2df5eda`、T35 在 `4c0f965`，六条新用例，矩阵九行第二跑全部一致；一轮评审 FAIL 的四条已改正，第二轮未开始。修前实测于 `3ecd3a8`（`/tmp/opencode/r51b-probe/probe_pre.log`），钉点由一次调研取齐（`.omo/handoff/r51b/inquiry.md`，报告从第 59 行起），设计由一次架构咨询定下（`.omo/handoff/r51b/design.md`，报告在其第一行起、共 48 行；首条撞了长度上限，续接后写出——§6），本书引用的每一行在入册前由核对脚本对树核过。
 
 **一片一句话。** 用户拍板（`docs/LEDGER.md:282`）：实时语音的两个既有缺陷都纳入、合成一个小片、T36 在前——债表行 `docs/LEDGER.md:4996`（T36，打断之后排队话语停滞）与 `docs/LEDGER.md:4995`（T35，前一段的流式识别握手仍在途时下一段起说）。两个缺陷基线 `ee1295f` 即存在，由 R5-1a 语音单元的 Oracle 深审发现（`docs/plans/r5-1a-voice.md:20`）。
 
@@ -24,7 +24,7 @@
 
 **2.1 T36——放行点按来由分。** 手动打断：在 `_trigger_barge_in` 的最末（相位推进 `realtime_session.py:1718` 与日志 `:1719-1728` 之后）调一次 `_try_start_next_turn()`，带一道守卫——没有任何在途转写携带比队首更新的纪元（`_transcribing` 里的纪元都不大于队首的）。VAD 打断：`_trigger_barge_in` 里什么都不加；在 `SEGMENT_DISCARDED` 分支的末尾无条件调一次 `_try_start_next_turn()`（它自带槽位 / 关闭 / 空队列的守卫，`:1307-1312`）。理由：打断时立刻放行会破坏 §1.4 的契约——VAD 打断发生在新语音的转写存在之前（`:714`），第二句会抢在第三句前面；VAD 打断的语音只有三种结局，每种都有触发点：出了转写（`:1296`，新纪元排在前面）、转写失败或为空（`:1284`）、被丢弃（新增的那一次）。更新纪元的守卫堵一个洞：第一句在途、用户说第三句（VAD 打断、纪元已加一）、第三句已切且转写在途，此时再按手动打断——没有在途轮次但相位在思考，不设守卫就会先答第二句。相位不必是聆听：正常路径本来就从思考相位开轮（相位表 `docs/backend/realtime-voice.md:184-187`），要紧的是下行顺序——放行在 `state(listening)` 之后。纪元：话语在起说时定格（`realtime_session.py:717`），只有取消轮次的打断才加一（`:1698-1700`），排序键不变（`:1293`）。
 
-**2.2 T36——排空循环不再等空闲槽位。** `_drain_before_close` 的 `realtime_session.py:1798-1799` 改成：槽位空闲时——队列为空就返回；否则先 `_try_start_next_turn()`；仍空闲（队首被重排等待压着，`:1323-1328`）就 `_wait_drain_progress(list(self._transcribe_tasks))` 再 `continue`。空闲等待（`:1800-1808`）只在槽位忙时才走到——那时事件已被 `_begin_turn` 清掉（`:1393`），只在轮次收尾（`:1675`）或取消（`:1767`）时重新置位。不加新原语、不清事件、不改 `_wait_drain_progress`。坦白的限度：§2.1 落地之后，排空循环见到的每个空闲槽位加非空队列都已先被放行，这道守卫是兜底。可观测的只有公共结局（`closed` 的原因、排队话语是否生成、`SteppedSleeper` 从未被触发）——探针里的等待次数（49 → 0）作切片证据，不作断言。
+**2.2 T36——排空循环不再等空闲槽位。** `_drain_before_close` 的 `realtime_session.py:1798-1799` 改成：槽位空闲时——队列为空就返回；否则先 `_try_start_next_turn()`；仍空闲（队首被重排等待压着，`:1323-1328`）就 `_wait_drain_progress(list(self._transcribe_tasks))` 再 `continue`。空闲等待（`:1800-1808`）只在槽位忙时才走到——那时事件已被 `_begin_turn` 清掉（`:1393`），只在轮次收尾（`:1675`）或取消（`:1767`）时重新置位。不加新原语、不清事件、不改 `_wait_drain_progress`。坦白的限度：§2.1 落地之后，排空循环见到的每个空闲槽位加非空队列都已先被放行，这道守卫是兜底。可观测的只有公共结局（`closed` 的原因、排队话语是否生成、`SteppedSleeper` 从未被触发）——探针里的等待次数（修前 49、修后 1——剩下那一次是忙槽位上的正当等待）作切片证据，不作断言。
 
 **2.3 T35——两个握手可同时在途，缓冲按身份归属。** `_stream_asr_pending` 仍是一个普通列表，指最新一次握手的缓冲；新增一个字段记在途握手属于哪个语段。早退改成：有活连接就返回；在途握手属于当前语段也返回（同一段重复起说不重新播种、不丢自己的窗口帧）；**属于已切走的语段的在途握手被顶替**——新段播种自己的前导帧、起自己的握手。取缓冲与清缓冲（`realtime_session.py:1004-1005`）和预算拒绝分支（`:994`）都只在 `self._stream_asr_pending is buffer` 时动手——先完成的握手拿不走别人的缓冲；残留握手完成时句柄照旧被取消、零帧（`:1006-1008` 已有）。帧的账：前导帧按次播种（`:969`），之后的每一帧经 `_feed_stream_asr`（`:1027-1035`）只去最新一次握手的缓冲或连接；残留的那次完成时什么也拿不到。不选先取消残留握手再起新的、也不选切断即取消：`_spawn` 在 `:970` 丢弃了握手任务的引用、握手体没有取消路径——取消落在回放循环（`:1013`）或 `_cancel_handle`（`:1190-1191` 只接 `Exception`）会泄漏句柄，正是 `_finish_stream_segment` 需要取消安全版（`:1106-1108`）的原因。**前提已核**：`VoiceService.open_asr_stream`（`backend/src/packages/harness/voice/voice_service.py:339` 起）是预算闸（`:387-397`）加 `client.open`（`:399-403`），`Qwen3AsrStreamClient.open`（`backend/src/packages/harness/voice/asr_stream_client.py:253` 起）每次各开一条传输连接（`:280`）——代码里没有单客户端的流数上限；供应商侧是否拒绝第二条连接未知，记在 §2.8。既有用例不动：回放各恰一次（`test_realtime_session_streaming.py:395`）、只喂一次（`:426`）、前导帧上限（`:456`）、帧上限（`:493`）读的都是那个普通列表。
 
@@ -43,7 +43,7 @@ T35，落在 `test_realtime_session_streaming.py`：
 
 两条 T35 用例需要逐次握手的闸：`asr_stream_open_gate` 是每次握手共用的一个事件——给假件加 `asr_stream_open_gates`（按调用序的列表，用尽后退回共用的那个）。既有用例一条都不改期望。
 
-**2.6 提交的顺序与形。** 两个代码提交、一个 PR，T36 在前，各带自己的用例与文档。提交一（T36）：`realtime_session.py`、`test_realtime_session.py`、模块文档串的开轮与优雅关闭两句、`docs/backend/realtime-voice.md:62`、`:135`、`:222-223`、台账 T36 行。提交二（T35）：`realtime_session.py`、`test_realtime_session_streaming.py`、`realtime_fakes.py`、模块文档串的失败清单与握手文档串、`docs/backend/realtime-voice.md:11`、`:17`、`:234-235`、指标说明、`docs/plans/r5-1a-voice.md:4` 那句收窄、台账 T35 行与边界了结。分两个提交：各关各的债表行，回退 T35 不会重开 T36 的用例。咨询的全仓扫描没有跑成（它的 include 写错了）——实现者重跑，书里记每一处命中。
+**2.6 提交的顺序与形。** 两个代码提交、一个 PR，T36 在前，各带自己的用例与文档（断言基线随各自的用例并入）。提交一（T36）：`realtime_session.py`、`test_realtime_session.py`、模块文档串的开轮与优雅关闭两句、`docs/backend/realtime-voice.md:62`、`:135`、`:222-223`。提交二（T35）：`realtime_session.py`、`test_realtime_session_streaming.py`、`realtime_fakes.py`、模块文档串的失败清单与握手文档串、`docs/backend/realtime-voice.md:11`、`:17`、`:234-235`、指标说明、`docs/plans/r5-1a-voice.md:4` 那句收窄。台账的两行（T36 / T35）与边界了结不在这两个提交里——它们随切片记录在收尾时改（与此前各片一致）。分两个提交：各关各的债表行，回退 T35 不会重开 T36 的用例。咨询的全仓扫描没有跑成（它的 include 写错了）——实现者重跑，书里记每一处命中。
 
 **2.7 咨询点出的风险。** 最可能的一处：手动打断之后紧接着说话——第二句现在在按键那一刻就开轮，下一次起说把它当作 VAD 打断取消，第二句像任何被打断的轮次一样消失（`realtime_session.py:1339` 弹出后不再入队）；这符合既有的规则：被打断的轮次不重生成，但用户看得见——写进打断一节的文档。VAD 打断之后的长静默：用户在新句子说完、转写出来之前听不到旧回复——那正是 `test_realtime_session.py:1293` 的既有契约，窗口有界；被丢弃则立刻放行。重排等待：新调用点进的是同一个 `_try_start_next_turn`，被压住的队首保留原期限、重排等待照样续上，没有新的时序。相位在思考时的路径：起说分支（`realtime_session.py:703`）先触发打断（`:714`），打断里的取消（`:1707`）清掉了连接与缓冲，`:718-724` 什么也找不到、`:726` 起新握手——所以今天 T35 只从聆听相位发生（切断 `realtime_session.py:773` 不动在途的握手）；修在 `:966-967` 的公共路径上，两条路径都盖住。
 
@@ -53,7 +53,7 @@ T35，落在 `test_realtime_session_streaming.py`：
 
 **源码**：`backend/src/packages/harness/voice/realtime_session.py`（两次提交各改各的段）、`backend/src/packages/harness/voice/realtime_models.py`（指标说明一句）。
 
-**测试**：`backend/src/tests/unit/test_realtime_session.py`（N1–N3）、`backend/src/tests/unit/test_realtime_session_streaming.py`（N4–N6）、`backend/src/tests/realtime_fakes.py`（逐次握手的闸）。
+**测试**：`backend/src/tests/unit/test_realtime_session.py`（N1–N3）、`backend/src/tests/unit/test_realtime_session_streaming.py`（N4–N6）、`backend/src/tests/realtime_fakes.py`（逐次握手的闸）、`scripts/.assertion_baseline.json`（新用例的断言并入——随两个代码提交各变一次）。
 
 **文档**：`docs/backend/realtime-voice.md`、`docs/plans/r5-1a-voice.md`（一句）、`docs/LEDGER.md`、本书。
 
@@ -83,19 +83,28 @@ T35，落在 `test_realtime_session_streaming.py`：
 
 ## 6. 状态
 
-**状态。** Delivered on `4c0f965`（T36 在 `2df5eda`、T35 在 `4c0f965`），矩阵九行第二跑全部一致；一轮评审未开始。
+**状态。** Delivered on `4c0f965`（T36 在 `2df5eda`、T35 在 `4c0f965`），矩阵九行第二跑全部一致；一轮评审 FAIL 的四条已改正，第二轮未开始。
 
 **设计咨询的过程。** 首跑的末条消息撞了长度上限——132 KB、473 行全是推理、没有报告（导出 `/tmp/opencode/r51b-probe/design/` 的 `message-2`）；续接同一会话、要求不再读、按八项决定的固定形写 140 行以内，得到 `.omo/handoff/r51b/design.md`（`wc -l` 48，结论在首行，自报 10 次；重数 18 个工具部件、4 条带工具的消息、共 6 条——`/tmp/opencode/r51b-probe/recount-design.log`）。它留了一个未决条件（T35 两个握手在途的前提——供应商侧有没有单流上限），主 Agent 读了 `VoiceService.open_asr_stream` 与 `Qwen3AsrStreamClient.open` 后定了（§2.3）。
 
 **两个阶段、两个提交（T36 在前）。**
 
-- **T36——`2df5eda`**（4 文件 +190 / −11，含基线；不含基线 3 文件 +187 / −8）。实现者的报告 `.omo/handoff/r51b/impl1-report.md`（`wc -l` 104，结论在首行；导出 61 条消息，报告在末条 `message-60`；零被拒）：N1 / N2 在未改的树上红（排队话语在 `end` 之前从未开轮）、N3 在未改的树上绿（它钉的是修复之后才存在的守卫——红靠变异自检：守卫删掉即红）；五处变异自检与 §4.2 的实测一致（排空那处不单独红）；门禁全 0（定向 75 条、覆盖门 4694 条、基线 262 文件 13127 / 1029——`/tmp/opencode/r51b-probe/gatesC/`）。主 Agent 整读了 diff：丢弃分支末尾的放行（`backend/src/packages/harness/voice/realtime_session.py:749`）、手动打断的放行与两道守卫（`:1767-1772`）、排空循环的守卫（`:1842-1853`）与设计一致；`_transcribing` 是 `(纪元, 语段序号)` 的集合，守卫表达式对。
+- **T36——`2df5eda`**（4 文件 +190 / −11，含基线；不含基线 3 文件 +187 / −8）。实现者的报告 `.omo/handoff/r51b/impl1-report.md`（`wc -l` 104，结论在首行；导出 61 条消息，报告在末条 `message-60`；零被拒）：N1 / N2 在未改的树上红（排队话语在 `end` 之前从未开轮）、N3 在未改的树上绿（它钉的是修复之后才存在的守卫——红靠变异自检：守卫删掉即红）；五处变异自检与 §4.2 的实测一致（排空那处不单独红）；门禁全 0（定向 75 条、覆盖门 4694 条、基线 262 文件 13127 / 1029——`/tmp/opencode/r51b-probe/gatesC/`）。主 Agent 整读了 diff：丢弃分支末尾的放行（`backend/src/packages/harness/voice/realtime_session.py:749`）、手动打断的放行与两道守卫（`:1769-1774`）、排空循环的守卫（`:1844-1853`）与设计一致；`_transcribing` 是 `(纪元, 语段序号)` 的集合，守卫表达式对。
 - **T35——`4c0f965`**（7 文件 +200 / −24，含基线；不含基线 6 文件 +197 / −21）。实现者的报告 `.omo/handoff/r51b/impl2-report.md`（`wc -l` 173，推理块的标记在第 2 行与第 67 行、报告从第 70 行起；导出 87 条消息，报告在 `message-79`；零被拒）：三条用例在未改的树上全红；四处变异自检（早退还原时三条都红——比预填多两条，实测即记录）；门禁全 0（定向 78 条、覆盖门 4697 条、基线 262 文件 13146 / 1029——`/tmp/opencode/r51b-probe/gatesD/`）。它报了两处经证据裁定的偏差：假件的门闩等待放在句柄登记之后（`asr_stream_handles[0]` / `[1]` 按调用序归属，探针与 N4 / N5 的钉点都依赖这个序——`backend/src/tests/realtime_fakes.py:301`、`:339`）；N5 在推后续帧与放开第二道闸之间加了一个排空等待，否则变异 7 测不到红。主 Agent 整读了 diff：早退改形（`realtime_session.py:988-994`）、归属检查两处（`:1036`、预算拒绝分支）、残留取消（`:1040`）、切断时的计数 + info（`:785-795`）与设计一致；N5 用不同的振幅区分两段的帧、只断言帧。
 
-**探针。** 修前读法十条检查全中（§1.3）。修后读法里主 Agent 自己犯了一个错：把 `_turn_idle_event.wait` 换成立即返回 True 的函数来数调用次数——等于把事件伪装成已置位，修后的排空循环自然还在转；T36 的实现者如实报了那条红。改成包住真实等待（计数后真的去等）之后：修前树的导出上重读仍是 49 / 49（`gatesC/probe_defect_reread.log`），修后 1 / 1。修后读法十一条全 ok（`gatesD/probe_fixed.log`）：场景 A / B——打断后排队归零、两句都生成、`end` 之后只等一次、没推时钟、`client_end`；场景 C——相位聆听、第二次握手、第二段走自己的流、残留句柄零帧取消。
+**探针。** 修前读法十条检查全中（§1.3）。修后读法里主 Agent 自己犯了一个错：把 `_turn_idle_event.wait` 换成立即返回 True 的函数来数调用次数——等于把事件伪装成已置位，修后的排空循环自然还在转；T36 的实现者如实报了那条红。改成包住真实等待（计数后真的去等）之后：修前树的导出上重读仍是 49 / 49（`gatesC/probe_defect_reread.log`），修后 1 / 1。修后读法八条全 ok（`gatesD/probe_fixed.log`）：场景 A / B——打断后排队归零、两句都生成、`end` 之后只等一次、没推时钟、`client_end`；场景 C——相位聆听、第二次握手、第二段走自己的流、残留句柄零帧取消。
 
 **矩阵。** §4.2：九行，首跑八行一致、第 2 行差在预填的必红列（少了 N3），第二跑九行全部一致，每一行都报告真实树未被碰。
 
 **文档随两个提交改准的句子**：会话模块文档串的开轮一句（`realtime_session.py:39`）、优雅关闭一句（`:71`）、失败清单的例外（`:23`）、握手文档串（`:976`）；`docs/backend/realtime-voice.md` 的流式一列（`:11`）、回退一句（`:17`）、开轮一句（`:62`）、`end` 一行（`:135`）、打断时序图的一行（`:224`）与用户可见的连带效果一句（`:229`）、回退表新行（`:237`）；指标说明（`backend/src/packages/harness/voice/realtime_models.py:738`）；R5-1a 任务书的那句收窄改为指向本片（`docs/plans/r5-1a-voice.md:4`）。
 
 **已核。**（`/tmp/opencode/r51b-probe/`：`probe_pre.log`、`recount-design.log`、`refs_check.py`、`gatesB/`、`gatesC/`、`gatesD/`、`run1/`、`run2/`、`impl1/`、`impl2/`、`design/`、`inquiry/`；行定义与装配器在 `.omo/handoff/r51b/`。）
+
+**评审一轮——FAIL（树 `e1f573a`；P2 ×2、P3 ×2、零 P1；自报 16 次调用；28 个工具部件、6 条带工具的消息、共 7 条（`/tmp/opencode/r51b-probe/recount-r1.log`）；结论在末条的第一行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/r51b/oracle-round-1.md`（`wc -l` 88），与导出逐字节相同。它自己重跑了探针的修后读法与 78 条用例，整读了两个源码 diff（逐块对设计）、六条用例（逐条读钉点：N1 / N2 在 `end` 之前断言、N5 只断言帧、N6 不钉日志文字）、探针的计数器（确认包住真实等待、不改语义）、十三句改过的文档（全部判现在为真）、矩阵的两份日志、§6 逐数与两段状态、核对脚本。四条发现，每条对载体核实后处理：
+
+1. **P2——记录里写「修后读法十一条全 ok」，载体里是八条**（A / B 各三、C 两条）；主 Agent 把修前读法的十条带到了修后读法上，而核对脚本里恰恰没有这条数字的对照——已加。*已改准*：八条。
+2. **P2——§2.2 写探针的等待次数「49 → 0」，实测修后是 1**（书里另两处写的都是 1——同一个量两个修后值）。*已改准*：49 → 1，并点明剩下那一次是忙槽位上的正当等待。
+3. **P3——§3 白名单漏了断言基线**（两个代码提交都改了它）。*已补全*。
+4. **P3——两条取消路径只清了握手缓冲、没清新加的语段归属字段**（`_degrade_stream_asr` 与 `_cancel_stream_asr`——`realtime_session.py:1184` 与 `:1205`）——今天无害（唯一的读点以缓冲非空为前提），但是半清。*已改准*：两处都成对清（主 Agent 改的两行；此刻每一处写缓冲的地方都同时写归属字段）。
+
+它顺带指出一处不算发现的出入：§2.6 原文把台账两行写在两个代码提交里，而两个提交都没碰台账——主 Agent 本来就在收尾时改台账，§2.6 已改准。它列为未核：七十二条既有用例的正文、两份实现者报告的前 72 行之外、「零被拒」、首跑末条「473 行全是推理」只核了没有 `DESIGN:` 行、§1 的修前行号只经核对脚本、`probe_pre.log` 与 `gatesB/`、lint / typecheck / 覆盖门、供应商侧的并发上限。

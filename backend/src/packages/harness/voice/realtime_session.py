@@ -1182,6 +1182,7 @@ class RealtimeVoiceSession:
         """
         self._stream_asr_unavailable = True
         self._stream_asr_pending = None
+        self._stream_asr_pending_segment_id = None
         handle = self._stream_asr
         self._stream_asr = None
         self._stream_asr_segment_id = None
@@ -1202,6 +1203,7 @@ class RealtimeVoiceSession:
             reason: 取消原因（诊断面）。
         """
         self._stream_asr_pending = None
+        self._stream_asr_pending_segment_id = None
         handle = self._stream_asr
         self._stream_asr = None
         self._stream_asr_segment_id = None
