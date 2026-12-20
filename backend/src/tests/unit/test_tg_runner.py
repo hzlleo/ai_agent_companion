@@ -781,7 +781,7 @@ class TestGracefulStop:
 
 
 class TestSendAdapterFace:
-    """发送面适配：出站模型映射为客户端调用形状并归一成投递结果。"""
+    """出站消息映射成客户端调用的 chat_id / text / reply_to，回执归一成带通道、会话与消息号的投递结果。"""
     async def test_send_message_maps_delivery_result(self, tmp_path: Path) -> None:
         """发送面适配：Outbound → client 调用形状 → 投递结果归一。"""
         client = FakeTgClient()

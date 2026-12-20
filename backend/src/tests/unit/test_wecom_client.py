@@ -552,7 +552,7 @@ class TestCommandFace:
 
 
 class TestUploadMedia:
-    """素材分片上传：初始化、切片与完成三段成形，体积越界与应答缺字段就地拒绝不发网络。"""
+    """素材分片上传：初始化、分片与完成三段成形，体积越界不发命令就地拒绝，应答缺字段折为受控错误。"""
     async def test_single_chunk_upload(self) -> None:
         """单片上传：初始化 → 分片（base64 原文）→ 完成（返回 media_id）。"""
         connector = FakeWeComConnector()

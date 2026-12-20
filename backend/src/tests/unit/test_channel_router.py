@@ -299,7 +299,7 @@ class TestErrorIsolation:
 
 
 class TestPerChatSerialization:
-    """per-chat 串行化回归（QQ 推送式并发入站面——锁语义锚）。"""
+    """同聊天并发首消息严格串行且只建一次会话，不同聊天互不阻塞。"""
 
     async def test_same_chat_concurrent_first_messages_serialize(self) -> None:
         """同聊天并发首消息：恰一次建会话 + 回复严格串行（无交错）。

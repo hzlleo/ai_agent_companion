@@ -1,6 +1,6 @@
 # 债项 T12：注释门对测试面豁免——任务书
 
-**状态。** Delivered on `8479fff`——五个 docstring 提交（350 处 / 79 个文件，逐处手写）之后门禁从豁免改成路由，九条守卫用例；矩阵十七行第二跑全部一致；一轮评审未开始。修前实测于 `d2cfcb7`（`/tmp/opencode/t12-probe/probe_pre.log`、`facts.log`），清单由一次调研与主 Agent 的探针取齐（`.omo/handoff/t12/inquiry.md`、`/tmp/opencode/t12-probe/missing_350.md`），设计由一次架构咨询定下（`.omo/handoff/t12/design.md`，报告在其第一行起、共 109 行），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `8479fff`——五个 docstring 提交（350 处 / 79 个文件，逐处手写）之后门禁从豁免改成路由，九条守卫用例；矩阵十七行第二跑全部一致；一轮评审 FAIL 的五条已改正，第二轮未开始。修前实测于 `d2cfcb7`（`/tmp/opencode/t12-probe/probe_pre.log`、`facts.log`），清单由一次调研与主 Agent 的探针取齐（`.omo/handoff/t12/inquiry.md`、`/tmp/opencode/t12-probe/missing_350.md`），设计由一次架构咨询定下（`.omo/handoff/t12/design.md`，报告在其第一行起、共 109 行），本书引用的每一行在入册前由核对脚本对树核过。
 
 **一片一句话。** 用户拍板乙（`docs/LEDGER.md:259`、债表行 `docs/LEDGER.md:4942`）：中文注释门不再对测试面整树豁免——测试文件里的容器类也要中文 docstring，逐处手写、禁脚本批量改写；独立切片。今天：门禁在扫描前把每个测试文件整个丢掉（`scripts/check_chinese_comments.py:286`、`:290`），全树 350 个 `Test*` 容器类没有文档串（`probe_pre.log`：`Test* classes missing=350`）。
 
@@ -24,7 +24,7 @@
 
 **2.3 门禁的代码形：路由，不再豁免。** 本节与 §2.4 的裸行号都指 `scripts/check_chinese_comments.py`。`_iter_tree_files` 去掉两处过滤（`:286`、`:290`），`main`（`:485-487`）对每个文件路由：不是测试文件 → `_check_module`；测试文件且是 `.py` → 新的 `_check_test_module`；测试文件且不是 `.py` → 什么都不做。**第三支不可省**：`_is_test_file` 也匹配前端的四种测试后缀（`:98`），`frontend/src` 下那 89 个 TypeScript 文件若被送去 `ast.parse`，门禁会以 89 条语法错误变红。`_check_test_module` 约十五行：`files` 与新增的 `test_files` 各加一，读与解析经一个小的 `_parse_module`（与 `_check_module` `:442-447` 共用、不复制），然后对顶层每个 `ClassDef` 调 `_check_class(..., methods=False)`——给 `_check_class` 加一个关键字参数 `methods: bool = True`，只守护方法递归那个循环（`:432-434`）；公开谓词（`:424`）、计数（`:426`）与两条规则（`:429`、`:431`）在两种模式下是同一段代码。不调 `_check_metadata_codes`。汇总行在 `skips=` 之后追加一个字段 `test_files=<n>`（没有东西解析这一行——`scripts/` 里 `violations=` 只出现在门禁自己的打印 `:494`）；只有生产代码才会计数的四个字段 `modules / functions / hints / skips` 前后必须读数相同——一条免费的回归神谕；`classes` 应当恰好增加 586、`files` 恰好增加 299（`facts.log` 的 `[all]` 行：299 个测试文件、586 个顶层公开类）。不改名：`_is_test_file` 仍然回答它的名字问的问题，没有别的脚本导入这三个名字；变得不真的是散文（§2.7）。
 
-**2.4 门禁的守卫用例（新文件 `backend/src/tests/unit/test_check_chinese_comments.py`，九条——设计的八条加一条交付时补的，全部经 `main` 驱动）。** 加加载照 §1.3 的先例（登进 `sys.modules` 再执行）。驱动用 `main(["--tree", "guard"])`，一个助手用 `monkeypatch` 同时把 `_REPO_ROOT` 指到 `tmp_path`、把 `_TREE_ROOTS` 换成 `{"guard": ["src"]}`（违例行要相对化——`scripts/check_chinese_comments.py:307`；临时树若挂在真仓库根下，第一条违例就抛 `ValueError`）；违例解析成（路径、行、种类、名字），汇总行解析成键值。八条：
+**2.4 门禁的守卫用例（新文件 `backend/src/tests/unit/test_check_chinese_comments.py`，九条——设计的八条加一条交付时补的，八条经 `main` 驱动、C7 直接调用谓词）。** 加加载照 §1.3 的先例（登进 `sys.modules` 再执行）。驱动用 `main(["--tree", "guard"])`，一个助手用 `monkeypatch` 同时把 `_REPO_ROOT` 指到 `tmp_path`、把 `_TREE_ROOTS` 换成 `{"guard": ["src"]}`（违例行要相对化——`scripts/check_chinese_comments.py:307`；临时树若挂在真仓库根下，第一条违例就抛 `ValueError`）；违例解析成（路径、行、种类、名字），汇总行解析成键值。八条：
 
 - C1 测试文件里无 docstring 的类变红：模块与方法也无 docstring，`class TestFoo:` 无——exit 1、恰一条元组指向该类所在行；不钉中文说明文字。
 - C2 测试文件里只有英文 docstring 的类变红：`"""Tests foo."""` → exit 1、同一条元组。
@@ -153,7 +153,7 @@
 
 ## 4. 用例与矩阵
 
-**4.1 用例。** 门禁的守卫九条（§2.4 的 C1–C9），全异步、经 `main` 驱动、临时树、不钉中文说明文字、不钉汇总行的字段顺序。手写的 docstring 不配新用例——它们由 §2.5 的机械核验与评审抽样证明。
+**4.1 用例。** 门禁的守卫九条（§2.4 的 C1–C9），全异步；八条在临时树上经 `main` 驱动，C7 直接调用谓词；不钉中文说明文字、不钉汇总行的字段顺序。手写的 docstring 不配新用例——它们由 §2.5 的机械核验与评审抽样证明。
 
 **4.2 矩阵（实测值；`run2`，基线 9）。** 十七行——设计的十五行加两行（主 Agent 读交付代码时补的空返回与解析失败报告，§2.4 末）；行定义 `.omo/handoff/t12/rows_t12.py`，锚点是门禁提交的原文，十七个锚点各命中一次：
 
@@ -181,11 +181,11 @@
 
 ## 5. 不在本片
 
-测试文件里的方法与函数的 docstring（那 10 个公开方法）；嵌套类；前端的注释 lint；编号残留规则对测试面；`_is_test_file` 按绝对路径逐段判定的修法（§2.8）；那 20 个已合规的类的措辞。
+测试文件里的方法与函数的 docstring（那 10 个公开方法）；嵌套类；前端的注释 lint；编号残留规则对测试面；`_is_test_file` 按绝对路径逐段判定的修法（§2.8）；那 20 个已合规的类的措辞——一轮评审点名了其中一条（`TestPerChatSerialization`），已按评审给的文本改写（§6），其余十九条不动。
 
 ## 6. 状态
 
-**状态。** Delivered on `8479fff`，矩阵十七行全部一致（第二跑）；一轮评审未开始。
+**状态。** Delivered on `8479fff`，矩阵十七行全部一致（第二跑）；一轮评审 FAIL 的五条已改正，第二轮未开始。
 
 **手写的 350 处（五路并行）。** 任务书 `cba2e78` 入册之后五个实现者按 §3 的清单并行手写，各自只动自己的文件、不提交。五份报告 `.omo/handoff/t12/run1-report.md` 到 `run5-report.md`（结论都在首行；`wc -l` 依次 165、209、191、207、216；导出依次 213 条（末条 `message-212`）、48 条（`message-47`）、35 条（`message-34`）、118 条（`message-117`）、39 条（`message-38`）；零被拒）逐类列出各自读过的用例名与每个文件的 pytest / ruff 读数。五路合在一起（主 Agent 自己量的）：`git diff --numstat` 79 个文件 / 350 行插入 / 0 行删除，清单之外零文件；核验器对全部 79 个文件（`verify-all.log`）：79 个干净（去类 docstring 后语法树与 `cba2e78` 等价、每个文件 `numstat` 等于它的类数 / 0）、新增的恰是基准上的 350 个（改动 0、删除 0）、归一化后重复 0、开头四字共享 0；**点名一处**——`backend/src/tests/unit/test_wecom_client.py` 的 `TestUploadMedia` 的 docstring 含「切片」二字：读过后是企微素材分片上传的术语（它的用例讲的就是切片），不是台账坐标，核验器的编号正则对这个词太钝——记下、不改。探针的清单归零。提交之前主 Agent 跑的全量：后端 `4682` 条、浏览器 sidecar `137` 条、工具沙盒 `135` 条，三棵树的 lint 与 typecheck 全 0（`/tmp/opencode/t12-probe/gatesC/`）。五个提交各按清单入库——`c566fd2`（23 文件 / 69）、`20eae52`（17 / 72）、`1a71368`（13 / 67）、`e9e87e2`（16 / 71）、`2ddb74d`（10 / 71）——每个之后根门禁都是 0（`gatesD/rc.log` 五行）。抽样读了每路清单末尾的 docstring（run 2 那次的命令把版本区间写错、没读成——留给评审抽样）。
 
@@ -198,3 +198,13 @@
 **矩阵。** 行定义 `.omo/handoff/t12/rows_t12.py` 十七行（§4.2；第 16、17 行是主 Agent 补的），装配器 `.omo/handoff/t12/build_t12.py` 从 T11 的拼来、沙盒 `/tmp/opencode/t12-matrix`；十七个锚点各命中一次。首跑（`run1`，树 `8479fff`，基线 9）十四行一致、三行差——差在主 Agent 预填的必红列（第 3、8、14 行），不在用例（§4.2 末）。第二跑（`run2`）**十七行全部一致**：第 1 行五红，第 2、8、14 行各三红，第 3、4、7、9、10 行各两红，第 5、6、11、12、13、16、17 行各一红，第 15 行零红（接受）；每一行都报告真实树未被碰。
 
 **已核。**（`/tmp/opencode/t12-probe/`：`probe_pre.log`、`facts.log`、`split.log`、`missing_350.md`、`verify-all.log`、`selftest-*.log`、`gatesC/`、`gatesD/rc.log`、`gatesE/`、`run1/`、`run2/`、`recount-design.log`、`reports-identical.log`；行定义与装配器在 `.omo/handoff/t12/`。）
+
+**评审一轮——FAIL（树 `b57e220`；P2 ×2、P3 ×3、零 P1；自报 16 次调用；32 个工具部件、8 条带工具的消息、共 9 条（`/tmp/opencode/t12-probe/recount-r1.log`）；结论不在末条的第一行——第 2 行到第 152 行是推理块，`VERDICT: FAIL` 在第 153 行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/t12/oracle-round-1.md`（`wc -l` 250），与导出逐字节相同。它自己重跑了核验器（79 行 ok、基准 350 全对上、恰一行 FAIL——下面第 2 条的那一处），整读了门禁的 diff 与九条用例（九条用例在 `backend/src/tests/unit/test_check_chinese_comments.py:92` 到 `:260`，八条经 `_run_gate` 驱动、同时打桩两个名字；`grep -c "def test_"` 数出 11——两处是字符串字面量），在真实树上跑了门禁（汇总行与 §6 相同）、探针的修后读法与 11 条用例，逐行核了矩阵的必红列与两跑的日志、§6 的每一个数（五份实现者报告的行数与导出、三份门禁报告的结构、七个提交的统计、各门禁日志）。它分层抽读了约五十条文档串——除下面点名的一条外全部判实，且核验器对「切片」二字的放行也成立（那条用例自己的文档串写着按 512KB 切片）。五条发现，每条对载体核实后处理：
+
+1. **P2——书里两处把九条用例说成全部经 `main` 驱动**（§2.4 的开头与 §4.1），而 C7 是直接调谓词、不建临时树——§2.4 自己的 C7 那条就写着直接调用；`8479fff` 的提交信息也多数了一条（不改写历史，在此记下）。*已改准*：两处都写成八条经 `main`、C7 直调谓词。
+2. **P2——企微上传用例的文档串后半句不真**：「应答缺字段就地拒绝不发网络」——应答只能在初始化或完成的命令发出去之后才缺字段，不发网络的只有两个体积越界的用例。*已改准*：按评审给的文本（`backend/src/tests/unit/test_wecom_client.py:555`）。
+3. **P3——`TestPerChatSerialization` 的文档串只点了主题与理由，没点用例钉住什么**（`backend/src/tests/unit/test_channel_router.py:302`；这是既有的一条——§5 本来不动那二十条，评审点名之后按它给的文本改了这一条）。*已改准*。
+4. **P3——`TestSendAdapterFace` 的文档串换了个说法复述它唯一那条用例的文档串**（`backend/src/tests/unit/test_tg_runner.py:784`）——简报禁止的转述方法 docstring。*已改准*：点名映射出的客户端调用与归一后的结果。
+5. **P3——守卫文件的模块文档串同一处说过头**（`backend/src/tests/unit/test_check_chinese_comments.py:4`）。*已改准*。
+
+修正是四个文件各一行（三个测试文件的文档串与守卫文件的模块文档串，+4 / −4）；核验器加了一张评审后改写的允许清单，对 79 个文件重跑（`verify-all-2.log`）：79 行 ok、基准 350 全对上、改写 1 处（另两处的类在基线上本无文档串，算新增）、归一化重复 0、开头四字共享 0、编号误报 0；四个文件 99 条用例、ruff、门禁汇总行不变（`gatesG/`）。
