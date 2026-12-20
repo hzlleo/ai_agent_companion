@@ -108,4 +108,4 @@ A / R / C / M 是 §2.6 的用例；W1 是 `test_app_channels_lifespan.py` 里�
 
 修正落在两个提交里：`603d04c`（适配器的停机分支、两个测试文件、`inbound_workers.py` 两行、`models.py` 两处说明、`channels.md` 两行；7 文件 +43 / −33——门禁 `gatesG/rc.log`：lint、typecheck 241、comment-gates 0、docs-truth、doc-counts、定向 116 条（四个文件）、基线 13080 / 1029、todo、文案钉 71 全 0；surface-check 与 coverage-gates 各红一次——`test_generated_trio_matches_committed_files`：说明文字是生成三件套的一部分，提交里的模板落后了）→ `432fc4a`（模板重新生成，1 文件 +1 / −1；surface-check 0、三件套用例 10 条、根门禁 0）。它列为未核：「19 处偏一两行」（载体是机械核对的首次输出——`pairs=164 ok=145 fail=19`，主 Agent 的终端、没有日志）；九处变异自检与九条 lifespan 转绿；`模块顶层未找到符号`；「注入 4 / 12.5」与第三跑的基线；七条之外的用例体；`comment-gates 0 违例`的计数（主 Agent 此后读了日志：`violations=0`）；另外三处 `worker_drain_timeout_seconds` 调用点属于谁；机器的时区。
 
-**修正后的矩阵**在记录入册的那一提交上重跑；它的结果记在下一个提交里。
+**修正后的矩阵**：在记录入册的提交 `155067d` 上重跑（`run5`，基线 175）——十七行全部一致，红数分布与第四跑相同（第 3 行九红，第 6、12 行各四红，第 4、14、15 行各两红，其余十一行各一红）；每一行都报告真实树未被碰。
