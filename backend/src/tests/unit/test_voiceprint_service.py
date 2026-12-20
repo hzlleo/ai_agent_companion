@@ -80,6 +80,279 @@ def _wav_bytes(
     )
 
 
+#: MP3 Layer III 比特率表（kbps——表内位置 = 帧头 4 比特索引 − 1）。
+_MP3_V1_L3_KBPS: tuple[int, ...] = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+_MP3_V2_L3_KBPS: tuple[int, ...] = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+
+
+def _mp3_frame_header(kbps_index: int, *, mpeg2: bool) -> bytes:
+    """构造合法 MPEG Layer III 帧头（MPEG 1 44100Hz / MPEG 2 22050Hz，单声道，无 CRC）。"""
+    byte1 = 0xF3 if mpeg2 else 0xFB
+    return bytes((0xFF, byte1, (kbps_index + 1) << 4, 0xC0))
+
+
+def _mp3_bytes(
+    frames: int = 3,
+    *,
+    bits_per_frame: list[int] | None = None,
+    mpeg2: bool = False,
+    false_sync: bool = False,
+    validated_false_sync: bool = False,
+) -> bytes:
+    """构造真实 MP3 载荷（ID3v2 标签内埋一个诱饵帧头 + 逐帧合法的 Layer III 帧链）。
+
+    Args:
+        frames: 帧数（MPEG 1 每帧 1152 采样 / 缺省 128kbps·44100Hz；MPEG 2 每帧 576 / 64kbps·22050Hz）。
+        bits_per_frame: 每帧比特率 kbps（VBR 用；None = 全部缺省值）。
+        mpeg2: True = MPEG 2 帧（22050Hz / 576 采样每帧）。
+        false_sync: 在第二帧载荷内植入一个假同步头（应由逐帧校验排除）。
+        validated_false_sync: 每帧载荷偏移 313 处植入 32kbps 假帧头——
+            其帧长 104 恰落到下一真帧头位置（会被下一真帧头背书的假同步）。
+
+    Returns:
+        完整 MP3 字节。
+    """
+    # ID3v2 标签：syncsafe 大小 500 的标签体，体内偏移 187 处埋一个 96kbps
+    # 合法帧头——其帧长 313 恰落到标签后的首帧头位置，跳过标签不生效就会
+    # 多计一帧。
+    kbps_table = _MP3_V2_L3_KBPS if mpeg2 else _MP3_V1_L3_KBPS
+    frame_multiplier = 72 if mpeg2 else 144
+    rate_hz = 22_050 if mpeg2 else 44_100
+    kbps_default = 64 if mpeg2 else 128
+    tag_body = bytearray(500)
+    decoy = _mp3_frame_header(6, mpeg2=False)
+    tag_body[187 : 187 + len(decoy)] = decoy
+    tag = b"ID3" + bytes([3, 0, 0, 0, 0, 3, 116]) + bytes(tag_body)
+    kbps_list = bits_per_frame if bits_per_frame is not None else [kbps_default] * frames
+    parts = [tag]
+    for index, kbps in enumerate(kbps_list):
+        length = frame_multiplier * kbps * 1000 // rate_hz
+        payload = bytearray(b"\x00" * (length - 4))
+        if false_sync and index == 1:
+            payload[6:10] = _mp3_frame_header(8, mpeg2=False)
+        if validated_false_sync and index + 1 < frames:
+            payload[309:313] = _mp3_frame_header(0, mpeg2=False)
+        parts.append(_mp3_frame_header(kbps_table.index(kbps), mpeg2=mpeg2) + bytes(payload))
+    return b"".join(parts)
+
+
+def _ogg_page(header_type: int, granule: int, serial: int, seq: int, payload: bytes) -> bytes:
+    """构造 OGG 页（27 字节页头 + lace 表 + 正文；≤255 字节正文单段直放）。"""
+    header = (
+        b"OggS"
+        + bytes((0, header_type))
+        + struct.pack("<qIIiB", granule, serial, seq, 0, 1)
+        + bytes((len(payload) & 0xFF,))
+    )
+    return header + payload
+
+
+def _ogg_vorbis_bytes(
+    samples: int = 441,
+    *,
+    rate_hz: int = 44_100,
+    channels: int = 1,
+    corrupt: bool = False,
+    final_negative_granule: bool = False,
+) -> bytes:
+    """构造真实 OGG Vorbis 载荷（BOS 识别头 + EOS 页，granule = 总采样数）。
+
+    Args:
+        samples: 总采样数（写入 EOS 页 granule——探测的时长依据）。
+        rate_hz: 头内采样率（识别头 @12，LE u32）。
+        channels: 头内声道数（识别头 @11）。
+        corrupt: True = 识别头类型字节换成 0x03（注释头）——非法形态。
+        final_negative_granule: True = EOS 页后再追加一页 granule −1
+            （末页负 granule——时长为下界的形态）。
+
+    Returns:
+        完整 OGG 字节。
+    """
+    type_byte = 0x03 if corrupt else 0x01
+    ident = (
+        bytes((type_byte,)) + b"vorbis"
+        + struct.pack("<IBI", 0, channels, rate_hz)
+        + struct.pack("<iii", 0, 0, 0)
+        + b"\x00\x01"
+    )
+    pages = _ogg_page(0x02, 0, 0x1234, 0, ident)
+    if final_negative_granule:
+        pages += _ogg_page(0x00, samples, 0x1234, 1, b"")
+        pages += _ogg_page(0x04, -1, 0x1234, 2, b"")
+    else:
+        pages += _ogg_page(0x04, samples, 0x1234, 1, b"")
+    return pages
+
+
+def _ogg_opus_bytes(
+    pcm_samples: int = 480,
+    *,
+    pre_skip: int = 312,
+    input_rate_hz: int = 44_100,
+    channels: int = 1,
+) -> bytes:
+    """构造真实 OGG Opus 载荷（OpusHead 内埋与 48000 无关的诱饵输入采样率）。
+
+    Args:
+        pcm_samples: 有效 PCM 采样数（granule = pcm_samples + pre_skip）。
+        pre_skip: 头内 pre_skip（LE u16 @10——时长须扣除）。
+        input_rate_hz: OpusHead 输入采样率（仅信息值——探测须固定 48000）。
+        channels: 头内声道数（@9）。
+
+    Returns:
+        完整 OGG Opus 字节。
+    """
+    ident = (
+        b"OpusHead"
+        + bytes((1, channels))
+        + struct.pack("<H", pre_skip)
+        + struct.pack("<I", input_rate_hz)
+        + struct.pack("<hB", 0, 0)
+    )
+    return (
+        _ogg_page(0x02, 0, 0x4321, 0, ident)
+        + _ogg_page(0x04, pcm_samples + pre_skip, 0x4321, 1, b"")
+    )
+
+
+def _ebml_vint(value: int) -> bytes:
+    """编码 EBML 变长整数（首字节前置零定长、含标记位——ID 与大小共用）。"""
+    length = 1
+    while value >= (1 << (7 * length)):
+        length += 1
+    return (value | (1 << (7 * length))).to_bytes(length, "big")
+
+
+def _ebml_uint_payload(value: int) -> bytes:
+    """编码 EBML 无符号整数元素体（最小大端字节，非 vint）。"""
+    return value.to_bytes(max(1, (value.bit_length() + 7) // 8), "big")
+
+
+def _ebml_element(eid: int, payload: bytes) -> bytes:
+    """构造一个 EBML 元素（ID 字节自带标记位直写 + 大小 vint + 元素体）。"""
+    id_bytes = eid.to_bytes(max(1, (eid.bit_length() + 7) // 8), "big")
+    return id_bytes + _ebml_vint(len(payload)) + payload
+
+
+def _webm_bytes(
+    *,
+    duration_ms: int | None = 10,
+    timestamp_scale_ns: int = 500_000,
+    corrupt: bool = False,
+    long_cluster: bool = False,
+    omit_sampling_frequency: bool = False,
+) -> bytes:
+    """构造真实 WebM 载荷（EBML 头 + Segment/Info/Tracks；无 Duration 时两个 Cluster）。
+
+    Args:
+        duration_ms: Info Duration（毫秒，按 timestamp_scale_ns 折算成
+            scale 单位写 float64；None = 不写 Duration——直播形态）。
+        timestamp_scale_ns: TimestampScale 纳秒值（刻意写非缺省值——防止
+            探测把它折叠成缺省 1_000_000 仍算对）。
+        corrupt: True = DocType 换成 mkvx——非法形态。
+        long_cluster: True = 单一 Cluster 塞入超过 4096 个极小 SimpleBlock
+            （长簇形态——有 Duration 时探测不得下走 Cluster）。
+        omit_sampling_frequency: True = Audio 元素省略 SamplingFrequency
+            （Matroska 缺省 8000Hz）。
+
+    Returns:
+        完整 WebM 字节。
+    """
+    doctype = b"mkvx" if corrupt else b"webm"
+    ebml = _ebml_element(0x1A45DFA3, _ebml_element(0x4282, doctype))
+    info_body = _ebml_element(0x2AD7B1, _ebml_uint_payload(timestamp_scale_ns))
+    if duration_ms is not None:
+        duration_units = duration_ms * 1_000_000 // timestamp_scale_ns
+        info_body += _ebml_element(0x4489, struct.pack(">d", float(duration_units)))
+    info = _ebml_element(0x1549A966, info_body)
+    audio_body = b"" if omit_sampling_frequency else _ebml_element(0xB5, struct.pack(">d", 44_100.0))
+    audio = _ebml_element(
+        0xE1,
+        audio_body + _ebml_element(0x9F, b"\x01"),
+    )
+    track = _ebml_element(0xAE, _ebml_element(0x83, b"\x02") + audio)
+    tracks = _ebml_element(0x1654AE6B, track)
+    segment_body = info + tracks
+    if long_cluster:
+        blocks = b"".join(_ebml_element(0xA3, b"\x81\x00\x00\x00") for _ in range(4200))
+        segment_body += _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(0)) + blocks)
+    elif duration_ms is None:
+        block = _ebml_element(0xA3, b"\x81" + struct.pack(">h", 0) + b"\x00" + b"\x00" * 4)
+        last_block = _ebml_element(0xA3, b"\x81" + struct.pack(">h", 100) + b"\x00" + b"\x00" * 4)
+        first = _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(0)) + block)
+        last = _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(400)) + last_block)
+        segment_body += first + last
+    return ebml + _ebml_element(0x18538067, segment_body)
+
+
+def _mp4_bytes(
+    samples: int = 441,
+    *,
+    rate_hz: int = 44_100,
+    channels: int = 2,
+    trailing_moov: bool = False,
+    fragmented: bool = False,
+    corrupt: bool = False,
+    video_first: bool = False,
+) -> bytes:
+    """构造真实 MP4 (ISO-BMFF) 载荷（ftyp + moov/mvhd + trak/mdia/mdhd + minf/stbl/stsd/mp4a）。
+
+    Args:
+        samples: mdhd 媒体时长（timescale 单位 = 采样数——探测的时长依据）。
+        rate_hz: mp4a 采样率（16.16 定点写头）与 mdhd timescale。
+        channels: mp4a 声道数（@+24）。
+        trailing_moov: True = mdat 在 moov 之前（非 faststart 形态）。
+        fragmented: True = moov 内加 mvex（分片流——须被拒收）。
+        corrupt: True = mdhd 版本字节换成 1 但体保持 v0 尺寸——非法形态。
+        video_first: True = moov 内先放一个视频 trak（timescale 30000——
+            探测须取音频轨的 mdhd / mp4a）。
+
+    Returns:
+        完整 MP4 字节。
+    """
+
+    def box(kind: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", 8 + len(payload)) + kind + payload
+
+    mdhd_version = 1 if corrupt else 0
+    mdhd_body = (
+        bytes((mdhd_version, 0, 0, 0))
+        + b"\x00" * 8
+        + struct.pack(">IIII", rate_hz, samples, 0, 0x55C40000)
+    )
+    mdhd = box(b"mdhd", mdhd_body)
+    mp4a_body = (
+        b"\x00" * 6
+        + struct.pack(">H", 1)
+        + b"\x00" * 8
+        + struct.pack(">HH", channels, 16)
+        + b"\x00" * 4
+        + struct.pack(">I", rate_hz << 16)
+        + b"\x00" * 4
+        + b"esds"
+    )
+    mp4a = box(b"mp4a", mp4a_body)
+    stsd = box(b"stsd", b"\x00\x00\x00\x00" + struct.pack(">I", 1) + mp4a)
+    minf = box(b"minf", box(b"stbl", stsd))
+    mdia = box(b"mdia", mdhd + minf)
+    trak = box(b"trak", mdia)
+    mvhd = box(b"mvhd", b"\x00" * 12 + struct.pack(">IIII", rate_hz, samples, 0, 0x00010000) + b"\x00" * 80)
+    moov_payload = mvhd + trak
+    if video_first:
+        video_mdhd = box(b"mdhd", b"\x00\x00\x00\x00" + b"\x00" * 8 + struct.pack(">IIII", 30_000, 666, 0, 0x55C40000))
+        video_mp4v = box(b"mp4v", b"\x00" * 6 + struct.pack(">H", 1) + b"\x00" * 16 + b"\x00" * 4 + b"avcC")
+        video_stsd = box(b"stsd", b"\x00\x00\x00\x00" + struct.pack(">I", 1) + video_mp4v)
+        video_minf = box(b"minf", box(b"stbl", video_stsd))
+        video_trak = box(b"trak", box(b"mdia", video_mdhd + video_minf))
+        moov_payload = mvhd + video_trak + trak
+    if fragmented:
+        moov_payload += box(b"mvex", box(b"trex", b"\x00" * 24))
+    moov = box(b"moov", moov_payload)
+    mdat = box(b"mdat", b"\x00" * 16)
+    ftyp = box(b"ftyp", b"M4A " + struct.pack(">I", 0) + b"M4A ")
+    return ftyp + mdat + moov if trailing_moov else ftyp + moov + mdat
+
+
 class FakeEmbedding:
     """测试用说话人向量提供方（按音频字节映射向量）。"""
 
@@ -579,6 +852,176 @@ async def test_enroll_declared_sample_rate_lie_rejected_by_measured_header(
     assert result.accepted == 1
     assert [item.reason for item in result.rejected] == [
         VoiceprintRejectReason.SAMPLE_RATE_TOO_LOW
+    ]
+
+
+def _container_sample(
+    audio: bytes,
+    content_type: str,
+    *,
+    duration_ms: int,
+    sample_rate_hz: int,
+) -> VoiceprintSampleUploadModel:
+    """构造一条容器样本（头内实测值由构造器决定，声明字段可撒谎对照）。
+
+    Args:
+        audio: 容器音频字节（由容器构造器产出）。
+        content_type: 声明 MIME 类型。
+        duration_ms: 上传方声明时长（毫秒）。
+        sample_rate_hz: 上传方声明采样率（赫兹）。
+
+    Returns:
+        注册样本上传模型。
+    """
+    return VoiceprintSampleUploadModel(
+        audio_base64=base64.b64encode(audio).decode("ascii"),
+        content_type=content_type,
+        duration_ms=duration_ms,
+        sample_rate_hz=sample_rate_hz,
+    )
+
+
+@pytest.mark.parametrize(
+    ("audio", "content_type"),
+    [
+        (_mp3_bytes(), "audio/mpeg"),
+        (_ogg_vorbis_bytes(), "audio/ogg"),
+        (_webm_bytes(), "audio/webm"),
+        (_mp4_bytes(), "audio/mp4"),
+    ],
+    ids=["mp3", "ogg", "webm", "mp4"],
+)
+async def test_enroll_container_declared_duration_lie_rejected_by_measured_header(
+    audio: bytes, content_type: str, db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """容器声明时长谎：10 毫秒级载荷声明 5000ms → 逐条 AUDIO_TOO_SHORT 且不调嵌入。"""
+    embedding = FakeEmbedding()
+    service = VoiceprintService(settings=_settings(), embedding=embedding, storage_root=tmp_path)
+    async with bind_persona_context(PERSONA_A):
+        await _grant(service, db_session)
+        result = await service.enroll(
+            db_session,
+            SENDER,
+            VoiceprintEnrollRequestDTO(
+                samples=[
+                    _container_sample(audio, content_type, duration_ms=5_000, sample_rate_hz=44_100),
+                    _container_sample(audio, content_type, duration_ms=5_000, sample_rate_hz=44_100),
+                ]
+            ),
+        )
+    assert result.accepted == 0
+    assert [item.reason for item in result.rejected] == [
+        VoiceprintRejectReason.AUDIO_TOO_SHORT,
+        VoiceprintRejectReason.AUDIO_TOO_SHORT,
+    ]
+    assert embedding.calls == []
+
+
+async def test_verify_mp3_declared_duration_lie_rejected(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """校验路径 MP3 声明时长谎：78ms 声明 5000ms → matched=False + audio_too_short，不调嵌入。"""
+    embedding = FakeEmbedding()
+    service = VoiceprintService(settings=_settings(), embedding=embedding, storage_root=tmp_path)
+    async with bind_persona_context(PERSONA_A):
+        await _grant(service, db_session)
+        await service.enroll(
+            db_session, SENDER, VoiceprintEnrollRequestDTO(samples=[_sample(b"a"), _sample(b"b")])
+        )
+        calls_before = len(embedding.calls)
+        result = await service.verify(
+            db_session,
+            SENDER,
+            VoiceprintVerifyRequestDTO(
+                sample=_container_sample(
+                    _mp3_bytes(), "audio/mpeg", duration_ms=5_000, sample_rate_hz=44_100
+                )
+            ),
+        )
+    assert result.matched is False
+    assert result.reason is VoiceprintVerifyReason.AUDIO_TOO_SHORT
+    assert len(embedding.calls) == calls_before
+
+
+async def test_enroll_ogg_declared_sample_rate_lie_rejected(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """OGG 声明采样率谎：Vorbis 实测 4000Hz 声明 44100Hz → SAMPLE_RATE_TOO_LOW。"""
+    service = VoiceprintService(settings=_settings(), embedding=FakeEmbedding(), storage_root=tmp_path)
+    audio = _ogg_vorbis_bytes(samples=8_000, rate_hz=4_000)
+    async with bind_persona_context(PERSONA_A):
+        await _grant(service, db_session)
+        result = await service.enroll(
+            db_session,
+            SENDER,
+            VoiceprintEnrollRequestDTO(
+                samples=[
+                    _container_sample(audio, "audio/ogg", duration_ms=2_000, sample_rate_hz=44_100),
+                    _sample(b"rate-ok"),
+                ]
+            ),
+        )
+    assert result.accepted == 1
+    assert [item.reason for item in result.rejected] == [
+        VoiceprintRejectReason.SAMPLE_RATE_TOO_LOW
+    ]
+
+
+@pytest.mark.parametrize(
+    ("audio", "content_type"),
+    [
+        (b"ID3-not-really-parsed", "audio/mpeg"),
+        (_ogg_vorbis_bytes(corrupt=True), "audio/ogg"),
+        (_webm_bytes(corrupt=True), "audio/webm"),
+        (_mp4_bytes(corrupt=True), "audio/mp4"),
+    ],
+    ids=["mp3", "ogg", "webm", "mp4"],
+)
+async def test_enroll_corrupt_container_rejected_as_payload_invalid(
+    audio: bytes, content_type: str, db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """损坏容器 → PAYLOAD_INVALID 拒收，合法 WAV 同批照常入库。"""
+    service = VoiceprintService(settings=_settings(), embedding=FakeEmbedding(), storage_root=tmp_path)
+    async with bind_persona_context(PERSONA_A):
+        await _grant(service, db_session)
+        result = await service.enroll(
+            db_session,
+            SENDER,
+            VoiceprintEnrollRequestDTO(
+                samples=[
+                    _container_sample(audio, content_type, duration_ms=5_000, sample_rate_hz=44_100),
+                    _sample(b"ok"),
+                ]
+            ),
+        )
+    assert result.accepted == 1
+    assert [item.reason for item in result.rejected] == [
+        VoiceprintRejectReason.PAYLOAD_INVALID
+    ]
+
+
+async def test_enroll_container_declared_as_wav_rejected_as_payload_invalid(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """MP3 字节声明 audio/wav：不再按裸 PCM 量错 → PAYLOAD_INVALID 拒收。"""
+    service = VoiceprintService(settings=_settings(), embedding=FakeEmbedding(), storage_root=tmp_path)
+    async with bind_persona_context(PERSONA_A):
+        await _grant(service, db_session)
+        result = await service.enroll(
+            db_session,
+            SENDER,
+            VoiceprintEnrollRequestDTO(
+                samples=[
+                    _container_sample(
+                        _mp3_bytes(), "audio/wav", duration_ms=5_000, sample_rate_hz=44_100
+                    ),
+                    _sample(b"ok"),
+                ]
+            ),
+        )
+    assert result.accepted == 1
+    assert [item.reason for item in result.rejected] == [
+        VoiceprintRejectReason.PAYLOAD_INVALID
     ]
 
 
