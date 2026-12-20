@@ -1,6 +1,6 @@
 # 债项 T45：SmsForwarder 载荷含孤立代理项时解析面抛异常——任务书
 
-**状态。** Delivered on `c11df9b`：解析面一道私有扫描守住孤立代理项、三层用例、文档同步；矩阵七行第二跑与第三跑全部一致；两轮评审的发现已改正，第三轮未开始。
+**状态。** Delivered on `c11df9b`：解析面一道私有扫描守住孤立代理项、三层用例、文档同步；矩阵七行第二跑与第三跑全部一致；三轮评审 PASS（零发现）；一轮与二轮的发现已改正。
 
 **一片一句话。** 债项 T45（`docs/LEDGER.md:5083`；审计 T13 二审「不计入」的一条）：SmsForwarder 转发载荷的字符串字段含孤立代理项（手机端以 JSON 转义 `\ud800` 发来）时，解析面 `parse_sms_forwarder_payload` 抛异常——它承诺的「不可路由返回 None」不成立，端点写明的「恒 200」也不成立。修法：解析面在 `model_validate` 之后对载荷模型的每一个字符串字段扫一遍，含孤立代理项的载荷按不可路由事件确认丢弃（与其它非法载荷同一出口）。
 
@@ -84,7 +84,7 @@
 
 ## 6. 状态
 
-**状态。** Delivered on `c11df9b`，矩阵七行第二跑与第三跑全部一致；两轮评审的发现已改正，第三轮未开始。
+**状态。** Delivered on `c11df9b`，矩阵七行第二跑与第三跑全部一致；三轮评审 PASS（零发现）；一轮与二轮的发现已改正。
 
 **钉点与设计。** 钉点由主 Agent 直接读取齐（片小、位置明确）：`.omo/handoff/t45/inquiry.md`（`wc -l` 40，`INQUIRY:` 在首行）。修前实测于 `6cfbc00`（`/tmp/opencode/t45-probe/probe_pre.log`）。设计一次写出：`.omo/handoff/t45/design.md`（`wc -l` 48，`DESIGN:` 在首行，自报 8 次；重数 18 个工具部件、5 条带工具的消息、共 6 条——`/tmp/opencode/t45-probe/recount-design.log`；`message-5` 以 `DESIGN:` 起（`message-4` 的推理段内另有一份草稿），取末条 `message-5`，与留存件逐字节相同）。它没读 `phone_numbers.py`、`inbound_timestamp.py`、`channel_models.py`（`chat_id` 规则的背后）与日志 sink 的配置——loguru 的 sink 出错会被接住这一条是凭记忆说的。
 
@@ -109,5 +109,11 @@
 3. **P3——`channels.md:2047` 的模型用例清单行漏了通知开关门**（`test_sms_forwarder_models.py:155`）——一轮没列、这是残留。*已补*。
 
 它列为未核：`6cfbc00` 上的修前消费点（`from_value or sender or contact`、`_resolve_body`、时间戳助手的字符串分支）与 HEAD 上扫描的位置——它的 `git grep` 链在 `git diff --stat` 之后断了、又被要求不再读，`kind` 那句的真假靠一轮报告的第 24 行；句中清单里有没有被解析器消费的项（`device` / `sim`、没被选中的候选）——只凭一轮判实的事实判；`message-4` 的推理标记行；`channels.md:2048` 的「64 KiB」没有对着代码里的上限比；`channels_sms_forwarder.py:30-31` 在 HEAD 上没读、只经核对脚本；一轮列为未核的一切原样。
+
+**评审三轮——PASS（树 `e570f35`；窄——只确认二轮的三条修正与其记录；P1 / P2 / P3 零发现；自报 6 次；14 个工具部件、4 条带工具的消息、共 5 条（`/tmp/opencode/t45-probe/recount-r3.log`）；结论在末条的第一行；末条 `git status --porcelain` 为空）。** 报告照原样存自会话末条：`.omo/handoff/t45/oracle-round-3.md`（`wc -l` 46），与导出逐字节相同。它对着修前树逐出口判两类那句（`build_sms_forwarder_dedup_key` 的 msgid 分支不对正文编码——所以正文 + msgid 今天路由；其余出口要么不路由要么抛）、读了时间戳助手的字符串分支（`inbound_timestamp.py:109-145`：strip → `int` → `float` → 失败回落时钟）、核了清单行与二轮记录的每个数（未核清单六对六）。它列为未核：只有 `msgid` 带代理项的载荷修前是路由还是抛——可能的第三类；`_resolve_body` 与归一函数没重读；首跑的「10 个工具部件、3 条」没有载体（`recount-r2.log` 只有整会话的计数）；`_fallback` 的日志行会不会带原值；二轮列为未核的一切。
+
+**评审之后主 Agent 自己量的一条。** 三轮列为未核的那个悬案在修前树上量了（`/tmp/opencode/t45-probe/msgid_prefix.py`，日志 `msgid_prefix.log`——借主检出的解释器、`PYTHONPATH` 指向 `6cfbc00` 的 worktree，模块路径打印为证）：只有 `msgid` 带代理项 → 入站模型拒收 `message_id`（`ValidationError`）——修前是 500、不是路由，不在「今天能路由」的类里；两类那句精确。同一次量测顺带复核了另外两个位置（字符串形态的 `timestamp`、没被选中的 `contact`）修前确实被量出来——与一轮评审的探针一致。
+
+**通过轮。** 第三次派出，评审树 `e570f35`；三轮里一轮 / 二轮 FAIL、三轮 PASS，七条发现全在文档上——代码、三层用例、矩阵与狩猎三轮都判实。
 
 **交付的行（树 `c11df9b`）。** `backend/src/packages/harness/channels/sms_forwarder/sms_models.py`：去重键的编码 `:381` 起；助手 `:398` 起——遍历 `:407`、只看 `str` `:409`、谓词 `:412`；解析函数 `:418` 起——文档串的不可路由清单 `:428`、扫描调用 `:459`、命中判定 `:460`；直调路径 `:542` 起（逻辑未动）。`backend/src/packages/harness/channels/sms_forwarder/sms_runner.py:10`（模块文档串；逻辑未动）；`backend/src/app/api/channels_sms_forwarder.py:9-11`（恒 200 契约的忽略类清单；逻辑未动）。用例：`backend/src/tests/unit/test_sms_forwarder_models.py` 的字段清单 `:712`、（i）`:728`、（ii）`:740`、（iii）`:761`（既有先例 `:676`）；`backend/src/tests/unit/test_channels_sms_forwarder_api.py` 的端点用例 `:286`；`backend/src/tests/unit/test_sms_forwarder_runner.py` 的 runner 用例 `:224`。`docs/backend/channels.md`：`:1451`、`:1569`、`:2047-2049`。
