@@ -148,6 +148,14 @@ async def test_probe_mp3_false_sync_validated_by_the_next_header_not_counted() -
     assert probe.sample_rate_hz == 44_100
 
 
+async def test_probe_mp3_false_header_in_garbage_before_the_first_frame_not_counted() -> None:
+    """首帧前垃圾里的孤立假帧头（后继非合法帧头）不计：3 帧实测 78ms/44100Hz。"""
+    probe = probe_audio(_mp3_bytes(frames=3, leading_garbage=True), content_type="audio/mpeg")
+    assert probe.source is VoiceprintAudioProbeSource.CONTAINER_HEADER
+    assert probe.duration_ms == 78
+    assert probe.sample_rate_hz == 44_100
+
+
 async def test_probe_mp3_scan_bound_reports_lower_bound() -> None:
     """数帧到扫描上界：时长为累计下界且 source=container_estimate。"""
     from packages.harness.voice.voiceprint_audio import MP3_MAX_SCAN_FRAMES

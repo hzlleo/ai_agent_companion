@@ -98,6 +98,7 @@ def _mp3_bytes(
     mpeg2: bool = False,
     false_sync: bool = False,
     validated_false_sync: bool = False,
+    leading_garbage: bool = False,
 ) -> bytes:
     """构造真实 MP3 载荷（ID3v2 标签内埋一个诱饵帧头 + 逐帧合法的 Layer III 帧链）。
 
@@ -108,6 +109,7 @@ def _mp3_bytes(
         false_sync: 在第二帧载荷内植入一个假同步头（应由逐帧校验排除）。
         validated_false_sync: 每帧载荷偏移 313 处植入 32kbps 假帧头——
             其帧长 104 恰落到下一真帧头位置（会被下一真帧头背书的假同步）。
+        leading_garbage: 在 ID3 标签前放一段含假帧头的垃圾——其后继不是合法帧头，不得计入。
 
     Returns:
         完整 MP3 字节。
@@ -120,11 +122,21 @@ def _mp3_bytes(
     rate_hz = 22_050 if mpeg2 else 44_100
     kbps_default = 64 if mpeg2 else 128
     tag_body = bytearray(500)
-    decoy = _mp3_frame_header(6, mpeg2=False)
-    tag_body[187 : 187 + len(decoy)] = decoy
+    if not leading_garbage:
+        decoy = _mp3_frame_header(6, mpeg2=False)
+        tag_body[187 : 187 + len(decoy)] = decoy
     tag = b"ID3" + bytes([3, 0, 0, 0, 0, 3, 116]) + bytes(tag_body)
     kbps_list = bits_per_frame if bits_per_frame is not None else [kbps_default] * frames
     parts = [tag]
+    if leading_garbage:
+        # 标签前 120 字节垃圾：起头两字节 0xFF 同步形态（Layer I，解析即拒）
+        # 让裸帧同步嗅探认出 MP3；偏移 30 处埋一个 128kbps 合法形态帧头——
+        # 帧长 417 的后继落在全零标签体内，不构成合法帧链，不得计入。
+        garbage = bytearray(b"\x11" * 120)
+        garbage[0:2] = b"\xff\xff"
+        false_header = _mp3_frame_header(_MP3_V1_L3_KBPS.index(128), mpeg2=False)
+        garbage[30 : 30 + len(false_header)] = false_header
+        parts.insert(0, bytes(garbage))
     for index, kbps in enumerate(kbps_list):
         length = frame_multiplier * kbps * 1000 // rate_hz
         payload = bytearray(b"\x00" * (length - 4))
