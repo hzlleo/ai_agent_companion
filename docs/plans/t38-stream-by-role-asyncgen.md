@@ -1,6 +1,6 @@
 # 债项 T38：网关 `stream_by_role` 返回标注收紧——任务书
 
-**状态。** 已写出，未实现。修前实测于 `7df8deb`（`/tmp/opencode/t38-probe/probe_pre.log`），钉点由一次调研取齐（`.omo/handoff/t38/inquiry.md`，报告从第 103 行起），设计由一次架构咨询定下（`.omo/handoff/t38/design.md`，报告在其第一行起、共 80 行），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `3b704e1`——三处标注收紧、包装无条件关闭、十五个替身镜像、两条用例；矩阵六行第一跑全部一致；一轮评审未开始。修前实测于 `7df8deb`（`/tmp/opencode/t38-probe/probe_pre.log`），钉点由一次调研取齐（`.omo/handoff/t38/inquiry.md`，报告从第 103 行起），设计由一次架构咨询定下（`.omo/handoff/t38/design.md`，报告在其第一行起、共 80 行），本书引用的每一行在入册前由核对脚本对树核过。
 
 **一片一句话。** 用户拍板（`docs/LEDGER.md:285`；债表行 `docs/LEDGER.md:5028`）：网关 `stream_by_role` 的返回标注收紧为 `AsyncGenerator`，去掉生产代码里的运行期 `inspect.isasyncgen`（由编译器把关）；动网关与客户端契约面及其测试替身。
 
@@ -58,7 +58,18 @@
 
 **4.1 用例。** §2.4 的两条（（b）三个 id）；既有用例一条不改期望。全部 `async def`、零真实等待、不钉文案、不钉 `AttributeError`。
 
-**4.2 矩阵。** §2.6 的六行——量过之后填实测值。
+**4.2 矩阵（实测值；`run1`，树 `3b704e1`，基线 19）。** 六行，行定义 `.omo/handoff/t38/rows_t38.py`，锚点是交付代码的原文，六个锚点各命中一次；执行器只跑门测试文件，参数化的（b）按实例比对：
+
+| # | 变异 | 必红（实测） |
+|---|---|---|
+| 1 | `stream_by_role` 的标注宽化回去 | （b）的 `LlmGateway.stream_by_role` 实例（一红；typecheck 在包装的 `aclose()` 处也红——矩阵不跑 typecheck，实现者的自检跑过） |
+| 2 | `_stream_for_entry` 的标注宽化回去 | （b）的 `LlmGateway._stream_for_entry` 实例（一红——只有它） |
+| 3 | `client.stream` 的标注宽化回去 | （b）的 `LlmHttpClient.stream` 实例（一红——只有它） |
+| 4 | 包装里重新引入运行期检查 | （a）（一红——只有它；生成器路径不变，既有门用例全绿） |
+| 5 | `finally` 里的 `aclose()` 删掉 | 违规开场关流重试的用例与（a）（两红） |
+| 6 | 门测试文件里替身的标注宽化回去 | 不钉——零红：测试不在 mypy 里、替身的标注不改行为；（b）钉的是真实的面，不假装钉替身 |
+
+第一跑六行全部一致，每一行都报告真实树未被碰。
 
 ## 5. 不在本片
 
@@ -66,4 +77,12 @@
 
 ## 6. 状态
 
-已写出，未实现。实现、矩阵与评审的记录在交付时写在这里。
+**状态。** Delivered on `3b704e1`，矩阵六行第一跑全部一致；一轮评审未开始。
+
+**设计咨询。** 一次写出：`.omo/handoff/t38/design.md`（`wc -l` 80，结论在首行，自报 12 次；重数 24 个工具部件、6 条带工具的消息、共 7 条——`/tmp/opencode/t38-probe/recount-design.log`；导出 7 条消息，报告在末条 `message-6`）。它没跑 mypy——标注的接受与（b）的相等是从类型规则与树上的先例推出来的，由实现的门禁坐实。
+
+**实现（一个原子提交 `3b704e1`）。** 20 文件 +127 / −47，含基线；不含基线 19 文件 +124 / −44（三个源文件、十五个替身文件、门测试文件兼替身与用例、`docs/backend/chat.md`）。实现者的报告 `.omo/handoff/t38/impl1-report.md`（`wc -l` 67，结论在首行；导出 60 条消息，报告在末条 `message-59`；零被拒）：先写用例、在未改的树上取修前红——（a）的 `assert gateway.closed is True` 读到假，（b）的三个 id 全红（标注是 `AsyncIterator`）；然后改代码；五处变异自检与 §4.2 的实测逐行一致（第 1 处顺带跑了 typecheck：包装的 `aclose()` 处红——`AsyncIterator` 没有 `aclose`）；门禁全 0（门测试文件 19 条——15 条既有 + （a）+ （b）的三个 id；十四个替身文件 289 条；typecheck 241 文件；lint；注释门 0；文案钉 71；docs-truth；doc-counts）。主 Agent 整读了 diff：三处标注与两条导入行（`gateway.py:351`、`:976`、`client.py:499`）；`import inspect` 删掉；包装的 `finally` 换了注释的第一句、关掉运行期检查、裸的 `await stream.aclose()`（`service.py:1894-1898`）；十五个替身（四个 `AsyncIterator[Any]` → `AsyncGenerator[Any, None]`）；新的裸迭代器替身带中文文档串（`test_chat_stream_gate.py:714`）；用例（a）（`:754`）经 `_make_service` 直接驱动包装、取一块、`aclose`、无 sleep；用例（b）（`:784`）参数化三个面（`:776`）、`get_type_hints` 解析后比对类型对象；两份清单都补了（门测试文件的模块文档串、`docs/backend/chat.md:943` 的索引行）。探针修后读法四条全 ok（`/tmp/opencode/t38-probe/gatesC/probe_fixed.log`）：标注解析为 `AsyncGenerator[ChatStreamChunkModel, None]`、包装里没有 `isasyncgen`、两种流被早停时都关闭。断言基线在主 Agent 读过 diff 之后并入（262 文件 13149 / 1029）；覆盖门 4701 条；根门禁 0。
+
+**矩阵。** §4.2：六行，第一跑全部一致，每一行都报告真实树未被碰。
+
+**已核。**（`/tmp/opencode/t38-probe/`：`probe_pre.log`、`recount-design.log`、`refs_check.py`、`doubles.txt`、`baseline-entry.txt`、`gatesB/`、`gatesC/`、`run1/`、`impl1/`、`design/`、`inquiry/`；行定义与装配器在 `.omo/handoff/t38/`。）
