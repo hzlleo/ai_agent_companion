@@ -976,7 +976,7 @@ def probe_audio(
             下无任何容器魔数；实测时长 / 采样率超出落库列容量
             （``VoiceprintAudioProbeModel`` 的校验错误，是 ``ValueError`` 的
             子类：容器路径由嗅探转述为本模块的消息，WAV 头 / 裸 PCM 路径
-            原样抛出）（服务层映射为 PAYLOAD_INVALID 拒收）。
+            原样抛出）（容器 MIME 下服务层映射为 PAYLOAD_INVALID 拒收）。
     """
     normalized_type = content_type.strip().lower()
     if audio[:4] == _RIFF_MAGIC:
