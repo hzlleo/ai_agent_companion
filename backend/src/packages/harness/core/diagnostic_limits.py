@@ -19,8 +19,8 @@
 ``tools/extension_tools.py`` 的两段截断（先按字节再按字符——不同机制）、
 ``search/search_models.py`` 的结果摘要截断（搜索结果反馈面，非错误体）、
 f 字符串内的 ``[:160]`` 原因拼接、``sticker_service`` 的标注错误列
-（数据库列文本）、四处日志消息切片（``qq_webhook`` / ``sms_forwarder`` /
-``wecom`` / ``whatsapp`` models——日志正文，非错误详情）。
+（数据库列文本）、日志消息切片（``qq_webhook`` / ``sms_forwarder`` /
+``wecom`` / ``whatsapp`` models / ``dreaming`` 等——日志正文，非错误详情）。
 """
 
 from typing import Final

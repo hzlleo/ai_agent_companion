@@ -4,7 +4,7 @@
 
 | 模块 | 文档 | 状态 |
 |---|---|---|
-| core（errors/dtos/time_utils/logging/thread_pool/background_tasks/context/i18n/cache/enums） | [core.md](core.md) | 已交付 |
+| core（errors/dtos/time_utils/logging/thread_pool/background_tasks/context/i18n/cache/enums；cache 模块体已按死代码裁定注释、待产品确认后删除） | [core.md](core.md) | 已交付 |
 | config（loader/models/settings + section_admin 配置节管理基座 + registry_admin LLM 注册表管理 + search_registry 搜索 provider 注册表管理 + wizard / 三件套生成 + SeekDB env 面） | [config.md](config.md) | 已交付（含 llm.route_policies 条件路由配置面；配置节管理基座——写路径共享机械，搜索 provider 注册表为第二个消费者） |
 | database（engine/base Mixins/session/alembic） | [database.md](database.md) | 已交付 |
 | pools（manager/http/llm/seekdb 共享池 + 熔断） | [pools.md](pools.md) | 已交付（含 SeekDB 检索池） |
