@@ -310,7 +310,6 @@ purpose="chat"、persona_id 显式参数直传（网关用量面直接携带；�
 
 from __future__ import annotations
 
-import inspect
 import json
 import random
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
@@ -1892,12 +1891,11 @@ class ChatService:
             if tail:
                 yield tail
         finally:
-            # 网关 ``stream_by_role`` 的注解是宽化的 ``AsyncIterator``，运行时对象
-            # 是异步生成器：包装生成器被关停或读完时在此即时关闭它本身。其下
-            # 持有 HTTP 响应的各层仍由解释器的异步生成器终结钩子随后回收——
+            # 网关 ``stream_by_role`` 的注解即 ``AsyncGenerator``（由类型检查把关，
+            # 不做运行期形态判断）：包装生成器被关停或读完时在此即时关闭它本身。
+            # 其下持有 HTTP 响应的各层仍由解释器的异步生成器终结钩子随后回收——
             # 这里的关闭只是省掉回收链上的一跳。
-            if inspect.isasyncgen(stream):
-                await stream.aclose()
+            await stream.aclose()
 
     async def _stream_with_gate(
         self,

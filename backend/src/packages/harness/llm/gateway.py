@@ -67,7 +67,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from typing import Final
 
 from loguru import logger
@@ -348,7 +348,7 @@ class LlmGateway:
         purpose: str | None = None,
         request_id: str | None = None,
         intimacy_level: int | None = None,
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """按角色流式调用（异步生成器——角色解析在首个迭代步发生）。
 
         条件路由与非流式同判据（``intimacy_level`` 输入、通道选择在本网关
@@ -973,7 +973,7 @@ class LlmGateway:
         purpose: str,
         request_id: str | None,
         wire_api_key: str | None = None,
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """按条目流式调用（内部生成器——门控 / 熔断 / 用量聚合一体）。
 
         用量聚合：末块携带 usage（include_usage 声明）时以其为准；

@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncGenerator, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -115,7 +115,7 @@ class ScriptedGateway:
         messages: Sequence[Any],
         params: Any = None,
         **kwargs: Any,
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """记录流式请求并逐块产出预设文本。"""
         self.stream_calls.append(
             {

@@ -9,7 +9,7 @@ SQLite + 假网关）。
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -98,7 +98,7 @@ class FakeGateway:
 
     async def stream_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """流式假调用（逐块产出）。"""
         if self._should_fail():
             assert self.error is not None

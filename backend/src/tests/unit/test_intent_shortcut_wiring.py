@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import datetime
 from typing import Any
 
@@ -124,7 +124,7 @@ class FakeGateway:
 
     async def stream_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """流式假调用（记录参数 + 逐块产出）。"""
         self.stream_calls.append({"role": role, "messages": list(messages), **kwargs})
         yield ChatStreamChunkModel(content="网")

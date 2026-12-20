@@ -8,7 +8,7 @@ ChatService 持久化会话按**本轮用户文本**匹配技能并注入（无�
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 import pytest
@@ -63,7 +63,7 @@ class FakeGateway:
 
     async def stream_by_role(
         self, role: Any, messages: Any, params: Any = None, **kwargs: Any
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         """流式假调用（单块产出——现有测试面同形态）。"""
         from packages.harness.llm.llm_models import ChatStreamChunkModel
 

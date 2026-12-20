@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -496,7 +496,7 @@ class LlmHttpClient:
         self,
         messages: Sequence[ChatMessageModel],
         params: ChatRequestParams | None = None,
-    ) -> AsyncIterator[ChatStreamChunkModel]:
+    ) -> AsyncGenerator[ChatStreamChunkModel, None]:
         """流式聊天补全（SSE 增量迭代）。
 
         重试仅覆盖「发起请求 → 2xx 确认」阶段；首块产出后的流中断
