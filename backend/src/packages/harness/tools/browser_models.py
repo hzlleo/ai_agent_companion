@@ -613,7 +613,7 @@ def build_close_tab_spec() -> ToolSpecModel:
     """
     return ToolSpecModel(
         name=CLOSE_TAB_TOOL_NAME,
-        description="按索引关闭浏览器标签页（经隔离 sidecar 执行；标签页上限 4）。",
+        description="按索引关闭浏览器标签页（经隔离 sidecar 执行；标签页上限 4，sidecar 侧 BROWSER_SIDECAR_MAX_TABS，缺省 4）。",
         args_schema=_CLOSE_TAB_SCHEMA,
         args_model=CloseTabArgsModel,
     )

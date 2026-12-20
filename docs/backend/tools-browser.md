@@ -54,10 +54,10 @@ web 通道的内部脚本执行面（`DouyinWebClient` 经 `client.invoke("evalu
 |---|---|---|---|
 | `navigate` | `{"url": "https://example.com/page"}` | `{"url": "https://example.com/page", "title": "Example"}` | 导航（策略链见下；默认 20s 超时，env 可覆写） |
 | `read_text` | `{"max_chars": 8000}`（默认 8000） | `{"url": "...", "text": "页面正文…", "truncated": false, "char_count": 1234}` | 当前页正文（sidecar 原始文本；**后端包裹不可信标注**后进 LLM） |
-| `screenshot` | `{"full_page": false}`（默认 false） | `{"image_base64": "iVBORw0K…", "width": 1280, "height": 720, "full_page": false}` | 截图（尺寸上限 1920x4096 clip 裁剪 + 6MiB 体积上限；**视觉理解配合 look_at 工具消费**——结果携带提示字段） |
+| `screenshot` | `{"full_page": false}`（默认 false） | `{"image_base64": "iVBORw0K…", "width": 1280, "height": 720, "full_page": false}` | 截图（尺寸上限 1920x4096 clip 裁剪——env `BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH` / `BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT` 缺省 1920 / 4096 + 6MiB 体积上限——env `BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES` 缺省 6MiB，不得高于后端 look_at 图像上限 `LOOK_AT_IMAGE_MAX_BYTES`；**视觉理解配合 look_at 工具消费**——结果携带提示字段） |
 | `click` | `{"selector": "#submit"}` | `{"url": "...", "title": "..."}` | 点击元素（选择器等待 10s） |
 | `fill` | `{"selector": "#input", "value": "文本"}` | `{"filled": true, "selector": "#input"}` | 填充表单字段（空值 = 清空） |
-| `list_tabs` | `{}` | `{"count": 1, "tabs": [{"index": 0, "url": "...", "title": "..."}]}` | 列举标签页（上限 4） |
+| `list_tabs` | `{}` | `{"count": 1, "tabs": [{"index": 0, "url": "...", "title": "..."}]}` | 列举标签页（上限 4，env `BROWSER_SIDECAR_MAX_TABS` 缺省 4） |
 | `close_tab` | `{"tab_index": 0}` | `{"closed_tab_index": 0}` | 按索引关闭标签页 |
 | `evaluate` | `{"script": "() => document.title", "max_chars": 262144, "timeout_ms": 15000}` | `{"result": "Example", "char_count": 11}` | 页面上下文 JS 求值（结果 JSON 序列化规模超 `max_chars` 即受控失败——不静默截断；超时受控失败） |
 
@@ -91,7 +91,7 @@ navigate(url)
 
 **子资源允许清单权衡（文档化取舍）**：路由拦截按请求宿主判定——跨域 CDN（第三方脚本 / 字体 / 图片）默认全部阻断，需要跨域资源的站点由运维向允许清单追加后缀。默认面宁可渲染残缺，不放行未知宿主（compose 注释块同源）。
 
-**资源护栏**：导航超时（默认 20s，env `BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS` 1-120）；截图尺寸上限（1920x4096 clip）+ 体积上限（6MiB）；标签页上限 4（工具开页拒绝 + 弹出页即关）；标签页空闲关闭 10 分钟（后台收割任务）；chromium `--no-sandbox`（容器内标准形态——非 root + 资源限额 + 网络策略收敛该面）+ `--disable-dev-shm-usage`（配合 compose `shm_size: 1g`）。
+**资源护栏**：导航超时（默认 20s，env `BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS` 1-120）；截图尺寸上限（1920x4096 clip——env `BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH` / `BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT`，缺省 1920 / 4096）+ 体积上限（6MiB——env `BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES`，缺省 6MiB，不得高于后端 look_at 的 `LOOK_AT_IMAGE_MAX_BYTES`）；标签页上限 4（env `BROWSER_SIDECAR_MAX_TABS`，缺省 4；工具开页拒绝 + 弹出页即关）；标签页空闲关闭 10 分钟（后台收割任务）；chromium `--no-sandbox`（容器内标准形态——非 root + 资源限额 + 网络策略收敛该面）+ `--disable-dev-shm-usage`（配合 compose `shm_size: 1g`）。
 
 **登录态持久化**：context-per-profile——`BROWSER_SIDECAR_PROFILE`（缺省 `default`）对应的持久化 context 落在 `BROWSER_SIDECAR_PROFILES_DIR`（容器形态 `/app/profiles` 命名卷）——cookies / localStorage 跨重启留存。
 

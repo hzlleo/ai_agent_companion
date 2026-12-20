@@ -75,7 +75,6 @@ from .wire_models import (
     DEFAULT_HEIGHT,
     DEFAULT_SOCKET_PATH,
     DEFAULT_WIDTH,
-    MAX_AGENT_REQUEST_BYTES,
     TITLE_REGION_HEIGHT,
     WECHAT_GUI_HEALTH_PATH,
     WECHAT_GUI_INVOKE_PATH,
@@ -110,9 +109,14 @@ DEFAULT_AGENT_TOKEN_FILE = Path("/run/secrets/wechat_gui_agent_token")
 AGENT_TOKEN_FILE_ENV = "WECHAT_GUI_AGENT_TOKEN_FILE"
 #: token 明文环境变量名（优先级高于文件——开发期覆盖形态）。
 AGENT_TOKEN_ENV = "WECHAT_GUI_AGENT_TOKEN"
-
-#: HTTP 请求头读取上限（字节；超限直接 413，不进入请求体读取）。
-_MAX_HTTP_HEADER_BYTES: Final[int] = 65_536
+#: agent 请求体上限环境变量名（服务启动期解析一次）。
+MAX_AGENT_REQUEST_BYTES_ENV = "WECHAT_GUI_MAX_AGENT_REQUEST_BYTES"
+#: 缺省 agent 请求体上限（字节）。
+DEFAULT_MAX_AGENT_REQUEST_BYTES = 1_048_576
+#: HTTP 请求头读取上限环境变量名（服务启动期解析一次）。
+MAX_HTTP_HEADER_BYTES_ENV = "WECHAT_GUI_MAX_HTTP_HEADER_BYTES"
+#: 缺省 HTTP 请求头读取上限（字节）。
+DEFAULT_MAX_HTTP_HEADER_BYTES = 65_536
 #: 单次连接读请求的截止秒数（避免慢客户端占住事件循环）。
 _HTTP_READ_TIMEOUT_SECONDS: Final[float] = 10.0
 #: 请求头分隔符。
@@ -707,6 +711,58 @@ def resolve_agent_token(
         return ""
 
 
+def resolve_max_agent_request_bytes(
+    *, environ: Mapping[str, str] | None = None
+) -> int:
+    """解析 agent 请求体上限（字节；服务启动期解析一次）。
+
+    Args:
+        environ: 环境变量映射（None = 进程环境）。
+
+    Returns:
+        上限字节数（变量缺失 = 缺省 1_048_576）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——启动期 fail fast，中文指引点名
+            环境变量）。
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(MAX_AGENT_REQUEST_BYTES_ENV, str(DEFAULT_MAX_AGENT_REQUEST_BYTES))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{MAX_AGENT_REQUEST_BYTES_ENV} 必须是正整数（字节）") from exc
+    if value < 1:
+        raise RuntimeError(f"{MAX_AGENT_REQUEST_BYTES_ENV} 必须是正整数（字节）")
+    return value
+
+
+def resolve_max_http_header_bytes(
+    *, environ: Mapping[str, str] | None = None
+) -> int:
+    """解析 HTTP 请求头读取上限（字节；服务启动期解析一次）。
+
+    Args:
+        environ: 环境变量映射（None = 进程环境）。
+
+    Returns:
+        上限字节数（变量缺失 = 缺省 65_536）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——启动期 fail fast，中文指引点名
+            环境变量）。
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(MAX_HTTP_HEADER_BYTES_ENV, str(DEFAULT_MAX_HTTP_HEADER_BYTES))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{MAX_HTTP_HEADER_BYTES_ENV} 必须是正整数（字节）") from exc
+    if value < 1:
+        raise RuntimeError(f"{MAX_HTTP_HEADER_BYTES_ENV} 必须是正整数（字节）")
+    return value
+
+
 # ---------------------------------------------------------------------------
 # HTTP/1.1 解析（纯函数）与响应编码
 # ---------------------------------------------------------------------------
@@ -762,11 +818,13 @@ class HttpRequestError(Exception):
         self.detail = detail
 
 
-def _parse_head(head_text: str) -> tuple[str, str, dict[str, str], int]:
+def _parse_head(head_text: str, *, max_agent_request_bytes: int) -> tuple[str, str, dict[str, str], int]:
     """解析请求行与请求头并返回声明的请求体长度。
 
     Args:
         head_text: 请求头文本（不含空行分隔符）。
+        max_agent_request_bytes: 请求体上限（字节——调用方传入，本函数
+            保持纯函数、不读环境）。
 
     Returns:
         ``(method, target, headers, content_length)`` 四元组。
@@ -808,20 +866,29 @@ def _parse_head(head_text: str) -> tuple[str, str, dict[str, str], int]:
         # ``int()`` 只接受 ASCII 数字——不拦会落 ValueError → 受控 500。
         raise HttpRequestError(422, "缺少合法的 Content-Length")
     if len(raw_length) > 10:
-        # 10 位十进制已远超 1 MiB 上限；先判长度同时规避 int() 的 4300 位
-        # 位数上限（超限同样抛 ValueError）。
+        # 10 位十进制已远超请求体上限（env WECHAT_GUI_MAX_AGENT_REQUEST_BYTES，
+        # 缺省 1_048_576）；先判长度同时规避 int() 的 4300 位位数上限
+        # （超限同样抛 ValueError）。
         raise HttpRequestError(413, "请求体超过大小上限")
     length = int(raw_length)
-    if length > MAX_AGENT_REQUEST_BYTES:
+    if length > max_agent_request_bytes:
         raise HttpRequestError(413, "请求体超过大小上限")
     return method, target, headers, length
 
 
-def parse_http_request(raw: bytes) -> ParsedHttpRequest:
+def parse_http_request(
+    raw: bytes,
+    *,
+    max_agent_request_bytes: int,
+    max_http_header_bytes: int,
+) -> ParsedHttpRequest:
     """把完整请求报文解析为请求模型（纯函数）。
 
     Args:
         raw: 原始请求字节（含请求行 / 请求头 / 空行 / 请求体）。
+        max_agent_request_bytes: 请求体上限（字节——调用方传入，本函数
+            保持纯函数、不读环境）。
+        max_http_header_bytes: 请求头读取上限（字节——同上）。
 
     Returns:
         已解析的请求模型。
@@ -833,10 +900,11 @@ def parse_http_request(raw: bytes) -> ParsedHttpRequest:
     head_bytes, separator, body = raw.partition(_HEADER_SEPARATOR)
     if not separator:
         raise HttpRequestError(422, "请求头不完整")
-    if len(head_bytes) > _MAX_HTTP_HEADER_BYTES:
+    if len(head_bytes) > max_http_header_bytes:
         raise HttpRequestError(413, "请求头超过大小上限")
     method, target, headers, length = _parse_head(
-        head_bytes.decode("utf-8", errors="replace")
+        head_bytes.decode("utf-8", errors="replace"),
+        max_agent_request_bytes=max_agent_request_bytes,
     )
     if len(body) != length:
         raise HttpRequestError(422, "请求体长度与 Content-Length 不符")
@@ -901,11 +969,18 @@ def _encode_response(response: HttpResponse) -> bytes:
     return head + body
 
 
-async def _read_request(reader: asyncio.StreamReader) -> ParsedHttpRequest:
+async def _read_request(
+    reader: asyncio.StreamReader,
+    *,
+    max_agent_request_bytes: int,
+    max_http_header_bytes: int,
+) -> ParsedHttpRequest:
     """从流中读取一个有界请求（请求头 + Content-Length 声明的请求体）。
 
     Args:
         reader: 连接读取流。
+        max_agent_request_bytes: 请求体上限（字节——服务启动期解析传入）。
+        max_http_header_bytes: 请求头读取上限（字节——同上）。
 
     Returns:
         已解析的请求模型。
@@ -924,10 +999,11 @@ async def _read_request(reader: asyncio.StreamReader) -> ParsedHttpRequest:
     except TimeoutError as exc:
         raise HttpRequestError(408, "读取请求超时") from exc
     head_bytes = head[: -len(_HEADER_SEPARATOR)]
-    if len(head_bytes) > _MAX_HTTP_HEADER_BYTES:
+    if len(head_bytes) > max_http_header_bytes:
         raise HttpRequestError(413, "请求头超过大小上限")
     method, target, headers, length = _parse_head(
-        head_bytes.decode("utf-8", errors="replace")
+        head_bytes.decode("utf-8", errors="replace"),
+        max_agent_request_bytes=max_agent_request_bytes,
     )
     if length == 0:
         return ParsedHttpRequest(
@@ -1004,6 +1080,9 @@ async def _handle_connection(
     writer: asyncio.StreamWriter,
     runtime: AgentRuntime,
     token: str,
+    *,
+    max_agent_request_bytes: int,
+    max_http_header_bytes: int,
 ) -> None:
     """处理单连接（一请求一响应，响应后关闭——含顶层 500 兜底）。
 
@@ -1012,11 +1091,17 @@ async def _handle_connection(
         writer: 连接写入流。
         runtime: 五工具执行面。
         token: 期望 Bearer token。
+        max_agent_request_bytes: 请求体上限（字节——服务启动期解析传入）。
+        max_http_header_bytes: 请求头读取上限（字节——同上）。
     """
     response = HttpResponse(500, {"detail": "agent 内部错误"})
     try:
         try:
-            request = await _read_request(reader)
+            request = await _read_request(
+                reader,
+                max_agent_request_bytes=max_agent_request_bytes,
+                max_http_header_bytes=max_http_header_bytes,
+            )
         except HttpRequestError as exc:
             response = HttpResponse(exc.status, {"detail": exc.detail})
         else:
@@ -1041,6 +1126,8 @@ async def start_server(
     *,
     host: str = DEFAULT_AGENT_HOST,
     port: int = DEFAULT_AGENT_PORT,
+    max_agent_request_bytes: int | None = None,
+    max_http_header_bytes: int | None = None,
 ) -> asyncio.Server:
     """启动异步 HTTP 服务（仅回环；每请求一连接）。
 
@@ -1049,19 +1136,42 @@ async def start_server(
         token: Bearer token。
         host: 监听地址（缺省仅回环）。
         port: 监听端口（0 = 由内核分配——测试形态）。
+        max_agent_request_bytes: 请求体上限（None = 环境变量
+            ``WECHAT_GUI_MAX_AGENT_REQUEST_BYTES`` 启动期解析一次，缺省
+            1_048_576）。
+        max_http_header_bytes: 请求头读取上限（None = 环境变量
+            ``WECHAT_GUI_MAX_HTTP_HEADER_BYTES`` 启动期解析一次，缺省
+            65_536）。
 
     Returns:
         已启动的 asyncio Server。
     """
+    request_limit = (
+        max_agent_request_bytes
+        if max_agent_request_bytes is not None
+        else resolve_max_agent_request_bytes()
+    )
+    header_limit = (
+        max_http_header_bytes
+        if max_http_header_bytes is not None
+        else resolve_max_http_header_bytes()
+    )
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        await _handle_connection(reader, writer, runtime, token)
+        await _handle_connection(
+            reader,
+            writer,
+            runtime,
+            token,
+            max_agent_request_bytes=request_limit,
+            max_http_header_bytes=header_limit,
+        )
 
     return await asyncio.start_server(
         handle,
         host,
         port,
-        limit=_MAX_HTTP_HEADER_BYTES + len(_HEADER_SEPARATOR),
+        limit=header_limit + len(_HEADER_SEPARATOR),
     )
 
 

@@ -29,10 +29,13 @@ server lifespan（start 空闲收割任务 / stop 逆序关闭）。
 
     - 导航超时：默认 20s（env ``BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS``
       覆写，1-120s）；
-    - 截图尺寸上限：宽 1920 / 高 4096（clip 裁剪）+ 体积上限 6MiB
-      （超限受控失败——wire 载荷面 bounded）；
-    - 标签页上限 4（工具开页拒绝 + 弹出页超出即关——路由拦截外的
-      第二道闸）;
+    - 截图尺寸上限：宽 1920 / 高 4096（clip 裁剪；env
+      ``BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH`` / ``BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT``
+      覆写）+ 体积上限 6MiB（env ``BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES``
+      覆写，缺省 6MiB——不得高于后端 look_at 图像上限；超限受控失败——
+      wire 载荷面 bounded）；
+    - 标签页上限 4（env ``BROWSER_SIDECAR_MAX_TABS`` 覆写；工具开页拒绝
+      + 弹出页超出即关——路由拦截外的第二道闸）;
     - 标签页空闲关闭 10 分钟（后台收割任务——时钟 / sleep 可注入）；
     - chromium 启动参数 ``--no-sandbox``（容器内标准形态——文档化
       权衡：sidecar 以非 root + compose 资源限额 + 网络策略收敛该面）
@@ -177,8 +180,11 @@ _NAV_TIMEOUT_MAX_SECONDS: float = 120.0
 #: 独立持有以保持参数模型块的双树 byte 镜像自包含）。
 _ALLOWED_SCHEMES: tuple[str, ...] = ("http", "https")
 
-#: 标签页上限（工具开页 + 弹出页共同受限）。
-_MAX_TABS: int = 4
+#: 标签页上限环境变量（工具开页 + 弹出页共同受限；缺省 4）。
+_MAX_TABS_ENV: str = "BROWSER_SIDECAR_MAX_TABS"
+
+#: 缺省标签页上限。
+_DEFAULT_MAX_TABS: int = 4
 
 #: 标签页空闲关闭秒数（后台收割任务——10 分钟）。
 _IDLE_CLOSE_SECONDS: float = 600.0
@@ -186,14 +192,25 @@ _IDLE_CLOSE_SECONDS: float = 600.0
 #: 空闲收割巡检间隔秒数。
 _SWEEP_INTERVAL_SECONDS: float = 60.0
 
-#: 截图宽度上限（像素——clip 裁剪）。
-_MAX_SCREENSHOT_WIDTH: int = 1920
+#: 截图宽度上限环境变量（clip 裁剪；缺省 1920 像素）。
+_MAX_SCREENSHOT_WIDTH_ENV: str = "BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH"
 
-#: 截图高度上限（像素——clip 裁剪；整页截图的滚动高度封顶）。
-_MAX_SCREENSHOT_HEIGHT: int = 4096
+#: 缺省截图宽度上限（像素）。
+_DEFAULT_MAX_SCREENSHOT_WIDTH: int = 1920
 
-#: 截图体积上限（字节——超限受控失败，wire 载荷面 bounded）。
-_MAX_SCREENSHOT_BYTES: int = 6 * 1024 * 1024
+#: 截图高度上限环境变量（clip 裁剪——整页截图的滚动高度封顶；缺省 4096）。
+_MAX_SCREENSHOT_HEIGHT_ENV: str = "BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT"
+
+#: 缺省截图高度上限（像素）。
+_DEFAULT_MAX_SCREENSHOT_HEIGHT: int = 4096
+
+#: 截图体积上限环境变量（超限受控失败，wire 载荷面 bounded；缺省 6 MiB）。
+#: 跨树约束：不得高于后端 look_at 的 ``LOOK_AT_IMAGE_MAX_BYTES``——两树
+#: 源码隔离，代码里校验不了，部署侧经 compose 与文档保证。
+_MAX_SCREENSHOT_BYTES_ENV: str = "BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES"
+
+#: 缺省截图体积上限（字节）。
+_DEFAULT_MAX_SCREENSHOT_BYTES: int = 6 * 1024 * 1024
 
 #: 点击 / 填充动作超时（毫秒——选择器等待上限）。
 _ACTION_TIMEOUT_MS: int = 10_000
@@ -567,6 +584,7 @@ class PlaywrightContext:
     Attributes:
         _context: playwright 异步 BrowserContext 实例。
         _allowlist_provider: 允许清单读取注入（逐请求现读）。
+        _max_tabs: 弹出页上限（构造期从环境变量解析或注入）。
     """
 
     def __init__(
@@ -574,15 +592,19 @@ class PlaywrightContext:
         context: PlaywrightBrowserContext,
         *,
         allowlist_provider: Callable[[], list[str]],
+        max_tabs: int | None = None,
     ) -> None:
         """初始化适配器（装配弹出页上限；路由拦截经 :meth:`install_route_guard`）。
 
         Args:
             context: playwright 持久化 context（launch_persistent_context 产物）。
             allowlist_provider: 允许清单读取注入（env 读取——逐请求现读）。
+            max_tabs: 弹出页上限（None = 环境变量
+                ``BROWSER_SIDECAR_MAX_TABS``，缺省 4）。
         """
         self._context = context
         self._allowlist_provider = allowlist_provider
+        self._max_tabs = max_tabs if max_tabs is not None else _max_tabs_from_env()
         context.on("page", self._on_popup)
 
     async def install_route_guard(self) -> None:
@@ -620,7 +642,7 @@ class PlaywrightContext:
         Args:
             page: 新出现的页面（window.open 等弹出形态）。
         """
-        if len(self._context.pages) > _MAX_TABS:
+        if len(self._context.pages) > self._max_tabs:
             asyncio.get_running_loop().create_task(page.close())
 
 
@@ -735,7 +757,7 @@ class BrowserSession:
         *,
         profile: str,
         clock: Callable[[], float],
-        max_tabs: int = _MAX_TABS,
+        max_tabs: int | None = None,
     ) -> None:
         """初始化会话。
 
@@ -743,12 +765,13 @@ class BrowserSession:
             context: context 操作面（playwright 适配 / 测试 fake）。
             profile: profile 名（观测面——日志 / 结果携带）。
             clock: 时钟注入（epoch 秒——空闲判定面）。
-            max_tabs: 标签页上限（默认 4）。
+            max_tabs: 标签页上限（None = env ``BROWSER_SIDECAR_MAX_TABS``
+                现读，缺省 4；显式值压过环境变量）。
         """
         self._context = context
         self._profile = profile
         self._clock = clock
-        self._max_tabs = max_tabs
+        self._max_tabs = max_tabs if max_tabs is not None else _max_tabs_from_env()
         self._last_used: dict[int, float] = {}
 
     @property
@@ -1059,14 +1082,17 @@ def register_browser_tools(
             width, height = await _run_playwright("读取页面尺寸", page.content_size())
         else:
             width, height = await _run_playwright("读取视口尺寸", page.viewport_size())
-        clip_width = min(width, _MAX_SCREENSHOT_WIDTH)
-        clip_height = min(height, _MAX_SCREENSHOT_HEIGHT)
+        max_width = _max_screenshot_width_from_env()
+        max_height = _max_screenshot_height_from_env()
+        max_bytes = _max_screenshot_bytes_from_env()
+        clip_width = min(width, max_width)
+        clip_height = min(height, max_height)
         image = await _run_playwright(
             "截图", page.screenshot(clip_width=clip_width, clip_height=clip_height)
         )
-        if len(image) > _MAX_SCREENSHOT_BYTES:
+        if len(image) > max_bytes:
             raise BrowserSidecarError(
-                f"截图体积超上限（{len(image)} > {_MAX_SCREENSHOT_BYTES} 字节）——"
+                f"截图体积超上限（{len(image)} > {max_bytes} 字节）——"
                 "请缩小页面尺寸或改用视口截图"
             )
         return {
@@ -1173,7 +1199,7 @@ def register_browser_tools(
     runtime.register(
         BrowserSidecarToolSpec(
             name=CLOSE_TAB_TOOL_NAME,
-            description="按索引关闭标签页（标签页上限 4）。",
+            description="按索引关闭标签页（上限由 env BROWSER_SIDECAR_MAX_TABS 管制，缺省 4）。",
             args_model=CloseTabArgsModel,
         ),
         _execute_close_tab,
@@ -1220,6 +1246,82 @@ def _nav_timeout_ms_from_env() -> int:
     if not _NAV_TIMEOUT_MIN_SECONDS <= seconds <= _NAV_TIMEOUT_MAX_SECONDS:
         raise RuntimeError(f"{_NAV_TIMEOUT_ENV} 超出范围（1-120 秒）")
     return int(seconds * 1000)
+
+
+def _max_tabs_from_env() -> int:
+    """从环境变量读取标签页上限（个）。
+
+    Returns:
+        上限值（缺省 4）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——中文指引点名环境变量）。
+    """
+    raw = os.environ.get(_MAX_TABS_ENV, str(_DEFAULT_MAX_TABS))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{_MAX_TABS_ENV} 必须是正整数（个）") from exc
+    if value < 1:
+        raise RuntimeError(f"{_MAX_TABS_ENV} 必须是正整数（个）")
+    return value
+
+
+def _max_screenshot_width_from_env() -> int:
+    """从环境变量读取截图宽度上限（像素）。
+
+    Returns:
+        上限像素数（缺省 1920）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——中文指引点名环境变量）。
+    """
+    raw = os.environ.get(_MAX_SCREENSHOT_WIDTH_ENV, str(_DEFAULT_MAX_SCREENSHOT_WIDTH))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{_MAX_SCREENSHOT_WIDTH_ENV} 必须是正整数（像素）") from exc
+    if value < 1:
+        raise RuntimeError(f"{_MAX_SCREENSHOT_WIDTH_ENV} 必须是正整数（像素）")
+    return value
+
+
+def _max_screenshot_height_from_env() -> int:
+    """从环境变量读取截图高度上限（像素）。
+
+    Returns:
+        上限像素数（缺省 4096）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——中文指引点名环境变量）。
+    """
+    raw = os.environ.get(_MAX_SCREENSHOT_HEIGHT_ENV, str(_DEFAULT_MAX_SCREENSHOT_HEIGHT))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{_MAX_SCREENSHOT_HEIGHT_ENV} 必须是正整数（像素）") from exc
+    if value < 1:
+        raise RuntimeError(f"{_MAX_SCREENSHOT_HEIGHT_ENV} 必须是正整数（像素）")
+    return value
+
+
+def _max_screenshot_bytes_from_env() -> int:
+    """从环境变量读取截图体积上限（字节）。
+
+    Returns:
+        上限字节数（缺省 6 × 1024 × 1024）。
+
+    Raises:
+        RuntimeError: 值非法（非正整数——中文指引点名环境变量）。
+    """
+    raw = os.environ.get(_MAX_SCREENSHOT_BYTES_ENV, str(_DEFAULT_MAX_SCREENSHOT_BYTES))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{_MAX_SCREENSHOT_BYTES_ENV} 必须是正整数（字节）") from exc
+    if value < 1:
+        raise RuntimeError(f"{_MAX_SCREENSHOT_BYTES_ENV} 必须是正整数（字节）")
+    return value
 
 
 def _profile_from_env() -> str:

@@ -75,6 +75,10 @@ pixi run python server.py                          # 监听 0.0.0.0:8766（缺�
 | `BROWSER_SIDECAR_NAV_TIMEOUT_SECONDS` | 否 | `20` | 导航超时秒数（1-120；非法值启动期 fail fast） |
 | `BROWSER_SIDECAR_PROFILE` | 否 | `default` | 生效 profile 名（context-per-profile 注册表键——`profiles/<name>` 持久化登录态） |
 | `BROWSER_SIDECAR_PROFILES_DIR` | 否 | `profiles` | profiles 根目录（容器形态 `/app/profiles`——compose 卷挂载点） |
+| `BROWSER_SIDECAR_MAX_TABS` | 否 | `4` | 标签页上限（个；工具开页拒绝 + 弹出页超出即关共用；非法值报错） |
+| `BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH` | 否 | `1920` | 截图宽度上限（像素 clip 裁剪；非法值报错） |
+| `BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT` | 否 | `4096` | 截图高度上限（像素 clip 裁剪；非法值报错） |
+| `BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES` | 否 | `6291456` | 截图体积上限（字节；超限受控失败；**不得高于后端 look_at 图像上限 `LOOK_AT_IMAGE_MAX_BYTES`**——跨树约束由部署侧保证） |
 | `BROWSER_SIDECAR_HOST` | 否 | `0.0.0.0` | 监听地址（容器形态缺省；裸跑建议 `127.0.0.1`） |
 | `BROWSER_SIDECAR_PORT` | 否 | `8766` | 监听端口（改端口须同步 Dockerfile HEALTHCHECK 探针） |
 
@@ -104,10 +108,10 @@ POST /invoke {"tool": "navigate", "arguments": {"url": "https://example.com/x"}}
 |---|---|---|---|
 | `navigate` | `url`（http/https + 主机名，≤2048） | `url`（终态）/ `title` | 导航（策略链见下；默认 20s 超时，env 可覆写） |
 | `read_text` | `max_chars`（1-100000，默认 8000） | `text` / `truncated` / `char_count` / `url` | 当前页正文（**原始文本零包装**——不可信标注由后端消费层承担，见下） |
-| `screenshot` | `full_page`（默认 false） | `image_base64` / `width` / `height` / `full_page` | 截图（视口或整页；尺寸上限 1920x4096 clip 裁剪 + 6MiB 体积上限） |
+| `screenshot` | `full_page`（默认 false） | `image_base64` / `width` / `height` / `full_page` | 截图（视口或整页；尺寸上限 1920x4096 clip 裁剪——env `BROWSER_SIDECAR_MAX_SCREENSHOT_WIDTH` / `BROWSER_SIDECAR_MAX_SCREENSHOT_HEIGHT` 覆写 + 6MiB 体积上限——env `BROWSER_SIDECAR_MAX_SCREENSHOT_BYTES` 覆写，不得高于后端 look_at 图像上限） |
 | `click` | `selector`（CSS，≤512） | `url` / `title` | 点击元素（选择器等待 10s） |
 | `fill` | `selector` + `value`（≤8192，空 = 清空） | `filled` / `selector` | 填充表单字段 |
-| `list_tabs` | （无） | `count` / `tabs[{index,url,title}]` | 列举标签页（上限 4） |
+| `list_tabs` | （无） | `count` / `tabs[{index,url,title}]` | 列举标签页（上限 4，env `BROWSER_SIDECAR_MAX_TABS` 覆写） |
 | `close_tab` | `tab_index`（≥0） | `closed_tab_index` | 按索引关闭标签页 |
 | `evaluate` | `script`（JS 表达式，≤20000）+ `max_chars`（默认 262144）+ `timeout_ms`（默认 15000） | `result` / `char_count` | 页面上下文 JS 求值（结果 JSON 序列化规模超 `max_chars` 即受控失败——不静默截断） |
 

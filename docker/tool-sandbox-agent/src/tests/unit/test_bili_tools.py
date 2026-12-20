@@ -724,6 +724,92 @@ class TestDefaultNavFetch:
         assert default_nav_fetch("https://api.bilibili.com/x/web-interface/nav") == _FIXED_NAV_JSON
 
 
+class _RecordingResponse:
+    """fake urllib 响应（记录 read 请求量——响应帽断言面）。"""
+
+    def __init__(self, body: bytes) -> None:
+        """初始化（记录列表清零）。"""
+        self.status = 200
+        self._body = body
+        self.read_amounts: list[int] = []
+
+    def read(self, amount: int = -1) -> bytes:
+        """记录请求量并按上限切片返回。"""
+        self.read_amounts.append(amount)
+        if amount < 0:
+            return self._body
+        return self._body[:amount]
+
+    def __enter__(self) -> _RecordingResponse:
+        """进入上下文。"""
+        return self
+
+    def __exit__(self, *exc_info: Any) -> bool:
+        """退出上下文（不吞异常）。"""
+        return False
+
+
+class _FixedOpener:
+    """fake opener（恒返回注入的响应）。"""
+
+    def __init__(self, response: _RecordingResponse) -> None:
+        """初始化。"""
+        self._response = response
+
+    def open(self, request: urllib.request.Request, timeout: float | None = None) -> _RecordingResponse:
+        """返回注入的响应。"""
+        return self._response
+
+
+class TestBiliEnvCaps:
+    async def test_response_cap_default_and_read_amount(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """缺省 512 × 1024；帽 100 时假响应的 read 收到 100。"""
+        monkeypatch.delenv("TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES", raising=False)
+        assert bili_module._max_response_bytes_from_env() == 512 * 1024
+        monkeypatch.setenv("TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES", "100")
+        response = _RecordingResponse(body=b"x" * 150)
+        monkeypatch.setattr(urllib.request, "build_opener", lambda *args: _FixedOpener(response))
+        result = default_bili_fetch("https://api.bilibili.com/x", 10)
+        assert response.read_amounts == [100]
+        assert result.body == b"x" * 100
+
+    async def test_response_cap_invalid_values(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """非数值 / 0 / 负数：RuntimeError 点名环境变量。"""
+        for raw in ("abc", "0", "-1"):
+            monkeypatch.setenv("TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES", raw)
+            with pytest.raises(RuntimeError, match="TOOL_SANDBOX_BILI_MAX_RESPONSE_BYTES"):
+                bili_module._max_response_bytes_from_env()
+
+    async def test_result_cap_default_and_crop(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """缺省 16384；帽 300 时列表裁到 300 字节内 + truncated 标记。"""
+        monkeypatch.delenv("TOOL_SANDBOX_BILI_MAX_RESULT_BYTES", raising=False)
+        assert bili_module._max_result_bytes_from_env() == 16384
+        monkeypatch.setenv("TOOL_SANDBOX_BILI_MAX_RESULT_BYTES", "300")
+        items = [
+            {"bvid": f"BV1xx411c7m{i}", "title": "a" * 30, "author": "up"}
+            for i in range(6)
+        ]
+        result = bili_module._cap_result({"videos": items}, "videos")
+        assert result["truncated"] is True
+        assert len(result["videos"]) < 6
+        assert len(json.dumps(result, ensure_ascii=False).encode("utf-8")) <= 300
+
+    async def test_result_cap_invalid_values(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """非数值 / 0 / 负数：RuntimeError 点名环境变量。"""
+        for raw in ("abc", "0", "-1"):
+            monkeypatch.setenv("TOOL_SANDBOX_BILI_MAX_RESULT_BYTES", raw)
+            with pytest.raises(RuntimeError, match="TOOL_SANDBOX_BILI_MAX_RESULT_BYTES"):
+                bili_module._max_result_bytes_from_env()
+
+
 # ---------------------------------------------------------------------------
 # 限速（最小间隔 1 秒——注入时钟 / sleep）
 # ---------------------------------------------------------------------------
