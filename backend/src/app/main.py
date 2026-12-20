@@ -143,6 +143,7 @@ from packages.harness.channels.sms_forwarder.sms_adapter import SmsForwarderAdap
 from packages.harness.channels.sms_forwarder.sms_models import parse_owner_numbers
 from packages.harness.channels.sms_forwarder.sms_runner import SmsForwarderWebhookRunner
 from packages.harness.channels.telegram.tg_client import TelegramClient
+from packages.harness.channels.telegram.tg_resend import TelegramResendAdapter
 from packages.harness.channels.telegram.tg_runner import TelegramChannelRunner
 from packages.harness.channels.wechat_gui.wechat_gui_adapter import WechatGuiChannelAdapter
 from packages.harness.channels.wechat_gui.wechat_gui_client import WechatGuiSandboxClient
@@ -894,19 +895,33 @@ async def _startup_channels(app: FastAPI, settings: Settings) -> None:
         runner = TelegramChannelRunner(
             client=client,
             router=router,
+            inbound_queue_size=common.inbound_queue_size,
+            worker_count=common.inbound_worker_count,
+            stats_interval_ms=common.stats_interval_ms,
+            worker_drain_timeout_seconds=settings.server.shutdown_channel_worker_drain_seconds,
             backoff_base_seconds=telegram.backoff_base_seconds,
             backoff_max_seconds=telegram.backoff_max_seconds,
             state_dir=telegram.state_dir,
             seen_update_cap=common.dedup_window_size,
         )
-        router.register_adapter(ChannelType.TELEGRAM, runner)
+        resend_adapter = TelegramResendAdapter(
+            runner=runner,
+            retry_attempts=telegram.retry_attempts,
+            retry_budget_seconds=telegram.retry_budget_seconds,
+            scheduler_provider=lambda: getattr(app.state, "scheduler", None),
+        )
+        router.register_adapter(ChannelType.TELEGRAM, resend_adapter)
         task = asyncio.create_task(runner.run(), name="telegram-channel-runner")
         background_task_manager.register(task)
         app.state.channels_runner = runner
         app.state.channels_task = task
+        app.state.channels_resend_adapter = resend_adapter
         logger.info(
-            "Telegram 通道 runner 已启动（managed background task）: state_dir={}",
+            "Telegram 通道 runner 已启动（managed background task；出站适配器 = 延迟重发）: "
+            "state_dir={}, retry_attempts={}, retry_budget_seconds={}",
             telegram.state_dir,
+            telegram.retry_attempts,
+            telegram.retry_budget_seconds,
         )
     if qq.enabled:
         qq_client = NapCatOneBotClient(
@@ -1285,7 +1300,8 @@ async def _shutdown_channels(app: FastAPI) -> None:
 
     Args:
         app: 待收尾的 FastAPI 应用（``channels_router`` / ``channels_runner``
-            / ``channels_task`` / ``channels_qq_runner`` /
+            / ``channels_task`` / ``channels_resend_adapter`` /
+            ``channels_qq_runner`` /
             ``channels_qq_task`` / ``channels_wecom_runner`` /
             ``channels_wecom_task`` / ``channels_douyin_runner`` /
             ``channels_douyin_task`` / ``channels_sms_forwarder_runner`` /
@@ -1295,6 +1311,9 @@ async def _shutdown_channels(app: FastAPI) -> None:
     """
     runner: TelegramChannelRunner | None = getattr(app.state, "channels_runner", None)
     task: asyncio.Task[None] | None = getattr(app.state, "channels_task", None)
+    resend_adapter: TelegramResendAdapter | None = getattr(
+        app.state, "channels_resend_adapter", None
+    )
     qq_runner: QqWebhookRunner | None = getattr(app.state, "channels_qq_runner", None)
     qq_task: asyncio.Task[None] | None = getattr(app.state, "channels_qq_task", None)
     wecom_runner: WeComChannelRunner | None = getattr(
@@ -1327,6 +1346,7 @@ async def _shutdown_channels(app: FastAPI) -> None:
     )
     app.state.channels_runner = None
     app.state.channels_task = None
+    app.state.channels_resend_adapter = None
     app.state.channels_qq_runner = None
     app.state.channels_qq_task = None
     app.state.channels_wecom_runner = None
@@ -1345,6 +1365,10 @@ async def _shutdown_channels(app: FastAPI) -> None:
     app.state.intent_shortcut = None
     app.state.sticker_service = None
     channels_stop_timeout = _shutdown_settings(app).server.shutdown_channels_timeout_seconds
+    if resend_adapter is not None:
+        # 出站重发适配器先行停机：此后 429 直接上抛，不再排程可能永远
+        # 烧不到的重发作业（未决数入日志；未到期作业随调度器停机不执行）
+        resend_adapter.request_stop()
     await _stop_managed_channel_task(
         runner, task, label="Telegram 通道", timeout_seconds=channels_stop_timeout
     )

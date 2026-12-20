@@ -34,6 +34,7 @@ from packages.harness.config.models import (
     SeekDBSettings,
     ServerConfig,
     Settings,
+    TelegramSettings,
     TtsSettings,
     UsageSettings,
     VoiceSettings,
@@ -385,6 +386,51 @@ async def test_the_llm_retry_keys_are_registered_and_claimed() -> None:
         assert fields.get(key) == default, f"{key} 模板值不是声明默认值"
         assert f"{key}={default}" in template_text, f"{key} 模板行未携带声明默认值"
         assert f"`{key}`({default})" in docs_table, f"{key} 文档分节表未携带声明默认值"
+
+
+async def test_telegram_resend_budget_defaults_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重发预算两键：缺省 2 / 30.0、逐键读 TELEGRAM_RETRY_* env 面。"""
+    monkeypatch.delenv("TELEGRAM_RETRY_ATTEMPTS", raising=False)
+    monkeypatch.delenv("TELEGRAM_RETRY_BUDGET_SECONDS", raising=False)
+    defaults = TelegramSettings(env_file=None)
+    assert defaults.retry_attempts == 2
+    assert defaults.retry_budget_seconds == 30.0
+    assert TelegramSettings.model_fields["retry_attempts"].default == 2
+    assert TelegramSettings.model_fields["retry_budget_seconds"].default == 30.0
+    monkeypatch.setenv("TELEGRAM_RETRY_ATTEMPTS", "4")
+    monkeypatch.setenv("TELEGRAM_RETRY_BUDGET_SECONDS", "12.5")
+    overridden = TelegramSettings(env_file=None)
+    assert overridden.retry_attempts == 4
+    assert overridden.retry_budget_seconds == 12.5
+
+
+async def test_telegram_retry_attempts_zero_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """次数 0 被拒（ge=1——含首次发送的计数不含 0 形态）；1 合法（即不重发）。"""
+    monkeypatch.delenv("TELEGRAM_RETRY_ATTEMPTS", raising=False)
+    with pytest.raises(ValidationError):
+        TelegramSettings(env_file=None, retry_attempts=0)
+    accepted = TelegramSettings(env_file=None, retry_attempts=1)
+    assert accepted.retry_attempts == 1
+
+
+async def test_telegram_retry_budget_below_floor_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重发预算低于夹取下界：构造拒绝且消息点名两个 env 键；等值合法。"""
+    monkeypatch.delenv("TELEGRAM_RETRY_BUDGET_SECONDS", raising=False)
+    monkeypatch.delenv("TELEGRAM_RETRY_AFTER_MIN_SECONDS", raising=False)
+    with pytest.raises(ValidationError) as exc_info:
+        TelegramSettings(env_file=None, retry_budget_seconds=0.5)
+    assert "TELEGRAM_RETRY_BUDGET_SECONDS" in str(exc_info.value)
+    assert "TELEGRAM_RETRY_AFTER_MIN_SECONDS" in str(exc_info.value)
+    accepted = TelegramSettings(
+        env_file=None, retry_budget_seconds=1.0, retry_after_min_seconds=1.0
+    )
+    assert accepted.retry_budget_seconds == 1.0
 
 
 async def test_backup_keep_default_and_env(monkeypatch: pytest.MonkeyPatch) -> None:

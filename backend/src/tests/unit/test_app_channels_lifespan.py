@@ -33,6 +33,7 @@ from packages.harness.channels.channel_models import (
 )
 from packages.harness.channels.channel_service import ChannelRouter
 from packages.harness.channels.douyin.douyin_runner import DouyinChannelRunner
+from packages.harness.channels.inbound_workers import INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS
 from packages.harness.channels.qq.qq_models import Ob11LoginInfoModel
 from packages.harness.channels.qq.qq_runner import QqWebhookRunner
 from packages.harness.channels.sms_forwarder.sms_runner import SmsForwarderWebhookRunner
@@ -102,6 +103,10 @@ class FakeRunner:
         *,
         client: TelegramClient,
         router: ChannelRouter,
+        inbound_queue_size: int,
+        worker_count: int,
+        stats_interval_ms: int,
+        worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
         backoff_base_seconds: float,
         backoff_max_seconds: float,
         state_dir: str,
@@ -109,6 +114,10 @@ class FakeRunner:
     ) -> None:
         self.client = client
         self.router = router
+        self.inbound_queue_size = inbound_queue_size
+        self.worker_count = worker_count
+        self.stats_interval_ms = stats_interval_ms
+        self.worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self.kwargs = {
             "backoff_base_seconds": backoff_base_seconds,
             "backoff_max_seconds": backoff_max_seconds,

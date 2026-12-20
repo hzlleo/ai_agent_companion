@@ -263,6 +263,10 @@ class OutboundMessageModel(BaseModel):
         silent: 请求免通知投递（v2——True 时平台支持面投递为免通知
             消息：Telegram disable_notification；QQ 无通知概念，适配器
             优雅忽略；缺省 False）。
+        wait_delivery: 调用方是否在预算内等待最终结局（True = 发送面
+            挂起至送达或失败上抛——值班报告 / 提醒投递等需要终局的
+            消费方设置；缺省 False = 支持延迟重发的适配器首次限流即
+            返回 ``deferred=True``，其余六个适配器忽略本标记）。
     """
 
     chat_id: str = Field(min_length=1, description="目标平台会话 ID（字符串形态）")
@@ -274,6 +278,10 @@ class OutboundMessageModel(BaseModel):
         default_factory=list, description="出站附件（缺省空 = v1 纯文本形态）"
     )
     silent: bool = Field(default=False, description="请求免通知投递（平台不支持时优雅忽略）")
+    wait_delivery: bool = Field(
+        default=False,
+        description="调用方等待最终结局（仅支持延迟重发的适配器理会；缺省 False）",
+    )
 
 
 class AttachmentDeliveryResult(BaseModel):
@@ -311,14 +319,21 @@ class ChannelDeliveryResultModel(BaseModel):
             消息）。
         attachment_results: 逐附件投递结果（v2——缺省空列表 = v1 纯文本
             形态；按附件序对齐 ``OutboundMessageModel.attachments``）。
+        deferred: 已受理延迟重发（True = 消息因平台限流进入延迟重发
+            队列，**不是失败**——此时 ``message_ids`` 恒为空，最终结局
+            落通道日志；仅支持延迟重发的适配器返回，其余恒 False）。
     """
 
     channel: ChannelType = Field(description="投递通道类型")
     chat_id: str = Field(min_length=1, description="目标平台会话 ID（字符串形态）")
     message_ids: list[str] = Field(
         default_factory=list,
-        description="已送达消息 ID 列表（文本分段 + 成功附件的平台消息）",
+        description="已送达消息 ID 列表（文本分段 + 成功附件的平台消息；deferred=True 时为空）",
     )
     attachment_results: list[AttachmentDeliveryResult] = Field(
         default_factory=list, description="逐附件投递结果（缺省空 = v1 纯文本形态）"
+    )
+    deferred: bool = Field(
+        default=False,
+        description="已受理延迟重发（True = 非失败；message_ids 为空，结局在通道日志）",
     )

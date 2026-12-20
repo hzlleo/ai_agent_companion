@@ -1114,10 +1114,15 @@ class TelegramSettings(BaseSettings):
             通道层自身不读此值）。
         backoff_base_seconds: 轮询失败退避基数秒（指数退避起点）。
         backoff_max_seconds: 退避封顶秒数（不得小于基数）。
-        retry_after_min_seconds: 出站 429 重试延迟下界秒数（平台建议值过小 /
+        retry_after_min_seconds: 出站 429 延迟下界秒数（平台建议值过小 /
             为零时夹取到该值；不得高于 ``retry_after_max_seconds``）。
-        retry_after_max_seconds: 出站 429 重试延迟上界秒数（平台建议值过大时
+        retry_after_max_seconds: 出站 429 延迟上界秒数（平台建议值过大时
             夹取——单条消息不长期阻塞；不得小于 ``retry_after_min_seconds``）。
+        retry_attempts: 出站 429 延迟重发总次数上限（含首次发送；≥1，
+            1 即不重发——延迟重发适配器消费）。
+        retry_budget_seconds: 出站 429 延迟重发的单条消息累计**计划**延迟
+            上限秒数（不含调度器 tick 的迟到；不得低于
+            ``retry_after_min_seconds``）。
         state_dir: 通道状态目录（offset 持久化 JSON 文件落此；相对路径
             按进程 CWD 解析）。
     """
@@ -1145,7 +1150,17 @@ class TelegramSettings(BaseSettings):
     retry_after_max_seconds: float = Field(
         default=30.0,
         gt=0,
-        description="出站 429 重试延迟上界秒数（平台建议值过大时夹取——单条消息不长期阻塞）",
+        description="出站 429 延迟上界秒数（平台建议值过大时夹取——单条消息不长期阻塞）",
+    )
+    retry_attempts: int = Field(
+        default=2,
+        ge=1,
+        description="出站 429 延迟重发总次数上限（含首次发送；≥1，1 即不重发）",
+    )
+    retry_budget_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        description="出站 429 延迟重发的单条消息累计计划延迟上限秒数（>0）",
     )
     state_dir: str = Field(
         default="data/channels", min_length=1, description="通道状态目录（offset 持久化）"
@@ -1208,6 +1223,30 @@ class TelegramSettings(BaseSettings):
                 f"TELEGRAM_RETRY_AFTER_MIN_SECONDS({self.retry_after_min_seconds}) "
                 "不得高于 "
                 f"TELEGRAM_RETRY_AFTER_MAX_SECONDS({self.retry_after_max_seconds})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _verify_retry_budget(self) -> TelegramSettings:
+        """校验重发预算下界（预算低于夹取下界即拒——每次 429 都会立即耗尽）。
+
+        预算低于 ``retry_after_min_seconds`` 时每次 429 的夹取延迟都放不进
+        剩余预算，重发形同虚设——装配错误面拒绝。预算低于
+        ``retry_after_max_seconds`` 是合法形态（夹取后放不下的那次重发按
+        预算耗尽放弃）。
+
+        Returns:
+            校验通过的实例。
+
+        Raises:
+            ValueError: ``retry_budget_seconds < retry_after_min_seconds``
+                （点名两个 env 键）。
+        """
+        if self.retry_budget_seconds < self.retry_after_min_seconds:
+            raise ValueError(
+                f"TELEGRAM_RETRY_BUDGET_SECONDS({self.retry_budget_seconds}) "
+                "不得低于 "
+                f"TELEGRAM_RETRY_AFTER_MIN_SECONDS({self.retry_after_min_seconds})"
             )
         return self
 
@@ -1652,11 +1691,13 @@ class ChannelCommonSettings(BaseSettings):
 
     各通道按自身具备的机制共用其中的值：去重窗口六个通道都读（telegram /
     QQ / 企微 / 抖音 / SmsForwarder / WhatsApp——含 QQ / 短信 / WhatsApp
-    的 webhook 直调窗口）；入站队列 / worker / 观测节流只有四个 webhook
-    runner（QQ / 企微 / SmsForwarder / WhatsApp）读；附件 url 源重定向跳数
-    与出站附件字节帽只有企微 runner 读。装配面（``app/main.py``）从
-    ``settings.channels.common`` 读取并把值作为**必填**构造参数传给各
-    runner——runner 侧不再持有同名常量兜底，直构造方一律显式给值。
+    的 webhook 直调窗口）；入站队列 / worker / 观测节流为五个 runner 读
+    （QQ / 企微 / SmsForwarder / WhatsApp / Telegram——Telegram 的长轮询
+    runner 与 webhook runner 同形：入站经有界队列 + 固定 worker 消费）；
+    附件 url 源重定向跳数与出站附件字节帽只有企微 runner 读。装配面
+    （``app/main.py``）从 ``settings.channels.common`` 读取并把值作为
+    **必填**构造参数传给各 runner——runner 侧不再持有同名常量兜底，
+    直构造方一律显式给值。
 
     Attributes:
         dedup_window_size: 入站去重窗口容量（条——message_id / msgid /

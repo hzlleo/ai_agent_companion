@@ -831,3 +831,11 @@ tests = [
     "tests/unit/test_core_errors.py::TestDiagnosticLimitsSharedConstants::test_error_reason_snippet_limit_is_200",
     "tests/unit/test_voice_stream_clients.py::test_tts_over_limit_text_reason_truncated_to_shared_limit",
 ]
+
+[[probes]]
+name = "telegram-delayed-resend-adapter"
+symbol = "packages.harness.channels.telegram.tg_resend:TelegramResendAdapter"
+tests = [
+    "tests/unit/test_tg_resend.py::TestScheduledBudget::test_multi_resend_within_count_and_time_budget",
+    "tests/unit/test_tg_resend.py::TestWaitingFace::test_wait_face_sleeps_inline_then_delivers",
+]

@@ -236,7 +236,10 @@ class ChannelAdapterProtocol(Protocol):
 
         Raises:
             BusinessException: 平台调用失败（``CHANNEL_API_ERROR`` 等——
-                调用方（路由器）负责兜底隔离）。
+                调用方（路由器）负责兜底隔离）。``deferred=True`` 的返回
+                表示消息因平台限流已受理延迟重发——不是失败（此时
+                ``message_ids`` 为空，最终结局落通道日志；仅支持延迟
+                重发的适配器返回该形态，其余适配器恒 ``deferred=False``）。
         """
         ...
 

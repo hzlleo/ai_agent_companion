@@ -54,7 +54,9 @@ from packages.harness.channels.telegram.tg_runner import (
     extract_tg_attachments,
     map_tg_message_to_inbound,
 )
+from packages.harness.config.models import ChannelCommonSettings
 from packages.harness.core.errors import BusinessException, ErrorCode
+from packages.harness.core.time_utils import now_ms
 
 
 def _update(
@@ -269,11 +271,21 @@ def _runner(
     backoff_base_seconds: float = 1.0,
     backoff_max_seconds: float = 60.0,
     seen_update_cap: int = 8,
+    inbound_queue_size: int = 4,
+    worker_count: int = 1,
+    stats_interval_ms: int = 60_000,
+    worker_drain_timeout_seconds: float = 3.0,
+    clock: Any = None,
 ) -> TelegramChannelRunner:
-    """构造被测 runner（fake client / fake router / 注入休眠）。"""
+    """构造被测 runner（fake client / fake router / 注入休眠 / 队列与 worker 参数）。"""
     return TelegramChannelRunner(
         client=client,
         router=router,
+        inbound_queue_size=inbound_queue_size,
+        worker_count=worker_count,
+        stats_interval_ms=stats_interval_ms,
+        worker_drain_timeout_seconds=worker_drain_timeout_seconds,
+        clock=clock if clock is not None else now_ms,
         backoff_base_seconds=backoff_base_seconds,
         backoff_max_seconds=backoff_max_seconds,
         state_dir=str(state_dir),
@@ -322,6 +334,7 @@ class TestStartupValidation:
         task = asyncio.create_task(runner.run())
         try:
             await _run_until(task, lambda: len(client.polls) >= 1)
+            await _run_until(task, lambda: len(router.handled) >= 1)
             assert len(router.handled) == 1
         finally:
             runner.request_stop()
@@ -337,6 +350,7 @@ class TestOffsetHandling:
         task = asyncio.create_task(runner.run())
         try:
             await _run_until(task, lambda: len(client.polls) >= 2)
+            await _run_until(task, lambda: len(router.handled) >= 2)
             assert client.polls[0] is None
             assert all(offset == 9 for offset in client.polls[1:])
             assert runner.offset == 9
@@ -415,6 +429,7 @@ class TestUpdateProcessing:
         task = asyncio.create_task(runner.run())
         try:
             await _run_until(task, lambda: len(client.polls) >= 2)
+            await _run_until(task, lambda: len(router.handled) >= 1)
             assert len(router.handled) == 1
             assert router.handled[0].message_id == "30"
             assert runner.offset == 4
@@ -478,6 +493,173 @@ class TestConfiguredDedupWindow:
         assert runner._remember_update(106) is False
 
 
+class _BlockingLockRouter:
+    """fake 路由器——per-chat 锁串行 + 首条消息可阻塞（Event 驱动）。"""
+
+    def __init__(self) -> None:
+        """初始化。"""
+        self.handled: list[str] = []
+        self._locks: dict[str, asyncio.Lock] = {}
+        self.first_entered = asyncio.Event()
+        self.release = asyncio.Event()
+        self.blocked_handler_cancelled = False
+
+    def _lock_for(self, chat_id: str) -> asyncio.Lock:
+        """每聊天一把锁（懒建——镜像路由器 per-chat 串行语义）。"""
+        if chat_id not in self._locks:
+            self._locks[chat_id] = asyncio.Lock()
+        return self._locks[chat_id]
+
+    async def handle_inbound(self, message: InboundMessageModel) -> ChannelDeliveryResultModel:
+        """首条消息阻塞在 Event 上（release 置位前不记录）。"""
+        async with self._lock_for(message.chat_id):
+            if not self.first_entered.is_set():
+                self.first_entered.set()
+                try:
+                    await self.release.wait()
+                except asyncio.CancelledError:
+                    self.blocked_handler_cancelled = True
+                    raise
+            self.handled.append(f"{message.chat_id}:{message.message_id}")
+        return ChannelDeliveryResultModel(
+            channel=message.channel, chat_id=message.chat_id, message_ids=["900"]
+        )
+
+
+class TestInboundQueueAndWorkers:
+    async def test_default_queue_and_worker_come_from_settings(self, tmp_path: Path) -> None:
+        """公共设置缺省构造：队列容量 64 / worker 2（五 runner 同面）。"""
+        default = ChannelCommonSettings(env_file=None)
+        runner = _runner(
+            FakeTgClient(),
+            FakeRouter(),
+            state_dir=tmp_path,
+            inbound_queue_size=default.inbound_queue_size,
+            worker_count=default.inbound_worker_count,
+            stats_interval_ms=default.stats_interval_ms,
+            seen_update_cap=default.dedup_window_size,
+        )
+        assert runner._inbound_queue.maxsize == 64
+        assert runner._worker_count == 2
+        assert runner._stats_interval_ms == 60000
+
+    async def test_configured_queue_and_worker_carry_injected_values(
+        self, tmp_path: Path
+    ) -> None:
+        """注入 7 / 3：队列容量与 worker 数逐项落位（镜像注入面）。"""
+        runner = _runner(
+            FakeTgClient(),
+            FakeRouter(),
+            state_dir=tmp_path,
+            inbound_queue_size=7,
+            worker_count=3,
+            stats_interval_ms=1000,
+        )
+        assert runner._inbound_queue.maxsize == 7
+        assert runner._worker_count == 3
+        assert runner._stats_interval_ms == 1000
+
+    async def test_same_chat_updates_route_in_queue_order(self, tmp_path: Path) -> None:
+        """同聊天两条同批：第一条阻塞期间第二条不越序——release 后 [A, B]。"""
+        router = _BlockingLockRouter()
+        runner = _runner(
+            FakeTgClient(batches=[[_update(1, chat_id=10086), _update(2, chat_id=10086)]]),
+            router,
+            state_dir=tmp_path,
+            worker_count=2,
+        )
+        task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
+            assert router.handled == []
+            router.release.set()
+            await _run_until(task, lambda: len(router.handled) >= 2)
+            assert router.handled == ["10086:10", "10086:20"]
+        finally:
+            runner.request_stop()
+            await asyncio.wait_for(task, timeout=5.0)
+
+    async def test_second_chat_routes_while_first_chat_blocked(self, tmp_path: Path) -> None:
+        """首聊天阻塞在处理函数上：次聊天照常被另一 worker 路由。"""
+        router = _BlockingLockRouter()
+        runner = _runner(
+            FakeTgClient(batches=[[_update(1, chat_id=10086), _update(2, chat_id=20086)]]),
+            router,
+            state_dir=tmp_path,
+            worker_count=2,
+        )
+        task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
+            await _run_until(task, lambda: "20086:20" in router.handled)
+            assert "10086:10" not in router.handled
+            assert "20086:20" in router.handled
+        finally:
+            router.release.set()
+            runner.request_stop()
+            await asyncio.wait_for(task, timeout=5.0)
+
+    async def test_offset_persists_after_batch_enqueued_before_handlers(
+        self, tmp_path: Path
+    ) -> None:
+        """整批入队后 offset 推进并持久化一次——先于处理函数放行。"""
+        router = _BlockingLockRouter()
+        runner = _runner(
+            FakeTgClient(batches=[[_update(5)]]),
+            router,
+            state_dir=tmp_path,
+        )
+        task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
+            state_file = tmp_path / TG_OFFSET_STATE_FILENAME
+            await _run_until(task, lambda: state_file.is_file())
+            assert router.handled == []
+            assert runner.offset == 6
+            assert json.loads(state_file.read_text(encoding="utf-8")) == {"offset": 6}
+        finally:
+            router.release.set()
+            runner.request_stop()
+            await asyncio.wait_for(task, timeout=5.0)
+
+    async def test_queue_full_drops_counts_and_offset_still_advances(
+        self, tmp_path: Path
+    ) -> None:
+        """队列满：丢弃 + 计数；offset 照常推进并持久化（轮询不被回堵）。"""
+        runner = _runner(
+            FakeTgClient(),
+            FakeRouter(),
+            state_dir=tmp_path,
+            inbound_queue_size=1,
+        )
+        await runner._process_updates([_update(1), _update(2), _update(3)])
+        assert runner.dropped_inbound == 2
+        assert runner.pending_inbound == 1
+        assert runner.offset == 4
+        state_file = tmp_path / TG_OFFSET_STATE_FILENAME
+        assert state_file.is_file()
+        assert json.loads(state_file.read_text(encoding="utf-8")) == {"offset": 4}
+
+    async def test_stop_drains_workers_and_counts_undelivered(self, tmp_path: Path) -> None:
+        """停机：在途处理函数被有界取消回收、worker 清空、队列清空。"""
+        router = _BlockingLockRouter()
+        runner = _runner(
+            FakeTgClient(batches=[[_update(1)]]),
+            router,
+            state_dir=tmp_path,
+            worker_drain_timeout_seconds=0.05,
+        )
+        task = asyncio.create_task(runner.run())
+        await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
+        runner.request_stop()
+        await asyncio.wait_for(task, timeout=5.0)
+        assert task.exception() is None
+        assert runner._workers == []
+        assert runner.pending_inbound == 0
+        assert runner.stop_requested is True
+        assert router.blocked_handler_cancelled is True
+
+
 class TestBackoff:
     async def test_exponential_backoff_capped(self, tmp_path: Path) -> None:
         """退避节奏：基数指数 → 封顶（2, 4, 8, 8）；恢复成功后不再退避。"""
@@ -494,7 +676,7 @@ class TestBackoff:
         task = asyncio.create_task(runner.run())
         try:
             # 恢复成功的首个 poll 落地后，失败计数已冻结为 4（后续无退避）
-            await _run_until(task, lambda: len(client.polls) >= 1)
+            await _run_until(task, lambda: len(client.polls) >= 1 and runner.offset == 2)
             assert sleep.delays == [2.0, 4.0, 8.0, 8.0]
             assert client.polls[0] is None
             assert all(offset == 2 for offset in client.polls[1:])

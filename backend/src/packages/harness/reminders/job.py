@@ -125,6 +125,10 @@ def build_reminder_scan_job(
     ) -> None:
         """投递单条提醒并回写终态（异常收敛为 mark_failed——不上抛）。
 
+        ``wait_delivery=True``：Telegram 429 延迟重发预算内等待最终结局
+        （送达才标已发；预算耗尽抛出的最后一次 429 走 mark_failed）——
+        延迟中的消息不被误标，也不留待发（避免下轮扫描重投成重复）。
+
         Args:
             reminder: 到期提醒快照。
             adapter: 通道适配器发送面（Telegram——``send_message`` 契约
@@ -140,6 +144,7 @@ def build_reminder_scan_job(
                 OutboundMessageModel(
                     chat_id=owner_chat_id,
                     text=REMINDER_MESSAGE_TEMPLATE.format(title=reminder.title),
+                    wait_delivery=True,
                 )
             )
         except Exception as exc:
