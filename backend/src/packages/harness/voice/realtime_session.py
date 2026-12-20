@@ -33,6 +33,9 @@
 （无最终稿）则立即放行当前语段。打断了在途轮次的话语先于打断前已排队
 的旧话语生成（既有语义不变），更早一轮打断之前的在途转写也不会拖住
 之后的话语；客户端以 ``segment_id`` 对齐 final_transcript 与对应轮次。
+手动打断即时放行排队话语（无携带更新纪元的在途转写时）；VAD 打断待
+其打断语音的结局放行——转写到达、转写失败或为空、语音被丢弃，三者都
+会放行。
 
 打断（barge-in）：VAD 检测到新语音或客户端手动 barge_in 时，取消在途
 生成任务与逐句 TTS 任务、清空未合成句队列、丢弃未闭合句缓冲，下行
@@ -62,9 +65,10 @@ interrupted + state(listening)。取消语义安全边界（文档化决策）�
     - **超时**：空闲（无任何上行消息）与最大时长由看门狗按注入时钟判定
       ——时钟与休眠面均可注入（伪时钟测试零真实等待）；
     - **优雅关闭**：``end`` 先冲刷 VAD 尾段，排空在途转写与轮次播报后
-      下行 closed；排空期间服务端超时 / 内部关闭先到时立即取消在途生成
-      与 TTS 并收尾（关闭原因取先到者）；服务端主动关闭（超时 / 错误 /
-      拒绝）与客户端 end 均在 closed 前下行 state(closed)。
+      下行 closed；槽位空闲而待生成通道非空时排空先尝试开轮，仍不能则
+      等待在途转写或关闭事件；排空期间服务端超时 / 内部关闭先到时立即
+      取消在途生成与 TTS 并收尾（关闭原因取先到者）；服务端主动关闭
+      （超时 / 错误 / 拒绝）与客户端 end 均在 closed 前下行 state(closed)。
 
 测试面：传输 / 聊天 / 语音服务全部注入——内存双工 + 脚本 fake + 伪时钟
 即可覆盖全部状态迁移，零真实网络、零真实等待。
@@ -736,6 +740,9 @@ class RealtimeVoiceSession:
                 self._session_id,
                 event.duration_ms,
             )
+            # 被丢弃语音没有转写结局可依：丢弃即放行（自带槽位 / 关闭 /
+            # 空队列守卫）——VAD 打断的放行在其语音的第三种结局处收敛。
+            self._try_start_next_turn()
             return
         await self._handle_segment(event, forced=event.kind is VadEventKind.SEGMENT_FORCED)
 
@@ -1726,6 +1733,16 @@ class RealtimeVoiceSession:
             generation_task is not None,
             tts_task is not None,
         )
+        # 手动打断即时放行排队话语（VAD 打断不在此放行——待其打断语音的
+        # 结局：转写到达 / 转写失败或为空 / 语音被丢弃）。队首被携带更新
+        # 纪元的在途转写压住时先不放行——打断话语先于旧排队话语的排序
+        # 不变；队列为空时调用在自身守卫处返回。
+        if reason is RealtimeBargeInReason.MANUAL:
+            head = self._pending_utterances[0] if self._pending_utterances else None
+            if head is None or not any(
+                era > head.interrupt_seq for era, _ in self._transcribing
+            ):
+                self._try_start_next_turn()
 
     # ------------------------------------------------------------------
     # 结束 / 看门狗 / 关闭
@@ -1795,8 +1812,16 @@ class RealtimeVoiceSession:
             if pending_transcriptions:
                 await self._wait_drain_progress(pending_transcriptions)
                 continue
-            if self._current_turn_id is None and not self._pending_utterances:
-                return
+            if self._current_turn_id is None:
+                # 槽位空闲而通道非空：先尝试开轮（放行遗漏的兜底）；仍
+                # 空闲（队首被重排等待压住）则等待在途转写或关闭事件——
+                # 下方空闲事件等待只在忙槽位上到达。
+                if not self._pending_utterances:
+                    return
+                self._try_start_next_turn()
+                if self._current_turn_id is None:
+                    await self._wait_drain_progress(list(self._transcribe_tasks))
+                    continue
             turn_idle_wait: asyncio.Task[bool] = asyncio.create_task(
                 self._turn_idle_event.wait()
             )

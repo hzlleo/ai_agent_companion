@@ -1466,3 +1466,156 @@ async def test_end_drain_generates_in_segment_order() -> None:
     assert harness.chat.calls == ["第一句", "第二句"]
     assert harness.session is not None
     assert harness.session.active_task_count == 0
+
+
+async def test_manual_barge_in_generates_queued_utterance() -> None:
+    """手动打断即时放行排队话语：按键即开轮，end 之前排队话语已生成。"""
+    harness = SessionHarness()
+    gate_1 = asyncio.Event()
+    gate_2 = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate_1, "seg-2.wav": gate_2}
+    harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await _speak_segment(harness, 0)
+    await _speak_segment(harness, 10)
+    await wait_until(
+        lambda: harness.voice.asr_calls == ["seg-1.wav", "seg-2.wav"],
+        description="两段转写挂起",
+    )
+    gate_1.set()
+    await harness.wait_for_type("final_transcript")
+    await wait_until(lambda: harness.chat.calls == ["第一句"], description="队首开轮")
+    gate_2.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1, description="次段排队"
+    )
+    await harness.push({"type": "barge_in", "ts_ms": 0, "reason": "manual"})
+    mark = _mark(harness)
+    await _wait_type_after(harness, "interrupted", mark)
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第二句"],
+        description="手动打断即时放行排队话语",
+    )
+    assert harness.chat.calls == ["第一句", "第二句"]
+    await harness.finish_chat(["好。"])
+    mark = _mark(harness)
+    await _wait_state_after(harness, "listening", mark)
+    await harness.request_end()
+    assert harness.messages("closed")[0]["reason"] == "client_end"
+    assert session.active_task_count == 0
+
+
+async def test_vad_barge_in_discarded_speech_generates_queued_utterance() -> None:
+    """VAD 打断的语音被丢弃：段丢弃即放行排队话语，end 之前已生成。"""
+    harness = SessionHarness(vad_min_speech_ms=500)
+    gate_1 = asyncio.Event()
+    gate_2 = asyncio.Event()
+    harness.voice.asr_gates = {"seg-1.wav": gate_1, "seg-2.wav": gate_2}
+    harness.voice.asr_texts = {"seg-1.wav": "第一句", "seg-2.wav": "第二句"}
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await harness.push_frames(
+        [loud_frame() for _ in range(6)] + [silence_frame()], start_seq=0
+    )
+    await harness.push_frames(
+        [loud_frame() for _ in range(6)] + [silence_frame()], start_seq=10
+    )
+    await wait_until(
+        lambda: harness.voice.asr_calls == ["seg-1.wav", "seg-2.wav"],
+        description="两段转写挂起",
+    )
+    gate_1.set()
+    await harness.wait_for_type("final_transcript")
+    await wait_until(lambda: harness.chat.calls == ["第一句"], description="队首开轮")
+    gate_2.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1, description="次段排队"
+    )
+    await harness.push_frames(
+        [loud_frame(), loud_frame(), silence_frame()], start_seq=20
+    )
+    mark = _mark(harness)
+    await _wait_type_after(harness, "interrupted", mark)
+    await wait_until(
+        lambda: session.metrics.segments_discarded == 1, description="短语音丢弃计数"
+    )
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第二句"],
+        description="丢弃即放行排队话语",
+    )
+    assert harness.messages("interrupted")
+    assert session.metrics.segments_discarded == 1
+    assert harness.chat.calls == ["第一句", "第二句"]
+    await harness.finish_chat(["好。"])
+    mark = _mark(harness)
+    await _wait_state_after(harness, "listening", mark)
+    await harness.request_end()
+    assert harness.messages("closed")[0]["reason"] == "client_end"
+    assert session.active_task_count == 0
+
+
+async def test_manual_barge_in_during_interrupting_speech_transcription_keeps_its_order() -> None:
+    """打断话语转写在途时手动打断不放行旧排队话语：更新纪元守卫保序。"""
+    harness = SessionHarness()
+    gate_1 = asyncio.Event()
+    gate_2 = asyncio.Event()
+    gate_3 = asyncio.Event()
+    harness.voice.asr_gates = {
+        "seg-1.wav": gate_1,
+        "seg-2.wav": gate_2,
+        "seg-3.wav": gate_3,
+    }
+    harness.voice.asr_texts = {
+        "seg-1.wav": "第一句",
+        "seg-2.wav": "第二句",
+        "seg-3.wav": "第三句",
+    }
+    await harness.boot()
+    session = harness.session
+    assert session is not None
+    await _speak_segment(harness, 0)
+    await _speak_segment(harness, 10)
+    await wait_until(
+        lambda: harness.voice.asr_calls == ["seg-1.wav", "seg-2.wav"],
+        description="两段转写挂起",
+    )
+    gate_1.set()
+    await harness.wait_for_type("final_transcript")
+    await wait_until(lambda: harness.chat.calls == ["第一句"], description="队首开轮")
+    gate_2.set()
+    await harness.wait_for_type("final_transcript", count=2)
+    await wait_until(
+        lambda: len(session._pending_utterances) == 1, description="次段排队"
+    )
+    await _speak_segment(harness, 20)
+    mark_barge = _mark(harness)
+    await _wait_type_after(harness, "interrupted", mark_barge)
+    await wait_until(
+        lambda: harness.voice.asr_calls == ["seg-1.wav", "seg-2.wav", "seg-3.wav"],
+        description="第三句转写挂起",
+    )
+    await harness.push({"type": "barge_in", "ts_ms": 0, "reason": "manual"})
+    mark_manual = _mark(harness)
+    await _wait_type_after(harness, "interrupted", mark_manual)
+    gate_3.set()
+    await harness.wait_for_type("final_transcript", count=3)
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第三句"],
+        description="打断话语先答",
+    )
+    await harness.finish_chat(["好。"])
+    await wait_until(
+        lambda: harness.chat.calls == ["第一句", "第三句", "第二句"],
+        description="旧排队话语按序接续",
+    )
+    mark = _mark(harness)
+    await harness.finish_chat(["好。"])
+    await _wait_state_after(harness, "listening", mark)
+    await harness.request_end()
+    assert harness.messages("closed")[0]["reason"] == "client_end"
+    assert session.active_task_count == 0
