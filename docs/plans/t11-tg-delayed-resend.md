@@ -1,6 +1,6 @@
 # 债项 T11：Telegram 429 延迟重发——任务书（审计 S7）
 
-**状态。** 已写出，未实现。修前实测于 `fa63163`（`/tmp/opencode/s7-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s7-probe/pins.md`），设计由一次架构咨询定下（`.omo/handoff/s7/design.md`，其报告从第 255 行起），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `aedc6eb`；两处装配转交补了钉之后量矩阵于 `64f050c`，十七行全部一致；第一轮评审未开始。修前实测于 `fa63163`（`/tmp/opencode/s7-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s7-probe/pins.md`），设计由一次架构咨询定下（`.omo/handoff/s7/design.md`，其报告从第 255 行起），本书引用的每一行在入册前由核对脚本对树核过。
 
 **一片一句话。** 用户拍板甲 + 丙（`docs/LEDGER.md:257`）：Telegram 出站 429 改为路由器层的延迟重发——不阻塞轮询与其他聊天、预算内可多次、改编排契约面；runner 改成队列加两个 worker（与其他通道同形）。补充拍板：附件不参与延迟重发（`docs/LEDGER.md:276`）；值班报告与提醒投递纳入；重发预算不写死——按用户原则做成可配置、当前值为缺省（`docs/LEDGER.md:275`；审计建议定义成次数 + 时间，`docs/plans/hardcoded-limits-verdicts.md:980`）。今天：429 机制整个在客户端里（一次请求、客户端内睡一觉再试一次、再失败抛错——附件也走这条链）；runner 的轮询循环内联串行分发，没有队列没有 worker。
 
@@ -40,7 +40,7 @@
 
 ## 3. 白名单与门禁
 
-**新建**：`backend/src/packages/harness/channels/telegram/tg_resend.py`、`backend/src/tests/unit/test_tg_resend.py`。**源码**：`tg_client.py`、`tg_runner.py`、`channel_models.py`、`channel_service.py`（文档串）、`scheduler.py`（文档串）、`config/models.py`、`app/main.py`、`duty/duty_service.py`、`reminders/job.py`。**登记**：`backend/src/conftest.py`、`backend/.env.example`（生成）、`docs/backend/config.md`、`backend/red_manifest.toml`、`scripts/.assertion_baseline.json`（只经 `--update`）。**测试**：`test_tg_client.py`、`test_tg_runner.py`、`test_config_settings.py`。**文档**：`docs/backend/channels.md`；台账与裁决表的状态。其余一律不碰。
+**新建**：`backend/src/packages/harness/channels/telegram/tg_resend.py`、`backend/src/tests/unit/test_tg_resend.py`。**源码**：`tg_client.py`、`tg_runner.py`、`channel_models.py`、`channel_service.py`（文档串）、`scheduler.py`（文档串）、`inbound_workers.py`（模块文档串——§6 的修订）、`config/models.py`、`app/main.py`、`duty/duty_service.py`、`reminders/job.py`。**登记**：`backend/src/conftest.py`、`backend/.env.example`（生成）、`docs/backend/config.md`、`backend/red_manifest.toml`、`scripts/.assertion_baseline.json`（只经 `--update`）。**测试**：`test_tg_client.py`、`test_tg_resend.py`、`test_tg_runner.py`、`test_config_settings.py`、`test_app_channels_lifespan.py`（§6 的修订——假 runner 的构造参数与两条转交用例）。**文档**：`docs/backend/channels.md`；台账与裁决表的状态。其余一律不碰。
 
 **门禁**：后端 `pixi run lint` / `typecheck` / `comment-gates` / `conftest-env` / `docs-truth` / `doc-counts` / `surface-check` / `coverage-gates`；根 `pixi run gates`（同步测试棘轮、断言基线、哈希根门、红探针门）。
 
@@ -48,7 +48,29 @@
 
 **4.1 用例**：§2.6 所列——客户端七条改指、`test_tg_resend.py` 十四条、`test_tg_runner.py` 七条、`test_config_settings.py` 三条。每条新用例 `async def`；假调度器与注入的时钟 / 休眠让每条确定性；等事件、不等时间。
 
-**4.2 矩阵**（计划；量到的表在 §6）：按 §2.6 末尾的九行——次数检查删掉（→ 一直 429 两次 POST）；`>` 写成 `>=`（→ 边界）；路由器路径内联等待（→ 非阻塞）；媒体重试恢复（→ 媒体单次尝试）；去重挪到入队后或 offset 挪到路由后（→ offset 与重复用例）；`worker_count` 被无视（→ 缺省）；排空被跳过（→ 停机）；剩余段被忽略（→ 剩余段）；校验器删掉（→ 下界）；另加：预算键的缺省被改（→ 两条数值用例）、装配不传两键（→ 装配用例）、`wait_delivery` 被无视（→ 等待面）、调度器降级删掉（→ 降级用例）。
+**4.2 矩阵**（量到的表——`.omo/handoff/s7/rows_t11.py`，十七行；每行的变异与必须变红的用例；§6 记每一跑）。
+
+| # | 变异 | 必须变红 |
+|---|---|---|
+| 1 | 适配器的次数检查删掉 | A8 |
+| 2 | 预算比较 `>` 写成 `>=` | A3 |
+| 3 | 路由器路径内联等待（调度器被强制为 None → 降级为内联等；排程路径的用例随之都红） | A5、A1、A2、A3、A4、A6、A12、A14、A15 |
+| 4 | 媒体重试恢复（附件失败收容的用例也红） | M1、A13 |
+| 5 | 剩余段被忽略（整条重发） | A15 |
+| 6 | runner 的 worker 数被无视（第二个聊天在第一个被卡时被路由靠两个 worker；装配用例断言 worker 数为 3） | R1、R2、R4、W1 |
+| 7 | 排空被跳过 | R7 |
+| 8 | 预算下界的校验器删掉 | C3 |
+| 9 | 次数键的缺省被改（2 → 7） | C1 |
+| 10 | 预算键的缺省被改（30.0 → 31.0） | C1 |
+| 11 | 去重删掉 | `test_duplicate_update_routed_once` |
+| 12 | offset 不持久化（队列满与 offset 往返的用例也读持久化的 offset） | R5、`test_offset_advances_and_persists`、R6、`test_persisted_offset_round_trip` |
+| 13 | 适配器的停机标记被无视 | A12 |
+| 14 | 等待面被无视（`wait_delivery` 分流到排程） | A7、A8 |
+| 15 | 调度器降级删掉（降级路径直接抛） | A10、A11 |
+| 16 | 装配给 runner 传队列参数的字面量 | W1 |
+| 17 | 装配给适配器传两个预算键的字面量 | W2 |
+
+A / R / C / M 是 §2.6 的用例；W1 是 `test_app_channels_lifespan.py` 里那条断言公共设置传到每个 runner 的用例（补了三行断言），W2 是补的那条断言装配把两个预算键交给适配器的用例（§6）。
 
 ## 5. 不在本片
 
@@ -56,4 +78,18 @@
 
 ## 6. 状态
 
-**状态。** 已写出，未实现。修前实测于 `fa63163`（`/tmp/opencode/s7-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s7-probe/pins.md`），设计由一次架构咨询定下（`.omo/handoff/s7/design.md`），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `aedc6eb`，两处装配转交补了钉之后量矩阵于 `64f050c`——十七行全部一致；第一轮评审未开始。修前实测于 `fa63163`（`/tmp/opencode/s7-probe/probe_pre.log`）；钉点由一次调研取齐（`/tmp/opencode/s7-probe/pins.md`），设计由一次架构咨询定下（`.omo/handoff/s7/design.md`），本书引用的每一行在入册前由核对脚本对树核过。
+
+**设计咨询。** Oracle（category oracle，2026-12-20 11:23 派出）的末条是一块 531 行、134 KB 的推理——撞了消息的长度上限，报告没有写出来；续接同一会话、要求不再读之后得到报告：`.omo/handoff/s7/design.md`（`wc -l` 373；推理块的标记在第 2 行与第 254 行，`DESIGN:` 在第 255 行；自报 13 次调用；导出 `/tmp/opencode/s7-probe/oracle-design2/` 7 条消息，报告在末条 `message-6`，与存件逐字节相同）。§2 的七条决定都出自它；它引用的行号有 19 处偏一两行，由机械核对抓出并取准后才写进 §1。
+
+**交付。** 实现者（category deep；报告 12:29 导出）留下十六个改动文件与两个新文件未提交——主 Agent 在读报告之前先落了日志：`/tmp/opencode/s7-probe/intake-status.log` 与 `intake-stat.log`（16 文件、658 行增、217 行删，另两个新文件未跟踪）。它的报告照原样存自其会话的末条：`.omo/handoff/s7/impl-report.md`（`wc -l` 122；推理块的标记在第 2 行与第 12 行，报告从第 13 行起；导出 197 条消息，第 193 条首版、报告在末条 `message-196`；没有一条被拒的确认）。它申报了：七条客户端用例的改指与每条断言的去向、五条既有 runner 用例改成等路由 Event、二十八条新用例（A1–A18、R1–R7、C1–C3）、九处变异自检各红→绿（排空那条的用例先加固再红）、两处设计偏差（三条设置键用例落在 `test_config_settings.py`——夹取键的下界用例其实住在白名单外的 `test_channels_settings.py`；runner 保留了 WhatsApp 的统计日志机制）；**两处白名单外的连带面，它按规矩停下报了、没有自己改**：`test_app_channels_lifespan.py` 的假 runner 不认新的四个构造参数（九条用例红）、`inbound_workers.py` 的模块文档串还说三个 runner。主 Agent 派修补（category quick；报告 `.omo/handoff/s7/fix-report.md`，`wc -l` 70，标记在第 2 行与第 9 行、报告从第 10 行起；导出 17 条消息）——只动那两个文件，九条转绿。
+
+**红探针。** 工具只打桩模块顶层的符号：方法级的限定名被拒（报 `模块顶层未找到符号`）；类符号 `TelegramResendAdapter` 打桩后两条用例是断言红（一次性模式：`failed=2, errors=0`，`/tmp/opencode/s7-probe/gatesC/redprobe-class.log`）——登记在 `backend/red_manifest.toml:836`。
+
+**交付代码的落点**（`64f050c`）：适配器 `tg_resend.py`——类 `:93`、构造器 `:102`、适配器面 `:143`、停机后的 429 直接上抛 `:163`、等待面的分流 `:178-179`、`request_stop` `:182`、调度器的取用 `:222`、作业名 `:224`、降级的回落 `:259`、剩余段 `:381`、次数检查 `:402`、预算比较 `:404`。客户端 `tg_client.py:498`（`_post_send_method` 只请求一次 `:537`，夹取后的延迟进详情 `:543`）。runner `tg_runner.py:267`（构造器）、`:314`（worker 数）、`:407`（排空）、`:602`（去重）、`:611-612`（入队与队列满）、`:625`（整批入队后持久化 offset）。契约 `channel_models.py:281`（`wait_delivery`）、`:336`（`deferred`）。两个键 `models.py:1155-1156`、`:1160-1161`，校验器 `:1230`、比较 `:1245`。装配 `main.py:898`（runner 的队列参数）、`:909-910`（两个预算键）、`:913`（注册适配器）、`:918`（挂到应用状态）。登记 `backend/src/conftest.py:211-212`、`backend/.env.example:296`、`:299`；`inbound_workers.py:1`（四个 runner）。
+
+**矩阵抓到的两处缺口与修补。** 行定义 `.omo/handoff/s7/rows_t11.py` 十七行；锚点核对时发现装配把两个预算键交给适配器这一行没有用例经过（lifespan 测试的假 runner 不记适配器的参数）——补用例（category quick；`fix2-report.md`，`wc -l` 28，标记在第 2 行与第 15 行、报告从第 16 行起；导出 23 条消息；`test_app_channels_lifespan.py:710`（类）与 `:711`（用例），注入 4 / 12.5、读应用状态里的适配器；变异自检红→绿）——提交 `d23aab9`。首跑（`run1`，树 `d23aab9`，基线 175）十二行一致、五行差：第 3、4、6、12 行多红了同一事实的另一枚钉（排程被关掉时所有排程路径的用例都红；附件失败收容；第二个聊天在被卡时靠两个 worker 被路由；队列满与 offset 往返读持久化的 offset）；**第 16 行——真发现**：装配给 Telegram runner 传队列容量、worker 数与统计间隔这一处没有用例钉住——那条断言公共设置传到每个 runner 的用例对另外四个 runner 都断言了这三个值，对 Telegram 只断言了去重窗。补三行断言（category quick；`fix3-report.md`，`wc -l` 28，标记在第 2 行与第 6 行、报告从第 7 行起；导出 22 条消息；它有一条因自己拼错路径被拒的命令，如实报了、没有换手段；`test_app_channels_lifespan.py:668` 起）——提交 `64f050c`。第二跑（`run2`）在提交落地的同时启动、树不干净，不算；第三跑（`run3`，树 `64f050c`，基线 175）十四行一致、三行差——都在必红列：第 7 行错带了属于第 12 行的两条、第 12 行缺它们、第 6 行缺自补断言后变红的 W1（首跑的输出里相邻两行的判定被主 Agent 读串了）。第四跑（`run4`）：**十七行全部一致**——第 3 行九红，第 6、12 行各四红，第 4、14、15 行各两红，其余十一行各一红。每一行都报告真实树未被碰。
+
+**用例。** 四十五条：`test_tg_resend.py:323`（A1）、`:350`（A2）、`:362`（A3）、`:425`（A5）、`:490`（A7）、`:505`（A8）、`:661`（A15）、`:693`（A16）、`:780`（A17）与另九条；`test_tg_runner.py:530`（R1）、`:602`（R5）、`:643`（R7）与另四条；`test_tg_client.py:604`（夹到上界——改指）与 `:706`（媒体单次尝试——改指）；`test_config_settings.py:391`（C1）、`:420`（C3）与 `:409`（C2）；`test_app_channels_lifespan.py:668`（runner 的队列容量）与 `:711`（两个预算键）。
+
+**已核。**（`/tmp/opencode/s7-probe/gatesC/rc.log`，十三个退出码全 0：后端九道 + 基线 + todo + 文案钉 + 根门禁）lint；typecheck 241 文件；comment-gates 0 违例；conftest-env；docs-truth；doc-counts；surface-check；定向 174 条（五个文件）；全量带覆盖率 4681 条、24 组；断言基线 260 文件 12948 / 1019 → 261 文件 13072 / 1029（新文件入基线、改指的用例——评审过的变化）；todo 0；文案钉 71；根门禁 0（哈希根 947——两个新文件入索引）。两次补钉之后：`gatesD/rc.log` 六个全 0（定向 34 条；基线 13074 / 1029）、`gatesE/rc.log` 五个全 0（定向 16 条；基线终值 13077 / 1029）。三个提交：`aedc6eb` 22 文件 +1988 / −229（不含基线 21 文件 +1972 / −218）；`d23aab9` 2 文件 +84 / −3（不含基线 1 文件 +81）；`64f050c` 2 文件 +6 / −3（不含基线 1 文件 +3）。
