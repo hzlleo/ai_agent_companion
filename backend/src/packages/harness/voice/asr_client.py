@@ -44,6 +44,10 @@ from typing import Any, Final
 import httpx
 from pydantic import ValidationError
 
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.voice.voice_models import AsrResultModel
@@ -53,9 +57,6 @@ __all__ = ["Qwen3AsrClient"]
 #: multipart file 字段的上传内容类型（端点按文件名扩展名嗅探容器格式，
 #: 字段内容类型声明为通用八进制流）。
 _UPLOAD_CONTENT_TYPE: Final[str] = "application/octet-stream"
-
-#: 错误 details 携带的响应体片段截断长度。
-_BODY_SNIPPET_LIMIT: Final[int] = 300
 
 
 class Qwen3AsrClient:
@@ -153,7 +154,7 @@ class Qwen3AsrClient:
             raise self._call_error(
                 reason=f"Qwen3-ASR 转写服务返回非成功状态 {response.status_code}",
                 status_code=response.status_code,
-                body_snippet=response.text[:_BODY_SNIPPET_LIMIT],
+                body_snippet=response.text[:ERROR_BODY_SNIPPET_LIMIT],
                 latency_ms=latency_ms,
             )
         try:
@@ -162,8 +163,8 @@ class Qwen3AsrClient:
             raise self._call_error(
                 reason="Qwen3-ASR 响应不是合法的转写 JSON（text 字段缺失等）",
                 status_code=response.status_code,
-                body_snippet=response.text[:_BODY_SNIPPET_LIMIT],
-                parse_error=str(exc)[:200],
+                body_snippet=response.text[:ERROR_BODY_SNIPPET_LIMIT],
+                parse_error=str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
                 latency_ms=latency_ms,
             ) from exc
         return result

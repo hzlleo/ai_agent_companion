@@ -6,10 +6,13 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import BaseModel, Field, ValidationError
 
 from packages.harness.config.models import ExtensionsConfig
+from packages.harness.core.diagnostic_limits import ERROR_REASON_SNIPPET_LIMIT
 from packages.harness.tools.extension_registry import register_extension_tools
 from packages.harness.tools.registry import ToolRegistry, register_builtin_tools
+from tests.log_capture import capture_log_records
 
 
 def _config(
@@ -233,6 +236,44 @@ async def test_invalid_tool_spec_skipped() -> None:
     assert report.registered == []
     assert report.skipped_count == 1
     assert "规格校验失败" in report.skipped[0].reason
+
+
+async def test_spec_validation_log_slice_truncated_to_shared_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """规格校验失败日志的 errors 字段截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+
+    class _LongField(BaseModel):
+        token: str = Field(max_length=1)
+
+    try:
+        _LongField(token="x" * 300)
+    except ValidationError as caught:
+        expected = str(caught)
+        long_error = caught
+    assert len(expected) > ERROR_REASON_SNIPPET_LIMIT + 1
+
+    def _raise_validation_error(*args: Any, **kwargs: Any) -> Any:
+        """模拟规格构建期的 pydantic 校验失败（长错误文本）。"""
+        raise long_error
+
+    monkeypatch.setattr(
+        "packages.harness.tools.extension_registry.build_extension_tool",
+        _raise_validation_error,
+    )
+    registry = ToolRegistry()
+    with capture_log_records() as records:
+        report = register_extension_tools(
+            registry, _config(), http_client_factory=lambda: httpx.AsyncClient()
+        )
+    assert report.registered == []
+    assert report.skipped_count == 1
+    messages = [
+        record["message"] for record in records if "规格校验失败" in record["message"]
+    ]
+    assert messages
+    assert expected[:ERROR_REASON_SNIPPET_LIMIT] in messages[0]
+    assert expected[: ERROR_REASON_SNIPPET_LIMIT + 1] not in messages[0]
 
 
 async def test_unexpected_build_exception_skipped_by_fallback(

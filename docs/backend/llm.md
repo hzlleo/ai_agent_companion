@@ -704,7 +704,7 @@ dream / look_at / embed / tool；含失败行）——ASR / TTS / voiceprint / s
 `persona_id` 缺失（系统调用）只受 global 档约束。
 
 **有效上限 `USAGE_DAILY_BUDGET_MAX`**（两档同；缺省 10,000）：计数走 usage 游标分页，
-计数容量从上限键派生（上限 ÷ 每页 200，向上取整）——聚合器构造期拒绝高于上限的预算，
+计数容量从上限键派生（上限 ÷ `BUDGET_COUNT_PAGE_LIMIT`，缺省 200，向上取整）——聚合器构造期拒绝高于上限的预算，
 避免「预算永远不会触发」的静默失效。
 
 **软竞态（锁定决策）**：计数经 usage 表查询（DB 口径），跨 worker 各自查询同一张

@@ -45,6 +45,10 @@ import httpx
 from pydantic import ValidationError
 
 from packages.harness.config.models import TtsSettings
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.voice.voice_models import TtsRequestModel, TtsResultModel
@@ -53,9 +57,6 @@ __all__ = ["CosyVoiceTtsClient"]
 
 #: TTS 响应的合法媒体类型（部署契约锁定 WAV 容器）。
 _EXPECTED_CONTENT_TYPE: Final[str] = "audio/wav"
-
-#: 错误 details 携带的响应体片段截断长度。
-_BODY_SNIPPET_LIMIT: Final[int] = 300
 
 
 class CosyVoiceTtsClient:
@@ -125,7 +126,7 @@ class CosyVoiceTtsClient:
                     f"语音合成请求参数非法（文本 1-{TtsSettings().text_max_chars} 字符"
                     " / 语速 0.5-2.0）"
                 ),
-                details={"reason": str(exc)[:200]},
+                details={"reason": str(exc)[:ERROR_REASON_SNIPPET_LIMIT]},
             ) from exc
         body: dict[str, Any] = {
             "text": request.text,
@@ -148,7 +149,7 @@ class CosyVoiceTtsClient:
             raise self._call_error(
                 reason=f"CosyVoice 合成服务返回非成功状态 {response.status_code}",
                 status_code=response.status_code,
-                body_snippet=response.text[:_BODY_SNIPPET_LIMIT],
+                body_snippet=response.text[:ERROR_BODY_SNIPPET_LIMIT],
                 latency_ms=latency_ms,
             )
         content_type = response.headers.get("content-type", "")

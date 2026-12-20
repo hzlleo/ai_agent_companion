@@ -81,6 +81,7 @@ from packages.harness.config.registry_admin_dtos import (
     RoleBindingDTO,
 )
 from packages.harness.config.section_admin import ConfigSectionAdmin
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode, validation_error_items
 
 __all__ = [
@@ -110,7 +111,7 @@ def _validation_refusal(message: str, name: str, exc: ValidationError) -> Busine
         message=message,
         details={
             "name": name,
-            "reason": str(exc)[:300],
+            "reason": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT],
             "errors": [item.model_dump() for item in validation_error_items(exc.errors())],
         },
     )

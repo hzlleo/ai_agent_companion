@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
-from typing import Any, Final
+from typing import Any
 
 import httpx
 from loguru import logger
@@ -66,12 +66,13 @@ from packages.harness.channels.qq.qq_models import (
     Ob11LoginInfoModel,
     Ob11MessageSegmentModel,
 )
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = ["NapCatOneBotClient"]
-
-#: 错误 details 携带的响应体片段截断长度。
-_BODY_SNIPPET_LIMIT: Final[int] = 300
 
 
 class NapCatOneBotClient:
@@ -155,7 +156,7 @@ class NapCatOneBotClient:
                 details={
                     "reason": "NapCat OneBot HTTP API 调用失败",
                     "action": "get_login_info",
-                    "parse_error": str(exc)[:200],
+                    "parse_error": str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
                 },
             ) from exc
 
@@ -336,7 +337,7 @@ class NapCatOneBotClient:
                 action,
                 response,
                 reason="响应不是合法的 OneBot v11 JSON",
-                parse_error=str(exc)[:200],
+                parse_error=str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
             ) from exc
         if not wire.is_success:
             raise self._api_error(
@@ -418,5 +419,5 @@ class NapCatOneBotClient:
             "reason": "NapCat OneBot HTTP API 调用失败",
             "action": action,
             "status_code": response.status_code,
-            "body_snippet": response.text[:_BODY_SNIPPET_LIMIT],
+            "body_snippet": response.text[:ERROR_BODY_SNIPPET_LIMIT],
         }

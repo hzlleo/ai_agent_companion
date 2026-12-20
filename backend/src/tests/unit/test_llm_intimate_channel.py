@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -29,6 +30,7 @@ from packages.harness.config.model_entry import parse_model_entry
 from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import PoolsConfig
 from packages.harness.config.settings import build_isolated_settings
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.gateway import LlmGateway
 from packages.harness.llm.intimate_models import (
@@ -520,6 +522,24 @@ async def test_intimate_entry_at_the_compose_floor_is_config_invalid() -> None:
 
     entry = build_intimate_entry(_complete_config(max_input_tokens=chat_compose_floor() + 1))
     assert entry.max_input_tokens == chat_compose_floor() + 1
+
+
+async def test_entry_declaration_fallback_reason_truncated_to_shared_limit() -> None:
+    """声明约束兜底分支（错型长能力值）：reason 截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+    config = SimpleNamespace(
+        is_configured=True,
+        missing_env_keys=[],
+        base_url=_INTIMATE_BASE_URL,
+        model="intimate-model",
+        max_input_tokens=131072,
+        max_context_length="c" * 400,
+        max_output_tokens=8192,
+    )
+    with pytest.raises(BusinessException) as exc_info:
+        build_intimate_entry(config)
+    assert exc_info.value.code == ErrorCode.CONFIG_INVALID
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["reason"]) == ERROR_DETAIL_SNIPPET_LIMIT
 
 
 async def test_the_intimate_entry_follows_the_block_settings(

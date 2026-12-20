@@ -17,6 +17,10 @@ from tenacity import RetryCallState
 from tenacity.wait import wait_fixed
 
 from packages.harness.config.llm_wire import LlmClientConfigModel
+from packages.harness.core.diagnostic_limits import (
+    ERROR_DETAIL_SNIPPET_LIMIT,
+    LLM_ERROR_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.client import (
     LlmHttpClient,
@@ -390,6 +394,53 @@ async def test_chat_malformed_json_response(
     assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
 
 
+async def test_chat_wrong_shape_parse_error_truncated_to_shared_limit(
+    make_client: Callable[..., LlmHttpClient],
+) -> None:
+    """choices 错型长载荷：parse_error 截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+
+    def _wrong_shape_200(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"choices": [1, 2, 3], "model": 123, "usage": 456}
+        )
+
+    client = make_client(_wrong_shape_200)
+    with pytest.raises(BusinessException) as exc_info:
+        await client.chat(_user_message())
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["parse_error"]) == ERROR_DETAIL_SNIPPET_LIMIT
+
+
+async def test_chat_5xx_body_snippet_truncated_to_shared_limit(
+    make_client: Callable[..., LlmHttpClient],
+) -> None:
+    """重试耗尽的长响应体：body_snippet 截断到 LLM_ERROR_SNIPPET_LIMIT。"""
+    client = make_client(
+        lambda _request: httpx.Response(500, text="u" * 700),
+        retry_attempts=2,
+        retry_wait_seconds=0.0,
+    )
+    with pytest.raises(LlmRetryableError) as exc_info:
+        await client.chat(_user_message())
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["body_snippet"]) == LLM_ERROR_SNIPPET_LIMIT
+
+
+async def test_chat_empty_choices_body_snippet_truncated_to_shared_limit(
+    make_client: Callable[..., LlmHttpClient],
+) -> None:
+    """choices 为空的长 wire 回显：body_snippet 截断到 LLM_ERROR_SNIPPET_LIMIT。"""
+
+    def _long_model_empty_choices_200(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": "r", "model": "m" * 600, "choices": []})
+
+    client = make_client(_long_model_empty_choices_200)
+    with pytest.raises(BusinessException) as exc_info:
+        await client.chat(_user_message())
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["body_snippet"]) == LLM_ERROR_SNIPPET_LIMIT
+
+
 async def test_chat_empty_choices_rejected(
     make_client: Callable[..., LlmHttpClient],
 ) -> None:
@@ -457,6 +508,50 @@ async def test_stream_malformed_data_line(
         async for _chunk in client.stream(_user_message()):
             pass
     assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
+
+
+async def test_stream_wrong_shape_parse_error_truncated_to_shared_limit(
+    make_client: Callable[..., LlmHttpClient],
+) -> None:
+    """流中段错型长 data 块：parse_error 截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+    payload = '{"choices": [1, 2, 3], "model": 1, "usage": 2, "note": "' + "s" * 600 + '"}'
+
+    def _wrong_shape_sse(request: httpx.Request) -> httpx.Response:
+        body = f"data: {payload}\n\ndata: [DONE]\n\n"
+        return httpx.Response(
+            200,
+            content=body.encode("utf-8"),
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    client = make_client(_wrong_shape_sse, retry_attempts=3, retry_wait_seconds=0.0)
+    with pytest.raises(BusinessException) as exc_info:
+        async for _chunk in client.stream(_user_message()):
+            pass
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["parse_error"]) == ERROR_DETAIL_SNIPPET_LIMIT
+
+
+async def test_stream_wrong_shape_line_snippet_truncated_to_shared_limit(
+    make_client: Callable[..., LlmHttpClient],
+) -> None:
+    """流中段长 data 块：line_snippet 截断到 LLM_ERROR_SNIPPET_LIMIT。"""
+    payload = '{"choices": [1, 2, 3], "model": 1, "usage": 2, "note": "' + "s" * 600 + '"}'
+
+    def _wrong_shape_sse(request: httpx.Request) -> httpx.Response:
+        body = f"data: {payload}\n\ndata: [DONE]\n\n"
+        return httpx.Response(
+            200,
+            content=body.encode("utf-8"),
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    client = make_client(_wrong_shape_sse, retry_attempts=3, retry_wait_seconds=0.0)
+    with pytest.raises(BusinessException) as exc_info:
+        async for _chunk in client.stream(_user_message()):
+            pass
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["line_snippet"]) == LLM_ERROR_SNIPPET_LIMIT
 
 
 async def test_stream_usage_only_and_empty_tail_chunks(

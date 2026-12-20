@@ -50,6 +50,7 @@ from pydantic import ValidationError
 from packages.harness.config.model_entry import ModelRole
 from packages.harness.config.model_resolver import ModelResolver, get_model_resolver
 from packages.harness.config.multimodal_fallback_loader import resolve_multimodal_chain
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.llm.gateway import LlmGateway
@@ -175,7 +176,7 @@ class LookAtService:
             raise BusinessException(
                 code=ErrorCode.VALIDATION_ERROR,
                 message="look_at 请求参数非法（图像 / MIME / 聚焦问题）",
-                details={"reason": str(exc)[:300]},
+                details={"reason": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT]},
             ) from exc
         data_url = build_data_url(request.image, request.mime_type)
         messages: list[ChatMessageModel] = [

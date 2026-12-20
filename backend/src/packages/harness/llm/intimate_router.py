@@ -24,6 +24,7 @@ from loguru import logger
 from pydantic import ValidationError
 
 from packages.harness.config.model_entry import LlmModelEntry
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.intimate_models import (
     INTIMATE_CHANNEL_ENTRY_NAME,
@@ -105,7 +106,7 @@ def build_intimate_entry(config: IntimateChannelConfig) -> LlmModelEntry:
         raise BusinessException(
             code=ErrorCode.CONFIG_INVALID,
             message="亲密通道能力字段非法",
-            details={"reason": str(exc)[:300]},
+            details={"reason": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT]},
         ) from exc
 
 

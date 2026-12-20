@@ -4,7 +4,8 @@
 # 本工程环境管理约定：
 #   - pixi 仅管理 Python 解释器 + 系统工具（见 backend/pixi.toml）；
 #   - 全部 Python 包依赖（运行时 + dev extras）在此声明；
-#   - 工程决策：NO Redis——缓存走 core 进程内 TTL 缓存（harness/core/cache.py）。
+#   - 工程决策：NO Redis——core 进程内 TTL 缓存模块已按死代码裁定注释、待产品
+#     确认后删除（harness/core/cache.py）。
 
 [project]
 name = "ai-agent-companion-backend"

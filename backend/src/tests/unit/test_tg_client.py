@@ -29,6 +29,10 @@ from packages.harness.channels.telegram.tg_client import (
     TelegramClient,
     split_tg_message_text,
 )
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 #: conftest 硬覆盖的测试专用 token 变量（bot_token_env 缺省指向形态）。
@@ -253,6 +257,28 @@ class TestGetUpdates:
         with pytest.raises(BusinessException) as exc_info:
             await client.get_updates()
         assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+
+    async def test_non_200_body_snippet_truncated_to_shared_limit(self) -> None:
+        """非 200 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+        client = _client(lambda request: httpx.Response(500, text="t" * 600))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.get_updates()
+        assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
+    async def test_wrong_shape_parse_error_truncated_to_shared_limit(self) -> None:
+        """error_code 错型长值：parse_error 截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+        client = _client(
+            lambda request: httpx.Response(
+                200, json={"ok": True, "result": [], "error_code": "e" * 300}
+            )
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await client.get_updates()
+        assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["parse_error"]) == ERROR_REASON_SNIPPET_LIMIT
 
 
 class TestSendMessage:

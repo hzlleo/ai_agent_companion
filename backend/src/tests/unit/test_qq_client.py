@@ -26,6 +26,10 @@ from packages.harness.channels.qq.qq_models import (
     OB11_SUCCESS_STATUSES,
     Ob11MessageSegmentModel,
 )
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 #: conftest 硬覆盖的测试专用 access token 变量（access_token_env 缺省指向形态）。
@@ -294,6 +298,41 @@ class TestErrorMapping:
         with pytest.raises(BusinessException) as exc_info:
             await client.get_login_info()
         assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+
+    async def test_login_info_data_wrong_type_parse_error_truncated_to_shared_limit(self) -> None:
+        """get_login_info data 错型长值：parse_error 截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+        client = _client(
+            lambda request: httpx.Response(
+                200, json={"status": "ok", "retcode": 0, "data": {"user_id": "u" * 300}}
+            )
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await client.get_login_info()
+        assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["parse_error"]) == ERROR_REASON_SNIPPET_LIMIT
+
+    async def test_wrong_shape_parse_error_truncated_to_shared_limit(self) -> None:
+        """retcode 错型长值：parse_error 截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+        client = _client(
+            lambda request: httpx.Response(
+                200, json={"status": "ok", "retcode": "r" * 300, "data": {}}
+            )
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_private_msg(10086, "你好")
+        assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["parse_error"]) == ERROR_REASON_SNIPPET_LIMIT
+
+    async def test_non_200_body_snippet_truncated_to_shared_limit(self) -> None:
+        """非 200 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+        client = _client(lambda request: httpx.Response(500, text="q" * 600))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_private_msg(10086, "你好")
+        assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
 
 
 class TestSendValidation:

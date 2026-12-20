@@ -55,6 +55,7 @@ from typing import Any, Final, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from packages.harness.config.models import TtsSettings
+from packages.harness.core.diagnostic_limits import ERROR_REASON_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.voice.stream_models import (
@@ -304,7 +305,7 @@ class CosyVoiceStreamClient:
                     f"流式语音合成请求参数非法（文本 1-{TtsSettings().text_max_chars} 字符"
                     " / 语速 0.5-2.0）"
                 ),
-                details={"reason": str(exc)[:200]},
+                details={"reason": str(exc)[:ERROR_REASON_SNIPPET_LIMIT]},
             ) from exc
 
     async def _connect(self) -> VoiceStreamTransportFace:

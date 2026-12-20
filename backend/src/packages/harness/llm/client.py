@@ -68,6 +68,10 @@ from tenacity import (
 from tenacity.wait import wait_base, wait_exponential
 
 from packages.harness.config.llm_wire import LlmClientConfigModel
+from packages.harness.core.diagnostic_limits import (
+    ERROR_DETAIL_SNIPPET_LIMIT,
+    LLM_ERROR_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.llm.llm_models import (
@@ -109,9 +113,6 @@ _SSE_DATA_PREFIX = "data:"
 
 #: SSE 流终止标记（data 块载荷）。
 _SSE_DONE_MARKER = "[DONE]"
-
-#: 响应体片段截断长度（错误 details 携带量控制）。
-_BODY_SNIPPET_LIMIT = 500
 
 
 class LlmRetryableError(BusinessException):
@@ -481,7 +482,7 @@ class LlmHttpClient:
                 details={
                     "reason": "LLM embeddings 响应不是合法的 OpenAI 兼容 JSON",
                     "model": self._wire.model,
-                    "parse_error": str(exc)[:300],
+                    "parse_error": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT],
                 },
             ) from exc
         latency_ms = now_ms() - started_ms
@@ -727,7 +728,7 @@ class LlmHttpClient:
             "reason": "LLM 端点返回非成功状态",
             "status_code": status,
             "model": self._wire.model,
-            "body_snippet": response.text[:_BODY_SNIPPET_LIMIT],
+            "body_snippet": response.text[:LLM_ERROR_SNIPPET_LIMIT],
         }
         headers: dict[str, str] | None = None
         if retry_after is not None:
@@ -778,7 +779,7 @@ class LlmHttpClient:
                 details={
                     "reason": "LLM 响应不是合法的 OpenAI 兼容 JSON",
                     "model": self._wire.model,
-                    "parse_error": str(exc)[:300],
+                    "parse_error": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT],
                 },
             ) from exc
 
@@ -805,7 +806,7 @@ class LlmHttpClient:
                 details={
                     "reason": "LLM 响应 choices 为空",
                     "model": self._wire.model,
-                    "body_snippet": wire.model_dump_json()[:_BODY_SNIPPET_LIMIT],
+                    "body_snippet": wire.model_dump_json()[:LLM_ERROR_SNIPPET_LIMIT],
                 },
             )
         choice = wire.choices[0]
@@ -858,7 +859,7 @@ class LlmHttpClient:
                             "model": self._wire.model,
                             "tool_call_id": wire_call.id,
                             "tool_name": wire_call.function.name,
-                            "parse_error": str(exc)[:300],
+                            "parse_error": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT],
                         },
                     ) from exc
                 if not isinstance(loaded, dict):
@@ -966,8 +967,8 @@ class LlmHttpClient:
                 details={
                     "reason": "LLM SSE data 块不是合法 JSON",
                     "model": self._wire.model,
-                    "parse_error": str(exc)[:300],
-                    "line_snippet": payload[:_BODY_SNIPPET_LIMIT],
+                    "parse_error": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT],
+                    "line_snippet": payload[:LLM_ERROR_SNIPPET_LIMIT],
                 },
             ) from exc
         if not wire.choices:

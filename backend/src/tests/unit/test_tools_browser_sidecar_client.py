@@ -9,17 +9,22 @@ ToolResultModel——恒不抛）；传输异常 / 非成功状态 / wire 破坏
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
+import pytest
+from pydantic import ValidationError
 
 from packages.harness.config.models import ToolsBrowserSidecarSettings
+from packages.harness.core.diagnostic_limits import ERROR_REASON_SNIPPET_LIMIT
 from packages.harness.tools.browser import (
     BrowserSidecarClient,
     build_browser_sidecar_client,
 )
 from packages.harness.tools.browser_models import InvokeResponseModel
 from packages.harness.tools.tool_models import ToolErrorCode
+from tests.log_capture import capture_log_records
 
 #: conftest 硬覆盖的测试专用 token 变量（token_env 缺省指向形态）。
 _TEST_TOKEN_ENV = "BROWSER_SIDECAR_TEST_TOKEN"
@@ -193,9 +198,28 @@ class TestInvokeMapping:
     async def test_malformed_wire_body_mapped(self) -> None:
         """wire 契约破坏（非法 JSON）：ok=False（恒不抛）。"""
         client = _client(lambda request: httpx.Response(200, content=b"not-json{"))
-        result = await client.invoke("navigate", {})
+        result = await client.invoke("read_text", {"path": "/tmp/x"})
         assert result.ok is False
         assert result.error_code == ToolErrorCode.BROWSER_WIRE_INVALID
+
+    async def test_wrong_shape_wire_log_slice_truncated_to_shared_limit(self) -> None:
+        """wire 契约破坏（错型长载荷）：日志 errors 字段截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+        content = json.dumps({"ok": "x" * 300}).encode("utf-8")
+        client = _client(lambda request: httpx.Response(200, content=content))
+        with pytest.raises(ValidationError) as validation_error:
+            InvokeResponseModel.model_validate_json(content)
+        expected = str(validation_error.value)
+        assert len(expected) > ERROR_REASON_SNIPPET_LIMIT + 1
+        with capture_log_records() as records:
+            result = await client.invoke("read_text", {"path": "/tmp/x"})
+        assert result.ok is False
+        assert result.error_code == ToolErrorCode.BROWSER_WIRE_INVALID
+        messages = [
+            record["message"] for record in records if "wire 契约破坏" in record["message"]
+        ]
+        assert messages
+        assert expected[:ERROR_REASON_SNIPPET_LIMIT] in messages[0]
+        assert expected[: ERROR_REASON_SNIPPET_LIMIT + 1] not in messages[0]
 
 
 class TestHealthProbe:

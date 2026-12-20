@@ -58,6 +58,7 @@ from typing import Any, Final, Literal
 import httpx
 from loguru import logger
 
+from packages.harness.core.diagnostic_limits import ERROR_BODY_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.search.search_models import (
@@ -75,9 +76,6 @@ ZHIPU_WEB_SEARCH_PATH: Final[str] = "/api/paas/v4/web_search"
 
 #: 官方 ``search_query`` 长度上限（schema maxLength 70——超长截断）。
 ZHIPU_QUERY_MAX_CHARS: Final[int] = 70
-
-#: 错误 details 携带的响应体片段截断长度。
-_BODY_SNIPPET_LIMIT: Final[int] = 300
 
 
 class ZhipuWebSearchClient:
@@ -244,7 +242,7 @@ class ZhipuWebSearchClient:
         if status_code is not None:
             details["status_code"] = status_code
         if body:
-            details["body_snippet"] = body[:_BODY_SNIPPET_LIMIT]
+            details["body_snippet"] = body[:ERROR_BODY_SNIPPET_LIMIT]
         return BusinessException(
             code=ErrorCode.LLM_CALL_FAILED,
             message=f"{reason}（provider={self._provider_name}）",

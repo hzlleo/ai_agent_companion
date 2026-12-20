@@ -1,6 +1,6 @@
 # core — harness 基础设施包
 
-`backend/src/packages/harness/core/` 是全后端的共享基座：业务异常契约、统一响应封装、epoch 毫秒时间、三 sink 日志、共享线程池、后台任务调度、请求上下文、i18n 消息、进程内 TTL 缓存与跨域枚举。后续全部域包（config / database / pools / llm / persona / chat / usage …）依赖 core，core 不依赖它们（依赖方向单向：`域包 → core`）。
+`backend/src/packages/harness/core/` 是全后端的共享基座：业务异常契约、统一响应封装、epoch 毫秒时间、三 sink 日志、共享线程池、后台任务管理器、请求上下文、i18n 消息与跨域枚举。后续全部域包（config / database / pools / llm / persona / chat / usage …）依赖 core，core 不依赖它们（依赖方向单向：`域包 → core`）。
 
 ## 模块一览
 
@@ -12,11 +12,11 @@
 | `logging_models.py` | 日志配置 Model Class（core 的配置契约） | `LoggingConfig` |
 | `logging.py` | loguru 三 sink + 轮转 + 脱敏 + 按模块级别 | `setup_logging` / `mask_sensitive` / `parse_module_log_levels` |
 | `thread_pool.py` | core 自持共享线程池 + 阻塞操作下沉入口 | `run_blocking_ops` / `init_shared_thread_pool` |
-| `background_tasks.py` | 后台任务管理器 + 内存任务队列 | `background_task_manager` / `TaskQueue` / `task_queue` |
+| `background_tasks.py` | 后台任务管理器（内存任务队列已按死代码裁定注释、待产品确认后删除） | `background_task_manager` / `BackgroundTaskManager` / `ShutdownOutcome` |
 | `context.py` | 请求级 ContextVars + 快照绑定 | `bind_context` / `current_context` / `context_log_fields` |
 | `i18n_messages.py` | 错误消息表（与 ErrorCode 1:1） | `MESSAGES` |
 | `i18n.py` | 消息查找 + locale 解析 + resolver 注册 | `get_message` / `resolve_locale` |
-| `cache.py` | 进程内 TTL 缓存 + 装饰器（锁定决策：NO Redis） | `async_ttl_cache` / `MemoryTTLCache` |
+| `cache.py` | 进程内 TTL 缓存 + 装饰器（模块体已按死代码裁定整体注释、待产品确认后删除；锁定决策：NO Redis） | （无——模块体已注释） |
 | `enums.py` | 跨域通用枚举 | `Locale` / `TaskStatus` / `SUPPORTED_LOCALES` |
 | `text_tokens.py` | token 近似估算纯函数（全后端唯一估算器之家——chat 与 llm 两域同向消费） | `estimate_text_tokens` |
 
@@ -260,6 +260,8 @@ loop.run_in_executor(pool, lambda: ctx.run(func, *args, **kwargs))
 
 ### TaskQueue（内存任务队列，全局单例 `task_queue`）
 
+**本节代码已按死代码裁定整体注释（生产零消费），待产品确认不做多实例后完整删除**——以下保留注释前的形态，供恢复时对照。
+
 任务状态机（`core.enums.TaskStatus`）：
 
 ```
@@ -276,11 +278,13 @@ pending ──worker 拾取──> running ──成功──> completed（resul
 
 TaskRecord 字段：`task_id` / `status` / `result` / `error` / `created_at` / `started_at` / `completed_at` / `name`（单调时钟计时）。
 
-## cache.py — 进程内 TTL 缓存（锁定决策：NO Redis）
+## cache.py — 进程内 TTL 缓存（模块体已按死代码裁定整体注释；锁定决策：NO Redis）
 
-当前无 Redis（锁定决策）——缓存走进程内实现（单实例部署的自然推论；多实例形态再评审分布式缓存）。API 形态：key_func / prefix / TTL / 降级 / 防穿透，后端存储为进程内表。
+**本节描述的代码已按死代码裁定整体注释（生产零消费），待产品确认不做多实例后完整删除。** 注释前形态：无 Redis（锁定决策）——缓存走进程内实现（单实例部署的自然推论；多实例形态再评审分布式缓存）。API 形态：key_func / prefix / TTL / 降级 / 防穿透，后端存储为进程内表。
 
 ### MemoryTTLCache API
+
+**本节代码已按死代码裁定整体注释（生产零消费），待产品确认不做多实例后完整删除**——以下保留注释前的 API 形态，供恢复时对照。
 
 | 方法 | 语义 |
 |---|---|
@@ -290,9 +294,11 @@ TaskRecord 字段：`task_id` / `status` / `result` / `error` / `created_at` / `
 | `invalidate_pattern(pattern)` | **批量**通配失效（fnmatch：`persona_detail:*`） |
 | `clear()` / `size()` | 清空 / 计数 |
 
-默认单例：`init_default_cache()` 装配（lifespan）→ 装饰器消费；`get_default_cache()` 未装配返回 None → **降级直通**。
+默认单例：`init_default_cache()` 装配 → 装饰器消费；`get_default_cache()` 未装配返回 None → **降级直通**（生产面从未接线 lifespan 装配——该装配面与整段代码一同注释保留）。
 
 ### async_ttl_cache 装饰器链（顺序）
+
+**本节代码已按死代码裁定整体注释（生产零消费），待产品确认不做多实例后完整删除**——以下保留注释前的链路形态，供恢复时对照。
 
 ```
 key = key_func(*args) 或 prefix:sha256(args+kwargs)
@@ -319,7 +325,7 @@ cache.set(key, result, ttl)   ← None 不缓存（防穿透）
 
 ## 测试与门禁
 
-- 测试位置：`src/tests/unit/test_core_*.py`（单元 10 份）+ `src/tests/integration/test_core_wiring.py`（组件协作全链路）；
-- 全部 `async def test_`（asyncio_mode=auto；同步测试棘轮零容忍）；零真实配置（logging 经 fixture 构造 `LoggingConfig` + tmp_path 落盘）；TTL 过期经 `ttl=0` 确定性触发（零 sleep）；
-- 覆盖率（`pixi run tests-unit` 实测）：harness/core 组 **99.0%**（逐模块：cache/context/dtos/enums/errors/i18n_messages/logging/logging_models/thread_pool/time_utils 100%，logging 链 99%，background_tasks 99%，i18n 86%——剩余为防御分支：ContextVar 兜底 except 与 py3.12 gather-取消语义下的强杀安全网）；
+- 测试位置：`src/tests/unit/test_core_*.py` + `src/tests/integration/test_core_wiring.py`（组件协作全链路）；`test_core_cache.py` 与 `test_core_background_tasks.py` 的队列用例已按死代码裁定注释保留；
+- 全部 `async def test_`（asyncio_mode=auto；同步测试棘轮零容忍）；零真实配置（logging 经 fixture 构造 `LoggingConfig` + tmp_path 落盘）；
+- 覆盖率（逐模块 ≥80% enforce）：`cache.py` 模块体已注释（0 语句，按空模块计入）、`background_tasks.py` 仅活的管理器面计入；其余模块与注释前形态一致；
 - 运行：`cd backend && pixi run tests-unit`（单元）/ `pixi run tests-all`（全量）/ `pixi run coverage-gates`（逐模块 ≥80% enforce）。

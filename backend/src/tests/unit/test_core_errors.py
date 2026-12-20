@@ -21,6 +21,12 @@ from pydantic import ValidationError
 
 import packages.harness.core.errors as errors_module
 from packages.harness.config.model_entry import LlmModelEntry
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_DETAIL_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+    LLM_ERROR_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import (
     BusinessException,
     ErrorCode,
@@ -268,3 +274,21 @@ class TestValidationErrorItems:
                 "type": "greater_than_equal",
             },
         ]
+
+
+class TestDiagnosticLimitsSharedConstants:
+    async def test_error_body_snippet_limit_is_300(self) -> None:
+        """共享常量数值钉：ERROR_BODY_SNIPPET_LIMIT 缺省 300。"""
+        assert ERROR_BODY_SNIPPET_LIMIT == 300
+
+    async def test_llm_error_snippet_limit_is_500(self) -> None:
+        """共享常量数值钉：LLM_ERROR_SNIPPET_LIMIT 缺省 500。"""
+        assert LLM_ERROR_SNIPPET_LIMIT == 500
+
+    async def test_error_detail_snippet_limit_is_300(self) -> None:
+        """共享常量数值钉：ERROR_DETAIL_SNIPPET_LIMIT 缺省 300。"""
+        assert ERROR_DETAIL_SNIPPET_LIMIT == 300
+
+    async def test_error_reason_snippet_limit_is_200(self) -> None:
+        """共享常量数值钉：ERROR_REASON_SNIPPET_LIMIT 缺省 200。"""
+        assert ERROR_REASON_SNIPPET_LIMIT == 200

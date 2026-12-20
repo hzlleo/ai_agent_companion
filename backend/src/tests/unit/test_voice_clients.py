@@ -20,6 +20,10 @@ import pytest
 from pydantic import ValidationError
 
 from packages.harness.config.models import TtsSettings
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.voice.asr_client import Qwen3AsrClient
 from packages.harness.voice.tts_client import CosyVoiceTtsClient
@@ -146,6 +150,22 @@ class TestTtsClient:
         assert exc_info.value.details is not None
         assert exc_info.value.details["status_code"] == 500
         assert exc_info.value.details["service"] == "cosyvoice3"
+
+    async def test_non_200_body_snippet_truncated_to_shared_limit(self) -> None:
+        """非 200 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+        client = _tts_client(lambda request: httpx.Response(500, text="y" * 600))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.synthesize("你好")
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
+    async def test_over_limit_text_reason_truncated_to_shared_limit(self) -> None:
+        """超长文本参数：details.reason 截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+        client = _tts_client(lambda request: httpx.Response(200, content=b"x"))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.synthesize("长" * (TtsSettings(env_file=None).text_max_chars + 1))
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["reason"]) == ERROR_REASON_SNIPPET_LIMIT
 
     async def test_transport_error_maps_call_failed(self) -> None:
         """传输异常（连接失败）：LLM_CALL_FAILED。"""
@@ -276,6 +296,23 @@ class TestAsrClient:
         with pytest.raises(BusinessException) as exc_info:
             await client.transcribe(b"audio", "memo.wav")
         assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
+
+    async def test_non_200_body_snippet_truncated_to_shared_limit(self) -> None:
+        """非 200 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+        client = _asr_client(lambda request: httpx.Response(503, text="z" * 600))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.transcribe(b"audio", "memo.wav")
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
+    async def test_invalid_shape_parse_error_truncated_to_shared_limit(self) -> None:
+        """错型长字段响应：parse_error 截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+        bad = {"text": "ok", "duration_ms": "d" * 300}
+        client = _asr_client(lambda request: httpx.Response(200, json=bad))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.transcribe(b"audio", "memo.wav")
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["parse_error"]) == ERROR_REASON_SNIPPET_LIMIT
 
     async def test_missing_text_field_maps_call_failed(self) -> None:
         """JSON 缺 text 字段：LLM_CALL_FAILED（契约破坏）。"""

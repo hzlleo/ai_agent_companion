@@ -16,6 +16,7 @@ from packages.harness.config.model_entry import LlmModelEntry
 from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import LookAtSettings, MultimodalFallbackConfig
 from packages.harness.config.multimodal_fallback_loader import record_multimodal_fallback
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.llm_models import ChatResponseModel
 from packages.harness.multimodal.look_at import LookAtService
@@ -268,6 +269,17 @@ class TestFailures:
         with pytest.raises(BusinessException) as exc_info:
             await service.describe(_PNG_BYTES, "image/png")
         assert exc_info.value.code == ErrorCode.MODEL_NOT_FOUND
+        assert gateway.calls == []
+
+    async def test_invalid_mime_reason_truncated_to_shared_limit(self) -> None:
+        """未知长 MIME：details.reason 截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+        gateway = ScriptedGateway([])
+        service = LookAtService(gateway=gateway, resolver=ModelResolver())
+        with pytest.raises(BusinessException) as exc_info:
+            await service.describe(_PNG_BYTES, "image/x-" + "p" * 400)
+        assert exc_info.value.code == ErrorCode.VALIDATION_ERROR
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["reason"]) == ERROR_DETAIL_SNIPPET_LIMIT
         assert gateway.calls == []
 
     async def test_single_entry_failure_reraises_original_code(self) -> None:
