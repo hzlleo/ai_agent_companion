@@ -42,6 +42,7 @@ from loguru import logger
 from pydantic import BaseModel, ValidationError
 
 from packages.harness.core.context import persona_id_var
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 from packages.harness.llm.llm_models import ToolDefinitionModel, ToolParametersSchema
@@ -293,7 +294,7 @@ class ToolRegistry:
                 "工具参数校验失败: tool={}, error_code={}, errors={}",
                 entry.spec.name,
                 ToolErrorCode.ARGUMENT_VALIDATION_FAILED,
-                str(exc)[:300],
+                str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT],
             )
             return None, ToolErrorCode.ARGUMENT_VALIDATION_FAILED
         except Exception as exc:
@@ -303,7 +304,7 @@ class ToolRegistry:
                 "工具参数校验异常（已隔离）: tool={}, error_code={}, reason={}",
                 entry.spec.name,
                 ToolErrorCode.ARGUMENT_VALIDATION_ERROR,
-                str(exc)[:300],
+                str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT],
             )
             return None, ToolErrorCode.ARGUMENT_VALIDATION_ERROR
         return validated.model_dump(), None

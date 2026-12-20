@@ -14,6 +14,10 @@ from typing import Any
 import httpx
 import pytest
 
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.voice.voiceprint_embedding import VoiceprintEmbeddingClient
 
@@ -105,6 +109,44 @@ async def test_embed_maps_non_200() -> None:
     assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
     assert exc_info.value.details["status_code"] == 500
     assert exc_info.value.details["body_snippet"] == "boom"
+
+
+async def test_embed_non_200_body_snippet_truncated_to_shared_limit() -> None:
+    """非 200 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="w" * 600)
+
+    with pytest.raises(BusinessException) as exc_info:
+        await _client(handler).embed(_FAKE_WAV, "a.wav", "audio/wav")
+    assert exc_info.value.details["body_snippet"] is not None
+    assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
+
+async def test_embed_broken_payload_parse_error_kept_intact() -> None:
+    """契约破坏：parse_error 完整携带因果异常文本（短文本不截）。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"embedding": "nope"})
+
+    with pytest.raises(BusinessException) as exc_info:
+        await _client(handler).embed(_FAKE_WAV, "a.wav", "audio/wav")
+    cause = exc_info.value.__cause__
+    assert cause is not None
+    assert exc_info.value.details["parse_error"] == str(cause)
+    assert len(str(cause)) < ERROR_REASON_SNIPPET_LIMIT
+
+
+async def test_embed_contract_break_body_snippet_truncated_to_shared_limit() -> None:
+    """契约破坏超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=("x" * 600).encode())
+
+    with pytest.raises(BusinessException) as exc_info:
+        await _client(handler).embed(_FAKE_WAV, "a.wav", "audio/wav")
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
 
 
 @pytest.mark.parametrize(

@@ -25,6 +25,10 @@ from packages.harness.channels.whatsapp.whatsapp_models import (
     WhatsAppServiceWindow,
 )
 from packages.harness.channels.whatsapp.whatsapp_runner import WhatsAppWebhookRunner
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 _BASE_MS = 1_731_000_000_000
@@ -216,6 +220,70 @@ async def test_send_non_2xx_maps_to_channel_api_error() -> None:
             await adapter.send_message(OutboundMessageModel(chat_id=f"wa:{_WA}", text="回复"))
     assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
     assert exc_info.value.details["status_code"] == 500
+
+
+async def test_send_non_2xx_body_snippet_truncated_to_shared_limit() -> None:
+    """非 2xx 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+    window = WhatsAppServiceWindow()
+    window.record_inbound(_WA, _BASE_MS)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="e" * 600)
+
+    async with _client(handler) as http_client:
+        client = WhatsAppCloudClient(
+            http_client,
+            phone_number_id="123456",
+            access_token="test-access-token",
+            request_timeout_seconds=5.0,
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_text(wa_id=_WA, text="回复")
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
+
+async def test_token_rejected_body_snippet_truncated_to_shared_limit() -> None:
+    """令牌无效超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+    window = WhatsAppServiceWindow()
+    window.record_inbound(_WA, _BASE_MS)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="t" * 600)
+
+    async with _client(handler) as http_client:
+        client = WhatsAppCloudClient(
+            http_client,
+            phone_number_id="123456",
+            access_token="test-access-token",
+            request_timeout_seconds=5.0,
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_text(wa_id=_WA, text="回复")
+    assert exc_info.value.code is ErrorCode.CHANNEL_TOKEN_MISSING
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
+
+async def test_send_wrong_shape_parse_error_truncated_to_shared_limit() -> None:
+    """响应错型长载荷：parse_error 截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+    window = WhatsAppServiceWindow()
+    window.record_inbound(_WA, _BASE_MS)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"messages": "m" * 400})
+
+    async with _client(handler) as http_client:
+        client = WhatsAppCloudClient(
+            http_client,
+            phone_number_id="123456",
+            access_token="test-access-token",
+            request_timeout_seconds=5.0,
+        )
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_text(wa_id=_WA, text="回复")
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["parse_error"]) == ERROR_REASON_SNIPPET_LIMIT
 
 
 async def test_send_timeout_maps_to_channel_api_error() -> None:

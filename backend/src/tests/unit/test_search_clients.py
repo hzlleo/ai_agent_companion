@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 import pytest
 
+from packages.harness.core.diagnostic_limits import ERROR_BODY_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.search.bocha_client import BochaWebSearchClient
 from packages.harness.search.search_models import SearchUsageEvent
@@ -222,6 +223,14 @@ class TestBochaClient:
         assert exc_info.value.details["status_code"] == 500
         assert exc_info.value.details["service"] == "bocha"
 
+    async def test_non_200_body_snippet_truncated_to_shared_limit(self) -> None:
+        """非 200 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+        client = _bocha_client(lambda request: httpx.Response(500, text="b" * 600))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.search("q")
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
     async def test_transport_error_maps_call_failed(self) -> None:
         """传输异常：LLM_CALL_FAILED。"""
 
@@ -376,6 +385,14 @@ class TestZhipuClient:
         assert exc_info.value.details is not None
         assert exc_info.value.details["status_code"] == 429
         assert exc_info.value.details["search_engine"] == "search_std"
+
+    async def test_non_200_body_snippet_truncated_to_shared_limit(self) -> None:
+        """非 200 超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+        client = _zhipu_client(lambda request: httpx.Response(429, text="z" * 600))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.search("q")
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
 
     async def test_transport_error_maps_call_failed(self) -> None:
         """传输异常：LLM_CALL_FAILED。"""

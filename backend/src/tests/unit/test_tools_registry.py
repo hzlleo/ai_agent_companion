@@ -15,9 +15,10 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import BaseModel, Field, create_model, field_validator
+from pydantic import BaseModel, Field, ValidationError, create_model, field_validator
 
 from packages.harness.core.context import bind_context
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.memory.retrieval_models import (
     MemoryRefType,
@@ -38,6 +39,7 @@ from packages.harness.tools.tool_models import (
     ToolErrorCode,
     ToolSpecModel,
 )
+from tests.log_capture import capture_log_records
 
 
 class _EchoArgs(BaseModel):
@@ -170,6 +172,42 @@ async def test_execute_args_validation_failure_isolated() -> None:
     assert unknown_key.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
 
 
+async def test_args_validation_failure_log_slice_truncated_to_shared_limit() -> None:
+    """参数校验失败日志的 errors 字段截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+
+    class _TripleIntArgs(BaseModel):
+        """三整型参数面（多错并报——错误文本超帽）。"""
+
+        a: int
+        b: int
+        c: int
+
+    async def _execute(args: dict[str, Any]) -> dict[str, Any]:
+        """回显参数。"""
+        return {"echo": args}
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpecModel(
+            name="triple", description="三整型回显", args_model=_TripleIntArgs
+        ),
+        _execute,
+    )
+    bad_args = {"a": "甲" * 300, "b": "乙" * 300, "c": "丙" * 300}
+    with pytest.raises(ValidationError) as validation_error:
+        _TripleIntArgs.model_validate(bad_args)
+    expected = str(validation_error.value)
+    assert len(expected) > ERROR_DETAIL_SNIPPET_LIMIT + 1
+    with capture_log_records() as records:
+        result = await registry.execute("triple", bad_args)
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_FAILED
+    messages = [record["message"] for record in records if record["function"] == "_validate_args"]
+    assert messages
+    assert expected[:ERROR_DETAIL_SNIPPET_LIMIT] in messages[0]
+    assert expected[: ERROR_DETAIL_SNIPPET_LIMIT + 1] not in messages[0]
+
+
 async def test_execute_args_defaults_materialized() -> None:
     """args_model 默认值物化：缺省参数进入执行器（limit=5 形态）。"""
     seen: list[dict[str, Any]] = []
@@ -248,6 +286,11 @@ def _bug_recursion(value: Any) -> Any:
     return _bug_recursion(value)
 
 
+def _bug_long_value_error(value: Any) -> Any:
+    """校验器缺陷：抛出超长 RuntimeError（Exception 兜底面 + 日志切片断言面）。"""
+    raise RuntimeError("错" * 400)
+
+
 def _bug_cancelled(value: Any) -> Any:
     """校验器缺陷：抛出取消信号（BaseException，不应被 Exception 兜底吞掉）。"""
     raise asyncio.CancelledError()
@@ -296,6 +339,30 @@ async def test_validate_args_validator_bug_isolated(
     result = await registry.execute("buggy", {"x": 2})
     assert result.ok is False
     assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_ERROR
+
+
+async def test_validator_bug_log_slice_truncated_to_shared_limit() -> None:
+    """校验器缺陷日志的 reason 字段截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+
+    async def _execute(args: dict[str, Any]) -> dict[str, Any]:
+        """回显参数。"""
+        return {"echo": args}
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolSpecModel(
+            name="buggy", description="校验器缺陷", args_model=_buggy_args_model(_bug_long_value_error)
+        ),
+        _execute,
+    )
+    with capture_log_records() as records:
+        result = await registry.execute("buggy", {"x": 2})
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.ARGUMENT_VALIDATION_ERROR
+    messages = [record["message"] for record in records if record["function"] == "_validate_args"]
+    assert messages
+    assert ("错" * 400)[:ERROR_DETAIL_SNIPPET_LIMIT] in messages[0]
+    assert ("错" * 400)[: ERROR_DETAIL_SNIPPET_LIMIT + 1] not in messages[0]
 
 
 async def test_validate_args_cancelled_error_propagates() -> None:

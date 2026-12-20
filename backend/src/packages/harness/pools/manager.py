@@ -70,8 +70,8 @@ class PoolManager:
     ``self._settings``——pools 域不持有全局单例引用，测试可注入隔离
     Settings。
 
-    工程决策：不引入 Redis——无 Redis 客户端槽位（缓存走 core 进程内 TTL
-    实现，见 ``core.cache``）。
+    工程决策：不引入 Redis——无 Redis 客户端槽位（core 进程内 TTL 缓存模块
+    已按死代码裁定注释、待产品确认后删除，见 ``core.cache``）。
     """
 
     def __init__(self, settings: Settings) -> None:

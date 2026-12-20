@@ -24,8 +24,9 @@ import asyncio
 import pytest
 
 from packages.harness.config import models as config_models
-from packages.harness.config.models import AsrSettings, VoiceSettings
+from packages.harness.config.models import AsrSettings, TtsSettings, VoiceSettings
 from packages.harness.config.settings import build_isolated_settings
+from packages.harness.core.diagnostic_limits import ERROR_REASON_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.voice.asr_stream_client import (
     ASR_STREAM_EVENT_APPEND,
@@ -695,6 +696,21 @@ async def test_tts_invalid_text_rejected_without_connect() -> None:
         async for _fragment in client.synthesize_stream(""):
             pass
     assert excinfo.value.code == ErrorCode.VALIDATION_ERROR
+    assert transport.sent == []
+
+
+async def test_tts_over_limit_text_reason_truncated_to_shared_limit() -> None:
+    """流式合成超长文本：details.reason 截断到 ERROR_REASON_SNIPPET_LIMIT。"""
+    transport = FakeStreamTransport()
+    client = _tts_client(transport)
+    with pytest.raises(BusinessException) as excinfo:
+        async for _fragment in client.synthesize_stream(
+            "长" * (TtsSettings(env_file=None).text_max_chars + 1)
+        ):
+            pass
+    assert excinfo.value.code == ErrorCode.VALIDATION_ERROR
+    assert excinfo.value.details is not None
+    assert len(excinfo.value.details["reason"]) == ERROR_REASON_SNIPPET_LIMIT
     assert transport.sent == []
 
 

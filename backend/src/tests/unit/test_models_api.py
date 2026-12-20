@@ -38,7 +38,7 @@ from app.middleware.error_handler import register_exception_handlers
 from packages.harness.config import loader as config_loader
 from packages.harness.config import models as config_models
 from packages.harness.config.loader import get_loaded_config_yaml_path, reset_config_runtime_state
-from packages.harness.config.model_entry import BASE_URL_USERINFO_MESSAGE
+from packages.harness.config.model_entry import BASE_URL_USERINFO_MESSAGE, LlmModelEntry
 from packages.harness.config.model_resolver import get_model_resolver
 from packages.harness.config.models import ServerConfig
 from packages.harness.config.registry_admin import RegistryAdminService
@@ -47,6 +47,7 @@ from packages.harness.config.registry_admin_dtos import (
     ModelEntryUpdateDTO,
 )
 from packages.harness.config.settings import build_isolated_settings
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 #: 密钥环境变量真实值（防泄漏断言真源——响应面出现即失败）。
@@ -284,6 +285,38 @@ async def test_create_entry_invalid_payloads_400(client: AsyncClient, config_dir
         body = response.json()
         assert body["success"] is False
         assert body["code"] == "VALIDATION_ERROR"
+
+
+async def test_create_entry_capability_reason_truncated_to_shared_limit(
+    client: AsyncClient, config_dir: Path
+) -> None:
+    """条目级规则拒绝（输出 0 无角色）：reason 完整携带校验文本（短文本不截）。"""
+    payload = _create_payload(
+        name="long-url-entry",
+        base_url="https://" + "a" * 400 + ".example.com/v1",
+        max_output_tokens=0,
+    )
+    response = await client.post("/api/v1/models/entries", json=payload)
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    with pytest.raises(ValidationError) as validation_error:
+        LlmModelEntry(
+            name="long-url-entry",
+            provider="openai_compatible",
+            base_url=payload["base_url"],
+            api_key_env="",
+            model="qwen2.5-vl-7b",
+            max_context_length=8192,
+            max_input_tokens=7168,
+            max_output_tokens=0,
+            roles=[],
+            concurrency=None,
+            multimodal=False,
+        )
+    expected = str(validation_error.value)
+    assert len(expected) < ERROR_DETAIL_SNIPPET_LIMIT
+    assert body["data"]["reason"] == expected
 
 
 # ---------------------------------------------------------------------------
@@ -734,8 +767,6 @@ async def test_rebuild_failure_rolls_back_in_memory_registry(
     注入仅首次失败的解析器（回滚路径复用同一重建入口，需可成功执行）。
     """
     from collections.abc import Mapping, Sequence
-
-    from packages.harness.config.model_entry import LlmModelEntry
 
     calls: list[int] = []
     real_rebuild = config_loader.rebuild_model_resolver

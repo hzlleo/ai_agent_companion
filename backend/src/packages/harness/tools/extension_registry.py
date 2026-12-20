@@ -25,6 +25,7 @@ from loguru import logger
 from pydantic import ValidationError
 
 from packages.harness.config.models import ExtensionsConfig
+from packages.harness.core.diagnostic_limits import ERROR_REASON_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException
 from packages.harness.tools.extension_tools import (
     HttpClientFactory,
@@ -104,7 +105,7 @@ def register_extension_tools(
             logger.warning(
                 "外部工具规格校验失败，已跳过: tool={}, errors={}",
                 tool.name,
-                str(exc)[:200],
+                str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
             )
             skipped.append(
                 ExtensionSkippedToolModel(name=tool.name, reason="工具规格校验失败")

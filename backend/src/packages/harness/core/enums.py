@@ -6,7 +6,8 @@
 本模块只承载**跨域通用**枚举：
 
 - ``Locale`` —— i18n locale 值域（context / i18n / logging 共用）；
-- ``TaskStatus`` —— 后台任务状态值域（background_tasks / 后续 duty 调度共用）。
+- ``TaskStatus`` —— 后台任务状态值域（原供 ``background_tasks`` 的内存任务队列使用；
+  该队列已按死代码裁定注释、待产品确认后删除，本值域随同一裁决去留）。
 
 各业务域专属枚举（persona 状态机 / chat 会话状态 / usage 维度等）由
 各自域包定义，core 不前置实现。
@@ -39,7 +40,8 @@ SUPPORTED_LOCALES: frozenset[str] = frozenset({Locale.ZH_CN, Locale.EN})
 
 
 class TaskStatus(StrEnum):
-    """后台任务状态值域（``background_tasks`` 的 ``TaskRecord.status``）。
+    """后台任务状态值域（原供 ``background_tasks`` 的 ``TaskRecord.status`` 使用——
+    该队列已按死代码裁定注释、待产品确认后删除）。
 
     - PENDING：已入队，等待 worker 消费；
     - RUNNING：worker 已拾取，执行中；
@@ -55,6 +57,6 @@ class TaskStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
-#: 活跃任务状态集合——处于此集合时任务视为「在途」（停机 drain /
-#: 周期清扫的打捞面共用此真源，禁止再复制字面量集合）。
+#: 活跃任务状态集合——处于此集合时任务视为「在途」。消费方（内存任务队列）
+#: 已按死代码裁定注释、待产品确认后删除；本集合随同一裁决去留，禁止复制字面量集合。
 ACTIVE_TASK_STATUSES: frozenset[str] = frozenset({TaskStatus.PENDING, TaskStatus.RUNNING})

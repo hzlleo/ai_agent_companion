@@ -815,3 +815,19 @@ tests = [
     "tests/unit/test_config_loader.py::test_reset_clears_the_default_endpoint",
     "tests/unit/test_config_model_resolver.py::test_an_explicit_binding_wins_over_the_default_endpoint",
 ]
+
+[[probes]]
+name = "diagnostic-limits-error-body-snippet"
+symbol = "packages.harness.core.diagnostic_limits:ERROR_BODY_SNIPPET_LIMIT"
+tests = [
+    "tests/unit/test_core_errors.py::TestDiagnosticLimitsSharedConstants::test_error_body_snippet_limit_is_300",
+    "tests/unit/test_voice_clients.py::TestTtsClient::test_non_200_body_snippet_truncated_to_shared_limit",
+]
+
+[[probes]]
+name = "diagnostic-limits-error-reason-snippet"
+symbol = "packages.harness.core.diagnostic_limits:ERROR_REASON_SNIPPET_LIMIT"
+tests = [
+    "tests/unit/test_core_errors.py::TestDiagnosticLimitsSharedConstants::test_error_reason_snippet_limit_is_200",
+    "tests/unit/test_voice_stream_clients.py::test_tts_over_limit_text_reason_truncated_to_shared_limit",
+]

@@ -45,6 +45,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.dtos import ResultDTO
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.database.session import get_async_db
@@ -221,7 +222,7 @@ async def look_at_image(
         raise BusinessException(
             code=ErrorCode.VALIDATION_ERROR,
             message="图像理解请求参数非法（图像 / MIME / 聚焦问题）",
-            details={"reason": str(exc)[:300]},
+            details={"reason": str(exc)[:ERROR_DETAIL_SNIPPET_LIMIT]},
         ) from exc
     try:
         persona = await persona_service.get_primary_persona(db)

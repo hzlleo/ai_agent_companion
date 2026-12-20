@@ -91,6 +91,10 @@ from packages.harness.channels.telegram.tg_models import (
     TgSendMessageResult,
     TgUpdateModel,
 )
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = [
@@ -108,9 +112,6 @@ TG_MESSAGE_MAX_CHARS: Final[int] = 4096
 #: 长轮询请求超时的传输裕量秒数（请求超时 = 轮询超时 + 本裕量——防服务
 #: 端在轮询窗口末尾返回时被客户端误判超时）。
 _POLL_TIMEOUT_MARGIN_SECONDS: Final[float] = 5.0
-
-#: 错误 details 携带的响应体片段截断长度。
-_BODY_SNIPPET_LIMIT: Final[int] = 300
 
 #: 休眠函数签名（出站 429 重试延迟——生产 ``asyncio.sleep``，测试注入伪实现）。
 SleepFn = Callable[[float], Awaitable[None]]
@@ -659,7 +660,7 @@ class TelegramClient:
             wrapper = wrapper_cls.model_validate_json(response.content)
         except (ValidationError, ValueError) as exc:
             raise self._api_error(
-                method, response, reason="响应不是合法的 Bot API JSON", parse_error=str(exc)[:200]
+                method, response, reason="响应不是合法的 Bot API JSON", parse_error=str(exc)[:ERROR_REASON_SNIPPET_LIMIT]
             ) from exc
         if not wrapper.ok:
             if wrapper.error_code in (401, 403):
@@ -752,7 +753,7 @@ class TelegramClient:
             "reason": "Telegram Bot API 调用失败",
             "method": method,
             "status_code": response.status_code,
-            "body_snippet": response.text[:_BODY_SNIPPET_LIMIT],
+            "body_snippet": response.text[:ERROR_BODY_SNIPPET_LIMIT],
         }
         if description is not None:
             details["description"] = description

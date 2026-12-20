@@ -20,6 +20,7 @@ import app.api.look_at as look_at_api
 from app.api.look_at import router as look_at_router
 from app.middleware.error_handler import register_exception_handlers
 from packages.harness.config.models import LookAtSettings
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.database.engine import db_engine_holder
 from packages.harness.multimodal.mm_models import (
@@ -193,6 +194,22 @@ class TestLookAtEndpoint:
         assert response.status_code == 422
         assert response.json()["code"] == "VALIDATION_ERROR"
         assert fake.calls == []
+
+    async def test_unknown_long_mime_reason_truncated_to_shared_limit(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """未知长 MIME（声明与扩展名均未命中）：reason 截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+        long_mime = "image/x-" + "p" * 400
+        fake = FakeLookAtService()
+        monkeypatch.setattr(look_at_api, "LookAtService", _fake_service_factory(fake))
+        response = await client.post(
+            "/api/v1/look_at",
+            files={"image": ("memo.bin", b"text-bytes", long_mime)},
+        )
+        assert response.status_code == 422
+        body = response.json()
+        assert body["code"] == "VALIDATION_ERROR"
+        assert len(body["data"]["reason"]) == ERROR_DETAIL_SNIPPET_LIMIT
 
     async def test_question_over_limit_422(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch

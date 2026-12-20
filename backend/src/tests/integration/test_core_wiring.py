@@ -5,13 +5,13 @@
     logging 装配（fixture 显式构造 LoggingConfig，零真实配置）
       → bind_context 绑定会话/人格上下文
       → logger.contextualize(**context_log_fields()) 写日志（文本 + JSON sink）
-      → TaskQueue 提交携带上下文快照的任务（worker 侧 ctx.run 恢复）
-      → 任务内经 run_blocking_ops 下沉阻塞操作（共享线程池路径）
-      → 任务结果写 async_ttl_cache 缓存
-      → 停机收口（TaskQueue.stop drain + 管理器 shutdown）
+      → 管理器登记的关联任务经 run_blocking_ops 下沉阻塞操作（共享线程池路径）
+      → 停机收口（管理器 shutdown drain）
 
-断言面：JSON 日志行的上下文字段 / 脱敏、任务终态与结果、缓存命中、
-上下文隔离复位。
+断言面：JSON 日志行的上下文字段 / 脱敏、任务终态与结果、上下文隔离复位。
+内存任务队列（``TaskQueue``）与进程内 TTL 缓存（``core.cache``）已按死代码
+裁定注释——原链路中经队列提交任务与写缓存的第二、三跳随之移除，第二条
+只用死队列的用例一并注释保留。
 """
 
 from __future__ import annotations
@@ -23,10 +23,8 @@ from pathlib import Path
 import pytest
 from loguru import logger
 
-from packages.harness.core.background_tasks import BackgroundTaskManager, TaskQueue
-from packages.harness.core.cache import init_default_cache, reset_default_cache
+from packages.harness.core.background_tasks import BackgroundTaskManager
 from packages.harness.core.context import bind_context, context_log_fields
-from packages.harness.core.enums import TaskStatus
 from packages.harness.core.logging import setup_logging
 from packages.harness.core.logging_models import LoggingConfig
 from packages.harness.core.thread_pool import (
@@ -52,16 +50,13 @@ def integration_logging_config(tmp_path: Path) -> LoggingConfig:
 
 
 class TestCoreWiringIntegration:
-    async def test_context_logging_queue_pool_cache_chain(
+    async def test_context_logging_manager_pool_chain(
         self, integration_logging_config: LoggingConfig
     ) -> None:
-        """全链路：上下文 → 日志（脱敏 + JSON 字段）→ 队列任务 → 线程池 → 缓存。"""
+        """全链路：上下文 → 日志（脱敏 + JSON 字段）→ 管理器登记任务 → 线程池。"""
         setup_logging(integration_logging_config)
         init_shared_thread_pool(max_workers=2)
-        cache = init_default_cache(max_entries=100)
         try:
-            queue = TaskQueue(workers=2)
-            await queue.start()
             mgr = BackgroundTaskManager()
 
             async with bind_context(
@@ -71,24 +66,23 @@ class TestCoreWiringIntegration:
                 persona_id="persona-fish",
             ):
                 with logger.contextualize(**context_log_fields()):
-                    logger.info("链路开始：提交缓存预热任务（api_key=sk-integration123456）")
+                    logger.info("链路开始：提交阻塞下沉任务（api_key=sk-integration123456）")
 
-                    async def _warm_cache(key: str, value: str) -> str:
+                    async def _normalize_payload(key: str, value: str) -> str:
                         upper = await run_blocking_ops(_blocking_upper, value)
-                        await cache.set(f"warm:{key}", upper, ttl_seconds=3600)
-                        logger.debug("任务内完成缓存预热: key={}", key)
+                        logger.debug("任务内完成阻塞下沉: key={}", key)
                         return upper
 
-                    task_id = await queue.submit("warm-cache", _warm_cache, "k1", "payload")
-                    # 队列停机任务注册进管理器——shutdown 宽限期等待队列排空
-                    mgr.register(asyncio.create_task(queue.stop(timeout=5.0)))
-                    await mgr.shutdown(timeout=5.0)
+                    task = asyncio.create_task(
+                        _normalize_payload("k1", "payload"), name="wiring-task"
+                    )
+                    mgr.register(task)
+                    outcome = await mgr.shutdown(timeout=5.0)
 
-            record = queue.get_status(task_id)
-            assert record is not None
-            assert record.status == TaskStatus.COMPLETED
-            assert record.result == "PAYLOAD"
-            assert await cache.get("warm:k1") == "PAYLOAD"
+            assert outcome.waited == 1
+            assert outcome.late_cancelled == 0
+            assert task.done() and not task.cancelled()
+            assert task.result() == "PAYLOAD"
 
             # 上下文作用域已退出——轴复位
             assert context_log_fields()["session_id"] == "-"
@@ -109,32 +103,32 @@ class TestCoreWiringIntegration:
             assert all("sk-integration123456" not in p["message"] for p in payloads)
             assert any("api_key=***" in p["message"] for p in payloads)
         finally:
-            reset_default_cache()
             shutdown_shared_thread_pool(wait=True)
 
-    async def test_failed_task_degrades_gracefully(
-        self, integration_logging_config: LoggingConfig
-    ) -> None:
-        """失败链路：任务异常 → failed 终态 + error 落位（链路不崩）。"""
-        setup_logging(integration_logging_config)
-        queue = TaskQueue(workers=1)
-        await queue.start()
-        try:
-
-            async def _explode() -> None:
-                raise RuntimeError("integration-boom")
-
-            task_id = await queue.submit("explode", _explode)
-            await queue.stop(timeout=5.0)
-
-            record = queue.get_status(task_id)
-            assert record is not None
-            assert record.status == TaskStatus.FAILED
-            assert "integration-boom" in (record.error or "")
-
-            json_file = Path(integration_logging_config.log_json_file)
-            content = json_file.read_text(encoding="utf-8")
-            assert "integration-boom" in content
-        finally:
-            if queue.started:
-                await queue.stop(timeout=5.0)
+    # 已注释：生产零消费——按死代码裁定先只注释并标明原因，待产品确认不做多实例后完整删除（见台账硬约束 2.2）。
+    # async def test_failed_task_degrades_gracefully(
+    #     self, integration_logging_config: LoggingConfig
+    # ) -> None:
+    #     """失败链路：任务异常 → failed 终态 + error 落位（链路不崩）。"""
+    #     setup_logging(integration_logging_config)
+    #     queue = TaskQueue(workers=1)
+    #     await queue.start()
+    #     try:
+    #
+    #         async def _explode() -> None:
+    #             raise RuntimeError("integration-boom")
+    #
+    #         task_id = await queue.submit("explode", _explode)
+    #         await queue.stop(timeout=5.0)
+    #
+    #         record = queue.get_status(task_id)
+    #         assert record is not None
+    #         assert record.status == TaskStatus.FAILED
+    #         assert "integration-boom" in (record.error or "")
+    #
+    #         json_file = Path(integration_logging_config.log_json_file)
+    #         content = json_file.read_text(encoding="utf-8")
+    #         assert "integration-boom" in content
+    #     finally:
+    #         if queue.started:
+    #             await queue.stop(timeout=5.0)

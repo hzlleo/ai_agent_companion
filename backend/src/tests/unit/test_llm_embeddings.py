@@ -21,6 +21,7 @@ from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import LlmEndpointConfig, PoolsConfig
 from packages.harness.config.settings import build_isolated_settings
 from packages.harness.core.context import bind_context
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.client import LlmHttpClient
 from packages.harness.llm.gateway import LlmGateway
@@ -201,6 +202,16 @@ async def test_client_embeddings_invalid_json_rejected() -> None:
     with pytest.raises(BusinessException) as exc_info:
         await _client(handler).embeddings(["a"])
     assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
+
+async def test_client_embeddings_wrong_shape_parse_error_truncated_to_shared_limit() -> None:
+    """data 错型长载荷：parse_error 截断到 ERROR_DETAIL_SNIPPET_LIMIT。"""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [1, 2, 3], "model": 1, "usage": 2})
+
+    with pytest.raises(BusinessException) as exc_info:
+        await _client(handler).embeddings(["a"])
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["parse_error"]) == ERROR_DETAIL_SNIPPET_LIMIT
 
 
 async def test_client_embeddings_auth_error_mapped() -> None:

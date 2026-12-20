@@ -30,8 +30,6 @@
 
 from __future__ import annotations
 
-from typing import Final
-
 import httpx
 from loguru import logger
 from pydantic import ValidationError
@@ -41,13 +39,13 @@ from packages.harness.channels.whatsapp.whatsapp_models import (
     WhatsAppSendResponseModel,
     WhatsAppTextModel,
 )
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = ["WhatsAppCloudClient"]
-
-
-#: 错误 details 携带的响应体片段截断长度。
-_BODY_SNIPPET_LIMIT: Final[int] = 300
 
 
 class WhatsAppCloudClient:
@@ -165,7 +163,7 @@ class WhatsAppCloudClient:
                 details={
                     "wa_id": target,
                     "status_code": response.status_code,
-                    "parse_error": str(exc)[:200],
+                    "parse_error": str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
                 },
             ) from exc
         for message in wire.messages:
@@ -201,7 +199,7 @@ class WhatsAppCloudClient:
                 details={
                     "wa_id": wa_id,
                     "status_code": response.status_code,
-                    "body_snippet": response.text[:_BODY_SNIPPET_LIMIT],
+                    "body_snippet": response.text[:ERROR_BODY_SNIPPET_LIMIT],
                 },
             )
         if response.status_code < 200 or response.status_code >= 300:
@@ -211,6 +209,6 @@ class WhatsAppCloudClient:
                 details={
                     "wa_id": wa_id,
                     "status_code": response.status_code,
-                    "body_snippet": response.text[:_BODY_SNIPPET_LIMIT],
+                    "body_snippet": response.text[:ERROR_BODY_SNIPPET_LIMIT],
                 },
             )

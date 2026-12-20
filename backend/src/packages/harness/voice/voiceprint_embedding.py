@@ -32,17 +32,18 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Final
+from typing import Any
 
 import httpx
 
+from packages.harness.core.diagnostic_limits import (
+    ERROR_BODY_SNIPPET_LIMIT,
+    ERROR_REASON_SNIPPET_LIMIT,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
 
 __all__ = ["VoiceprintEmbeddingClient"]
-
-#: 错误 details 携带的响应体片段截断长度。
-_BODY_SNIPPET_LIMIT: Final[int] = 300
 
 
 def _parse_embedding(payload: Any) -> list[float]:
@@ -157,7 +158,7 @@ class VoiceprintEmbeddingClient:
             raise self._call_error(
                 reason=f"说话人向量服务返回非成功状态 {response.status_code}",
                 status_code=response.status_code,
-                body_snippet=response.text[:_BODY_SNIPPET_LIMIT],
+                body_snippet=response.text[:ERROR_BODY_SNIPPET_LIMIT],
                 latency_ms=latency_ms,
             )
         try:
@@ -167,8 +168,8 @@ class VoiceprintEmbeddingClient:
             raise self._call_error(
                 reason="说话人向量服务响应契约破坏（embedding 数组缺失或非法）",
                 status_code=response.status_code,
-                body_snippet=response.text[:_BODY_SNIPPET_LIMIT],
-                parse_error=str(exc)[:200],
+                body_snippet=response.text[:ERROR_BODY_SNIPPET_LIMIT],
+                parse_error=str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
                 latency_ms=latency_ms,
             ) from exc
 

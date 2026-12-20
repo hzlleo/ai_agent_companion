@@ -20,6 +20,7 @@ from packages.harness.config.model_entry import parse_model_entry
 from packages.harness.config.model_resolver import ModelResolver
 from packages.harness.config.models import PoolsConfig
 from packages.harness.config.settings import build_isolated_settings
+from packages.harness.core.diagnostic_limits import ERROR_DETAIL_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.llm.client import LlmHttpClient
 from packages.harness.llm.gateway import LlmGateway
@@ -288,6 +289,20 @@ async def test_client_chat_malformed_arguments_rejected(
     assert exc_info.value.code == ErrorCode.LLM_CALL_FAILED
     assert exc_info.value.details is not None
     assert exc_info.value.details["tool_call_id"] == "call-1"
+
+
+async def test_client_chat_malformed_arguments_parse_error_kept_intact(
+    make_client: Callable[..., LlmHttpClient],
+) -> None:
+    """arguments 非法 JSON：parse_error 完整携带因果异常文本（短文本不截）。"""
+    client = make_client(lambda _r: _tool_call_response(arguments="{broken"))
+    with pytest.raises(BusinessException) as exc_info:
+        await client.chat(_messages(), tools=[_time_tool()])
+    cause = exc_info.value.__cause__
+    assert cause is not None
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["parse_error"] == str(cause)
+    assert len(str(cause)) < ERROR_DETAIL_SNIPPET_LIMIT
 
 
 async def test_client_chat_non_object_arguments_rejected(

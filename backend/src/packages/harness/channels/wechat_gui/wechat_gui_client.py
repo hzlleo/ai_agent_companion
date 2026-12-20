@@ -45,6 +45,7 @@ from packages.harness.channels.wechat_gui.wechat_gui_wire_models import (
     ScreenshotResultModel,
     TypeTextResultModel,
 )
+from packages.harness.core.diagnostic_limits import ERROR_REASON_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException, ErrorCode
 
 __all__ = ["WechatGuiSandboxClient"]
@@ -200,7 +201,7 @@ class WechatGuiSandboxClient:
             logger.warning(
                 "GUI 微信 agent 响应非法（wire 契约破坏）: tool={}, error={}",
                 tool,
-                str(exc)[:200],
+                str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
             )
             raise BusinessException(
                 code=ErrorCode.CHANNEL_API_ERROR,

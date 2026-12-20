@@ -37,7 +37,6 @@ from packages.harness.config.multimodal_fallback_loader import (
 )
 from packages.harness.config.search_registry import reset_search_runtime_state
 from packages.harness.core.background_tasks import background_task_manager
-from packages.harness.core.cache import MemoryTTLCache, reset_default_cache
 from packages.harness.core.logging_models import LoggingConfig
 from packages.harness.core.thread_pool import shutdown_shared_thread_pool
 from packages.harness.database.base import Base
@@ -73,28 +72,29 @@ def logging_config(tmp_path: Path) -> LoggingConfig:
     )
 
 
-@pytest.fixture
-def memory_cache() -> MemoryTTLCache:
-    """独立内存缓存实例（不挂默认单例——装饰器测试用 ``default_cache``）。
-
-    Returns:
-        小容量 ``MemoryTTLCache``（max_entries=100）。
-    """
-    return MemoryTTLCache(max_entries=100)
-
-
-@pytest.fixture
-async def default_cache() -> AsyncIterator[MemoryTTLCache]:
-    """默认缓存单例装配/复位 fixture（用后置 None——测试间零泄漏）。
-
-    Yields:
-        已初始化的默认 ``MemoryTTLCache`` 实例。
-    """
-    from packages.harness.core.cache import init_default_cache
-
-    cache = init_default_cache(max_entries=100)
-    yield cache
-    reset_default_cache()
+# 已注释：生产零消费——按死代码裁定先只注释并标明原因，待产品确认不做多实例后完整删除（见台账硬约束 2.2）。
+# @pytest.fixture
+# def memory_cache() -> MemoryTTLCache:
+#     """独立内存缓存实例（不挂默认单例——装饰器测试用 ``default_cache``）。
+#
+#     Returns:
+#         小容量 ``MemoryTTLCache``（max_entries=100）。
+#     """
+#     return MemoryTTLCache(max_entries=100)
+#
+#
+# @pytest.fixture
+# async def default_cache() -> AsyncIterator[MemoryTTLCache]:
+#     """默认缓存单例装配/复位 fixture（用后置 None——测试间零泄漏）。
+#
+#     Yields:
+#         已初始化的默认 ``MemoryTTLCache`` 实例。
+#     """
+#     from packages.harness.core.cache import init_default_cache
+#
+#     cache = init_default_cache(max_entries=100)
+#     yield cache
+#     reset_default_cache()
 
 
 @pytest.fixture(autouse=True)

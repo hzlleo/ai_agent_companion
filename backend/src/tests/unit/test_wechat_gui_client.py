@@ -16,7 +16,11 @@ import pytest
 from packages.harness.channels.wechat_gui.wechat_gui_client import (
     WechatGuiSandboxClient,
 )
+from packages.harness.channels.wechat_gui.wechat_gui_wire_models import (
+    InvokeResponseModel,
+)
 from packages.harness.core.errors import BusinessException, ErrorCode
+from tests.log_capture import capture_log_records
 
 _PNG = base64.b64encode(b"png-bytes").decode("ascii")
 
@@ -167,6 +171,24 @@ async def test_invoke_broken_wire_maps_to_channel_api_error() -> None:
             await client.screenshot()
         assert error.value.code is ErrorCode.CHANNEL_API_ERROR
         assert "wire 契约破坏" in error.value.message
+
+
+async def test_invoke_broken_wire_error_text_kept_intact() -> None:
+    """wire 破坏日志：error 字段完整携带因果异常文本（短文本不截）。"""
+    client = _client(
+        lambda request: httpx.Response(
+            200, json={"ok": "yes", "result": {}, "latency_ms": 1}
+        )
+    )
+    with capture_log_records() as records, pytest.raises(BusinessException):
+        await client.screenshot()
+    messages = [
+        record["message"] for record in records if "wire 契约破坏" in record["message"]
+    ]
+    assert messages
+    with pytest.raises(ValueError) as cause:
+        InvokeResponseModel.from_wire({"ok": "yes", "result": {}, "latency_ms": 1})
+    assert str(cause.value) in messages[0]
 
 
 async def test_missing_token_fails_without_http_call() -> None:

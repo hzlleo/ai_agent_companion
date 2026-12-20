@@ -39,6 +39,7 @@ import httpx
 from loguru import logger
 from pydantic import ValidationError
 
+from packages.harness.core.diagnostic_limits import ERROR_REASON_SNIPPET_LIMIT
 from packages.harness.core.errors import BusinessException
 from packages.harness.core.time_utils import now_ms
 from packages.harness.tools.browser_models import (
@@ -238,7 +239,7 @@ class BrowserSidecarClient:
             logger.warning(
                 "浏览器 sidecar 响应非法（wire 契约破坏）: tool={}, errors={}",
                 tool,
-                str(exc)[:200],
+                str(exc)[:ERROR_REASON_SNIPPET_LIMIT],
             )
             return self._failure(
                 tool,
