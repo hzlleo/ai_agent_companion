@@ -270,6 +270,8 @@ def _webm_bytes(
     cut: int = 0,
     info_last: bool = False,
     omit_doctype: bool = False,
+    segment_size_unknown: bool = False,
+    segment_size_short: int = 0,
 ) -> bytes:
     """构造真实 WebM 载荷（EBML 头 + Segment/Info/Tracks；无 Duration 时两个 Cluster）。
 
@@ -298,6 +300,8 @@ def _webm_bytes(
         info_last: True = Segment 内 Tracks 先于 Info（缺省 Info 先——
             走读在 Tracks 处遇缓冲尽头）。
         omit_doctype: True = EBML 头不含 DocType（空头形态）。
+        segment_size_unknown: True = Segment 大小写成未知的 8 字节 vint——直播 / MediaRecorder 形态。
+        segment_size_short: Segment 声明的大小比实际载荷少这么多字节——子元素超出父边界。
 
     Returns:
         完整 WebM 字节。
@@ -344,7 +348,12 @@ def _webm_bytes(
         first = _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(0)) + block)
         last = _ebml_element(0x1F43B675, _ebml_element(0xE7, _ebml_uint_payload(400)) + last_block)
         segment_body += first + last
-    out = ebml + _ebml_element(0x18538067, segment_body)
+    if segment_size_unknown:
+        out = ebml + b"\x18\x53\x80\x67" + b"\x01\xff\xff\xff\xff\xff\xff\xff" + segment_body
+    elif segment_size_short:
+        out = ebml + b"\x18\x53\x80\x67" + _ebml_vint(len(segment_body) - segment_size_short) + segment_body
+    else:
+        out = ebml + _ebml_element(0x18538067, segment_body)
     return out[: len(out) - cut] if cut else out
 
 

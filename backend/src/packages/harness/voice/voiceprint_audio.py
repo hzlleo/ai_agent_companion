@@ -710,8 +710,8 @@ def _ebml_children(audio: bytes, start: int, end: int, budget: _WalkBudget) -> l
         直接子元素列表（不递归；未知大小的子元素不支持）。
 
     Raises:
-        ValueError: ID / 大小非法或未知；子元素体超出父边界或实际字节
-            （截断）；元素数超过健全上界。
+        ValueError: ID / 大小非法或未知；子元素体超出父边界；元素数超过
+            健全上界。
     """
     children: list[tuple[int, int, int]] = []
     pos = start
@@ -729,8 +729,6 @@ def _ebml_children(audio: bytes, start: int, end: int, budget: _WalkBudget) -> l
         body_start = pos + id_len + size_len
         if body_start + size > end:
             raise ValueError("WebM 元素体超出父边界")
-        if body_start + size > len(audio):
-            raise ValueError("WebM Segment 超出实际字节：截断")
         children.append((eid, body_start, body_start + size))
         pos = body_start + size
     budget.spend(len(children))
