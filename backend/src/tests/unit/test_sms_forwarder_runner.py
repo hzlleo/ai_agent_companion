@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
 from loguru import logger
 
 from packages.harness.channels.channel_models import (
@@ -203,6 +204,31 @@ class TestQueueBackpressure:
         assert runner.submit(_payload(msgid="30", kind="notification")) is False
         assert runner.pending_inbound == 0
         assert runner.submit(_payload(msgid="30", kind="SMS")) is True
+        assert runner.pending_inbound == 1
+
+    @pytest.mark.parametrize(
+        ("refused_kwargs", "twin_kwargs"),
+        [
+            ({"text": "a\ud800b", "msgid": ""}, {"text": "ab", "msgid": ""}),
+            (
+                {"text": "a\ud800b", "msgid": "t45-run-body"},
+                {"text": "ab", "msgid": "t45-run-body"},
+            ),
+            ({"sender": "a\ud800b", "msgid": ""}, {"sender": "ab", "msgid": ""}),
+            (
+                {"sender": "a\ud800b", "msgid": "t45-run-sender"},
+                {"sender": "ab", "msgid": "t45-run-sender"},
+            ),
+        ],
+    )
+    async def test_surrogate_payload_submit_refused_then_twin_accepted(
+        self, refused_kwargs: dict[str, Any], twin_kwargs: dict[str, Any]
+    ) -> None:
+        """带孤立代理项的载荷 submit 拒收（不入队）——干净孪生照常入队一条。"""
+        runner = _runner(router=RecordingRouter(), clock=_Clock())
+        assert runner.submit(_payload(**refused_kwargs)) is False
+        assert runner.pending_inbound == 0
+        assert runner.submit(_payload(**twin_kwargs)) is True
         assert runner.pending_inbound == 1
 
     async def test_notifications_enabled_accepts_notification(self) -> None:

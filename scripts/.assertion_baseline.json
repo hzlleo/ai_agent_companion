@@ -2,7 +2,7 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 13219,
+    "asserts": 13237,
     "raises": 1038,
     "files": 262
   },
@@ -183,9 +183,9 @@
       "digest": "17cff5cfbd1f5f888be6e2c6a7cfac0e732095321e4e715ecc55c272dbba41c0"
     },
     "backend/src/tests/unit/test_channels_sms_forwarder_api.py": {
-      "asserts": 72,
+      "asserts": 82,
       "raises": 3,
-      "digest": "6e165b3733de92ab80ee58dd1739e2bb1bfe69e51230615ae9be55ecba77e1d6"
+      "digest": "759f6ce10f44e9f54d1ac1ff085932fee4c14e74320feba25a0d3822f3417f10"
     },
     "backend/src/tests/unit/test_channels_whatsapp_api.py": {
       "asserts": 66,
@@ -1058,14 +1058,14 @@
       "digest": "9f64e031aea062675142999d24eb2598be62d092978d6b808e31c7be5c2a3943"
     },
     "backend/src/tests/unit/test_sms_forwarder_models.py": {
-      "asserts": 111,
+      "asserts": 115,
       "raises": 1,
-      "digest": "e138aa5dcc9a3beca318e66549d769134af95c49d872e5330de41392b0a729b5"
+      "digest": "b139aa6d43a23f59cb0286eeb5a222780e1a26b426351505ae13bb7f42ea573e"
     },
     "backend/src/tests/unit/test_sms_forwarder_runner.py": {
-      "asserts": 68,
+      "asserts": 72,
       "raises": 0,
-      "digest": "44d5d34c992fe622082b0d715c6caed937933eb86db142a091d4595d1a7c9aa4"
+      "digest": "cbfdf6659d786778ebd68f09429352e4cfcbd900ef229dea740d0dd062e21cf3"
     },
     "backend/src/tests/unit/test_sms_forwarder_settings.py": {
       "asserts": 16,

@@ -395,6 +395,26 @@ def build_sms_forwarder_dedup_key(*, msgid: str, sender_key: str, text: str) -> 
     return f"content:{digest}"
 
 
+def _first_lone_surrogate_field(payload: SmsForwarderPayloadModel) -> str | None:
+    """找出载荷中第一个编码不成 UTF-8 的字符串字段（孤立代理项守卫）。
+
+    Args:
+        payload: 已通过容错校验的转发载荷。
+
+    Returns:
+        第一个含孤立代理项的字段名；全部字符串字段均可编码时返回 None。
+    """
+    for name in SmsForwarderPayloadModel.model_fields:
+        value = getattr(payload, name)
+        if not isinstance(value, str):
+            continue
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            return name
+    return None
+
+
 def parse_sms_forwarder_payload(
     payload: dict[str, Any],
     *,
@@ -405,9 +425,9 @@ def parse_sms_forwarder_payload(
 ) -> SmsForwarderParsedMessageModel | None:
     """解析单条 SmsForwarder 转发载荷（不可路由返回 None）。
 
-    纯变换与过滤面：不做去重登记、不触路由。不可路由形态（载荷非法 /
-    kind 未知 / 通知关闭 / 空正文）返回 None——调用方确认并忽略，且不
-    登记去重（手机端重投仍有意义）。
+    纯变换与过滤面：不做去重登记、不触路由。不可路由形态（载荷非法——含任
+    一字符串字段带孤立代理项 / kind 未知 / 通知关闭 / 空正文）返回
+    None——调用方确认并忽略，且不登记去重（手机端重投仍有意义）。
 
     发送者归一按声明的 ``kind`` 分流：``kind=notification`` 且发送者呈
     Android 包名形态（按 ``.`` 切段、段数 ≥ 2、每段字母开头）时键取原串
@@ -434,6 +454,12 @@ def parse_sms_forwarder_payload(
     except ValidationError as exc:
         logger.warning(
             "SmsForwarder 载荷非法（隔离确认）: {}", str(exc)[:200]
+        )
+        return None
+    offending_field = _first_lone_surrogate_field(parsed_payload)
+    if offending_field is not None:
+        logger.warning(
+            "SmsForwarder 载荷非法（隔离确认）：字段含孤立代理项 field={}", offending_field
         )
         return None
     kind = normalize_sms_forwarder_kind(parsed_payload.kind)
