@@ -269,7 +269,9 @@ class FakeVoiceService(VoiceService):
     打断用例）、TTS 音频 / TTS 失败 / TTS 门闩。ASR 三旋钮另有按文件名
     的查找表形态（``asr_texts`` / ``asr_errors`` / ``asr_gates``，键为
     ``transcribe`` 的 ``filename`` 实参）：按文件名的条目优先于共享旋钮，
-    共享旋钮语义不变（全局生效）。
+    共享旋钮语义不变（全局生效）。流式握手门闩另有按调用序的列表形态
+    （``asr_stream_open_gates``——逐次握手各取一道，用尽后退回共享的
+    ``asr_stream_open_gate``，共享语义不变）。
     """
 
     def __init__(self) -> None:
@@ -296,6 +298,7 @@ class FakeVoiceService(VoiceService):
         self.asr_stream_handles: list[FakeAsrStreamHandle] = []
         self.asr_stream_open_calls: list[int] = []
         self.asr_stream_open_gate: asyncio.Event | None = None
+        self.asr_stream_open_gates: list[asyncio.Event] = []
         self.asr_stream_open_started = asyncio.Event()
         self.tts_stream_closed = 0
         self.on_partial_callback: Callable[[str], Awaitable[None]] | None = None
@@ -333,13 +336,18 @@ class FakeVoiceService(VoiceService):
         self.asr_stream_open_calls.append(sample_rate_hz)
         self.on_partial_callback = on_partial
         self.asr_stream_open_started.set()
-        if self.asr_stream_open_gate is not None:
-            await self.asr_stream_open_gate.wait()
-        if self.asr_stream_error is not None:
-            raise self.asr_stream_error
+        if self.asr_stream_open_gates:
+            # 逐次握手的门闩按调用序各取一道；用尽后退回共享门闩（语义不变）。
+            gate = self.asr_stream_open_gates.pop(0)
+        else:
+            gate = self.asr_stream_open_gate
         handle = FakeAsrStreamHandle()
         self.asr_stream_handles.append(handle)
         self.asr_stream_handle = handle
+        if gate is not None:
+            await gate.wait()
+        if self.asr_stream_error is not None:
+            raise self.asr_stream_error
         return handle
 
     async def push_partial(self, text: str) -> None:

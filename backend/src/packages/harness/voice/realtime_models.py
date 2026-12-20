@@ -735,7 +735,7 @@ class RealtimeSessionMetricsModel(BaseModel):
         interruptions: 打断次数。
         barge_in_acks: 客户端播放清空确认次数。
         stream_asr_connections: 成功建立的流式识别连接数（流式通道）。
-        stream_asr_fallbacks: 流式识别回退批量次数（握手失败 / 中途断流）。
+        stream_asr_fallbacks: 流式识别回退批量次数（握手失败 / 握手未赶上切段 / 中途断流 / 收尾失败）。
         stream_asr_frames_dropped: 流式识别发送队列溢出丢弃的帧数。
         stream_tts_sentences: 流式合成完成的句数（流式通道）。
         stream_tts_fallbacks: 流式合成回退批量次数（握手失败 / 中途断流）。

@@ -20,7 +20,10 @@
 服务端缓冲，整句收尾后按既有 ``audio_chunk`` WAV 契约下行）。任一环节
 失败（握手失败 / 中途断流 / 收尾失败 / 空音频）→ 本会话降级回既有批量
 路径：一次告警 + 指标计数（``stream_asr_fallbacks`` /
-``stream_tts_fallbacks``），会话与后续轮次不中断。开关关闭时零握手、
+``stream_tts_fallbacks``），会话与后续轮次不中断。唯一不降级会话的
+例外：语段在握手完成前已切段时仅该语段回退批量转写（计入
+``stream_asr_fallbacks`` + 一条 info 日志），后续语段照常握手。
+开关关闭时零握手、
 零额外连接——批量主链行为与未启用流式通道的既有形态完全一致。
 
 转写与 VAD 并发：切段后转写以独立任务执行（登记进统一任务集合），音频
@@ -33,6 +36,9 @@
 （无最终稿）则立即放行当前语段。打断了在途轮次的话语先于打断前已排队
 的旧话语生成（既有语义不变），更早一轮打断之前的在途转写也不会拖住
 之后的话语；客户端以 ``segment_id`` 对齐 final_transcript 与对应轮次。
+手动打断即时放行排队话语（无携带更新纪元的在途转写时）；VAD 打断待
+其打断语音的结局放行——转写到达、转写失败或为空、语音被丢弃，三者都
+会放行。
 
 打断（barge-in）：VAD 检测到新语音或客户端手动 barge_in 时，取消在途
 生成任务与逐句 TTS 任务、清空未合成句队列、丢弃未闭合句缓冲，下行
@@ -62,9 +68,10 @@ interrupted + state(listening)。取消语义安全边界（文档化决策）�
     - **超时**：空闲（无任何上行消息）与最大时长由看门狗按注入时钟判定
       ——时钟与休眠面均可注入（伪时钟测试零真实等待）；
     - **优雅关闭**：``end`` 先冲刷 VAD 尾段，排空在途转写与轮次播报后
-      下行 closed；排空期间服务端超时 / 内部关闭先到时立即取消在途生成
-      与 TTS 并收尾（关闭原因取先到者）；服务端主动关闭（超时 / 错误 /
-      拒绝）与客户端 end 均在 closed 前下行 state(closed)。
+      下行 closed；槽位空闲而待生成通道非空时排空先尝试开轮，仍不能则
+      等待在途转写或关闭事件；排空期间服务端超时 / 内部关闭先到时立即
+      取消在途生成与 TTS 并收尾（关闭原因取先到者）；服务端主动关闭
+      （超时 / 错误 / 拒绝）与客户端 end 均在 closed 前下行 state(closed)。
 
 测试面：传输 / 聊天 / 语音服务全部注入——内存双工 + 脚本 fake + 伪时钟
 即可覆盖全部状态迁移，零真实网络、零真实等待。
@@ -320,6 +327,7 @@ class RealtimeVoiceSession:
         self._stream_asr: AsrStreamHandleFace | None = None
         self._stream_asr_segment_id: str | None = None
         self._stream_asr_pending: list[bytes] | None = None
+        self._stream_asr_pending_segment_id: str | None = None
         self._stream_asr_unavailable = False
         self._tts_stream_unavailable = False
         self._stream_asr_fallback_warned = False
@@ -736,6 +744,9 @@ class RealtimeVoiceSession:
                 self._session_id,
                 event.duration_ms,
             )
+            # 被丢弃语音没有转写结局可依：丢弃即放行（自带槽位 / 关闭 /
+            # 空队列守卫）——VAD 打断的放行在其语音的第三种结局处收敛。
+            self._try_start_next_turn()
             return
         await self._handle_segment(event, forced=event.kind is VadEventKind.SEGMENT_FORCED)
 
@@ -771,6 +782,16 @@ class RealtimeVoiceSession:
             self._metrics.segments_forced += 1
         pcm = event.pcm16 or b""
         stream_handle = self._take_stream_asr(segment_id)
+        if stream_handle is None and self._stream_asr_pending is not None:
+            # 语段跑在了自己的握手前面（切段时握手仍在途）：只该语段回退
+            # 批量——通道本身无恙，不做会话级降级；逐语段计数 + 一条 info。
+            self._metrics.stream_asr_fallbacks += 1
+            logger.info(
+                "实时语音语段在握手完成前切段，该语段回退批量转写: "
+                "session_id={}, segment_id={}",
+                self._session_id,
+                segment_id,
+            )
         if not pcm:
             await self._cancel_handle(stream_handle)
             await self._advance(RealtimeStateEvent.TURN_DONE)
@@ -952,9 +973,10 @@ class RealtimeVoiceSession:
         起说候选帧先于握手窗口音频播种进有界缓冲
         （``REALTIME_VOICE_STREAM_CONNECT_BUFFER_FRAMES``——settings 字段
         ``stream_connect_buffer_frames``，缺省 50 帧，超出丢弃最旧）；其后
-        的确认帧由同轮循环的 ``_feed_stream_asr`` 追加——前一流式握手不在途时，
-        流式通道按时间序收到候选帧、确认帧与握手窗口帧，各恰一次。
-        握手成功后按序回放；握手失败 /
+        的确认帧由同轮循环的 ``_feed_stream_asr`` 追加——每个语段起点各起
+        自己的握手（前一语段的握手仍在途时其缓冲被本次顶替，互不取用），
+        每次握手只回放自己的缓冲：流式通道按时间序收到本语段的候选帧、
+        确认帧与握手窗口帧，各恰一次。握手成功后按序回放；握手失败 /
         超时的音频仍由 VAD 语段缓冲承载，切段后走既有批量转写。
 
         Args:
@@ -963,17 +985,25 @@ class RealtimeVoiceSession:
         """
         if segment_id is None or not self._stream_asr_enabled:
             return
-        if self._stream_asr is not None or self._stream_asr_pending is not None:
+        if self._stream_asr is not None:
+            return
+        if (
+            self._stream_asr_pending is not None
+            and self._stream_asr_pending_segment_id == segment_id
+        ):
+            # 同一语段的重复起说：不重新播种——重播种会丢掉已入缓冲的窗口帧。
             return
         connect_buffer = self._settings.stream_connect_buffer_frames
         self._stream_asr_pending = list(preroll_frames)[-connect_buffer:]
-        self._spawn(self._open_stream_asr(segment_id))
+        self._stream_asr_pending_segment_id = segment_id
+        self._spawn(self._open_stream_asr(segment_id, self._stream_asr_pending))
 
-    async def _open_stream_asr(self, segment_id: str) -> None:
+    async def _open_stream_asr(self, segment_id: str, buffer: list[bytes]) -> None:
         """建立流式识别连接并回放握手窗口缓冲帧（失败一次降级批量）。
 
         Args:
             segment_id: 拉起握手时的语段标识（语段已切则立即取消该连接）。
+            buffer: 本次握手自己的缓冲——只取走 / 回放它，不动后续语段的缓冲。
         """
 
         async def _on_partial(text: str) -> None:
@@ -991,7 +1021,9 @@ class RealtimeVoiceSession:
                 # 预算拒绝不是通道故障：不清可用性、不计数、不告警；该语段
                 # 按分面预算语义降级到批量路径，并由批量闸拒绝收尾
                 # （realtime-voice.md）。
-                self._stream_asr_pending = None
+                if self._stream_asr_pending is buffer:
+                    self._stream_asr_pending = None
+                    self._stream_asr_pending_segment_id = None
                 return
             await self._degrade_stream_asr(f"握手失败({exc.code})")
             return
@@ -1001,21 +1033,23 @@ class RealtimeVoiceSession:
             )
             await self._degrade_stream_asr("握手异常")
             return
-        buffered = self._stream_asr_pending or []
-        self._stream_asr_pending = None
+        if self._stream_asr_pending is buffer:
+            # 只清走仍属于自己的缓冲：先完成的握手拿不走后来语段的窗口帧。
+            self._stream_asr_pending = None
+            self._stream_asr_pending_segment_id = None
         if self._current_segment_id != segment_id:
             await self._cancel_handle(handle)
             return
         self._stream_asr = handle
         self._stream_asr_segment_id = segment_id
         self._metrics.stream_asr_connections += 1
-        for frame in buffered:
+        for frame in buffer:
             await self._feed_stream_asr(frame)
         logger.debug(
             "流式识别连接已建立: session_id={}, segment_id={}, buffered_frames={}",
             self._session_id,
             segment_id,
-            len(buffered),
+            len(buffer),
         )
 
     async def _feed_stream_asr(self, frame: bytes) -> None:
@@ -1148,6 +1182,7 @@ class RealtimeVoiceSession:
         """
         self._stream_asr_unavailable = True
         self._stream_asr_pending = None
+        self._stream_asr_pending_segment_id = None
         handle = self._stream_asr
         self._stream_asr = None
         self._stream_asr_segment_id = None
@@ -1168,6 +1203,7 @@ class RealtimeVoiceSession:
             reason: 取消原因（诊断面）。
         """
         self._stream_asr_pending = None
+        self._stream_asr_pending_segment_id = None
         handle = self._stream_asr
         self._stream_asr = None
         self._stream_asr_segment_id = None
@@ -1726,6 +1762,16 @@ class RealtimeVoiceSession:
             generation_task is not None,
             tts_task is not None,
         )
+        # 手动打断即时放行排队话语（VAD 打断不在此放行——待其打断语音的
+        # 结局：转写到达 / 转写失败或为空 / 语音被丢弃）。队首被携带更新
+        # 纪元的在途转写压住时先不放行——打断话语先于旧排队话语的排序
+        # 不变；队列为空时调用在自身守卫处返回。
+        if reason is RealtimeBargeInReason.MANUAL:
+            head = self._pending_utterances[0] if self._pending_utterances else None
+            if head is None or not any(
+                era > head.interrupt_seq for era, _ in self._transcribing
+            ):
+                self._try_start_next_turn()
 
     # ------------------------------------------------------------------
     # 结束 / 看门狗 / 关闭
@@ -1795,8 +1841,16 @@ class RealtimeVoiceSession:
             if pending_transcriptions:
                 await self._wait_drain_progress(pending_transcriptions)
                 continue
-            if self._current_turn_id is None and not self._pending_utterances:
-                return
+            if self._current_turn_id is None:
+                # 槽位空闲而通道非空：先尝试开轮（放行遗漏的兜底）；仍
+                # 空闲（队首被重排等待压住）则等待在途转写或关闭事件——
+                # 下方空闲事件等待只在忙槽位上到达。
+                if not self._pending_utterances:
+                    return
+                self._try_start_next_turn()
+                if self._current_turn_id is None:
+                    await self._wait_drain_progress(list(self._transcribe_tasks))
+                    continue
             turn_idle_wait: asyncio.Task[bool] = asyncio.create_task(
                 self._turn_idle_event.wait()
             )
