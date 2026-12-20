@@ -10,13 +10,15 @@ MIME 不符抛 ``ValueError``，不回落声明值。
       率与字节长度换算时长（单声道 16 位假设——工程内语音通道的上行
       形态）；
     - **容器头**（MP3 / OGG / WebM / MP4）：自容器结构实测——MP3 数
-      Layer III 帧（采样率自帧头精确读出）；OGG 取 BOS 流末个非负
+      Layer III 帧（候选帧头数受 ``MP3_MAX_CANDIDATES`` 约束；采样率
+      自帧头精确读出）；OGG 取 BOS 流末个非负
       granule（Opus 固定 48000 并扣除 pre_skip）；WebM 取 Info 的
       Duration 与 Tracks 音轨采样率（缺 Duration 时自末 Cluster 时间戳
       合成下界）；MP4 取 mdhd 时长与 stsd/mp4a 采样率、声道。数帧 /
       走页各有上界（``MP3_MAX_SCAN_FRAMES`` / ``OGG_MAX_SCAN_PAGES``）：
-      到上界（或 WebM 缺 Duration）时时长为可证下界，记
-      ``container_estimate``；其余 ``container_header``（采样率一律精确）；
+      到上界（或 WebM 缺 Duration、BOS 流末页 granule 为负）时时长为
+      可证下界，记 ``container_estimate``；其余 ``container_header``
+      （采样率一律精确）；
     - **不符拒收**：嗅探到的容器与声明 MIME 家族不符（如 MP3 字节声明
       ``audio/wav``）、RIFF 与容器 MIME 不符、容器 MIME 下无任何容器
       魔数——一律抛 ``ValueError``（声明的 MIME 是向量提供方与磁盘
@@ -29,6 +31,7 @@ MIME 不符抛 ``ValueError``，不回落声明值。
 
 from __future__ import annotations
 
+import math
 import struct
 
 from packages.harness.voice.voiceprint_models import (
@@ -37,10 +40,12 @@ from packages.harness.voice.voiceprint_models import (
 )
 
 __all__ = [
+    "MP3_MAX_CANDIDATES",
     "MP3_MAX_SCAN_FRAMES",
     "OGG_MAX_SCAN_PAGES",
     "RAW_PCM_BYTES_PER_SAMPLE",
     "RAW_PCM_CHANNELS",
+    "WALK_MAX_ELEMENTS",
     "probe_audio",
 ]
 
@@ -64,11 +69,15 @@ _CONTAINER_MIME_FAMILIES: dict[str, str] = {
 #: MP3 数帧走读上界（44.1kHz 下 ≥ 522 秒）——到上界时长记可证下界。
 MP3_MAX_SCAN_FRAMES: int = 20_000
 
+#: MP3 候选帧头检查上界（被接受的与被拒的一并计数——防 0xFF 垃圾
+#: 逐字节耗尽事件循环）。
+MP3_MAX_CANDIDATES: int = 80_000
+
 #: OGG 走页上界——到上界时长取末 granule 记可证下界。
 OGG_MAX_SCAN_PAGES: int = 20_000
 
 #: BMFF / EBML 走读的元素数健全上界（防畸形 box / 元素环）。
-_WALK_MAX_ELEMENTS: int = 4096
+WALK_MAX_ELEMENTS: int = 4096
 
 _RIFF_MAGIC = b"RIFF"
 _WAVE_MAGIC = b"WAVE"
@@ -255,8 +264,8 @@ def _probe_mp3_header(audio: bytes) -> VoiceprintAudioProbeModel:
         实测元数据（采样率自帧头精确读出；声道取自首帧通道模式）。
 
     Raises:
-        ValueError: ID3v2 标签非法 / 截断；无任何合法帧链成立；已锁定帧
-            链后出现版本 / 采样率冲突的合法帧头。
+        ValueError: ID3v2 标签非法 / 截断；无任何合法帧链成立；候选帧头
+            过多；已锁定帧链后出现版本 / 采样率冲突的合法帧头。
     """
     scan_start = _mp3_skip_id3v2(audio)
     scan_end = len(audio)
@@ -267,11 +276,15 @@ def _probe_mp3_header(audio: bytes) -> VoiceprintAudioProbeModel:
     channels = 1
     samples_total = 0
     frames = 0
+    candidates = 0
     search_from = scan_start
     while frames < MP3_MAX_SCAN_FRAMES:
         index = audio.find(b"\xff", search_from, scan_end)
         if index == -1:
             break
+        candidates += 1
+        if candidates > MP3_MAX_CANDIDATES:
+            raise ValueError("MP3 帧链校验失败：候选帧头过多")
         search_from = index + 1
         fields = _mp3_frame_fields(audio, index)
         if fields is None:
@@ -279,16 +292,16 @@ def _probe_mp3_header(audio: bytes) -> VoiceprintAudioProbeModel:
         version, rate_index, sample_rate, samples_per_frame, length, frame_channels, _pad = fields
         if locked is not None and (version, rate_index) != locked:
             raise ValueError("MP3 帧头版本 / 采样率与已锁定帧链冲突")
-        if locked is None:
-            locked = (version, rate_index)
-            rate_hz = sample_rate
-            channels = frame_channels
         if index + length > scan_end:
             continue
         if index + length == scan_end:
             frames += 1
             samples_total += samples_per_frame
             search_from = index + length
+            if locked is None:
+                locked = (version, rate_index)
+                rate_hz = sample_rate
+                channels = frame_channels
             continue
         successor = _mp3_frame_fields(audio, index + length)
         if successor is None:
@@ -298,6 +311,10 @@ def _probe_mp3_header(audio: bytes) -> VoiceprintAudioProbeModel:
         frames += 1
         samples_total += samples_per_frame
         search_from = index + length
+        if locked is None:
+            locked = (version, rate_index)
+            rate_hz = sample_rate
+            channels = frame_channels
     if frames == 0:
         raise ValueError("MP3 帧链校验失败：无合法 Layer III 帧")
     source = VoiceprintAudioProbeSource.CONTAINER_HEADER
@@ -316,8 +333,9 @@ def _probe_ogg_header(audio: bytes) -> VoiceprintAudioProbeModel:
 
     首页须为 BOS 且携带 Vorbis（采样率自识别头读出）或 Opus（输出采样率
     固定 48000、时长扣除 pre_skip）；其余编解码器、断链、无非负 granule
-    抛 ``ValueError``。走页到 :data:`OGG_MAX_SCAN_PAGES` 上界时时长取末
-    granule 记可证下界（``container_estimate``），否则精确。
+    抛 ``ValueError``。走页到 :data:`OGG_MAX_SCAN_PAGES` 上界或 BOS 流
+    末页 granule 为负时时长取末 granule 记可证下界（``container_estimate``），
+    否则精确。
 
     Args:
         audio: 完整音频字节。
@@ -326,8 +344,8 @@ def _probe_ogg_header(audio: bytes) -> VoiceprintAudioProbeModel:
         实测元数据（链式流只量首个逻辑流）。
 
     Raises:
-        ValueError: 页头 / 段表 / 正文截断；首页非 BOS；编解码器不支持；
-            BOS 流无非负 granule。
+        ValueError: 页头 / 段表 / 正文截断；页链在 EOS 前截断；首页非 BOS；
+            编解码器不支持；BOS 流无非负 granule。
     """
     if len(audio) < 27 or audio[:4] != b"OggS":
         raise ValueError("OGG 页头非法：缺 OggS 魔数")
@@ -335,6 +353,7 @@ def _probe_ogg_header(audio: bytes) -> VoiceprintAudioProbeModel:
     bos_serial: int | None = None
     last_granule: int | None = None
     bos_final_negative = False
+    bos_eos = False
     rate_hz = 0
     channels = 1
     pre_skip = 0
@@ -379,8 +398,11 @@ def _probe_ogg_header(audio: bytes) -> VoiceprintAudioProbeModel:
                 last_granule = granule
         pages += 1
         if serial == bos_serial and header_type & 0x04:
+            bos_eos = True
             break
         pos = body_start + body_len
+    if not bos_eos and pages < OGG_MAX_SCAN_PAGES:
+        raise ValueError("OGG 页链在 EOS 之前截断")
     if rate_hz <= 0:
         raise ValueError("OGG 识别头采样率非法")
     if last_granule is None:
@@ -404,7 +426,7 @@ def _bmff_children(audio: bytes, start: int, end: int) -> list[tuple[bytes, int,
     """ISO-BMFF 直接子 box 走读：返回（类型, 载荷起点, 载荷终点）列表。
 
     支持 largesize（size=1 → 64 位）与 size=0（至父边界）；每层至多
-    :data:`_WALK_MAX_ELEMENTS` 个 box，每个 box 须完整落在父边界内且
+    :data:`WALK_MAX_ELEMENTS` 个 box，每个 box 须完整落在父边界内且
     大小 ≥ 头长。
 
     Args:
@@ -422,7 +444,7 @@ def _bmff_children(audio: bytes, start: int, end: int) -> list[tuple[bytes, int,
     boxes: list[tuple[bytes, int, int]] = []
     pos = start
     while pos + 8 <= end:
-        if len(boxes) >= _WALK_MAX_ELEMENTS:
+        if len(boxes) >= WALK_MAX_ELEMENTS:
             raise ValueError("MP4 box 数超过健全上界")
         size = int.from_bytes(audio[pos : pos + 4], "big")
         kind = audio[pos + 4 : pos + 8]
@@ -540,7 +562,6 @@ def _probe_iso_bmff_header(audio: bytes) -> VoiceprintAudioProbeModel:
     if moov is None:
         raise ValueError("MP4 缺 moov box")
     duration_ms: int | None = None
-    first_mdhd_ms: int | None = None
     rate_hz = 0
     channels = 1
     for kind, _moov_start, _moov_end in _bmff_children(audio, moov[0], moov[1]):
@@ -559,14 +580,12 @@ def _probe_iso_bmff_header(audio: bytes) -> VoiceprintAudioProbeModel:
                     track_ms = _mp4_mdhd_duration_ms(audio, mdia_start, mdia_end)
                 elif kind3 == b"minf" and audio_entry is None:
                     audio_entry = _mp4_audio_entry(audio, mdia_start, mdia_end)
-        if first_mdhd_ms is None and track_ms is not None:
-            first_mdhd_ms = track_ms
         if audio_entry is not None:
             rate_hz, channels = audio_entry
-            duration_ms = track_ms if track_ms is not None else first_mdhd_ms
+            if track_ms is None:
+                raise ValueError("MP4 音频轨缺 mdhd：时长不可测")
+            duration_ms = track_ms
             break
-    if duration_ms is None:
-        duration_ms = first_mdhd_ms
     if duration_ms is None:
         raise ValueError("MP4 缺 mdhd：时长不可测")
     if rate_hz <= 0:
@@ -659,7 +678,7 @@ def _ebml_children(audio: bytes, start: int, end: int) -> list[tuple[int, int, i
     children: list[tuple[int, int, int]] = []
     pos = start
     while pos < end:
-        if len(children) >= _WALK_MAX_ELEMENTS:
+        if len(children) >= WALK_MAX_ELEMENTS:
             raise ValueError("WebM 元素数超过健全上界")
         id_read = _ebml_read_id(audio, pos)
         if id_read is None:
@@ -685,6 +704,8 @@ def _ebml_uint(audio: bytes, start: int, end: int) -> int:
 def _ebml_float(audio: bytes, start: int, end: int) -> float:
     """读 EBML 浮点元素体（4 或 8 字节大端）。"""
     width = end - start
+    if width not in (4, 8):
+        raise ValueError("WebM 浮点元素宽度非法（须 4 或 8 字节）")
     fmt = ">d" if width == 8 else ">f"
     return float(struct.unpack(fmt, audio[start:end])[0])
 
@@ -747,7 +768,10 @@ def _webm_audio_track(audio: bytes, start: int, end: int) -> tuple[int, int] | N
             elif child_id == _EBML_ID_AUDIO:
                 for audio_id, audio_start, audio_end in _ebml_children(audio, child_start, child_end):
                     if audio_id == _EBML_ID_SAMPLING_FREQUENCY:
-                        rate_hz = round(_ebml_float(audio, audio_start, audio_end))
+                        frequency = _ebml_float(audio, audio_start, audio_end)
+                        if not math.isfinite(frequency):
+                            raise ValueError("WebM 采样率非有限值")
+                        rate_hz = round(frequency)
                     elif audio_id == _EBML_ID_CHANNELS:
                         channels = _ebml_uint(audio, audio_start, audio_end)
         if track_type == 2 and rate_hz > 0:
@@ -829,6 +853,8 @@ def _probe_webm_header(audio: bytes) -> VoiceprintAudioProbeModel:
     rate_hz, channels = audio_track
     source = VoiceprintAudioProbeSource.CONTAINER_HEADER
     if duration is not None:
+        if not math.isfinite(duration):
+            raise ValueError("WebM Duration 非有限值")
         duration_ms = int(duration * scale_ns) // 1_000_000
     else:
         if not clusters:

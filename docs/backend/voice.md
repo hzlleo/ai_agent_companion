@@ -32,7 +32,7 @@
 | `voice_service.py` | 编排门面（enabled 门控 + 人格绑定解析 + 分面预算闸 + 惰性客户端构建 + 成功用量发射 + 双轨流式通道（`open_asr_stream` / `synthesize_stream`）） | `VoiceService` / `VoiceUsageRecorder` / `VoiceBudgetCounter` |
 | `voiceprint_models.py` | 声纹域 Model Classes（Unit 文件）：`VOICEPRINT_` 配置面、注册 / 校验 / 同意 / 档案契约、PIPL 告知文本与版本常量 | `VoiceprintSettings` / `VoiceprintEnrollRequestDTO` / `VoiceprintVerifyResultModel` / `VoiceprintPrivacyNoticeDTO` / `render_privacy_notice` |
 | `voiceprint_orm.py` | 声纹样本 / 同意记录 ORM 行（PersonaMixin 人格作用域） | `VoiceprintSampleRow` / `VoiceprintConsentRow` |
-| `voiceprint_audio.py` | 音频探测 Unit（WAV 头实测 / 裸 PCM 时长换算 / MP3 / OGG / WebM / MP4 容器头实测——零外部依赖） | `probe_audio` / `RAW_PCM_*` / `MP3_MAX_SCAN_FRAMES` / `OGG_MAX_SCAN_PAGES` |
+| `voiceprint_audio.py` | 音频探测 Unit（WAV 头实测 / 裸 PCM 时长换算 / MP3 / OGG / WebM / MP4 容器头实测——零外部依赖） | `probe_audio` / `RAW_PCM_*` / `MP3_MAX_CANDIDATES` / `MP3_MAX_SCAN_FRAMES` / `OGG_MAX_SCAN_PAGES` / `WALK_MAX_ELEMENTS` |
 | `voiceprint_embedding.py` | 说话人向量 HTTP 客户端（可配置端点；共享池 client 注入） | `VoiceprintEmbeddingClient` |
 | `voiceprint_service.py` | 声纹服务（同意闸 / 批量注册 / 余弦校验 / 档案删除 / 撤回 / 保存期清理 / 文件落盘） | `VoiceprintService` |
 

@@ -149,7 +149,7 @@ async def test_probe_mp3_false_sync_validated_by_the_next_header_not_counted() -
 
 
 async def test_probe_mp3_false_header_in_garbage_before_the_first_frame_not_counted() -> None:
-    """首帧前垃圾里的孤立假帧头（后继非合法帧头）不计：3 帧实测 78ms/44100Hz。"""
+    """首帧前垃圾里的另一采样率假帧头（48000Hz）不计且不锁帧链：3 帧实测 78ms/44100Hz。"""
     probe = probe_audio(_mp3_bytes(frames=3, leading_garbage=True), content_type="audio/mpeg")
     assert probe.source is VoiceprintAudioProbeSource.CONTAINER_HEADER
     assert probe.duration_ms == 78
@@ -168,6 +168,17 @@ async def test_probe_mp3_scan_bound_reports_lower_bound() -> None:
     assert probe.source is VoiceprintAudioProbeSource.CONTAINER_ESTIMATE
     assert probe.duration_ms == MP3_MAX_SCAN_FRAMES * 1152 * 1000 // 44_100
     assert probe.sample_rate_hz == 44_100
+
+
+async def test_probe_mp3_junk_before_the_frames_is_bounded() -> None:
+    """无标签 0xFF 垃圾前缀逐字节成为候选：超过 MP3_MAX_CANDIDATES → ValueError。"""
+    from packages.harness.voice.voiceprint_audio import MP3_MAX_CANDIDATES
+
+    with pytest.raises(ValueError):
+        probe_audio(
+            _mp3_bytes(junk_prefix=MP3_MAX_CANDIDATES + 1000),
+            content_type="audio/mpeg",
+        )
 
 
 async def test_probe_ogg_vorbis_reads_granule_and_rate() -> None:
@@ -219,10 +230,10 @@ async def test_probe_webm_without_duration_lower_bounds_from_last_block() -> Non
 
 
 async def test_probe_webm_with_duration_does_not_walk_the_clusters() -> None:
-    """有 Duration 时不走长簇（> 4096 块）：仍按 Duration 实测 → 10ms/container_header。"""
-    from packages.harness.voice.voiceprint_audio import _WALK_MAX_ELEMENTS
+    """有 Duration 时不走长簇（块数超过健全上界）：仍按 Duration 实测 → 10ms/container_header。"""
+    from packages.harness.voice.voiceprint_audio import WALK_MAX_ELEMENTS
 
-    assert _WALK_MAX_ELEMENTS < 4200
+    assert WALK_MAX_ELEMENTS < 4200
     probe = probe_audio(_webm_bytes(long_cluster=True), content_type="audio/webm")
     assert probe.source is VoiceprintAudioProbeSource.CONTAINER_HEADER
     assert probe.duration_ms == 10
@@ -279,9 +290,26 @@ async def test_probe_fragmented_mp4_rejected() -> None:
         (b"ID3-not-really-parsed", "audio/mpeg"),
         (_ogg_vorbis_bytes(corrupt=True), "audio/ogg"),
         (_webm_bytes(corrupt=True), "audio/webm"),
+        (_webm_bytes(duration_body_width=2), "audio/webm"),
+        (_webm_bytes(duration_body_width=5), "audio/webm"),
+        (_webm_bytes(duration_inf=True), "audio/webm"),
+        (_webm_bytes(sampling_frequency_inf=True), "audio/webm"),
+        (_ogg_vorbis_bytes(final_negative_granule=True)[:-10], "audio/ogg"),
+        (_mp4_bytes(video_first=True, audio_without_mdhd=True), "audio/mp4"),
         (_mp4_bytes(corrupt=True), "audio/mp4"),
     ],
-    ids=["mp3", "ogg", "webm", "mp4"],
+    ids=[
+        "mp3",
+        "ogg",
+        "webm",
+        "webm-duration-width-2",
+        "webm-duration-width-5",
+        "webm-duration-inf",
+        "webm-rate-inf",
+        "ogg-cut-before-eos",
+        "mp4-audio-no-mdhd",
+        "mp4",
+    ],
 )
 async def test_probe_corrupt_container_rejected(audio: bytes, content_type: str) -> None:
     """损坏容器（构造器各坏一个字段）→ ValueError，不回落声明值。"""

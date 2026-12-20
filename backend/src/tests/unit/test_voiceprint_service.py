@@ -85,10 +85,11 @@ _MP3_V1_L3_KBPS: tuple[int, ...] = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 1
 _MP3_V2_L3_KBPS: tuple[int, ...] = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 
 
-def _mp3_frame_header(kbps_index: int, *, mpeg2: bool) -> bytes:
-    """构造合法 MPEG Layer III 帧头（MPEG 1 44100Hz / MPEG 2 22050Hz，单声道，无 CRC）。"""
+def _mp3_frame_header(kbps_index: int, *, mpeg2: bool, rate_48k: bool = False) -> bytes:
+    """构造合法 MPEG Layer III 帧头（MPEG 1 44100Hz / rate_48k 时 48000Hz / MPEG 2 22050Hz，单声道，无 CRC）。"""
     byte1 = 0xF3 if mpeg2 else 0xFB
-    return bytes((0xFF, byte1, (kbps_index + 1) << 4, 0xC0))
+    byte2 = ((kbps_index + 1) << 4) | ((1 << 2) if rate_48k else 0)
+    return bytes((0xFF, byte1, byte2, 0xC0))
 
 
 def _mp3_bytes(
@@ -99,6 +100,7 @@ def _mp3_bytes(
     false_sync: bool = False,
     validated_false_sync: bool = False,
     leading_garbage: bool = False,
+    junk_prefix: int = 0,
 ) -> bytes:
     """构造真实 MP3 载荷（ID3v2 标签内埋一个诱饵帧头 + 逐帧合法的 Layer III 帧链）。
 
@@ -109,7 +111,10 @@ def _mp3_bytes(
         false_sync: 在第二帧载荷内植入一个假同步头（应由逐帧校验排除）。
         validated_false_sync: 每帧载荷偏移 313 处植入 32kbps 假帧头——
             其帧长 104 恰落到下一真帧头位置（会被下一真帧头背书的假同步）。
-        leading_garbage: 在 ID3 标签前放一段含假帧头的垃圾——其后继不是合法帧头，不得计入。
+        leading_garbage: 在 ID3 标签前放一段含假帧头的垃圾——假帧头是另一
+            采样率（48000Hz）且其后继不是合法帧头，不得计入也不得锁定。
+        junk_prefix: 无 ID3 标签，前缀该字节数的 0xFF 垃圾后直接接帧链
+            （候选帧头数上界形态）。
 
     Returns:
         完整 MP3 字节。
@@ -127,14 +132,18 @@ def _mp3_bytes(
         tag_body[187 : 187 + len(decoy)] = decoy
     tag = b"ID3" + bytes([3, 0, 0, 0, 0, 3, 116]) + bytes(tag_body)
     kbps_list = bits_per_frame if bits_per_frame is not None else [kbps_default] * frames
-    parts = [tag]
+    if junk_prefix:
+        parts: list[bytes] = [b"\xff" * junk_prefix]
+    else:
+        parts = [tag]
     if leading_garbage:
         # 标签前 120 字节垃圾：起头两字节 0xFF 同步形态（Layer I，解析即拒）
-        # 让裸帧同步嗅探认出 MP3；偏移 30 处埋一个 128kbps 合法形态帧头——
-        # 帧长 417 的后继落在全零标签体内，不构成合法帧链，不得计入。
+        # 让裸帧同步嗅探认出 MP3；偏移 30 处埋一个 128kbps / 48000Hz 合法
+        # 形态帧头——帧长 384 的后继落在全零标签体内，不构成合法帧链，
+        # 不得计入也不得锁定帧链。
         garbage = bytearray(b"\x11" * 120)
         garbage[0:2] = b"\xff\xff"
-        false_header = _mp3_frame_header(_MP3_V1_L3_KBPS.index(128), mpeg2=False)
+        false_header = _mp3_frame_header(_MP3_V1_L3_KBPS.index(128), mpeg2=False, rate_48k=True)
         garbage[30 : 30 + len(false_header)] = false_header
         parts.insert(0, bytes(garbage))
     for index, kbps in enumerate(kbps_list):
@@ -249,6 +258,9 @@ def _ebml_element(eid: int, payload: bytes) -> bytes:
 def _webm_bytes(
     *,
     duration_ms: int | None = 10,
+    duration_body_width: int | None = None,
+    duration_inf: bool = False,
+    sampling_frequency_inf: bool = False,
     timestamp_scale_ns: int = 500_000,
     corrupt: bool = False,
     long_cluster: bool = False,
@@ -261,8 +273,13 @@ def _webm_bytes(
             scale 单位写 float64；None = 不写 Duration——直播形态）。
         timestamp_scale_ns: TimestampScale 纳秒值（刻意写非缺省值——防止
             探测把它折叠成缺省 1_000_000 仍算对）。
+        duration_body_width: Duration 元素体字节数（None = 标准 float64；
+            非 None 时写该宽度的全零体——4/8 之外的宽度即非法形态）。
+        duration_inf: True = Duration 元素体写 float64 +inf（非有限值形态）。
+        sampling_frequency_inf: True = SamplingFrequency 元素体写 float64 +inf
+            （非有限值形态）。
         corrupt: True = DocType 换成 mkvx——非法形态。
-        long_cluster: True = 单一 Cluster 塞入超过 4096 个极小 SimpleBlock
+        long_cluster: True = 单一 Cluster 塞入超过健全上界的极小 SimpleBlock
             （长簇形态——有 Duration 时探测不得下走 Cluster）。
         omit_sampling_frequency: True = Audio 元素省略 SamplingFrequency
             （Matroska 缺省 8000Hz）。
@@ -274,10 +291,20 @@ def _webm_bytes(
     ebml = _ebml_element(0x1A45DFA3, _ebml_element(0x4282, doctype))
     info_body = _ebml_element(0x2AD7B1, _ebml_uint_payload(timestamp_scale_ns))
     if duration_ms is not None:
-        duration_units = duration_ms * 1_000_000 // timestamp_scale_ns
-        info_body += _ebml_element(0x4489, struct.pack(">d", float(duration_units)))
+        if duration_inf:
+            info_body += _ebml_element(0x4489, struct.pack(">d", float("inf")))
+        elif duration_body_width is not None:
+            info_body += _ebml_element(0x4489, b"\x00" * duration_body_width)
+        else:
+            duration_units = duration_ms * 1_000_000 // timestamp_scale_ns
+            info_body += _ebml_element(0x4489, struct.pack(">d", float(duration_units)))
     info = _ebml_element(0x1549A966, info_body)
-    audio_body = b"" if omit_sampling_frequency else _ebml_element(0xB5, struct.pack(">d", 44_100.0))
+    if omit_sampling_frequency:
+        audio_body = b""
+    elif sampling_frequency_inf:
+        audio_body = _ebml_element(0xB5, struct.pack(">d", float("inf")))
+    else:
+        audio_body = _ebml_element(0xB5, struct.pack(">d", 44_100.0))
     audio = _ebml_element(
         0xE1,
         audio_body + _ebml_element(0x9F, b"\x01"),
@@ -306,6 +333,7 @@ def _mp4_bytes(
     fragmented: bool = False,
     corrupt: bool = False,
     video_first: bool = False,
+    audio_without_mdhd: bool = False,
 ) -> bytes:
     """构造真实 MP4 (ISO-BMFF) 载荷（ftyp + moov/mvhd + trak/mdia/mdhd + minf/stbl/stsd/mp4a）。
 
@@ -318,6 +346,8 @@ def _mp4_bytes(
         corrupt: True = mdhd 版本字节换成 1 但体保持 v0 尺寸——非法形态。
         video_first: True = moov 内先放一个视频 trak（timescale 30000——
             探测须取音频轨的 mdhd / mp4a）。
+        audio_without_mdhd: True = 音频 trak 的 mdia 省略 mdhd（时长不可测
+            的非法形态——探测须拒收而非回落他轨 mdhd）。
 
     Returns:
         完整 MP4 字节。
@@ -346,7 +376,8 @@ def _mp4_bytes(
     mp4a = box(b"mp4a", mp4a_body)
     stsd = box(b"stsd", b"\x00\x00\x00\x00" + struct.pack(">I", 1) + mp4a)
     minf = box(b"minf", box(b"stbl", stsd))
-    mdia = box(b"mdia", mdhd + minf)
+    mdhd_part = b"" if audio_without_mdhd else mdhd
+    mdia = box(b"mdia", mdhd_part + minf)
     trak = box(b"trak", mdia)
     mvhd = box(b"mvhd", b"\x00" * 12 + struct.pack(">IIII", rate_hz, samples, 0, 0x00010000) + b"\x00" * 80)
     moov_payload = mvhd + trak

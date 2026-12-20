@@ -108,7 +108,7 @@
 
 **状态。** Delivered on `6c0de35`（钉子 `23576a2`），矩阵二十四行第三跑与第四跑全部一致；一轮评审未开始。
 
-**钉点与设计。** 调研一次写成：`.omo/handoff/t10/inquiry.md`（`wc -l` 212，`REPORT:` 在第 82 行，标记在第 2 与 81 行；导出 9 条消息，报告在末条 `message-8`）；它纠正了主 Agent 三处行号（开片插入分支行后台账各行下移一行）。设计一次写出：`.omo/handoff/t10/design.md`（`wc -l` 102，`DESIGN:` 在首行，自报 16 次；重数 24 个工具部件、4 条带工具的消息、共 5 条——`/tmp/opencode/t10-probe/recount-design.log`；导出里 `message-3` 与 `message-4` 都以 `DESIGN:` 起，取末条 `message-4`，与留存件逐字节相同）。修前实测于 `1ef1148`（`/tmp/opencode/t10-probe/probe_pre.log`）。
+**钉点与设计。** 调研一次写成：`.omo/handoff/t10/inquiry.md`（`wc -l` 212，`REPORT:` 在第 82 行，标记在第 2 与 81 行；导出 9 条消息，报告在末条 `message-8`）；它纠正了主 Agent 三处行号（开片插入分支行后台账各行下移一行）。设计由一次咨询写成：`.omo/handoff/t10/design.md`（`wc -l` 102，`DESIGN:` 在首行，自报 16 次；重数 24 个工具部件、4 条带工具的消息、共 5 条——`/tmp/opencode/t10-probe/recount-design.log`；导出里 `message-3` 是一条 527 行、只有推理块、没有报告的未完成消息——它第一次落笔撞了上限，`message-4` 以 `DESIGN:` 起，取末条 `message-4`，与留存件逐字节相同）。修前实测于 `1ef1148`（`/tmp/opencode/t10-probe/probe_pre.log`）。
 
 **实现——三段。** 首派卡死：47 分钟里一个文件没动——读完书、设计与五个文件后，一条约 11 万字符的推理把构造器的字节布局在脑子里算完、撞了输出上限、零工具调用，30 分钟无活动超时（导出 `/tmp/opencode/t10-probe/impl1/`，10 条）。续接同一会话并钉节奏（每条消息推理不超过十行、以工具调用结尾、一次一个单元、每条命令带超时）后交付**首稿**（导出 `impl1-run2/`，150 条，报告在末条 `message-149`）：`.omo/handoff/t10/impl1-report.md`（`wc -l` 45，`REPORT:` 在首行）——先写用例取修前红（23 failed / 6 passed）、再改代码，四个文件 82 passed；十六处变异自检，其中一处是等价变异；门禁全 0；它如实报了三件事：主 Agent 的探针 `--fixed` 崩（探针还在传被删掉的关键字）、探针的 WebM 头不是合法的 WebM（主 Agent 的构造器写错）、真实文件通过做不了（这台机器没有编码器）。
 

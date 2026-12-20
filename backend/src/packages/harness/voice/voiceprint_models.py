@@ -370,7 +370,8 @@ class VoiceprintAudioProbeModel(BaseModel):
     采样率与字节长度换算（单声道 16 位假设）；``container_header`` 从容器
     结构实测（MP3 数帧 / OGG granule / WebM Duration / MP4 mdhd）；
     ``container_estimate`` 时长为可证下界（MP3 数帧到扫描上界 / WebM 缺
-    Duration 从末 Cluster 时间码 / OGG 页数到上界），采样率仍精确。
+    Duration 从末 Cluster 时间码 / OGG 页数到上界或 BOS 流末页 granule
+    为负），采样率仍精确。
 
     Attributes:
         duration_ms: 实测时长毫秒。
