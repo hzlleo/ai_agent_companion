@@ -55,6 +55,7 @@ def _effective(**overrides: object) -> EffectiveRhythm:
 
 
 class TestTimeQuery:
+    """时间问法的命中表：精确与模糊两档置信度、答案由注入时刻与人格名渲染、相近非问法放行 LLM。"""
     async def test_exact_matches_table(self) -> None:
         """精确命中表：整句问法 → kind=TIME_QUERY + 置信度 0.95。"""
         for text in ("现在几点", "现在几点了", "几点了", "几点", "what time", "What Time Is It"):
@@ -86,6 +87,7 @@ class TestTimeQuery:
 
 
 class TestGreeting:
+    """问候的命中与时段带：中英整句与子句、短模式误命中防线、固定小时带与节律深夜窗口的优先裁定。"""
     async def test_exact_matches_table(self) -> None:
         """精确命中表：问候整句（中 / 英 / 在吗）。"""
         for text in ("你好", "您好", "早上好", "早安", "晚安", "早", "早呀", "在吗", "hi", "Hello"):
@@ -137,6 +139,7 @@ class TestGreeting:
 
 
 class TestIdentityAndHelp:
+    """身份与帮助两类罐头问答：命中表锁定文案渲染、相近变体不误判。"""
     async def test_identity_matches_table(self) -> None:
         """身份命中表：精确 + 模糊 + persona_name 注入。"""
         for text in (
@@ -170,6 +173,7 @@ class TestIdentityAndHelp:
 
 
 class TestNormalizationAndPrecedence:
+    """归一与竞争裁定：全角、空白、大小写照常命中，跨类同现时时间问法压过问候，空输入恒零值形状。"""
     async def test_fullwidth_normalized(self) -> None:
         """全角归一：全角英数（NFKC）照常命中。"""
         match = match_intent("ｈｅｌｌｏ", "小鱼", _at(10, 0))

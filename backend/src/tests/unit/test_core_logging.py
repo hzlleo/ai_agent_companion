@@ -41,6 +41,7 @@ from packages.harness.core.logging_models import LoggingConfig
 
 
 class TestMaskSensitive:
+    """文本脱敏形态全集：键值对与连字符写法、sk 系前缀、短值豁免、非敏感键不动，同串多密钥一次全清。"""
     @pytest.mark.parametrize(
         "raw,expected",
         [
@@ -141,6 +142,7 @@ class TestMaskSensitive:
 
 
 class TestSinkFormatMaskChannel:
+    """sink format 通道的脱敏接线证明——formatter 内联调用是唯一脱敏机制。"""
     async def test_masker_redacts_via_sink_format(self) -> None:
         """经 sink format 函数内联脱敏（唯一脱敏机制的通道证明）。"""
         captured: list[str] = []
@@ -166,6 +168,7 @@ class TestSinkFormatMaskChannel:
 
 
 class TestDiagnoseExceptions:
+    """异常帧诊断开关：默认关闭时帧局部密钥不入文本日志，显式开启后帧变量可见。"""
     @staticmethod
     def _raise_with_secret_on_line() -> None:
         """构造帧局部密钥泄漏形态（raise 行引用密钥变量——diagnose 展示面）。"""
@@ -200,6 +203,7 @@ class TestDiagnoseExceptions:
 
 
 class TestExceptionValueMasking:
+    """异常值的脱敏覆盖：序列化器对 exception.value 直测，JSON 落盘前令牌被掩。"""
     async def test_json_serializer_masks_exception_value(self) -> None:
         """``_json_serializer`` 直测：exception.value 经 mask_sensitive 脱敏。"""
 
@@ -229,6 +233,7 @@ class TestExceptionValueMasking:
 
 
 class TestBearerMaskedInAllSinks:
+    """三 sink 一致性：Bearer 令牌在控制台、文本与 JSON 落盘全部掩蔽。"""
     async def test_bearer_token_masked_in_all_three_sinks(
         self,
         logging_config: LoggingConfig,
@@ -252,6 +257,7 @@ class TestBearerMaskedInAllSinks:
 
 
 class TestParseModuleLogLevels:
+    """模块级别表解析的宽进严出：空白剥离与大小写规范化，无等号、空段与非法级别一律跳过。"""
     async def test_empty_string_returns_empty_dict(self) -> None:
         """空串 → 空 dict。"""
         assert parse_module_log_levels("") == {}
@@ -314,6 +320,7 @@ class TestParseModuleLogLevels:
 
 
 class TestMakeModuleFilter:
+    """按模块名过滤的裁决序：默认级别兜底、前缀覆盖、最长前缀优先与非法覆盖值回落。"""
     async def test_default_level_passes(self) -> None:
         """无覆盖时按默认级别判定（INFO 级 record 放行 INFO 默认）。"""
         module_filter = _make_module_filter({}, "INFO")
@@ -393,6 +400,7 @@ class TestMakeModuleFilter:
 
 
 class TestJsonSerializer:
+    """JSON 序列化器的载荷契约：全链路追踪字段齐备、消息形对象兼容、异常段成对出现、额外键透传。"""
     @staticmethod
     def _make_record(message: str = "hello") -> dict[str, Any]:
         """构造最小 loguru record dict（测试辅助）。"""
@@ -472,6 +480,7 @@ class TestJsonSerializer:
 
 
 class TestSetupLogging:
+    """装配后的落盘实证：文本与 JSON 双文件可写可解析、消息与上下文轴均脱敏、自定义模板与模块降级生效。"""
     async def test_three_sinks_write_files(
         self, logging_config: LoggingConfig, tmp_path: Path
     ) -> None:
@@ -563,6 +572,7 @@ class TestSetupLogging:
 
 
 class TestLoggingConfig:
+    """配置模型校验面：级别规范化与非法拒绝、路径非空拒收、默认轮转保留期与模板常量钉值。"""
     async def test_defaults(self) -> None:
         """默认值：INFO / 每日轮转 / 30 天保留 / diagnose 关闭。"""
         config = LoggingConfig()

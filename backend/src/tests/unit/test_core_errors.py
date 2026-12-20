@@ -37,6 +37,7 @@ from packages.harness.core.errors import (
 
 
 class TestBusinessExceptionConstruction:
+    """异常构造契约：code 枚举与字符串两形态等价、details 与 headers 透传保留、message 走显式覆盖或回调派生。"""
     async def test_default_code_is_internal_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """缺省构造：code=INTERNAL_ERROR；resolver 未注册时 message 回退 code 字符串。
 
@@ -117,6 +118,7 @@ class TestBusinessExceptionConstruction:
 
 
 class TestBusinessExceptionHttpStatus:
+    """状态码解析边界：枚举成员与已知字面量各得其值，未知码一律回退 400。"""
     async def test_http_status_from_enum(self) -> None:
         """枚举成员 → 携带的 http_status。"""
         exc = BusinessException(ErrorCode.UNAUTHORIZED)
@@ -134,6 +136,7 @@ class TestBusinessExceptionHttpStatus:
 
 
 class TestGetHttpStatusForCode:
+    """全枚举成员逐个钉状态码的查表口径——字符串按值等价命中，未登记返回 400。"""
     @pytest.mark.parametrize(
         "code,expected",
         [
@@ -171,6 +174,7 @@ class TestGetHttpStatusForCode:
 
 
 class TestErrorCodeEnum:
+    """字符串枚举语义钉：成员可作相等比较、str 输出裸值、实例即字符串类型。"""
     async def test_strenum_string_equality(self) -> None:
         """``ErrorCode.X == "X"`` 为 True（StrEnum 兼容契约）。"""
         assert ErrorCode.INTERNAL_ERROR == "INTERNAL_ERROR"
@@ -191,6 +195,7 @@ class TestErrorCodeEnum:
 
 
 class TestRegisterMessageResolver:
+    """全局文案回调注册：异常经回调派生提示语，模块级槽位被真实写入生效。"""
     async def test_register_then_derive(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """注册 resolver 后构造异常走回调派生。"""
         calls: list[tuple[str, dict[str, Any] | None]] = []
@@ -219,6 +224,7 @@ class TestRegisterMessageResolver:
 
 
 class TestValidationErrorItems:
+    """校验错误折叠口径：只保留 loc/msg/type 三键，字段违规与整条目规则两种排布逐一验证。"""
     async def test_validation_error_items_keeps_loc_msg_and_type_only(self) -> None:
         """三种排布各验证一次：字段违规 / 整条目规则 / 双违规——每条仅 loc / msg / type 三键。"""
         base: dict[str, object] = {
@@ -277,6 +283,7 @@ class TestValidationErrorItems:
 
 
 class TestDiagnosticLimitsSharedConstants:
+    """诊断截断共享常量的数值钉死：正文/详情/原因/大模型四项缺省上限。"""
     async def test_error_body_snippet_limit_is_300(self) -> None:
         """共享常量数值钉：ERROR_BODY_SNIPPET_LIMIT 缺省 300。"""
         assert ERROR_BODY_SNIPPET_LIMIT == 300

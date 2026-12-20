@@ -122,6 +122,7 @@ def _executed_fresh(module_name: str) -> ModuleType:
 
 
 class TestRouting:
+    """事件路由形状：私聊群聊各自文法、发送者与编号承载、时间缺失回落处理时刻。"""
     async def test_private_message_routed_with_grammar(self) -> None:
         """私聊消息：chat_id=private:<uid> + sender + message_id + ts 归一。"""
         router = FakeRouter()
@@ -162,6 +163,7 @@ class TestRouting:
 
 
 class TestFlattening:
+    """消息文本展平：段数组拼接与占位符表、未知段兜底、CQ 码字符串等价解析、双形态整链路由一致。"""
     async def test_segment_array_text_joined(self) -> None:
         """段数组：多 text 段无缝拼接（还原原文）。"""
         assert (
@@ -236,6 +238,7 @@ class TestFlattening:
 
 
 class TestDedup:
+    """去重窗口语义：同号重投只路由一次、有界先入先出淘汰后旧号可再生、零容量拒绝构造。"""
     async def test_same_message_id_routed_once(self) -> None:
         """同 message_id 重投：去重跳过（只路由一次）。"""
         router = FakeRouter()
@@ -279,6 +282,7 @@ class TestDedup:
 
 
 class TestWebhookDirectSingletons:
+    """进程级直调单例：三个通道的去重窗口在导入期构造与复位重建都吃环境容量。"""
     async def test_the_webhook_direct_dedup_windows_honour_the_env(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -361,6 +365,7 @@ class TestWebhookDirectSingletons:
 
 
 class TestIgnoreAndIsolation:
+    """忽略与隔离铁律：非消息大类确认不路由、畸形与缺字段载荷恒不抛、匿名发言归零、路由异常兜底吸收。"""
     async def test_notice_event_acknowledged_and_ignored(self) -> None:
         """notice 事件：确认并忽略（不进路由——HTTP 200 防重投语义）。"""
         router = FakeRouter()
@@ -432,6 +437,7 @@ class TestIgnoreAndIsolation:
 
 
 class TestAttachmentExtractionV2:
+    """协议 v2 附件提取：媒体段按引用源归档（直链/剥前缀/本地路径）、无引用跳过、码字符串维持降级边界。"""
     async def test_image_segment_with_url_routed_as_attachment(self) -> None:
         """image 段（data.url）：url 源附件 + 占位符文本并存整链路由。"""
         router = FakeRouter()
@@ -572,6 +578,7 @@ class TestAttachmentExtractionV2:
 
 
 class TestNonTextNormalization:
+    """无用户文本的归一：纯媒体与纯表情空文本投递不冒充话语、混合保留占位符、纯空段丢弃。"""
     async def test_cq_string_pure_image_routed_with_empty_text(self) -> None:
         """CQ 字符串纯图片（无用户文本）：text="" 投递（占位符不冒充用户话语）。"""
         router = FakeRouter()

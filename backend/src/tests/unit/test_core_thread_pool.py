@@ -52,6 +52,7 @@ def _sync_read_context_var() -> str | None:
 
 
 class TestSharedThreadPoolLifecycle:
+    """共享池单例生命周期：创建即登记、重复初始化幂等、线程数下限夹逼、关闭清空且可重建。"""
     async def test_init_creates_pool(self) -> None:
         """init 创建共享池单例。"""
         pool = init_shared_thread_pool(max_workers=4)
@@ -89,6 +90,7 @@ class TestSharedThreadPoolLifecycle:
 
 
 class TestRunBlockingOpsExecution:
+    """阻塞执行双路径：共享池与默认执行器回退均完成同步调用并透传参数、原样返回复杂类型。"""
     async def test_executes_sync_function(self) -> None:
         """共享池路径：执行同步函数并返回结果。"""
         init_shared_thread_pool(max_workers=2)
@@ -118,6 +120,7 @@ class TestRunBlockingOpsExecution:
 
 
 class TestRunBlockingOpsContextVars:
+    """上下文变量的跨线程传播：两条执行路径都能带到工作线程，且各次调用互不串值。"""
     async def test_contextvar_propagated_via_shared_pool(self) -> None:
         """共享池路径：contextvars 传播到工作线程。"""
         init_shared_thread_pool(max_workers=2)
@@ -154,6 +157,7 @@ class TestRunBlockingOpsContextVars:
 
 
 class TestRunBlockingOpsExceptions:
+    """异常透传语义：工作线程抛出的错误两条路径都原样上抛，类型与消息不丢。"""
     async def test_propagates_exceptions_via_shared_pool(self) -> None:
         """共享池路径异常原样上抛。"""
         init_shared_thread_pool(max_workers=2)
@@ -176,6 +180,7 @@ class TestRunBlockingOpsExceptions:
 
 
 class TestRunBlockingOpsConcurrency:
+    """并发与不阻塞：多调用交织结果有序、事件循环在阻塞执行期间仍可推进。"""
     async def test_concurrent_calls_interleave_safely(self) -> None:
         """并发调用互不干扰（各自上下文 / 各自结果）。"""
         init_shared_thread_pool(max_workers=4)

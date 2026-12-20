@@ -16,6 +16,7 @@ from packages.harness.core.time_utils import format_duration_ms, from_ms, now_ms
 
 
 class TestNowMs:
+    """当前时刻毫秒口径：量级为 epoch 毫秒、连续取值单调不倒退。"""
     async def test_returns_epoch_milliseconds(self) -> None:
         """now_ms 量级 = epoch 毫秒（> 10^12，秒级是 10^9）。"""
         value = now_ms()
@@ -29,6 +30,7 @@ class TestNowMs:
 
 
 class TestToMs:
+    """时间转毫秒的时区契约：naive 一律按 UTC 解释（跨时区稳定），None 安全归零且毫秒精度保留。"""
     async def test_utc_datetime(self) -> None:
         """aware UTC datetime → epoch 毫秒。"""
         dt = datetime(2024, 1, 1, 0, 0, 0, tzinfo=UTC)
@@ -68,6 +70,7 @@ class TestToMs:
 
 
 class TestFromMs:
+    """毫秒还原方向：与转换互为无损往返、结果恒带 UTC 时区、空值空手而归、一天恰为定长毫秒差。"""
     async def test_roundtrip_with_to_ms(self) -> None:
         """from_ms(to_ms(dt)) 语义往返（UTC 无损）。"""
         dt = datetime(2026, 6, 15, 12, 30, 45, tzinfo=UTC)
@@ -98,6 +101,7 @@ class TestFromMs:
 
 
 class TestFormatDurationMs:
+    """时长三档格式化钉规格：字面示例与档位临界逐串锁定、零秒段省略、负数夹逼与单位文案可参数化。"""
     async def test_spec_examples_exact_strings(self) -> None:
         """RATIFIED 规格字面示例：三档输出逐串锁定。"""
         assert format_duration_ms(150_228) == "2分30秒"

@@ -68,6 +68,7 @@ async def _create_persona(
 
 
 class TestServiceRoundTrip:
+    """服务面绑定语义：创建携带与缺省、更新替换与显式清除、不提供保留、复制继承、模型边界拒绝。"""
     async def test_create_with_profile_roundtrip(self, db_session: AsyncSession) -> None:
         """创建携带绑定 → 读取归一为 VoiceProfileModel（全字段）。"""
         service = PersonaService()

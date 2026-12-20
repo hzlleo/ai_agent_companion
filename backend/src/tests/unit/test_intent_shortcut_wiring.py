@@ -247,6 +247,7 @@ async def _count_rows(db_session: AsyncSession, row_type: type[object]) -> int:
 
 
 class TestReplyFrontHook:
+    """回复前钩的快径分叉：命中落罐头且回合成形、网关零调用、未命中与未注入照常、流式路径不受影响。"""
     async def test_hit_returns_canned_and_skips_gateway(self) -> None:
         """命中：罐头回复落回合 + 网关零调用 + 拟真延迟恰好一次。"""
         gateway = FakeGateway()
@@ -421,6 +422,7 @@ async def persist_env(
 
 
 class TestPersistenceInvariant:
+    """落库不变式：快径回合与常规对话同待遇——用户与罐头助手各一行，记忆与梦境可见。"""
     async def test_shortcut_turns_persisted(self, persist_env: tuple) -> None:
         """快径回合落库：用户 + 罐头助手各一行（记忆 / 梦境可见）。"""
         gateway, service, session_service, persona, db_session = persist_env
@@ -441,6 +443,7 @@ class TestPersistenceInvariant:
 
 
 class TestRouterLevelWiring:
+    """路由级全链路：入站命中罐头直达适配器并落库，未命中自由文本交由网关作答。"""
     async def test_inbound_shortcut_delivers_canned_without_gateway(
         self, persist_env: tuple
     ) -> None:

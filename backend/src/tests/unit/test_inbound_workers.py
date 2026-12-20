@@ -121,6 +121,7 @@ def _stop_warnings(records: list[Any]) -> list[Any]:
 
 
 class TestNextInboundOrStop:
+    """停机感知取数的四步语义：有消息即取、空队列停机即退、停机先于取数不动队列、取走后被取消则入账。"""
     async def test_next_returns_the_message_when_the_queue_has_one(self) -> None:
         """队列有一条消息且未停机：取到该消息且队列清空。"""
         queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(maxsize=8)
@@ -176,6 +177,7 @@ class TestNextInboundOrStop:
 
 
 class TestStopInboundWorkers:
+    """停放收尾的账面纪律：在途有界做完、超限取消、队列与被取走的未交付一律清点计数并告警，收尾读数只记一次。"""
     async def test_stop_lets_an_inflight_worker_finish_and_ends_idle_workers(self) -> None:
         """有界等待：在途 worker 做完、空闲 worker 见停机即退（无人被取消、零丢弃零告警）。"""
         gate = asyncio.Event()

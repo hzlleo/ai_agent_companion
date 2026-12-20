@@ -22,6 +22,7 @@ from packages.harness.core.i18n_messages import MESSAGES
 
 
 class TestGetMessage:
+    """消息查找面：语境变量与显式 locale 的优先序、未知键回退键本身、占位符插值及插值失配静默。"""
     async def test_default_locale_from_contextvar(self) -> None:
         """locale_var 未设置 → 默认 zh-CN。"""
         assert get_message("NOT_FOUND") == "资源不存在"
@@ -75,6 +76,7 @@ class TestGetMessage:
 
 
 class TestResolveLocale:
+    """locale 决议三序：显式值透传在先、语境变量次之、未知值落回默认中文。"""
     async def test_explicit_none_reads_contextvar(self) -> None:
         """locale=None → 读 locale_var。"""
         token = locale_var.set("en")
@@ -98,6 +100,7 @@ class TestResolveLocale:
 
 
 class TestErrorCodeMessageAlignment:
+    """错误码与消息表的对齐回归锁：双向恰等防漂移，并经回调派生本地化文案实证依赖链。"""
     async def test_every_error_code_has_message(self) -> None:
         """正向锁：每个 ErrorCode 成员在 MESSAGES 有条目。"""
         missing = [str(member) for member in ErrorCode if str(member) not in MESSAGES]

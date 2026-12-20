@@ -74,6 +74,7 @@ def _client(
 
 
 class TestConstruction:
+    """构造期容错：令牌缺失不致命、地址尾斜杠归一、Bearer 携带就绪。"""
     async def test_token_present_when_env_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """token 环境变量已配置：has_token=True（Bearer 头携带面）。"""
         monkeypatch.setenv(_TEST_ACCESS_TOKEN_ENV, "  test-only-qq-access-token  ")
@@ -100,6 +101,7 @@ class TestConstruction:
 
 
 class TestActionEnvelope:
+    """动作请求形状：单一对象包裹的参数面、按令牌有无挂载鉴权头、超时值传导到请求。"""
     async def test_send_private_msg_envelope(self) -> None:
         """私聊发送形状：单一对象包裹（action / params.message 纯文本）。"""
         bodies: list[dict[str, Any]] = []
@@ -188,6 +190,7 @@ class TestActionEnvelope:
 
 
 class TestSuccessJudgement:
+    """成功判定口径：受理异步形态也算成、值域恰为两种状态。"""
     async def test_status_async_is_success(self) -> None:
         """status=async + retcode=0：成功（已受理异步执行形态）。"""
         client = _client(
@@ -207,6 +210,7 @@ class TestSuccessJudgement:
 
 
 class TestErrorMapping:
+    """错误映射表：联合判定不放过伪装成功、鉴权拒绝单列令牌错、传输与载荷畸形统一平台错、超长截断共享上限。"""
     async def test_retcode_nonzero_maps_api_error(self) -> None:
         """retcode != 0：CHANNEL_API_ERROR（details 携带动作与 retcode）。"""
         client = _client(
@@ -336,6 +340,7 @@ class TestErrorMapping:
 
 
 class TestSendValidation:
+    """发送入参卫兵：空与纯空白文本在入口即拒，不触网。"""
     async def test_empty_text_rejected(self) -> None:
         """空 / 纯空白文本：VALIDATION_ERROR（调用方 bug 面）。"""
         client = _client(lambda request: _ok({}))
@@ -348,6 +353,7 @@ class TestSendValidation:
 
 
 class TestSegmentSendsV2:
+    """段数组发送形状：私聊与群聊同一包裹契约、空段列表入口先拒。"""
     async def test_send_private_msg_segments_envelope(self) -> None:
         """v2 私聊段数组发送：单一对象包裹 + params.message 段数组形态。"""
         bodies: list[dict[str, Any]] = []

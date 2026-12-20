@@ -21,6 +21,7 @@ from packages.harness.config.settings import build_isolated_settings
 
 
 class TestDutySettings:
+    """值班分节配置：关闭缺省与正典时刻、逐键环境映射、时刻形态校验与步数边界、任务书空串归一。"""
     async def test_defaults_disabled(self) -> None:
         """默认值：关闭 + 22:00 + 步数 8 + 投递开启 + 无覆写。"""
         cfg = DutySettings()
@@ -70,6 +71,7 @@ class TestDutySettings:
 
 
 class TestDreamScheduleSettings:
+    """梦境整理分节：缺省关闭与凌晨时刻、前缀环境映射、非法时刻同规则拒绝。"""
     async def test_defaults_disabled(self) -> None:
         """默认值：关闭 + 03:00。"""
         cfg = DreamScheduleSettings()
@@ -91,6 +93,7 @@ class TestDreamScheduleSettings:
 
 
 class TestSchedulerSettings:
+    """调度器分节：心跳步长缺省与环境映射、停机排水封顶的读数与负值拒绝。"""
     async def test_defaults(self) -> None:
         """默认值：tick 1.0 秒。"""
         assert SchedulerSettings().tick_seconds == 1.0
@@ -120,6 +123,7 @@ class TestSchedulerSettings:
 
 
 class TestAggregation:
+    """聚合器嵌入与隔离装配：三分节嵌入总配置、显式分节原样透传、嵌套双下划线环境覆写生效。"""
     async def test_settings_embeds_sections(self) -> None:
         """Settings 聚合器：三分节嵌入（默认关闭形态）。"""
         cfg = Settings()

@@ -118,6 +118,7 @@ def _runner(
 
 
 class TestQueueBackpressure:
+    """入站队列背压：溢出丢弃计数并告警且不占去重、重复与不可路由事件的登记边界、缺省容量对齐同族通道。"""
     async def test_default_queue_capacity_matches_wecom_style(self) -> None:
         default = ChannelCommonSettings(env_file=None)
         runner = _runner(
@@ -182,6 +183,7 @@ class TestQueueBackpressure:
 
 
 class TestLifecycle:
+    """运行与停机生命周期：worker 正常消费且异常隔离不停机、停机时在途有界收尾、超限取消、余量清空拒新。"""
     async def test_worker_consumes_and_stop_leaves_no_residue(self) -> None:
         """worker 正常消费；停机后队列清空且 submit 拒绝新事件。"""
         router = RecordingRouter()
@@ -269,6 +271,7 @@ class TestLifecycle:
 
 
 class TestPeriodicObservation:
+    """周期观测节流：间隔到点且有积压才落观测行，空闲与未到点一律静默。"""
     async def test_stats_logged_after_interval_with_backlog(self) -> None:
         """推进到间隔点且有积压时输出 INFO（999 毫秒静默、1000 毫秒落一条）。"""
         clock = _Clock()
@@ -322,6 +325,7 @@ class TestPeriodicObservation:
 
 
 class TestConfiguredCommonCaps:
+    """通用容量配置落位：去重窗、队列深、worker 数与观测间隔逐项承载构造值。"""
     async def test_the_qq_runner_carries_the_configured_common_caps(self) -> None:
         """构造参数逐项落位：去重窗 / 队列 / worker / 观测间隔各自承载配置值。"""
         runner = _runner(
