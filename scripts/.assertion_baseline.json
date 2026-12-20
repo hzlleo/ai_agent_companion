@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 13149,
-    "raises": 1029,
+    "asserts": 13219,
+    "raises": 1038,
     "files": 262
   },
   "files": {
@@ -1218,9 +1218,9 @@
       "digest": "8646be7469a1a0aadceb347960ff2cfcf7e876f2b157b87e52a46b98624556ae"
     },
     "backend/src/tests/unit/test_voiceprint_audio.py": {
-      "asserts": 15,
-      "raises": 3,
-      "digest": "2dedf1b8918fcbe9507dd4cf54318e12fd19f629cee501f280b6c67839c46e05"
+      "asserts": 73,
+      "raises": 12,
+      "digest": "2d932dfd0044d34c8329f9a40be65947ba6011e6a95e657cce5d81b174d3094d"
     },
     "backend/src/tests/unit/test_voiceprint_embedding.py": {
       "asserts": 25,
@@ -1228,9 +1228,9 @@
       "digest": "bd5aaadee1ed471ad541ede862fbdb72c66f2641be039e579c5e630aefe5b232"
     },
     "backend/src/tests/unit/test_voiceprint_service.py": {
-      "asserts": 78,
+      "asserts": 90,
       "raises": 11,
-      "digest": "f1ffe4b5671ba3699f1a9cd3ae7b68a1c86c1a7cafee9794a4fbebdb0e2b2d9e"
+      "digest": "35abc195f0c772ee876ae2891b0e25a9bfb8db876b7cacfd6947778fc322d3c9"
     },
     "backend/src/tests/unit/test_wechat_gui_adapter.py": {
       "asserts": 22,

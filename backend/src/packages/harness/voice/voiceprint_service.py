@@ -23,9 +23,9 @@
     - **保存期**：注册 / 校验 / 读取前先清理超过 ``retention_days`` 的样本
       （行 + 文件）；同意记录不受保存期清理（合规凭证）；
     - **时长 / 采样率实测**：WAV（RIFF/fmt/data）从头部实测，裸 PCM 按
-      声明采样率与字节长度换算，不可解析容器（MP3 / OGG / WebM / MP4）
-      回落声明值——门槛判定与落库元数据一律采用实测值，上传方声明在
-      可解析形态下不构成依据；
+      声明采样率与字节长度换算，容器（MP3 / OGG / WebM / MP4）按容器头
+      实测；容器结构非法或与声明 MIME 不符按 payload_invalid 拒收——门槛
+      判定与落库元数据一律采用实测值，上传方声明不作门槛依据；
     - **人格 × 发送者隔离**：样本 / 同意行均走 PersonaMixin 自动作用域；
       不同人格的同名发送者互不可见。
 
@@ -704,9 +704,9 @@ class VoiceprintService:
         """校验单条样本（载荷 / 类型 / 字节 / 实测时长 / 实测采样率）。
 
         元数据门槛以实测值为准：WAV 从头部解析，裸 PCM 按声明采样率与
-        字节长度换算；上传方声明的时长 / 采样率只在不可解析容器上回落
-        使用。声明与实测不一致时采用实测值（不是拒绝依据——实测低于
-        门槛时按门槛拒收，声明高于门槛不能放行短音频）。
+        字节长度换算，容器按容器头实测。上传方声明不参与门槛判定（仅裸
+        PCM 以声明采样率为换算依据）。声明与实测不一致时采用实测值（不是
+        拒绝依据——实测低于门槛时按门槛拒收，声明高于门槛不能放行短音频）。
 
         Args:
             sample: 待校验样本。
@@ -753,7 +753,6 @@ class VoiceprintService:
             probe = probe_audio(
                 audio,
                 content_type=content_type,
-                declared_duration_ms=sample.duration_ms,
                 declared_sample_rate_hz=sample.sample_rate_hz,
             )
         except ValueError as exc:

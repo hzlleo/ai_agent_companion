@@ -242,10 +242,10 @@ class VoiceprintSampleUploadModel(BaseModel):
             配置而非导入期冻结的代码默认；DTO 不做解码，解码与生效字节帽
             的精确字节校验仍在服务层）。
         content_type: 音频 MIME 类型（缺省 ``audio/wav``）。
-        duration_ms: 音频时长毫秒（上传方声明；服务以实测为准——WAV 头
-            或裸 PCM 字节长度，不一致时采用实测值）。
-        sample_rate_hz: 采样率赫兹（上传方声明；WAV 以头内值为准，裸
-            PCM 以声明值为换算依据）。
+        duration_ms: 音频时长毫秒（上传方声明；服务以实测为准——WAV 头 /
+            裸 PCM 字节长度 / 容器头，不一致时采用实测值）。
+        sample_rate_hz: 采样率赫兹（上传方声明；WAV 与容器以头内值为准，
+            裸 PCM 以声明值为换算依据）。
     """
 
     audio_base64: str = Field(
@@ -359,25 +359,35 @@ class VoiceprintAudioProbeSource(StrEnum):
 
     WAV_HEADER = "wav_header"
     RAW_PCM = "raw_pcm"
-    DECLARED = "declared"
+    CONTAINER_HEADER = "container_header"
+    CONTAINER_ESTIMATE = "container_estimate"
+
+
+#: 落库列（``Integer``，32 位有符号）能存的最大值；超出即拒（校验错误是
+#: ``ValueError`` 的子类——容器路径由嗅探接住，WAV 头 / 裸 PCM 路径由服务层
+#: 的 ``except ValueError`` 接住，容器 MIME 下按 payload_invalid 拒收）。
+PROBE_COLUMN_MAX: int = 2_147_483_647
 
 
 class VoiceprintAudioProbeModel(BaseModel):
     """音频实测元数据（时长 / 采样率 / 声道——注册与校验的门槛依据）。
 
     来源语义：``wav_header`` 从 RIFF/fmt/data 头实测；``raw_pcm`` 按声明
-    采样率与字节长度换算（单声道 16 位假设）；``declared`` 仅用于无法
-    在零依赖下解析的容器（MP3 / OGG / WebM / MP4——沿用上传方声明）。
+    采样率与字节长度换算（单声道 16 位假设）；``container_header`` 从容器
+    结构实测（MP3 数帧 / OGG granule / WebM Duration / MP4 mdhd）；
+    ``container_estimate`` 时长为可证下界（MP3 数帧到扫描上界 / WebM 缺
+    Duration 从末 Cluster 时间码 / OGG 页数到上界或 BOS 流末页 granule
+    为负），采样率仍精确。
 
     Attributes:
-        duration_ms: 实测时长毫秒。
-        sample_rate_hz: 实测采样率赫兹。
-        channels: 实测声道数（raw_pcm / declared 固定 1）。
+        duration_ms: 实测时长毫秒；上限为落库列的容量。
+        sample_rate_hz: 实测采样率赫兹；上限为落库列的容量。
+        channels: 实测声道数（raw_pcm 固定 1；容器取头内声道）。
         source: 元数据来源（见值域说明）。
     """
 
-    duration_ms: int = Field(ge=0, description="实测时长（毫秒）")
-    sample_rate_hz: int = Field(ge=0, description="实测采样率（赫兹）")
+    duration_ms: int = Field(ge=0, le=PROBE_COLUMN_MAX, description="实测时长（毫秒）")
+    sample_rate_hz: int = Field(ge=0, le=PROBE_COLUMN_MAX, description="实测采样率（赫兹）")
     channels: int = Field(ge=1, description="实测声道数")
     source: VoiceprintAudioProbeSource = Field(description="元数据来源")
 
