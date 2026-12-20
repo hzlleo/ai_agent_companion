@@ -364,7 +364,8 @@ class VoiceprintAudioProbeSource(StrEnum):
 
 
 #: 落库列（``Integer``，32 位有符号）能存的最大值；超出即拒（校验错误是
-#: ``ValueError`` 的子类，嗅探接住后按 payload_invalid 拒收）。
+#: ``ValueError`` 的子类——容器路径由嗅探接住，WAV 头 / 裸 PCM 路径由服务层
+#: 的 ``except ValueError`` 接住，均按 payload_invalid 拒收）。
 PROBE_COLUMN_MAX: int = 2_147_483_647
 
 

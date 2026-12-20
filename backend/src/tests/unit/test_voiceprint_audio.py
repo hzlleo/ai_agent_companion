@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import struct
+
 import pytest
 
 from packages.harness.voice.voiceprint_audio import probe_audio
@@ -63,6 +65,25 @@ async def test_probe_raw_pcm_uses_declared_rate_and_byte_length() -> None:
     assert probe.duration_ms == 1_000
     assert probe.sample_rate_hz == 16_000
     assert probe.channels == 1
+
+
+async def test_probe_wav_rate_past_the_column_bound_rejected() -> None:
+    """WAV 头内采样率超出落库列容量（32 位有符号）→ ValueError，不落库。"""
+    fmt_block = struct.pack("<HHIIHH", 1, 1, 3_000_000_000, 8_000, 2, 16)
+    audio = b"RIFF" + struct.pack("<I", 36) + b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt_block
+    audio += b"data" + struct.pack("<I", 0)
+    with pytest.raises(ValueError):
+        probe_audio(audio, content_type="audio/wav")
+
+
+async def test_probe_raw_pcm_rate_past_the_column_bound_rejected() -> None:
+    """裸 PCM 声明采样率超出落库列容量（32 位有符号）→ ValueError，不落库。"""
+    with pytest.raises(ValueError):
+        probe_audio(
+            b"\x00" * 32_000,
+            content_type="audio/wav",
+            declared_sample_rate_hz=3_000_000_000,
+        )
 
 
 async def test_probe_truncated_wav_header_rejected() -> None:

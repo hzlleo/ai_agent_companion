@@ -973,7 +973,10 @@ def probe_audio(
             MIME 家族不符；容器结构非法 / 截断（MP3 帧链不成立、OGG 编解码
             器不支持或页链断裂、WebM 缺 Info / 音轨、MP4 缺 moov / mdhd /
             mp4a 或分片流）；嗅探到的容器与声明 MIME 家族不符；容器 MIME
-            下无任何容器魔数（服务层映射为 PAYLOAD_INVALID 拒收）。
+            下无任何容器魔数；实测时长 / 采样率超出落库列容量
+            （``VoiceprintAudioProbeModel`` 的校验错误，是 ``ValueError`` 的
+            子类：容器路径由嗅探转述为本模块的消息，WAV 头 / 裸 PCM 路径
+            原样抛出）（服务层映射为 PAYLOAD_INVALID 拒收）。
     """
     normalized_type = content_type.strip().lower()
     if audio[:4] == _RIFF_MAGIC:
