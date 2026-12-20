@@ -2025,7 +2025,8 @@ settings = build_isolated_settings(
 | `tests/unit/test_channels_models.py` | 值域（含 wechat_gui）/ 校验 / 默认值 / 身份键；v2：附件恰一源矩阵 / kind 值域 / 容量指引常量 / 入站出站投递 v2 字段缺省与可设 / 逐附件结果形态 |
 | `tests/unit/test_channels_settings.py` | telegram env 面对齐 / 默认值 / 边界校验 / 隔离构造 / 嵌套覆写 |
 | `tests/unit/test_qq_settings.py` | QQ env 面对齐 / 默认值 / 边界校验 / 隔离构造 / `CHANNELS__QQ__*` 嵌套覆写 |
-| `tests/unit/test_tg_client.py` | MockTransport：请求形状（timeout / offset / 超时裕量）/ 4096 分段 / 错误映射表 / token fail fast；v2：silent → disable_notification / 媒体 JSON 引用与 multipart 上传形状 / 空媒体面校验 / 媒体错误映射；出站 429 retry_after 解析 / 延迟夹取 / 单次重试 / 重试失败上抛 / 缺参数不重试（伪休眠零等待） |
+| `tests/unit/test_tg_client.py` | MockTransport：请求形状（timeout / offset / 超时裕量）/ 4096 分段 / 错误映射表 / token fail fast；v2：silent → disable_notification / 媒体 JSON 引用与 multipart 上传形状 / 空媒体面校验 / 媒体错误映射；出站 429 单请求上抛（夹取值入 details.retry_after）/ 按注入的界夹取 / 缺参数同样上抛 / 媒体单次尝试 |
+| `tests/unit/test_tg_resend.py` | Telegram 延迟重发适配器：假调度器记录 `schedule_once`、注入时钟与休眠；次数 / 时间预算算术与边界 / 夹取延迟到达调度器 / 路由器路径不阻塞（第二个聊天照常被路由）/ 等待面内联等与耗尽上抛 / 不可重试形态不排程 / 调度器缺失与抛错的降级 / 停机后直接上抛 / 附件失败收容与文本重发带附件恰一次 / 剩余段重发 / 值班报告与提醒投递的终局 |
 | `tests/unit/test_qq_client.py` | MockTransport：动作包裹形状 / Bearer 头有无 / 超时注入 / status=async 成功 / 错误映射表 / 空文本拒绝；v2：段数组动作包裹形状 / 空段列表拒绝 |
 | `tests/unit/test_tg_runner.py` | fake client + fake router + 注入休眠：offset 往返 / 去重 / 退避 / 优雅停机 / 启动校验 / 发送面；v2：媒体消息 caption 兜底 + 伪方案附件提取 / 纯媒体归一空文本 / silent 透传 / 附件 kind 分流（base64 上传 / url JSON / file_id 重发 / sticker caption 丢弃）/ 部分失败聚合 / 文本失败上抛（v1 语义） |
 | `tests/unit/test_qq_adapter.py` | fake 客户端：chat_id grammar 双形态 / 投递映射（ok / 无 message_id）/ grammar 校验 / 失败上抛；v2：段数组发射（文本先 + 媒体后）/ base64 包装 / sticker→image 映射 / file 类逐附件失败承载 / silent no-op / 段发送失败上抛 |

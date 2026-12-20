@@ -306,6 +306,7 @@ class _ResendRoutingRouter:
         """初始化（adapter 由测试回填——构造顺序循环）。"""
         self.adapter: TelegramResendAdapter | None = None
         self.handled: list[str] = []
+        self.both_handled = asyncio.Event()
 
     async def handle_inbound(self, message: InboundMessageModel) -> ChannelDeliveryResultModel:
         """首聊天走出站发送（首次 429 即返回），次聊天仅记录。"""
@@ -314,6 +315,8 @@ class _ResendRoutingRouter:
                 OutboundMessageModel(chat_id=message.chat_id, text="回复甲")
             )
         self.handled.append(message.chat_id)
+        if {"10086", "20086"} <= set(self.handled):
+            self.both_handled.set()
         return ChannelDeliveryResultModel(
             channel=message.channel, chat_id=message.chat_id, message_ids=[]
         )
@@ -466,24 +469,13 @@ class TestNonBlockingRouterPath:
         try:
             await asyncio.wait_for(client.polled.wait(), timeout=5.0)
             await runner._process_updates([_update(1, chat_id=10086), _update(2, chat_id=20086)])
-            await asyncio.wait_for(
-                _wait_until(lambda: set(router.handled) == {"10086", "20086"}), timeout=5.0
-            )
+            await asyncio.wait_for(router.both_handled.wait(), timeout=5.0)
             assert set(router.handled) == {"10086", "20086"}
             assert len(scheduler.jobs) == 1
             assert len(client.send_calls) == 1
         finally:
             runner.request_stop()
             await asyncio.wait_for(task, timeout=5.0)
-
-
-async def _wait_until(predicate: Any) -> None:
-    """等待谓词成立（有界轮询——事件循环让步零真实等待窗口）。"""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 5.0
-    while not predicate():
-        assert loop.time() < deadline
-        await asyncio.sleep(0.01)
 
 
 class TestWaitingFace:
@@ -587,6 +579,7 @@ class TestStopRequested:
         assert pending.deferred is True
         assert len(scheduler.jobs) == 1
         adapter.request_stop()
+        assert adapter._dropped_pending == 1
         calls_after_stop_request = len(runner.calls)
         with pytest.raises(BusinessException) as exc_info:
             await adapter.send_message(
@@ -598,6 +591,7 @@ class TestStopRequested:
         assert len(scheduler.jobs) == 1
         await _fire(scheduler, 0)
         assert len(runner.calls) == calls_after_stop_request + 1
+        assert adapter._dropped_pending == 1
 
 
 class TestAttachments:

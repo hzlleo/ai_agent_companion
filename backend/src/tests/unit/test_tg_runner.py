@@ -57,6 +57,7 @@ from packages.harness.channels.telegram.tg_runner import (
 from packages.harness.config.models import ChannelCommonSettings
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.time_utils import now_ms
+from tests.log_capture import capture_log_records
 
 
 def _update(
@@ -641,7 +642,7 @@ class TestInboundQueueAndWorkers:
         assert json.loads(state_file.read_text(encoding="utf-8")) == {"offset": 4}
 
     async def test_stop_drains_workers_and_counts_undelivered(self, tmp_path: Path) -> None:
-        """停机：在途处理函数被有界取消回收、worker 清空、队列清空。"""
+        """停机：在途处理函数被有界取消回收、worker 清空、队列清空、未开始的丢弃计数。"""
         router = _BlockingLockRouter()
         runner = _runner(
             FakeTgClient(batches=[[_update(1)]]),
@@ -650,14 +651,29 @@ class TestInboundQueueAndWorkers:
             worker_drain_timeout_seconds=0.05,
         )
         task = asyncio.create_task(runner.run())
-        await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
-        runner.request_stop()
-        await asyncio.wait_for(task, timeout=5.0)
-        assert task.exception() is None
-        assert runner._workers == []
-        assert runner.pending_inbound == 0
-        assert runner.stop_requested is True
-        assert router.blocked_handler_cancelled is True
+        try:
+            await asyncio.wait_for(router.first_entered.wait(), timeout=5.0)
+            await runner._process_updates([_update(2)])
+            assert runner.pending_inbound == 1
+            runner.request_stop()
+            with capture_log_records() as records:
+                await asyncio.wait_for(task, timeout=5.0)
+            assert task.exception() is None
+            assert runner._workers == []
+            assert runner.pending_inbound == 0
+            assert runner.stop_requested is True
+            assert router.blocked_handler_cancelled is True
+            stop_warnings = [
+                record
+                for record in records
+                if record["level"].name == "WARNING"
+                and record["function"] == "stop_inbound_workers"
+            ]
+            assert len(stop_warnings) == 1
+        finally:
+            if not task.done():
+                runner.request_stop()
+                await asyncio.wait_for(task, timeout=5.0)
 
 
 class TestBackoff:

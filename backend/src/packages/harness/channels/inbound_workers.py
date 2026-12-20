@@ -31,7 +31,7 @@
 退出。交付与处理器开始之间没有挂起，所以「已交付」等于「已开始」。
 
 ``WorkerStopOutcome`` 承载收尾读数（finished / cancelled / dropped），随一条 INFO
-写出。三个 runner 的有界等待上限共用 :data:`INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS`
+写出。四个 runner 的有界等待上限共用 :data:`INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS`
 （构造参数缺省值）；运行值来自配置键
 ``SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS``（两层定义互不导入，由同值测试
 锁定）。
@@ -54,7 +54,7 @@ __all__ = [
     "stop_inbound_workers",
 ]
 
-#: 停机时等待入站 worker 收尾的上限秒数——三个 runner 构造参数的缺省值；
+#: 停机时等待入站 worker 收尾的上限秒数——四个 runner 构造参数的缺省值；
 #: 须小于 app 层通道停机等待（5 秒），给取消与回收留出余量。
 INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS: Final[float] = 3.0
 

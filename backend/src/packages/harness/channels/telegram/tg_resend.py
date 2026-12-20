@@ -270,9 +270,8 @@ class TelegramResendAdapter:
         """
 
         async def _resend_job() -> None:
-            """延迟重发作业（停机即丢弃计数；预算耗尽放弃并记 ERROR）。"""
+            """延迟重发作业（停机后到期即丢弃——未决记录已在 request_stop() 清点入停机丢弃数，此处不再计数；预算耗尽放弃并记 ERROR）。"""
             if self._stop_requested:
-                self._dropped_pending += 1
                 self._pending.pop(f"tg-resend:{pending.seq}", None)
                 logger.info(
                     "Telegram 出站重发作业到停机后到期（丢弃）: chat_id={}, seq={}",

@@ -218,7 +218,7 @@ class ServerConfig(BaseSettings):
         admin_token_env: 管理面 owner-token 所在环境变量的名字（填变量名而非
             密钥本值；名字留空属配置不完整，拒绝启动；变量值为空 = 鉴权关闭
             ——见类 docstring 取舍）。
-        shutdown_channel_worker_drain_seconds: 企微 / QQ / WhatsApp 通道 runner
+        shutdown_channel_worker_drain_seconds: 企微 / QQ / WhatsApp / Telegram 通道 runner
             停机时等待在途入站消息收尾的上限秒数（须小于通道停机等待
             ``shutdown_channels_timeout_seconds``——装配期跨值校验，等待为 0 时
             不校验；0 = 不等待，直接取消）。
@@ -258,7 +258,7 @@ class ServerConfig(BaseSettings):
         default=3.0,
         ge=0.0,
         description=(
-            "企微 / QQ / WhatsApp 通道 runner 停机时等待在途入站消息收尾的上限秒数"
+            "企微 / QQ / WhatsApp / Telegram 通道 runner 停机时等待在途入站消息收尾的上限秒数"
             "（须小于通道停机等待 SERVER_SHUTDOWN_CHANNELS_TIMEOUT_SECONDS，默认 5 秒"
             "——等待为 0 时不校验；0 = 不等待）"
         ),
