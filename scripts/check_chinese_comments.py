@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""中文注释门禁（Chinese comment gate）——扫描非测试源码的 docstring 合规性。
+"""中文注释门禁（Chinese comment gate）——扫描全部 Python 源码的 docstring 合规性（测试文件走精简检查面）。
 
 扫描范围（当前仓库树：backend + 沙盒树（含 GUI 微信沙盒）+ 根级
 scripts/ + 前端源码——新树落地时在本脚本 ``_TREE_ROOTS`` 登记）：
 
-    - backend/src（排除 src/tests/）
+    - backend/src（含 src/tests/——测试文件走精简检查面）
     - backend/alembic（迁移环境与版本文件——Python 面，与 backend/src 同规则）
     - docker 沙盒树 src + server.py
     - 仓库根 scripts/（工程级脚本）
@@ -12,13 +12,15 @@ scripts/ + 前端源码——新树落地时在本脚本 ``_TREE_ROOTS`` 登记�
       vitest——TypeScript / JavaScript；只检查注释内的编号残留，前端没有
       Python 式 docstring 契约，因此不套用存在性与中文要求）
 
-测试文件豁免（约定不同）：路径含 ``tests/`` 的文件、``test_*.py`` /
-``*_test.py`` / ``conftest.py``。
+测试文件（约定不同）：路径含 ``tests/`` / ``testing/`` / ``test/`` 目录的文件，
+或名为 ``test_*.py`` / ``*_test.py`` / ``conftest.py`` 的 Python 文件，只查
+顶层公开类的 docstring（存在 + 中文）——模块 docstring、函数与方法、嵌套类
+与规则 4 不查；前端测试文件（``.test.ts(x)`` / ``.spec.ts(x)``）不在检查面内。
 
 规则（务实阈值，避免误报风暴）：
 
     1. **存在性**：每个公开模块 / 公开类 / 公开函数（模块级或类方法，
-       名称不以 ``_`` 开头）必须有 docstring。
+       名称不以 ``_`` 开头）必须有 docstring；测试文件只要求顶层公开类。
     2. **中文**：docstring 必须含至少一个 CJK 统一表意文字（U+3400-U+9FFF）。
     3. **Google 风格要素**（AST 启发式，报告但不计违规）：
         - 参数数 > 1（不含 self/cls）的函数 → 建议补 ``Args:`` 段；
@@ -87,7 +89,7 @@ _TREE_SUFFIXES: dict[str, tuple[str, ...]] = {
 #: 前端源码后缀（无 Python AST——只解析注释面）。
 _FRONTEND_SUFFIXES: frozenset[str] = frozenset(_TREE_SUFFIXES["frontend"])
 
-# 模块 docstring 同样要求中文；以下目录/文件模式视为测试，整树豁免。
+# 测试文件识别：路由到测试检查面（只查顶层公开类），不再整树豁免。
 _TEST_MARKERS = ("tests", "testing")
 _TEST_FILE_NAMES = ("conftest.py",)
 
@@ -283,11 +285,11 @@ def _iter_tree_files(tree: str) -> Iterator[Path]:
     for root in _TREE_ROOTS[tree]:
         p = _REPO_ROOT / root
         if p.is_file():
-            if p.suffix in suffixes and not _is_test_file(p):
+            if p.suffix in suffixes:
                 yield p
             continue
         for f in sorted(p.rglob("*")):
-            if f.is_file() and f.suffix in suffixes and not _is_test_file(f):
+            if f.is_file() and f.suffix in suffixes:
                 yield f
 
 
@@ -296,6 +298,7 @@ class _ScanStats:
     """扫描计数（违规 + 段落提示 + 启发式跳过）。"""
 
     files: int = 0
+    test_files: int = 0
     modules: int = 0
     classes: int = 0
     functions: int = 0
@@ -420,7 +423,9 @@ def _check_function(
         stats.add_hint(path, node.lineno, name, "函数体含 raise 但缺 Raises 段")
 
 
-def _check_class(node: ast.ClassDef, path: Path, stats: _ScanStats) -> None:
+def _check_class(
+    node: ast.ClassDef, path: Path, stats: _ScanStats, methods: bool = True
+) -> None:
     if node.name.startswith("_"):
         return
     stats.classes += 1
@@ -429,22 +434,44 @@ def _check_class(node: ast.ClassDef, path: Path, stats: _ScanStats) -> None:
         stats.add_violation(path, node.lineno, "class", node.name, "缺少 docstring")
     elif not _has_cjk(doc):
         stats.add_violation(path, node.lineno, "class", node.name, "docstring 不含中文")
-    for child in node.body:
-        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
-            _check_function(child, path, stats, "method")
+    if methods:
+        for child in node.body:
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                _check_function(child, path, stats, "method")
 
 
-def _check_module(path: Path, stats: _ScanStats) -> None:
-    if path.suffix in _FRONTEND_SUFFIXES:
-        _check_frontend_file(path, stats)
-        return
+def _parse_module(path: Path, stats: _ScanStats) -> tuple[ast.Module, str] | None:
+    """读取并解析一个 Python 源文件，返回 ``ast.Module`` 与原始源码文本（``files`` 计数与语法失败在此统一处理）。"""
     stats.files += 1
     try:
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
     except SyntaxError as exc:
         stats.add_violation(path, exc.lineno or 0, "module", path.name, f"语法解析失败: {exc.msg}")
+        return None
+    return tree, source
+
+
+def _check_test_module(path: Path, stats: _ScanStats) -> None:
+    """测试文件检查面：只查顶层公开类的 docstring（存在 + 中文）。"""
+    parsed = _parse_module(path, stats)
+    if parsed is None:
         return
+    tree, _ = parsed
+    stats.test_files += 1
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            _check_class(node, path, stats, methods=False)
+
+
+def _check_module(path: Path, stats: _ScanStats) -> None:
+    if path.suffix in _FRONTEND_SUFFIXES:
+        _check_frontend_file(path, stats)
+        return
+    parsed = _parse_module(path, stats)
+    if parsed is None:
+        return
+    tree, source = parsed
     stats.modules += 1
     doc = ast.get_docstring(tree)
     if doc is None:
@@ -484,14 +511,18 @@ def main(argv: list[str] | None = None) -> int:
     trees = args.tree or sorted(_TREE_ROOTS)
     for tree in trees:
         for path in _iter_tree_files(tree):
-            _check_module(path, stats)
+            if not _is_test_file(path):
+                _check_module(path, stats)
+            elif path.suffix == ".py":
+                _check_test_module(path, stats)
 
     for line in stats.violations:
         print(line)
     print(
         f"\n[check_chinese_comments] files={stats.files} "
         f"modules={stats.modules} classes={stats.classes} functions={stats.functions} "
-        f"violations={len(stats.violations)} hints={len(stats.hints)} skips={len(stats.skips)}"
+        f"violations={len(stats.violations)} hints={len(stats.hints)} skips={len(stats.skips)} "
+        f"test_files={stats.test_files}"
     )
     if stats.skips:
         print("[check_chinese_comments] skips（启发式未强制，不计违规）:")
