@@ -665,6 +665,9 @@ class TestCommonCapsWiring:
             telegram_runner = app.state.channels_runner
             assert isinstance(telegram_runner, TelegramChannelRunner)
             assert telegram_runner._seen_update_cap == 5
+            assert telegram_runner._inbound_queue.maxsize == 7
+            assert telegram_runner._worker_count == 3
+            assert telegram_runner._stats_interval_ms == 1_000
 
             qq_runner = app.state.channels_qq_runner
             assert isinstance(qq_runner, QqWebhookRunner)
