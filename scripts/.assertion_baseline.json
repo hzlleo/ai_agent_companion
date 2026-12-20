@@ -2,8 +2,8 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12941,
-    "raises": 1016,
+    "asserts": 12948,
+    "raises": 1019,
     "files": 260
   },
   "files": {
@@ -1173,9 +1173,9 @@
       "digest": "7c2a1b61031d1798e1b1cb3f6b878bb26c6d5b68b7b5887f7962235106c65b51"
     },
     "backend/src/tests/unit/test_voice_clients.py": {
-      "asserts": 52,
-      "raises": 18,
-      "digest": "c04736f2d376e53693534b54cd4d7d4dc9d0f97b60d609f5a7a13bbb2d0c09e4"
+      "asserts": 54,
+      "raises": 19,
+      "digest": "339fa94f2f1d59f5d7d45fd049aac44df1e5dd07e084bae7d9c8a200bdd4adb1"
     },
     "backend/src/tests/unit/test_voice_service.py": {
       "asserts": 52,
@@ -1213,9 +1213,9 @@
       "digest": "2dedf1b8918fcbe9507dd4cf54318e12fd19f629cee501f280b6c67839c46e05"
     },
     "backend/src/tests/unit/test_voiceprint_embedding.py": {
-      "asserts": 23,
-      "raises": 8,
-      "digest": "0d23fb0c3da09bf2f6f180881cd5e581836da99f6378108536d99b897cac4c87"
+      "asserts": 25,
+      "raises": 9,
+      "digest": "bd5aaadee1ed471ad541ede862fbdb72c66f2641be039e579c5e630aefe5b232"
     },
     "backend/src/tests/unit/test_voiceprint_service.py": {
       "asserts": 78,
@@ -1288,9 +1288,9 @@
       "digest": "f59e7c235caf027aaecbc1c3cdec270cb70883d5a6959b508228d3908f192e38"
     },
     "backend/src/tests/unit/test_whatsapp_adapter.py": {
-      "asserts": 41,
-      "raises": 12,
-      "digest": "27ca2b1a8ec9c609dc4416435adfa36eb9d9382b10fdd8cbf500424461618efd"
+      "asserts": 44,
+      "raises": 13,
+      "digest": "1322a9bc5ea0ecbd544384a3286e5cc674b35910e6f1986c4ff81d9d0f9ab11d"
     },
     "backend/src/tests/unit/test_whatsapp_models.py": {
       "asserts": 47,

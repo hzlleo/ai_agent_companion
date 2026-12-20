@@ -137,6 +137,18 @@ async def test_embed_broken_payload_parse_error_kept_intact() -> None:
     assert len(str(cause)) < ERROR_REASON_SNIPPET_LIMIT
 
 
+async def test_embed_contract_break_body_snippet_truncated_to_shared_limit() -> None:
+    """契约破坏超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=("x" * 600).encode())
+
+    with pytest.raises(BusinessException) as exc_info:
+        await _client(handler).embed(_FAKE_WAV, "a.wav", "audio/wav")
+    assert exc_info.value.details is not None
+    assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
+
 @pytest.mark.parametrize(
     "payload",
     [

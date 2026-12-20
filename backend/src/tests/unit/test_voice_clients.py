@@ -314,6 +314,14 @@ class TestAsrClient:
         assert exc_info.value.details is not None
         assert len(exc_info.value.details["parse_error"]) == ERROR_REASON_SNIPPET_LIMIT
 
+    async def test_contract_break_body_snippet_truncated_to_shared_limit(self) -> None:
+        """契约破坏超长响应体：body_snippet 截断到 ERROR_BODY_SNIPPET_LIMIT。"""
+        client = _asr_client(lambda request: httpx.Response(200, text="q" * 600))
+        with pytest.raises(BusinessException) as exc_info:
+            await client.transcribe(b"audio", "memo.wav")
+        assert exc_info.value.details is not None
+        assert len(exc_info.value.details["body_snippet"]) == ERROR_BODY_SNIPPET_LIMIT
+
     async def test_missing_text_field_maps_call_failed(self) -> None:
         """JSON 缺 text 字段：LLM_CALL_FAILED（契约破坏）。"""
         client = _asr_client(lambda request: httpx.Response(200, json={"duration_ms": 5}))
