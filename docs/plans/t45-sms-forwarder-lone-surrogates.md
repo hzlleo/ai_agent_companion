@@ -1,6 +1,6 @@
 # 债项 T45：SmsForwarder 载荷含孤立代理项时解析面抛异常——任务书
 
-**状态。** 已写出，未实现。修前实测于 `6cfbc00`（`/tmp/opencode/t45-probe/probe_pre.log`），钉点由主 Agent 直接读取齐（`.omo/handoff/t45/inquiry.md`，40 行），设计由一次架构咨询定下（`.omo/handoff/t45/design.md`，报告在其第一行起、共 48 行），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `c11df9b`：解析面一道私有扫描守住孤立代理项、三层用例、文档同步；矩阵七行第二跑与第三跑全部一致；一轮评审未开始。
 
 **一片一句话。** 债项 T45（`docs/LEDGER.md:5083`；审计 T13 二审「不计入」的一条）：SmsForwarder 转发载荷的字符串字段含孤立代理项（手机端以 JSON 转义 `\ud800` 发来）时，解析面 `parse_sms_forwarder_payload` 抛异常——它承诺的「不可路由返回 None」不成立，端点写明的「恒 200」也不成立。修法：解析面在 `model_validate` 之后对载荷模型的每一个字符串字段扫一遍，含孤立代理项的载荷按不可路由事件确认丢弃（与其它非法载荷同一出口）。
 
@@ -66,7 +66,17 @@
 
 **4.1 用例。** §2.4 的三层用例；既有用例一条不改期望。
 
-**4.2 矩阵。** §2.5 的八行——量过之后填实测值。
+**4.2 矩阵（实测值；树 `c11df9b`，基线 115——三个 SmsForwarder 测试文件）。** 七行，行定义 `.omo/handoff/t45/rows_t45.py`，锚点是交付代码的原文、各命中一次；执行器跑三个测试文件；参数化用例按实例比对（形态顺序：0 / 4 正文无 msgid、1 / 5 正文有 msgid、2 / 6 发送者无 msgid、3 / 7 发送者有 msgid）。§2.5 的八行里扫描挪到去重登记之后那一行没有建：去重登记不在解析函数里，要把它落到两处包装、改两个文件才能构造——而被拒不占去重这件事由（iii）、端点与 runner 三处用例的干净孪生步钉着；第 5 行按拒绝不生效（告警之后继续）建（与设计写的清洗同效）。第二跑与第三跑全部一致、逐行红数相同（`/tmp/opencode/t45-probe/run2/`、`run3/`）；第一跑四行与预填不符（§6）。
+
+| # | 变异 | 必红（实测——红数） |
+|---|---|---|
+| 1 | 扫描调用去掉 | （i）四形态、（ii）除 `kind` 外的十个字段、（iii）四形态、端点 4 × 2、runner 四形态（30） |
+| 2 | 扫描收窄到正文候选字段 | 发送者形态在（i）/（iii）/ 端点 / runner 里红；（ii）在 `from_value` / `sender` / `contact` / `device` / `sim` / `msgid` 上红（16） |
+| 3 | 扫描收窄到发送者字段 | 正文形态在（i）/（iii）/ 端点 / runner 里红；（ii）在 `body` / `content` / `message` / `text` / `device` / `sim` / `msgid` 上红（17） |
+| 4 | 扫描收窄到路由会消费的字段 | （ii）在 `device`、`sim` 上红（2——`kind` 仍绿：带代理项的 kind 本就走「未知消息类型」退出） |
+| 5 | 拒绝不生效（告警之后继续） | 与第 1 行同一组（30） |
+| 6 | 扫描挪到入站构造之后 | 正文无 msgid 与两个发送者形态在（i）/（iii）/ 端点 / runner 里红（它们在挪过去之前就抛了）；（ii）在 `body` / `content` / `from_value` / `msgid` 上红——没被正文解析选中的候选字段与没被选中的发送者候选到不了抛点、挪过去的检查仍然拒（19） |
+| 7 | 谓词的编码改成 `errors="ignore"` | 与第 1 行同一组（30） |
 
 ## 5. 不在本片
 
@@ -74,4 +84,14 @@
 
 ## 6. 状态
 
-已写出，未实现。实现、矩阵与评审的记录在交付时写在这里。
+**状态。** Delivered on `c11df9b`，矩阵七行第二跑与第三跑全部一致；一轮评审未开始。
+
+**钉点与设计。** 钉点由主 Agent 直接读取齐（片小、位置明确）：`.omo/handoff/t45/inquiry.md`（`wc -l` 40，`INQUIRY:` 在首行）。修前实测于 `6cfbc00`（`/tmp/opencode/t45-probe/probe_pre.log`）。设计一次写出：`.omo/handoff/t45/design.md`（`wc -l` 48，`DESIGN:` 在首行，自报 8 次；重数 18 个工具部件、5 条带工具的消息、共 6 条——`/tmp/opencode/t45-probe/recount-design.log`；导出里 `message-4` 与 `message-5` 都以 `DESIGN:` 起，取末条 `message-5`，与留存件逐字节相同）。它没读 `phone_numbers.py`、`inbound_timestamp.py`、`channel_models.py`（`chat_id` 规则的背后）与日志 sink 的配置——loguru 的 sink 出错会被接住这一条是凭记忆说的。
+
+**实现（一个原子提交 `c11df9b`）。** 8 文件 +226 / −16，含基线；不含基线 7 文件 +219 / −9（`sms_models.py`、`sms_runner.py` 与端点模块的文档串、三个测试文件、`channels.md`）。实现者的报告 `.omo/handoff/t45/impl1-report.md`（`wc -l` 52，`REPORT:` 在首行；导出 79 条消息，报告在末条 `message-78`；零被拒）：先写用例、在未改的树上取修前红——解析层 18 failed / 40 passed（（ii）的 `kind` 参数修前即绿——带代理项的 kind 本就走未知类型退出，与设计一致）、端点 8 failed / 28 passed（两条路全 500）、runner 4 failed / 17 passed；然后改代码；修后三个文件 115 passed。六处变异自检（调用移除 30 红、收窄到正文 16、收窄到发送者 17、收窄到路由消费字段 3——它的那一版跳过了 `contact`、换成清洗 30、谓词 `errors="ignore"` 30）与主 Agent 的矩阵逐数吻合（第 4 行主 Agent 的变异含 `contact`，实测 2）。门禁全 0（lint 首次红 B007——迭代键未用——已改）；探针修后读法十二 ok（`/tmp/opencode/t45-probe/gatesC/probe_fixed.log`：四个解析形态都是 `None`、八个端点形态都是 200、没路由没入队）。主 Agent 整读了 diff：助手 `_first_lone_surrogate_field` 只看 `str`、谓词是 `encode("utf-8")`；调用点紧接 `try/except` 之后；告警只带字段名；两个包装的逻辑一行没动；（ii）的参数化从 `model_fields` 派生（`annotation is str`）；端点用例发 `json.dumps(...).encode("ascii")` 的原始字节。断言基线在主 Agent 读过 diff 之后并入——262 文件 13237 / 1038（修前 13219 / 1038）；覆盖门 4790 条；根门禁 0。
+
+**矩阵。** §4.2：七行；第一跑（`/tmp/opencode/t45-probe/run1/`）四行与预填不符——端点参数化在 runner 路径上的自动编号是 4–7、主 Agent 写成了 0–3（第 1、5、7 行的必红列因此对不上）；第 6 行的必红集合主 Agent 没有预填、照实测填；第二跑与第三跑七行全部一致、逐行红数相同（基线 115）。
+
+**已核。**（`/tmp/opencode/t45-probe/`：`probe_pre.py` 与 `probe_pre.log`、`other_channels.py` 与 `.log`、`recount-design.log`、`gatesB/`、`gatesC/`、`run1/`–`run3/`、`impl1/`、`design/`；行定义与装配器在 `.omo/handoff/t45/`。）
+
+**交付的行（树 `c11df9b`）。** `backend/src/packages/harness/channels/sms_forwarder/sms_models.py`：去重键的编码 `:381` 起；助手 `:398` 起——遍历 `:407`、只看 `str` `:409`、谓词 `:412`；解析函数 `:418` 起——文档串的不可路由清单 `:428`、扫描调用 `:459`、命中判定 `:460`；直调路径 `:542` 起（逻辑未动）。`backend/src/packages/harness/channels/sms_forwarder/sms_runner.py:10`（模块文档串；逻辑未动）；`backend/src/app/api/channels_sms_forwarder.py:9-11`（恒 200 契约的忽略类清单；逻辑未动）。用例：`backend/src/tests/unit/test_sms_forwarder_models.py` 的字段清单 `:712`、（i）`:728`、（ii）`:740`、（iii）`:761`（既有先例 `:676`）；`backend/src/tests/unit/test_channels_sms_forwarder_api.py` 的端点用例 `:286`；`backend/src/tests/unit/test_sms_forwarder_runner.py` 的 runner 用例 `:224`。`docs/backend/channels.md`：`:1451`、`:1569`、`:2047-2049`。
