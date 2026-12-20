@@ -11,8 +11,8 @@
     - 错误映射表：401/403 → CHANNEL_TOKEN_MISSING；非 200 / ok=False /
       传输异常 / JSON 非法 → CHANNEL_API_ERROR；空文本 / 非数字引用 ID
       → VALIDATION_ERROR；
-    - 出站 429 限流：retry_after 解析 / 延迟夹取 / 单次重试 / 重试失败
-      上抛 / 缺参数不重试（注入记录式伪休眠——零真实等待）。
+    - 出站 429 限流：单请求上报（details.retry_after 携带夹取值 / 缺参
+      无该详情 / 媒体同链路单请求）——延迟重发归适配器层（test_tg_resend）。
 """
 
 from __future__ import annotations
@@ -37,22 +37,6 @@ from packages.harness.core.errors import BusinessException, ErrorCode
 
 #: conftest 硬覆盖的测试专用 token 变量（bot_token_env 缺省指向形态）。
 _TEST_TOKEN_ENV = "TELEGRAM_TEST_BOT_TOKEN"
-
-
-class RecordingSleeper:
-    """记录式伪休眠（记录请求延迟后立即返回——零真实等待）。"""
-
-    def __init__(self) -> None:
-        """初始化。"""
-        self.delays: list[float] = []
-
-    async def __call__(self, seconds: float) -> None:
-        """记录延迟秒数（不真实等待）。
-
-        Args:
-            seconds: 请求的延迟秒数。
-        """
-        self.delays.append(seconds)
 
 
 def _ok(result: Any) -> httpx.Response:
@@ -95,17 +79,15 @@ def _client(
     poll_timeout_seconds: int = 25,
     retry_after_min_seconds: float = 1.0,
     retry_after_max_seconds: float = 30.0,
-    sleep: RecordingSleeper | None = None,
 ) -> TelegramClient:
     """构造测试客户端（MockTransport + 测试 token env + 显式重试延迟边界）。
 
     Args:
         handler: MockTransport 处理器。
         poll_timeout_seconds: 长轮询超时（缺省 25）。
-        retry_after_min_seconds: 429 重试延迟下界秒数（显式传入——夹取断言
+        retry_after_min_seconds: 429 延迟下界秒数（显式传入——夹取断言
             只依赖本参数，不依赖实现内默认值）。
-        retry_after_max_seconds: 429 重试延迟上界秒数（显式传入——同上）。
-        sleep: 伪休眠（None = 新建记录式实例——零真实等待）。
+        retry_after_max_seconds: 429 延迟上界秒数（显式传入——同上）。
 
     Returns:
         TelegramClient 实例。
@@ -117,7 +99,6 @@ def _client(
         poll_timeout_seconds=poll_timeout_seconds,
         retry_after_min_seconds=retry_after_min_seconds,
         retry_after_max_seconds=retry_after_max_seconds,
-        sleep=sleep if sleep is not None else RecordingSleeper(),
     )
 
 
@@ -599,7 +580,7 @@ class TestMediaSendV2:
 
 
 class TestOutboundRateLimit:
-    """出站 429 限流：retry_after 解析 / 夹取 / 单次重试 / 失败上抛。"""
+    """出站 429 限流：单请求上报——retry_after 解析 / 夹取值入详情（重发归适配器层）。"""
 
     @staticmethod
     def _429(retry_after: Any) -> httpx.Response:
@@ -620,144 +601,125 @@ class TestOutboundRateLimit:
             payload["parameters"] = {"retry_after": retry_after}
         return httpx.Response(429, json=payload)
 
-    async def test_retry_after_triggers_single_retry_with_delay(self) -> None:
-        """429 + retry_after=7：伪休眠记录 7s，重试一次后返回成功结果。"""
+    async def test_429_raises_once_with_retry_after_clamped_to_upper_bound(self) -> None:
+        """429 + retry_after=120：单请求上抛，details.retry_after 夹取到 30s 上界。"""
         calls: list[int] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(1)
-            if len(calls) == 1:
-                return self._429(7)
-            return _ok({"message_id": 900, "chat": {"id": 1, "type": "private"}})
+            return self._429(120)
 
-        sleeper = RecordingSleeper()
-        client = _client(handler, sleep=sleeper)
-        results = await client.send_message(chat_id=1, text="hi")
-        assert sleeper.delays == [7.0]
-        assert len(calls) == 2
-        assert results[0].message_id == 900
-
-    async def test_retry_after_clamped_to_upper_bound(self) -> None:
-        """retry_after=120：延迟夹取到 30s 上界（单条消息不长期阻塞）。"""
-        calls: list[int] = []
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            calls.append(1)
-            if len(calls) == 1:
-                return self._429(120)
-            return _ok({"message_id": 1, "chat": {"id": 1, "type": "private"}})
-
-        sleeper = RecordingSleeper()
-        client = _client(handler, sleep=sleeper)
-        await client.send_message(chat_id=1, text="hi")
-        assert sleeper.delays == [30.0]
+        client = _client(handler)
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_message(chat_id=1, text="hi")
+        assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+        assert exc_info.value.details is not None
+        assert exc_info.value.details["retry_after"] == 30.0
+        assert len(calls) == 1
 
     async def test_retry_after_clamped_to_lower_bound(self) -> None:
-        """retry_after=0.2：延迟夹取到 1s 下界。"""
+        """retry_after=0.2：details.retry_after 夹取到 1s 下界（单请求）。"""
         calls: list[int] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(1)
-            if len(calls) == 1:
-                return self._429(0.2)
-            return _ok({"message_id": 1, "chat": {"id": 1, "type": "private"}})
+            return self._429(0.2)
 
-        sleeper = RecordingSleeper()
-        client = _client(handler, sleep=sleeper)
-        await client.send_message(chat_id=1, text="hi")
-        assert sleeper.delays == [1.0]
+        client = _client(handler)
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_message(chat_id=1, text="hi")
+        assert exc_info.value.details is not None
+        assert exc_info.value.details["retry_after"] == 1.0
+        assert len(calls) == 1
 
     async def test_retry_after_clamps_to_configured_bounds(self) -> None:
-        """重试延迟夹取到构造传入的下界 / 上界（下界 2.0 / 上界 5.0）。"""
+        """夹取到构造传入的下界 / 上界（下界 2.0 / 上界 5.0——单请求各一次）。"""
         floor_calls: list[int] = []
 
         def floor_handler(request: httpx.Request) -> httpx.Response:
             floor_calls.append(1)
-            if len(floor_calls) == 1:
-                return self._429(1)
-            return _ok({"message_id": 2, "chat": {"id": 1, "type": "private"}})
+            return self._429(1)
 
-        floor_sleeper = RecordingSleeper()
         floor_client = _client(
             floor_handler,
-            sleep=floor_sleeper,
             retry_after_min_seconds=2.0,
             retry_after_max_seconds=5.0,
         )
-        await floor_client.send_message(chat_id=1, text="hi")
-        assert floor_sleeper.delays == [2.0]
+        with pytest.raises(BusinessException) as floor_exc:
+            await floor_client.send_message(chat_id=1, text="hi")
+        assert floor_exc.value.details is not None
+        assert floor_exc.value.details["retry_after"] == 2.0
+        assert len(floor_calls) == 1
 
         ceiling_calls: list[int] = []
 
         def ceiling_handler(request: httpx.Request) -> httpx.Response:
             ceiling_calls.append(1)
-            if len(ceiling_calls) == 1:
-                return self._429(120)
-            return _ok({"message_id": 3, "chat": {"id": 1, "type": "private"}})
+            return self._429(120)
 
-        ceiling_sleeper = RecordingSleeper()
         ceiling_client = _client(
             ceiling_handler,
-            sleep=ceiling_sleeper,
             retry_after_min_seconds=2.0,
             retry_after_max_seconds=5.0,
         )
-        await ceiling_client.send_message(chat_id=1, text="hi")
-        assert ceiling_sleeper.delays == [5.0]
+        with pytest.raises(BusinessException) as ceiling_exc:
+            await ceiling_client.send_message(chat_id=1, text="hi")
+        assert ceiling_exc.value.details is not None
+        assert ceiling_exc.value.details["retry_after"] == 5.0
+        assert len(ceiling_calls) == 1
 
-    async def test_retry_still_limited_raises_api_error_after_one_retry(self) -> None:
-        """重试仍 429：只重试一次即抛 CHANNEL_API_ERROR（不发第三次）。"""
+    async def test_429_reports_status_code_and_retry_after_in_details(self) -> None:
+        """429 + retry_after=5：details.status_code == 429 且 retry_after == 5.0（单请求）。"""
         calls: list[int] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(1)
             return self._429(5)
 
-        sleeper = RecordingSleeper()
-        client = _client(handler, sleep=sleeper)
+        client = _client(handler)
         with pytest.raises(BusinessException) as exc_info:
             await client.send_message(chat_id=1, text="hi")
         assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
         assert exc_info.value.details is not None
         assert exc_info.value.details["method"] == "sendMessage"
         assert exc_info.value.details["status_code"] == 429
-        assert sleeper.delays == [5.0]
-        assert len(calls) == 2
+        assert exc_info.value.details["retry_after"] == 5.0
+        assert len(calls) == 1
 
-    async def test_429_without_retry_after_does_not_retry(self) -> None:
-        """429 缺 parameters.retry_after：不重试，直接按既有映射上抛。"""
+    async def test_429_without_retry_after_raises_without_retry_after_detail(self) -> None:
+        """429 缺 parameters.retry_after：无 retry_after 详情（不可重试形态），单请求。"""
         calls: list[int] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(1)
             return self._429(None)
 
-        sleeper = RecordingSleeper()
-        client = _client(handler, sleep=sleeper)
+        client = _client(handler)
         with pytest.raises(BusinessException) as exc_info:
             await client.send_message(chat_id=1, text="hi")
         assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
-        assert sleeper.delays == []
+        assert exc_info.value.details is not None
+        assert "retry_after" not in exc_info.value.details
+        assert exc_info.value.details["status_code"] == 429
         assert len(calls) == 1
 
-    async def test_media_send_shares_retry_path(self) -> None:
-        """媒体出站共用 429 重试链路（sendPhoto 亦单次重试后成功）。"""
+    async def test_media_send_is_single_attempt_on_429(self) -> None:
+        """媒体出站 429：单请求上抛（附件不参与重发——夹取值仍入详情）。"""
         calls: list[int] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(1)
-            if len(calls) == 1:
-                return self._429(3)
-            return _ok({"message_id": 901, "chat": {"id": 1, "type": "private"}})
+            return self._429(3)
 
-        sleeper = RecordingSleeper()
-        client = _client(handler, sleep=sleeper)
-        result = await client.send_media_ref(
-            chat_id=1,
-            api_method="sendPhoto",
-            media_field="photo",
-            media_ref="https://example.com/cat.jpg",
-        )
-        assert sleeper.delays == [3.0]
-        assert len(calls) == 2
-        assert result.message_id == 901
+        client = _client(handler)
+        with pytest.raises(BusinessException) as exc_info:
+            await client.send_media_ref(
+                chat_id=1,
+                api_method="sendPhoto",
+                media_field="photo",
+                media_ref="https://example.com/cat.jpg",
+            )
+        assert exc_info.value.code == ErrorCode.CHANNEL_API_ERROR
+        assert exc_info.value.details is not None
+        assert exc_info.value.details["retry_after"] == 3.0
+        assert len(calls) == 1

@@ -2,9 +2,9 @@
   "version": 1,
   "note": "单元测试断言基线——计数只降不升；再生成: python scripts/assertion_freeze.py --update",
   "totals": {
-    "asserts": 12948,
-    "raises": 1019,
-    "files": 260
+    "asserts": 13081,
+    "raises": 1029,
+    "files": 261
   },
   "files": {
     "backend/src/tests/unit/test_admin_auth.py": {
@@ -18,9 +18,9 @@
       "digest": "7c5d1828cc65e878d34524b55a732ec1bfa7ff95686db1d23d942b9f7f13a811"
     },
     "backend/src/tests/unit/test_app_channels_lifespan.py": {
-      "asserts": 95,
+      "asserts": 100,
       "raises": 3,
-      "digest": "1ca1ef0a3dcf6e5484597b8f6288ac4a41f478755553737be4617d88c7d7c3ea"
+      "digest": "5c41153e8fc5a4ebef7013c1c38c57e1a872e55bd95bab66a41a167ce716386f"
     },
     "backend/src/tests/unit/test_app_cors.py": {
       "asserts": 14,
@@ -353,9 +353,9 @@
       "digest": "cc483266b5ae86eb1c03bf2f7f438c3fb27168dd8a8b4a139fbb2bb8829244d3"
     },
     "backend/src/tests/unit/test_config_settings.py": {
-      "asserts": 229,
-      "raises": 32,
-      "digest": "a0d20630c87636bb499ff7ffae5d7f0f829924e208c4c5325579e96237f68c52"
+      "asserts": 239,
+      "raises": 34,
+      "digest": "260a4ccac476e685a644e2df41fac3c65fc2fbd9ce5fd12844dcc50d886afef2"
     },
     "backend/src/tests/unit/test_config_validation_reason.py": {
       "asserts": 30,
@@ -1088,14 +1088,19 @@
       "digest": "93a3e5558a175be3826929424f276a8778aaa872c44e122bbb147d926647e2c4"
     },
     "backend/src/tests/unit/test_tg_client.py": {
-      "asserts": 108,
-      "raises": 23,
-      "digest": "f33acc439dec7b8087e44d63f86ae4777ad03ce4359850cba0eb2fc7a9849149"
+      "asserts": 117,
+      "raises": 28,
+      "digest": "fb4fcc80c8f19499a5843e4ae9fccc3abb808a905fff80d2a351c9a1f18eb925"
+    },
+    "backend/src/tests/unit/test_tg_resend.py": {
+      "asserts": 83,
+      "raises": 3,
+      "digest": "d7f91658166b3c8e3206d1c9c26113cd822e207e5509184505393d3a8ed38263"
     },
     "backend/src/tests/unit/test_tg_runner.py": {
-      "asserts": 107,
+      "asserts": 133,
       "raises": 2,
-      "digest": "bebb002a34e05d204c359fc8e09a4caaff92502fd45e354cb6d74b2a10ac163a"
+      "digest": "69910ca2ee03bdf61a2fb00eba2bba2d88593003a717b714e0e4162bb15e9c4a"
     },
     "backend/src/tests/unit/test_todo_freeze_check.py": {
       "asserts": 13,

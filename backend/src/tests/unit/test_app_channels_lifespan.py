@@ -33,6 +33,7 @@ from packages.harness.channels.channel_models import (
 )
 from packages.harness.channels.channel_service import ChannelRouter
 from packages.harness.channels.douyin.douyin_runner import DouyinChannelRunner
+from packages.harness.channels.inbound_workers import INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS
 from packages.harness.channels.qq.qq_models import Ob11LoginInfoModel
 from packages.harness.channels.qq.qq_runner import QqWebhookRunner
 from packages.harness.channels.sms_forwarder.sms_runner import SmsForwarderWebhookRunner
@@ -102,6 +103,10 @@ class FakeRunner:
         *,
         client: TelegramClient,
         router: ChannelRouter,
+        inbound_queue_size: int,
+        worker_count: int,
+        stats_interval_ms: int,
+        worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
         backoff_base_seconds: float,
         backoff_max_seconds: float,
         state_dir: str,
@@ -109,6 +114,10 @@ class FakeRunner:
     ) -> None:
         self.client = client
         self.router = router
+        self.inbound_queue_size = inbound_queue_size
+        self.worker_count = worker_count
+        self.stats_interval_ms = stats_interval_ms
+        self.worker_drain_timeout_seconds = worker_drain_timeout_seconds
         self.kwargs = {
             "backoff_base_seconds": backoff_base_seconds,
             "backoff_max_seconds": backoff_max_seconds,
@@ -656,6 +665,9 @@ class TestCommonCapsWiring:
             telegram_runner = app.state.channels_runner
             assert isinstance(telegram_runner, TelegramChannelRunner)
             assert telegram_runner._seen_update_cap == 5
+            assert telegram_runner._inbound_queue.maxsize == 7
+            assert telegram_runner._worker_count == 3
+            assert telegram_runner._stats_interval_ms == 1_000
 
             qq_runner = app.state.channels_qq_runner
             assert isinstance(qq_runner, QqWebhookRunner)
@@ -691,6 +703,87 @@ class TestCommonCapsWiring:
             assert isinstance(douyin_runner, DouyinChannelRunner)
             assert douyin_runner._dedup.size == 0
             assert douyin_runner._dedup._capacity == 5
+        finally:
+            await shutdown_app_state(app)
+
+
+class TestResendBudgetWiring:
+    async def test_the_startup_passes_the_resend_budget_to_the_adapter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """装配把两个重发预算键从 TelegramSettings 交给延迟重发适配器。"""
+        monkeypatch.setattr(app_main, "TelegramClient", _CommonCapsTelegramClient)
+        monkeypatch.setattr(app_main, "NapCatOneBotClient", _CommonCapsNapCatClient)
+        monkeypatch.setattr(app_main, "WeComLongConnectionClient", _CommonCapsWeComClient)
+        monkeypatch.setattr(
+            app_main,
+            "build_browser_sidecar_client",
+            lambda http_client, settings_face: _CommonCapsSidecarClient(),
+        )
+        app = create_app()
+        settings = build_isolated_settings(
+            database=DatabaseConfig(
+                type="sqlite", name=str(tmp_path / "app-resend-budget.db")
+            ),
+            server=ServerConfig(
+                shutdown_channel_worker_drain_seconds=3.0,
+                shutdown_channels_timeout_seconds=5.0,
+            ),
+            channels=ChannelsSettings(
+                telegram=TelegramSettings(
+                    enabled=True,
+                    bot_token_env="TELEGRAM_TEST_BOT_TOKEN",
+                    state_dir=str(tmp_path / "channels-state"),
+                    retry_attempts=4,
+                    retry_budget_seconds=12.5,
+                ),
+                qq=QqChannelSettings(
+                    enabled=True,
+                    access_token_env="QQ_TEST_ACCESS_TOKEN",
+                    webhook_token_env="QQ_TEST_WEBHOOK_TOKEN",
+                ),
+                sms_forwarder=SmsForwarderChannelSettings(
+                    enabled=True,
+                    token="test-only-sms-forwarder-token",
+                ),
+                whatsapp=WhatsAppChannelSettings(
+                    enabled=True,
+                    verify_token="test-only-verify-token",
+                    app_secret="test-only-app-secret",
+                    access_token="test-only-access-token",
+                    phone_number_id="123456",
+                    api_base="http://127.0.0.1:9",
+                ),
+                wecom=WecomChannelSettings(
+                    enabled=True,
+                    bot_id="bot-resend-budget",
+                    secret_env="WECOM_TEST_SECRET",
+                ),
+                douyin=DouyinChannelSettings(
+                    enabled=True,
+                    chat_url="",
+                    conversation_id="c-resend-budget",
+                    poll_interval_seconds=0.5,
+                ),
+                common=ChannelCommonSettings(
+                    dedup_window_size=5,
+                    inbound_queue_size=7,
+                    inbound_worker_count=3,
+                    stats_interval_ms=1_000,
+                    media_max_redirects=1,
+                    outbound_attachment_max_bytes=4096,
+                ),
+            ),
+            tools_browser_sidecar=ToolsBrowserSidecarSettings(
+                enabled=True,
+                token_env="BROWSER_SIDECAR_TEST_TOKEN",
+            ),
+        )
+        await startup_app_state(app, settings, config_dir=tmp_path)
+        try:
+            adapter = app.state.channels_resend_adapter
+            assert adapter._retry_attempts == 4
+            assert adapter._retry_budget_seconds == 12.5
         finally:
             await shutdown_app_state(app)
 

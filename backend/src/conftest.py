@@ -208,6 +208,8 @@ os.environ["TELEGRAM_BACKOFF_BASE_SECONDS"] = "1.0"
 os.environ["TELEGRAM_BACKOFF_MAX_SECONDS"] = "60.0"
 os.environ["TELEGRAM_RETRY_AFTER_MIN_SECONDS"] = "1.0"
 os.environ["TELEGRAM_RETRY_AFTER_MAX_SECONDS"] = "30.0"
+os.environ["TELEGRAM_RETRY_ATTEMPTS"] = "2"
+os.environ["TELEGRAM_RETRY_BUDGET_SECONDS"] = "30.0"
 os.environ["TELEGRAM_STATE_DIR"] = "data/channels"
 # token 本值（bot_token_env 指向的变量 + 默认变量名——测试专用值）
 os.environ["TELEGRAM_TEST_BOT_TOKEN"] = "test-only-telegram-bot-token"

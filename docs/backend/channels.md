@@ -429,7 +429,8 @@ v2 只交付 **wire**（模型 + 适配器 + 测试）。**表情包收发桥**�
 ## 去重与退避
 
 - **去重**：在途 `update_id` 已见集合（FIFO 窗口，容量 `CHANNEL_DEDUP_WINDOW_SIZE`，默认 1024 条）兜底「确认前重投」（服务端 offset 确认是主去重面——集合只覆盖确认间隙的双投）；
-- **退避**：连续失败按 `backoff_base_seconds × 2^(n-1)` 指数增长、`backoff_max_seconds` 封顶；成功即复位。仅覆盖 getUpdates 链路（发送失败在路由器层兜底隔离，不进退避）。
+- **退避**：连续失败按 `backoff_base_seconds × 2^(n-1)` 指数增长、`backoff_max_seconds` 封顶；成功即复位。仅覆盖 getUpdates 链路（出站失败不进退避——限流走适配器的延迟重发预算，其余出站失败由路由器兜底隔离）；
+- **入站队列与 worker**：Telegram runner 与 webhook runner 同形——更新去重 / 映射后经有界 `asyncio.Queue`（容量 `CHANNEL_INBOUND_QUEUE_SIZE`，默认 64；满即丢弃 + 计数 + ERROR，不回堵轮询）由固定 worker（`CHANNEL_INBOUND_WORKER_COUNT`，默认 2）消费路由；offset 在**整批入队完成后**推进并持久化（先于任何处理函数——处理不再阻塞轮询；同聊天由路由器 per-chat 锁串行）。停机经 `stop_inbound_workers` 有界排空（`SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS`；在途收尾、未开始丢弃计数）。
 
 ## 启动校验与 token 间接
 
@@ -447,19 +448,24 @@ v2 只交付 **wire**（模型 + 适配器 + 测试）。**表情包收发桥**�
 | `reply_to_message_id` | 只挂首段（续文逐段引用会渲染成多条引用噪声） |
 | 空文本 / 非数字引用 ID | `VALIDATION_ERROR`（调用方 bug 面——不进重试） |
 
-## 出站 429 限流（`retry_after` 单次重试）
+## 出站 429 限流（适配器延迟重发——次数 + 时间双预算）
 
-出站发送（`sendMessage` 与媒体发送共链路）遇 HTTP 429 时：
+出站发送（`sendMessage` 与媒体发送共链路）遇 HTTP 429 时，客户端**只请求一次**并按既有映射上抛 `CHANNEL_API_ERROR`（`details.status_code == 429`；`details["retry_after"]` 携带夹取后的秒数）。延迟重发在路由器注册的出站适配器 `TelegramResendAdapter`（包住 runner 发送面）裁决：
 
-| 条件 | 行为 |
+| 维度 | 行为 |
 |---|---|
-| 响应 JSON 含 `parameters.retry_after`（数字秒） | 延迟夹取到 `TELEGRAM_RETRY_AFTER_MIN_SECONDS`..`TELEGRAM_RETRY_AFTER_MAX_SECONDS` 秒（默认 1..30 秒——平台建议值过小 / 过大均夹取），经注入休眠面延迟后**单次**重试同一请求 |
-| 重试仍非 200（含再次 429） | 抛既有 `CHANNEL_API_ERROR`（错误码表不新增成员；不发第三次） |
-| 429 但缺 `parameters.retry_after` / 非数字 / 体非 JSON | 不重试，直接按既有错误映射上抛 |
-| 延迟实现 | 构造期注入的 `sleep`（生产 `asyncio.sleep`；测试注入记录式伪休眠——零真实等待） |
+| 预算键 | `TELEGRAM_RETRY_ATTEMPTS`（默认 2，含首次发送；1 = 不重发）· `TELEGRAM_RETRY_BUDGET_SECONDS`（默认 30.0——单条消息累计**计划**延迟上限秒数；低于夹取下界启动即拒，低于上界合法） |
+| 路由器路径（缺省） | 首次 429 即返回 `deferred=True`（`message_ids` 为空——已受理、不是失败），重发作业 `tg-resend:{seq}` 排到中央调度器；轮询 worker 与 per-chat 锁不被阻塞 |
+| 等待面（`wait_delivery=True`——值班报告 / 提醒投递） | 延迟内联等待（注入 `sleep`），预算内反复重发，返回最终结果或耗尽时抛最后一次 429（值班 `FAILED` / 提醒 `mark_failed` 语义不变） |
+| 预算算术 | 第 k 次尝试（从 1 数）、累计计划等待 w、夹取延迟 d：`k ≥ TELEGRAM_RETRY_ATTEMPTS` → 按次数耗尽；`w + d > TELEGRAM_RETRY_BUDGET_SECONDS` → 按预算耗尽（那次重发不开始——不缩短、不早发）；否则等 d、再发。预算只计计划延迟，不含调度器 tick 迟到（≤ 1 秒） |
+| 分段消息 | 中途 429 时异常详情带 `segments_sent` / `segments_total`——重发单位是未送达剩余段（不带引用回复，附件保留）；一条逻辑消息一份预算 |
+| 附件 | **不参与延迟重发**：附件发送单请求、失败即逐附件收容（`ok=False`）——文本 429 时附件从未尝试（随剩余段首次投递不重复）；文本好而附件 429 → 报失败不重发（代价照记：今天第二次能成功的附件今后报失败） |
+| 调度器不可用 / 排程失败 | 降级为预算内联等待（WARNING）——消息不被静默丢弃 |
+| 耗尽（路由器路径） | ERROR 日志（chat_id / attempts / waited / reason=`count`\|`budget`），消息丢弃 |
+| 停机 | 适配器 `request_stop()` 后 429 直接上抛（不排永远烧不到的作业），未决数入日志；未到期作业随调度器停机不再执行 |
+| 429 缺 `retry_after` / 其他状态码 / 传输错误 / token 失效 | 不可重试——两个面都立即上抛 |
 
-重试只覆盖出站 POST 链路（`getUpdates` / `getMe` 不参与）；本规则与 runner
-层的失败退避相互独立（客户端单次重试后再失败才进入 runner 退避）。
+本机制与 runner 层的失败退避相互独立（退避只覆盖 getUpdates 链路）。
 
 ## 错误码映射（channels 域段——core ErrorCode 注册表既有成员）
 
@@ -467,7 +473,7 @@ v2 只交付 **wire**（模型 + 适配器 + 测试）。**表情包收发桥**�
 |---|---|---|---|
 | token 环境变量缺失 / 为空（构造期） | `CHANNEL_TOKEN_MISSING` | 500 | 否（fail fast） |
 | HTTP 401 / 403 或 ok=False + error_code 401/403（token 无效） | `CHANNEL_TOKEN_MISSING` | 500 | 否 |
-| HTTP 429 + `parameters.retry_after`（出站——重试仍失败时才上抛） | `CHANNEL_API_ERROR` | 503 | 客户端单次重试（`TELEGRAM_RETRY_AFTER_MIN_SECONDS`..`TELEGRAM_RETRY_AFTER_MAX_SECONDS` 夹取，默认 1..30s） |
+| HTTP 429 + `parameters.retry_after`（出站） | `CHANNEL_API_ERROR` | 503 | 单请求上报（夹取值入 `details.retry_after`——适配器按 `TELEGRAM_RETRY_ATTEMPTS` / `TELEGRAM_RETRY_BUDGET_SECONDS` 预算延迟重发，见「出站 429 限流」一节） |
 | 其余 HTTP 非 200 / ok=False / 传输异常 / JSON 非法 | `CHANNEL_API_ERROR` | 503 | runner 退避 |
 | 路由器收到未注册适配器通道的入站消息 | `CHANNEL_DISABLED`（**仅预留不 raise**——运行时为静默空结果，见「错误隔离」表；409 映射未接线） | （预留） | 否（装配面） |
 
@@ -2019,7 +2025,8 @@ settings = build_isolated_settings(
 | `tests/unit/test_channels_models.py` | 值域（含 wechat_gui）/ 校验 / 默认值 / 身份键；v2：附件恰一源矩阵 / kind 值域 / 容量指引常量 / 入站出站投递 v2 字段缺省与可设 / 逐附件结果形态 |
 | `tests/unit/test_channels_settings.py` | telegram env 面对齐 / 默认值 / 边界校验 / 隔离构造 / 嵌套覆写 |
 | `tests/unit/test_qq_settings.py` | QQ env 面对齐 / 默认值 / 边界校验 / 隔离构造 / `CHANNELS__QQ__*` 嵌套覆写 |
-| `tests/unit/test_tg_client.py` | MockTransport：请求形状（timeout / offset / 超时裕量）/ 4096 分段 / 错误映射表 / token fail fast；v2：silent → disable_notification / 媒体 JSON 引用与 multipart 上传形状 / 空媒体面校验 / 媒体错误映射；出站 429 retry_after 解析 / 延迟夹取 / 单次重试 / 重试失败上抛 / 缺参数不重试（伪休眠零等待） |
+| `tests/unit/test_tg_client.py` | MockTransport：请求形状（timeout / offset / 超时裕量）/ 4096 分段 / 错误映射表 / token fail fast；v2：silent → disable_notification / 媒体 JSON 引用与 multipart 上传形状 / 空媒体面校验 / 媒体错误映射；出站 429 单请求上抛（夹取值入 details.retry_after）/ 按注入的界夹取 / 缺参数同样上抛 / 媒体单次尝试 |
+| `tests/unit/test_tg_resend.py` | Telegram 延迟重发适配器：假调度器记录 `schedule_once`、注入时钟与休眠；次数 / 时间预算算术与边界 / 夹取延迟到达调度器 / 路由器路径不阻塞（第二个聊天照常被路由）/ 等待面内联等与耗尽上抛 / 不可重试形态不排程 / 调度器缺失与抛错的降级 / 停机后直接上抛 / 附件失败收容与文本重发带附件恰一次 / 剩余段重发 / 值班报告与提醒投递的终局 |
 | `tests/unit/test_qq_client.py` | MockTransport：动作包裹形状 / Bearer 头有无 / 超时注入 / status=async 成功 / 错误映射表 / 空文本拒绝；v2：段数组动作包裹形状 / 空段列表拒绝 |
 | `tests/unit/test_tg_runner.py` | fake client + fake router + 注入休眠：offset 往返 / 去重 / 退避 / 优雅停机 / 启动校验 / 发送面；v2：媒体消息 caption 兜底 + 伪方案附件提取 / 纯媒体归一空文本 / silent 透传 / 附件 kind 分流（base64 上传 / url JSON / file_id 重发 / sticker caption 丢弃）/ 部分失败聚合 / 文本失败上抛（v1 语义） |
 | `tests/unit/test_qq_adapter.py` | fake 客户端：chat_id grammar 双形态 / 投递映射（ok / 无 message_id）/ grammar 校验 / 失败上抛；v2：段数组发射（文本先 + 媒体后）/ base64 包装 / sticker→image 映射 / file 类逐附件失败承载 / silent no-op / 段发送失败上抛 |

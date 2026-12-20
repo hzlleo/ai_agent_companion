@@ -1,4 +1,4 @@
-"""telegram 通道 runner——getUpdates 长轮询循环 + 优雅停机 + 退避 + offset 持久化。
+"""telegram 通道 runner——getUpdates 长轮询循环 + 有界入站队列 + 固定 worker + 优雅停机 + 退避 + offset 持久化。
 
 生命周期形态（app lifespan 装配，见 app/main.py + docs/backend/channels.md）::
 
@@ -7,16 +7,21 @@
         ↓ background_task_manager.register(task)   managed 后台任务
     run():
         ① getMe 启动校验——token 无效（CHANNEL_TOKEN_MISSING）即抛出
-           fail fast（任务终止 + 错误日志；其余失败仅告警进退避循环）；
+            fail fast（任务终止 + 错误日志；其余失败仅告警进退避循环）；
         ② offset 恢复——state_dir 下 JSON 状态文件（重启不重消费）；
-        ③ 长轮询循环——getUpdates(offset) → 逐 update 去重 + 映射
-           InboundMessageModel → router.handle_inbound（恒不抛——单消息
-           错误隔离在路由器层完成）→ 批末推进 offset 并持久化；
+        ③ worker 启动 + 长轮询循环——getUpdates(offset) → 逐 update 去重
+            + 映射 InboundMessageModel → 入站有界队列（put_nowait；队列
+            满丢弃 + 计数 + ERROR）→ 固定 worker（worker_count 个，与
+            其他通道 runner 同形）消费 router.handle_inbound（worker 侧
+            try/except 收容——单消息错误隔离）→ 批**入队完成后**推进
+            offset 并持久化（处理不再阻塞轮询——LLM 回合耗时不卡
+            getUpdates，同聊天仍由路由器 per-chat 锁串行）；
         ④ 失败退避——连续失败按指数退避（基数可配、封顶可配、sleep
-           可注入）；成功即复位；
-        ⑤ 优雅停机——``request_stop()`` 置位 asyncio.Event，轮询间检查
-           退出（在途长轮询最多再等一个窗口；app 停机路径 bounded wait
-           超时后 cancel 兜底）。
+            可注入）；成功即复位；
+        ⑤ 优雅停机——``request_stop()`` 置位 InboundStop，轮询间检查
+            退出；``finally`` 经 ``stop_inbound_workers`` 有界排空 worker
+            （在途消息有界做完、未开始的丢弃并计数；app 停机路径
+            bounded wait 超时后 cancel 兜底）。
 
 入站 v2 映射（协议 v2——wire 就绪，消费方随贴纸 / 语音与前端工作到场）：
 
@@ -78,8 +83,15 @@ from packages.harness.channels.channel_models import (
     OutboundMessageModel,
 )
 from packages.harness.channels.channel_service import ChannelRouter
+from packages.harness.channels.inbound_workers import (
+    INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
+    InboundStop,
+    next_inbound_or_stop,
+    stop_inbound_workers,
+)
 from packages.harness.channels.telegram.tg_client import TelegramClient
 from packages.harness.channels.telegram.tg_models import TgMessageModel, TgUpdateModel
+from packages.harness.core import time_utils
 from packages.harness.core.errors import BusinessException, ErrorCode
 from packages.harness.core.thread_pool import run_blocking_ops
 from packages.harness.core.time_utils import now_ms
@@ -239,15 +251,17 @@ def map_tg_message_to_inbound(message: TgMessageModel) -> InboundMessageModel | 
 
 
 class TelegramChannelRunner:
-    """Telegram 通道长轮询 runner（长生命周期 ``run()`` + 发送面适配器）。
+    """Telegram 通道长轮询 runner（有界入站队列 + 固定 worker + 发送面）。
 
     一个对象承担两个面：
 
         - **轮询面**：``run()`` 长轮询循环（app lifespan 经 create_task
-          启动 + background_task_manager 托管）；
+          启动 + background_task_manager 托管）——取到的更新去重 / 映射
+          后入有界队列，由固定 worker（与其他通道 runner 同形）消费；
         - **发送面**：``send_message(OutboundMessageModel)`` 实现
           :class:`packages.harness.channels.channel_service.ChannelAdapterProtocol`
-          （路由器出站投递的 Telegram 适配——与轮询共享同一 client）。
+          形态（出站适配器 TelegramResendAdapter 以本面为首次尝试——
+          路由器注册的适配器是后者；与轮询共享同一 client）。
     """
 
     def __init__(
@@ -255,6 +269,11 @@ class TelegramChannelRunner:
         *,
         client: TelegramClient,
         router: ChannelRouter,
+        inbound_queue_size: int,
+        worker_count: int,
+        stats_interval_ms: int,
+        worker_drain_timeout_seconds: float = INBOUND_WORKER_DRAIN_TIMEOUT_SECONDS,
+        clock: Callable[[], int] = time_utils.now_ms,
         backoff_base_seconds: float = 1.0,
         backoff_max_seconds: float = 60.0,
         state_dir: str = "data/channels",
@@ -265,7 +284,19 @@ class TelegramChannelRunner:
 
         Args:
             client: Telegram Bot API 客户端（共享 httpx client 注入）。
-            router: 通道路由器（入站消费 + 本对象注册为其发送面适配器）。
+            router: 通道路由器（入站消费面；出站适配器另行包装本对象的
+                发送面注册）。
+            inbound_queue_size: 入站队列容量（``CHANNEL_INBOUND_QUEUE_SIZE``；
+                ≤0 视为 1——队列满丢弃 + 计数，不阻塞轮询）。
+            worker_count: 入站 worker 数（``CHANNEL_INBOUND_WORKER_COUNT``；
+                ≤0 视为 1——多 worker 只提升跨聊天并行度，同聊天由路由器
+                per-chat 锁串行）。
+            stats_interval_ms: 队列观测 INFO 节流间隔毫秒
+                （``CHANNEL_STATS_INTERVAL_MS``）。
+            worker_drain_timeout_seconds: 停机等待入站 worker 收尾的上限秒数
+                （在途消息有界做完，超时才取消；缺省取共享常量——运行值
+                来自 ``SERVER_SHUTDOWN_CHANNEL_WORKER_DRAIN_SECONDS``）。
+            clock: 时钟（epoch 毫秒——观测节流注入式时间源）。
             backoff_base_seconds: 轮询失败退避基数秒（指数退避起点）。
             backoff_max_seconds: 退避封顶秒数。
             state_dir: 通道状态目录（offset 持久化文件落此）。
@@ -277,12 +308,23 @@ class TelegramChannelRunner:
         """
         self._client = client
         self._router = router
+        self._inbound_queue: asyncio.Queue[InboundMessageModel] = asyncio.Queue(
+            maxsize=max(1, inbound_queue_size)
+        )
+        self._worker_count = max(1, worker_count)
+        self._stats_interval_ms = stats_interval_ms
+        self._worker_drain_timeout_seconds = worker_drain_timeout_seconds
+        self._clock = clock
         self._backoff_base_seconds = backoff_base_seconds
         self._backoff_max_seconds = backoff_max_seconds
         self._state_dir = Path(state_dir)
         self._seen_update_cap = seen_update_cap
         self._sleep = sleep
-        self._stop_event = asyncio.Event()
+        self._stop = InboundStop()
+        self._workers: list[asyncio.Task[None]] = []
+        self._dropped_inbound = 0
+        self._last_stats_ms = self._clock()
+        self._last_dropped_at_stats = 0
         self._offset: int | None = None
         self._seen_update_ids: set[int] = set()
         self._seen_order: deque[int] = deque()
@@ -292,13 +334,23 @@ class TelegramChannelRunner:
     # ------------------------------------------------------------------
 
     def request_stop(self) -> None:
-        """请求优雅停机（置位事件——当前在途轮询完成后退出循环）。"""
-        self._stop_event.set()
+        """请求优雅停机（置位 InboundStop——当前在途轮询完成后退出循环）。"""
+        self._stop.set()
 
     @property
     def stop_requested(self) -> bool:
         """是否已请求停机。"""
-        return self._stop_event.is_set()
+        return self._stop.is_set()
+
+    @property
+    def dropped_inbound(self) -> int:
+        """因队列过载丢弃的入站条数（观测面）。"""
+        return self._dropped_inbound
+
+    @property
+    def pending_inbound(self) -> int:
+        """队列中待处理的入站条数（观测面）。"""
+        return self._inbound_queue.qsize()
 
     @property
     def offset(self) -> int | None:
@@ -307,6 +359,9 @@ class TelegramChannelRunner:
 
     async def run(self) -> None:
         """长轮询主循环（长生命周期——由 app lifespan 作后台任务驱动）。
+
+        先起固定入站 worker 再进轮询循环；停机经 ``finally`` 有界排空
+        worker（在途收尾、未开始丢弃计数）。
 
         Raises:
             BusinessException: 启动校验发现 token 无效
@@ -317,26 +372,65 @@ class TelegramChannelRunner:
         """
         await self._startup_validate()
         self._offset = await self._load_offset()
-        logger.info("Telegram 通道轮询启动: offset={}", self._offset)
-        consecutive_failures = 0
-        while not self._stop_event.is_set():
-            try:
-                updates = await self._client.get_updates(offset=self._offset)
-                consecutive_failures = 0
-                await self._process_updates(updates)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                consecutive_failures += 1
-                delay = self._backoff_delay(consecutive_failures)
-                logger.warning(
-                    "Telegram getUpdates 失败（连续 {} 次，退避 {:.1f}s）: {}",
-                    consecutive_failures,
-                    delay,
-                    exc,
+        logger.info(
+            "Telegram 通道轮询启动: offset={}, workers={}, queue_size={}",
+            self._offset,
+            self._worker_count,
+            self._inbound_queue.maxsize,
+        )
+        for index in range(self._worker_count):
+            self._workers.append(
+                asyncio.create_task(
+                    self._worker_loop(), name=f"telegram-inbound-worker-{index}"
                 )
-                await self._sleep(delay)
-        logger.info("Telegram 通道 runner 已停止: final_offset={}", self._offset)
+            )
+        consecutive_failures = 0
+        try:
+            while not self._stop.is_set():
+                try:
+                    updates = await self._client.get_updates(offset=self._offset)
+                    consecutive_failures = 0
+                    await self._process_updates(updates)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    consecutive_failures += 1
+                    delay = self._backoff_delay(consecutive_failures)
+                    logger.warning(
+                        "Telegram getUpdates 失败（连续 {} 次，退避 {:.1f}s）: {}",
+                        consecutive_failures,
+                        delay,
+                        exc,
+                    )
+                    await self._sleep(delay)
+        finally:
+            await stop_inbound_workers(
+                self._workers,
+                self._inbound_queue,
+                timeout=self._worker_drain_timeout_seconds,
+                channel="Telegram",
+                stop=self._stop,
+            )
+        logger.info(
+            "Telegram 通道 runner 已停止: final_offset={}, dropped_inbound={}",
+            self._offset,
+            self._dropped_inbound,
+        )
+
+    async def _worker_loop(self) -> None:
+        """入站 worker（停机感知取数；路由器自身恒不抛——双重隔离）。"""
+        while True:
+            inbound = await next_inbound_or_stop(self._inbound_queue, self._stop)
+            if inbound is None:
+                return
+            try:
+                await self._router.handle_inbound(inbound)
+            except Exception:
+                logger.opt(exception=True).error(
+                    "Telegram 入站消息处理异常（丢弃）: chat_id={}, message_id={}",
+                    inbound.chat_id,
+                    inbound.message_id,
+                )
 
     # ------------------------------------------------------------------
     # 发送面（ChannelAdapterProtocol 实现）
@@ -360,8 +454,10 @@ class TelegramChannelRunner:
 
         Raises:
             BusinessException: **文本段**平台调用失败
-                （``CHANNEL_API_ERROR`` / ``CHANNEL_TOKEN_MISSING``
-                ——路由器负责兜底隔离；附件失败不上抛，走逐附件结果）。
+                （``CHANNEL_API_ERROR`` / ``CHANNEL_TOKEN_MISSING``——上抛
+                给调用方：路由器注册的出站适配器 ``TelegramResendAdapter``
+                以本面为首次尝试并据 429 详情裁决延迟重发，最终由路由器
+                兜底隔离；附件失败不上抛，走逐附件结果）。
         """
         text_kwargs: dict[str, Any] = {}
         if message.silent:
@@ -489,11 +585,13 @@ class TelegramChannelRunner:
         )
 
     async def _process_updates(self, updates: Sequence[TgUpdateModel]) -> None:
-        """处理一批更新（去重 + 映射 + 路由 + offset 推进持久化）。
+        """处理一批更新（去重 + 映射 + 入队 + offset 推进持久化）。
 
         非消息更新（edited_message / callback_query 等）与不可路由消息
-        （既无文本又无附件）跳过不路由，但 **offset 照常推进**（确认语义
-        ——否则服务端会无限重投）。
+        （既无文本又无附件）跳过不入队，但 **offset 照常推进**（确认语义
+        ——否则服务端会无限重投）。队列满丢弃 + 计数 + ERROR（不阻塞
+        轮询）；offset 在**整批入队完成后**推进并持久化——先于任何 worker
+        的处理函数运行（worker 异步消费，不回堵本方法）。
 
         Args:
             updates: 本批更新（可能为空——长轮询窗口自然耗尽形态）。
@@ -509,11 +607,43 @@ class TelegramChannelRunner:
             if inbound is None:
                 logger.debug("Telegram 不可路由更新（跳过路由）: {}", update.update_id)
                 continue
-            await self._router.handle_inbound(inbound)
+            try:
+                self._inbound_queue.put_nowait(inbound)
+            except asyncio.QueueFull:
+                self._dropped_inbound += 1
+                logger.error(
+                    "Telegram 入站队列已满（丢弃即最终丢失——轮询不被回堵；"
+                    "offset 照常推进）: chat_id={}, message_id={}, depth={}, dropped={}",
+                    inbound.chat_id,
+                    inbound.message_id,
+                    self._inbound_queue.qsize(),
+                    self._dropped_inbound,
+                )
         new_offset = max(update.update_id for update in updates) + 1
         if self._offset is None or new_offset > self._offset:
             self._offset = new_offset
             await self._persist_offset(new_offset)
+        self._maybe_log_stats()
+
+    def _maybe_log_stats(self) -> None:
+        """按注入时钟节流输出队列深度 / 丢弃增量（仅在有积压或丢弃时）。"""
+        now = self._clock()
+        if now - self._last_stats_ms < self._stats_interval_ms:
+            return
+        self._last_stats_ms = now
+        dropped_delta = self._dropped_inbound - self._last_dropped_at_stats
+        self._last_dropped_at_stats = self._dropped_inbound
+        pending = self.pending_inbound
+        if pending <= 0 and dropped_delta <= 0:
+            return
+        logger.info(
+            "Telegram 入站队列观测: pending={}, capacity={}, dropped_delta={}, "
+            "dropped_total={}",
+            pending,
+            self._inbound_queue.maxsize,
+            dropped_delta,
+            self._dropped_inbound,
+        )
 
     def _remember_update(self, update_id: int) -> bool:
         """登记 update_id（去重窗口；窗口超容按 FIFO 淘汰最旧）。

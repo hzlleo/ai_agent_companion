@@ -435,8 +435,14 @@ class DutyService:
             logger.info("值班报告仅落记忆：Telegram 适配器未注册（无通道）")
             return DutyOwnerDelivery.SKIPPED_NO_CHANNEL
         try:
-            await adapter.send_message(OutboundMessageModel(chat_id=self._owner_chat_id, text=text))
-        except Exception:  # best-effort：投递失败仅日志（报告已落记忆）
+            await adapter.send_message(
+                OutboundMessageModel(
+                    chat_id=self._owner_chat_id, text=text, wait_delivery=True
+                )
+            )
+        except Exception:  # best-effort：投递失败仅日志（报告已落记忆）；
+            # wait_delivery=True——Telegram 429 延迟重发预算内等待最终结局，
+            # 耗尽才落到本分支（延迟中的消息不被误报为已送达）
             logger.opt(exception=True).warning(
                 "值班报告属主投递失败（报告已落记忆）: owner_chat_id={}",
                 self._owner_chat_id,
