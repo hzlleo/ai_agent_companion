@@ -200,7 +200,7 @@ ASR / TTS / voiceprint 的日预算闸在每次出站前执行一次 usage 查�
 - 证据文件写入 `docs/evidence/scale/<UTC 时间戳>.json` 与同名 `.md`，是本地
   产物、不入仓；只有基线 `scripts/.scale_baseline.json` 随仓库提交。
 
-### 基线表（2026-12-21 在安静的容器上整体重冻结，同一台机器）
+### 基线表（2026-12-21 在安静的容器上整体重冻结，同一台机器；embedder 一行沿用旧值）
 
 门禁判定：median > 基线 median × `max_ratio`（3.0）即红；p95 与峰值内存仅
 报告。峰值内存为采样期 `tracemalloc` 追踪值，不是进程 RSS。
