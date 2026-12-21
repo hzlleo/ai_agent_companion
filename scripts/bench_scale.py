@@ -24,7 +24,9 @@
 
     - 默认（无旗标）：测量并报告，写出 JSON + Markdown 证据，恒 exit 0；
     - ``--gate``：任何用例 median 超过基线 median × ``max_ratio`` 即红，打印
-      实测 / 基线比值；注册表与基线键集不一致同样红（防静默漏测）；
+      实测 / 基线比值；注册表与基线键集不一致同样红（防静默漏测）；另设墓碑
+      比值门——``100k-after-half-delete`` 两例与同轮新鲜 50k 比，中位数超过
+      ``_TOMBSTONE_RATIO_MAX``（2.0）倍即红（对照缺成员打印「比值未判定」）。
     - ``--update``：按本轮测量重建基线（人工评审后提交）；
     - ``--self-check``：只校验注册表与基线键集合双向一致，不连库、不跑计时
       （供门禁链快速校验基线完整性）。
@@ -106,6 +108,11 @@ _BASELINE_VERSION = 1
 #: 环境容忍倍率：实测中位数超过基线该倍数才判回归。
 MAX_RATIO = 3.0
 
+#: 墓碑比值门阈值：同轮 ``100k-after-half-delete`` 的 median 超过同轮新鲜 50k
+#: 的该倍数即红（实测刚删完 1.52× / 1.43×——只钉刚删完的状态；放置后 9–34
+#: 分钟的 2.0× 平台与引擎回收不是它的对象，见 T2 任务书）。
+_TOMBSTONE_RATIO_MAX = 2.0
+
 #: 预热轮数（首发调用含连接 / 缓存冷启动，不计入样本）。
 _WARMUP = 1
 
@@ -140,8 +147,15 @@ _LOGGER = logging.getLogger("bench_scale")
 #: 会话规模点 → 回合数（每回合一对 user / assistant 消息）。
 _RESUME_TURNS: dict[str, int] = {"1k": 1000, "10k": 10000}
 
-#: 记忆规模点 → 条目数。
-_MEMORY_COUNTS: dict[str, int] = {"1k": 1000, "10k": 10000, "50k": 50000, "100k": 100000}
+#: 记忆规模点 → 条目数（``100k-after-half-delete`` 为删半后的**活行数**——
+#: 灌库仍按 ``100k`` 灌满，低半段由 ``_halve_seekdb_memory`` 删除）。
+_MEMORY_COUNTS: dict[str, int] = {
+    "1k": 1000,
+    "10k": 10000,
+    "50k": 50000,
+    "100k": 100000,
+    "100k-after-half-delete": 50000,
+}
 
 #: 合成正文词表（固定顺序；`random.Random` 按种子选取）。
 _VOCAB = (
@@ -406,6 +420,25 @@ def _build_cases() -> tuple[ScaleCase, ...]:
                 mode=mode,
             )
         )
+    #: 墓碑代价用例的记录比值（T2 四跑实测——写进用例说明便于复核）。
+    _tombstone_record_ratios = {"keyword": "1.52×", "hybrid": "1.43×"}
+    for mode in ("keyword", "hybrid"):
+        cases.append(
+            ScaleCase(
+                name=f"memory_search.{mode}.seekdb.100k-after-half-delete",
+                description=(
+                    f"记忆检索 {mode}（SeekDB / 守卫下重建后灌 "
+                    f"{_MEMORY_COUNTS['100k']} 条删低半段，"
+                    f"活行 {_MEMORY_COUNTS['100k-after-half-delete']} 条）——只钉刚删完的"
+                    f"状态（删后约一分钟内量；实测对新鲜 50k {_tombstone_record_ratios[mode]}），"
+                    "不钉放置后 9–34 分钟的 2.0× 平台与引擎回收；删除按 1000 行分块，"
+                    "与逐行单删同数，见 T2 任务书"
+                ),
+                dataset="memory.seekdb",
+                scale="100k-after-half-delete",
+                mode=mode,
+            )
+        )
     cases.append(
         ScaleCase(
             name="memory_search.keyword.sqlite.100k",
@@ -560,25 +593,32 @@ class _BenchContext:
         self._seekdb_engine = engine
         return engine
 
-    async def _ensure_seekdb_memory(self) -> tuple[Any, Any]:
-        """建立 SeekDB 检索存储与连接池（首次调用确保索引表就绪）。
+    async def _rebuild_seekdb_index(self) -> tuple[Any, Any]:
+        """守卫下整体重建检索索引表，返回新 store 与池（进程起点与删半分支共用）。
 
-        重建索引表前先做数据归属守卫：表中含非 bench 签名的行或现存非 bench
-        人格的行即拒绝，避免基准指向真实库时丢掉真实索引；表不存在则跳过守卫
-        直接建表。
+        ``DROP`` 之后 ``ensure_schema`` 的 once 守卫按实例生效——必须换新
+        store 实例。已有旧池时先关闭（旧 ``(dataset, scale)`` 缓存条目持有
+        旧 store，本轮内不再被测量——新用例在 ``memory.seekdb`` 注册序的
+        最后），再走「数据归属守卫 → DROP → 新实例建表」，守卫失败即关闭
+        新池并 fail loud。
 
         Returns:
-            ``(store, pool)`` 二元组（存储生命周期归本上下文，池由本上下文关闭）。
+            ``(store, pool)`` 二元组（已写回 ``self._seekdb_store`` /
+            ``self._seekdb_pool``——重绑到新实例）。
 
         Raises:
             _BenchDataConflict: 索引表含非 bench 数据。
         """
-        if self._seekdb_store is not None:
-            return self._seekdb_store, self._seekdb_pool
         from packages.harness.memory.retrieval_models import SeekDBStoreConfig
         from packages.harness.memory.seekdb_store import SeekDBStore
         from packages.harness.pools.seekdb_compat import create_seekdb_pool
 
+        if self._seekdb_pool is not None:
+            old_pool = self._seekdb_pool
+            old_pool.close()
+            await old_pool.wait_closed()
+            self._seekdb_pool = None
+            self._seekdb_store = None
         config = SeekDBStoreConfig()
         pool = await create_seekdb_pool(
             host=config.host,
@@ -602,6 +642,23 @@ class _BenchContext:
         self._seekdb_store = store
         self._seekdb_pool = pool
         return store, pool
+
+    async def _ensure_seekdb_memory(self) -> tuple[Any, Any]:
+        """建立 SeekDB 检索存储与连接池（首次调用确保索引表就绪）。
+
+        重建索引表前先做数据归属守卫：表中含非 bench 签名的行或现存非 bench
+        人格的行即拒绝，避免基准指向真实库时丢掉真实索引；表不存在则跳过守卫
+        直接建表。
+
+        Returns:
+            ``(store, pool)`` 二元组（存储生命周期归本上下文，池由本上下文关闭）。
+
+        Raises:
+            _BenchDataConflict: 索引表含非 bench 数据。
+        """
+        if self._seekdb_store is not None:
+            return self._seekdb_store, self._seekdb_pool
+        return await self._rebuild_seekdb_index()
 
     async def _ensure_sqlite_memory(self) -> tuple[Any, Any]:
         """建立 SQLite 回退检索存储（共享临时库引擎）。
@@ -726,7 +783,19 @@ class _BenchContext:
             store, pool = await self._ensure_seekdb_memory()
             pid = await self._ensure_persona("seekdb")
             await _delete_seekdb_memory(pool, pid)
-            await _seed_memory_seekdb(store, pid, count, self.vector_dim())
+            if scale == "100k-after-half-delete":
+                # 半删状态：守卫下重建（清掉轮内累积墓碑——DROP 每进程一次，
+                # 其余规模点清库走 DELETE 会留墓碑），使删半用例压住的墓碑
+                # 只有本次删半；重建换新 store 实例并重绑（once 守卫按实例），
+                # 旧缓存条目不再被测量。灌满 100k → 删低半段（活行 50000），
+                # 独立缓存条目，不碰 100k 的。
+                store, pool = await self._rebuild_seekdb_index()
+                await _seed_memory_seekdb(
+                    store, pid, _MEMORY_COUNTS["100k"], self.vector_dim()
+                )
+                await _halve_seekdb_memory(pool, pid, count)
+            else:
+                await _seed_memory_seekdb(store, pid, count, self.vector_dim())
             await store.drain_statistics()
             threshold = _seekdb_config().analyze_row_threshold
             if threshold > 0 and count >= threshold:
@@ -1033,12 +1102,53 @@ async def _assert_bench_only_index(cursor: Any) -> None:
         )
 
 
+async def _delete_seekdb_memory_range(
+    cursor: Any, persona_id: int, low: int, high: int
+) -> None:
+    """按 id 区间分块删除某人格的索引行，逐块核对块内余量（整表清空与删半共用）。
+
+    单块覆盖 ``_DELETE_CHUNK_ROWS`` 行上限；每块删除后核对块内余量为零，非零
+    即抛出（不靠下一轮重建掩盖）。
+
+    Args:
+        cursor: 已在池连接上打开的游标。
+        persona_id: 人格主键。
+        low: 区间下界（含）。
+        high: 区间上界（含）。
+
+    Raises:
+        RuntimeError: 某块删除后仍有残留。
+    """
+    start = low
+    while start <= high:
+        end = min(start + _DELETE_CHUNK_ROWS - 1, high)
+        await cursor.execute(
+            "DELETE FROM ff_memory_index WHERE persona_id = %s "
+            "AND id BETWEEN %s AND %s",
+            [persona_id, start, end],
+        )
+        await cursor.execute(
+            "SELECT COUNT(*) FROM ff_memory_index WHERE persona_id = %s "
+            "AND id BETWEEN %s AND %s",
+            [persona_id, start, end],
+        )
+        remaining = await cursor.fetchone()
+        if remaining is None or int(remaining[0]) != 0:
+            residual = remaining[0] if remaining is not None else "未知"
+            raise RuntimeError(
+                f"分块删除后仍有残留: persona_id={persona_id} "
+                f"id∈[{start},{end}] 剩余={residual}"
+            )
+        start = end + 1
+
+
 async def _delete_seekdb_memory(pool: Any, persona_id: int | None) -> None:
     """按人格分块清空 SeekDB 原始索引表行，并校验归零。
 
     单条 ``DELETE`` 覆盖十万行会在服务端触发语句超时（``ob_query_timeout``），
     清理异常若被吞掉，残留就只能靠下一轮开头的整体重建掩盖。这里按 id 区间
-    分块删除，每块后核对块内余量，全部块完成后核对该人格余量，任一非零即抛出。
+    分块删除（:func:`_delete_seekdb_memory_range`），每块后核对块内余量，全部
+    块完成后核对该人格余量，任一非零即抛出。
 
     Args:
         pool: SeekDB aiomysql 连接池。
@@ -1059,28 +1169,9 @@ async def _delete_seekdb_memory(pool: Any, persona_id: int | None) -> None:
             bounds = await cursor.fetchone()
             if bounds is None or bounds[0] is None or bounds[1] is None:
                 return
-            high = int(bounds[1])
-            start = int(bounds[0])
-            while start <= high:
-                end = min(start + _DELETE_CHUNK_ROWS - 1, high)
-                await cursor.execute(
-                    "DELETE FROM ff_memory_index WHERE persona_id = %s "
-                    "AND id BETWEEN %s AND %s",
-                    [persona_id, start, end],
-                )
-                await cursor.execute(
-                    "SELECT COUNT(*) FROM ff_memory_index WHERE persona_id = %s "
-                    "AND id BETWEEN %s AND %s",
-                    [persona_id, start, end],
-                )
-                remaining = await cursor.fetchone()
-                if remaining is None or int(remaining[0]) != 0:
-                    residual = remaining[0] if remaining is not None else "未知"
-                    raise RuntimeError(
-                        f"分块删除后仍有残留: persona_id={persona_id} "
-                        f"id∈[{start},{end}] 剩余={residual}"
-                    )
-                start = end + 1
+            await _delete_seekdb_memory_range(
+                cursor, persona_id, int(bounds[0]), int(bounds[1])
+            )
             await cursor.execute(
                 "SELECT COUNT(*) FROM ff_memory_index WHERE persona_id = %s",
                 [persona_id],
@@ -1102,6 +1193,104 @@ async def _delete_seekdb_memory(pool: Any, persona_id: int | None) -> None:
             exc,
         )
         raise
+
+
+async def _halve_seekdb_memory(pool: Any, persona_id: int, expected_live: int) -> None:
+    """灌满后删掉 bench 人格 id 区间的低半段，并以两条确定性断言钉住半删形态。
+
+    删除范围是 id 区间 ``[MIN(id), mid]``（``mid = (MIN + MAX) // 2``）；断言
+    活行数等于 ``expected_live`` 且 ``MIN(id) = mid + 1``——删半比例或区间错位
+    （变异矩阵的分块 25% / 75% 行）在这两条上立即可见，时序门看不见它们。
+
+    Args:
+        pool: SeekDB aiomysql 连接池。
+        persona_id: 人格主键。
+        expected_live: 期望活行数（半删规模点的登记值）。
+
+    Raises:
+        RuntimeError: 删前索引表为空、活行数不符或最小 id 不符。
+    """
+    async with pool.acquire() as conn, conn.cursor() as cursor:
+        await cursor.execute(
+            "SELECT MIN(id), MAX(id) FROM ff_memory_index WHERE persona_id = %s",
+            [persona_id],
+        )
+        bounds = await cursor.fetchone()
+        if bounds is None or bounds[0] is None or bounds[1] is None:
+            raise RuntimeError(f"删半前索引表为空: persona_id={persona_id}")
+        low = int(bounds[0])
+        high = int(bounds[1])
+        mid = (low + high) // 2
+        await _delete_seekdb_memory_range(cursor, persona_id, low, mid)
+    await _assert_seekdb_half_deleted(pool, persona_id, expected_live, mid + 1)
+
+
+async def _assert_seekdb_half_deleted(
+    pool: Any, persona_id: int, expected_live: int, expected_min_id: int
+) -> None:
+    """半删状态的两条确定性断言：活行数与最小 id（任一不符即 RuntimeError）。
+
+    Args:
+        pool: SeekDB aiomysql 连接池。
+        persona_id: 人格主键。
+        expected_live: 期望活行数。
+        expected_min_id: 期望最小 id（删半区间上界 + 1）。
+
+    Raises:
+        RuntimeError: 活行数或最小 id 与期望不符。
+    """
+    async with pool.acquire() as conn, conn.cursor() as cursor:
+        await cursor.execute(
+            "SELECT COUNT(*) FROM ff_memory_index WHERE persona_id = %s",
+            [persona_id],
+        )
+        count_row = await cursor.fetchone()
+        live = int(count_row[0]) if count_row is not None else -1
+        if live != expected_live:
+            raise RuntimeError(
+                f"半删后活行数不符: persona_id={persona_id} "
+                f"期望={expected_live} 实际={live}"
+            )
+        await cursor.execute(
+            "SELECT MIN(id) FROM ff_memory_index WHERE persona_id = %s",
+            [persona_id],
+        )
+        min_row = await cursor.fetchone()
+        min_id = int(min_row[0]) if min_row is not None and min_row[0] is not None else -1
+        if min_id != expected_min_id:
+            raise RuntimeError(
+                f"半删后最小 id 不符: persona_id={persona_id} "
+                f"期望={expected_min_id} 实际={min_id}"
+            )
+
+
+async def _assert_seekdb_live_count(pool: Any, persona_id: int, case: ScaleCase) -> None:
+    """量前核对 ``memory.seekdb`` 用例的活行数等于登记规模（一条查询的确定性钉子）。
+
+    时序门只判慢：删除步骤被去掉（照灌 10 万）与半删落在缓存的 ``100k`` 条目上
+    都只会让用例**变快**——活行数核对是这两类变异唯一可见的信号（见 T2 任务书
+    §3.4 断言层（1））。
+
+    Args:
+        pool: SeekDB aiomysql 连接池。
+        persona_id: 人格主键。
+        case: 用例登记（``memory.seekdb`` 数据面）。
+
+    Raises:
+        RuntimeError: 活行数与 ``_MEMORY_COUNTS[case.scale]`` 不等。
+    """
+    expected = _MEMORY_COUNTS[case.scale]
+    async with pool.acquire() as conn, conn.cursor() as cursor:
+        await cursor.execute(
+            "SELECT COUNT(*) FROM ff_memory_index WHERE persona_id = %s",
+            [persona_id],
+        )
+        row = await cursor.fetchone()
+    actual = int(row[0]) if row is not None else -1
+    if actual != expected:
+        raise RuntimeError(
+            f"用例 {case.name} 量前活行数不符: 期望 {expected} 实际 {actual}"
+        )
 
 
 async def _clear_sqlite_memory(engine: Any, persona_id: int) -> None:
@@ -1190,6 +1379,9 @@ async def _build_runner(
     backend = case.dataset.split(".", 1)[1]
     store = await context.prepare_memory(case.dataset, case.scale)
     persona_id = context.persona_id(backend)
+    if backend == "seekdb":
+        _, pool = await context._ensure_seekdb_memory()
+        await _assert_seekdb_live_count(pool, persona_id, case)
     from packages.harness.memory.retrieval_models import (
         MemorySearchMode,
         MemorySearchQueryDTO,
@@ -1535,6 +1727,56 @@ def _self_check() -> int:
     return 0
 
 
+def _tombstone_pair_medians(
+    measurements: list[ScaleMeasurement], mode: str
+) -> tuple[float | None, float | None]:
+    """取某模式的（删半后, 新鲜 50k）同轮中位数对（任一成员缺失为 None）。
+
+    Args:
+        measurements: 本轮测量结果（同轮——绝不取基线值）。
+        mode: 检索模式（``keyword`` / ``hybrid``）。
+
+    Returns:
+        ``(删半后 median, 新鲜 50k median)``；对照非正或任一成员为 None 时
+        返回 ``(None, None)``——门禁层据此打印「比值未判定」（不判红也不算过）。
+    """
+    by_name = {item.name: item.median_ms for item in measurements}
+    after = by_name.get(f"memory_search.{mode}.seekdb.100k-after-half-delete")
+    control = by_name.get(f"memory_search.{mode}.seekdb.50k")
+    if after is None or control is None or control <= 0:
+        return None, None
+    return after, control
+
+
+def tombstone_ratio_violations(measurements: list[ScaleMeasurement]) -> list[str]:
+    """墓碑比值门（纯函数）：返回超过阈值的同轮跨用例违规行。
+
+    keyword 与 hybrid 各判一对——``median(删半后) ≤ median(新鲜 50k) ×
+    ``_TOMBSTONE_RATIO_MAX``；只用同轮中位数（基线是在灌库瞬态里冻结的，
+    不能进对照）。对照缺成员的对不产生违规，由调用方经
+    :func:`_tombstone_pair_medians` 报告「比值未判定」。
+
+    Args:
+        measurements: 本轮测量结果。
+
+    Returns:
+        违规描述行列表（每行点名模式与实测比值）。
+    """
+    violations: list[str] = []
+    for mode in ("keyword", "hybrid"):
+        after, control = _tombstone_pair_medians(measurements, mode)
+        if after is None or control is None:
+            continue
+        ratio = after / control
+        if ratio > _TOMBSTONE_RATIO_MAX:
+            violations.append(
+                f"memory_search.{mode}.seekdb.100k-after-half-delete: "
+                f"median {after:.3f} ms > 同轮新鲜 50k {control:.3f} ms × "
+                f"{_TOMBSTONE_RATIO_MAX:g}（比值 {ratio:.2f}）"
+            )
+    return violations
+
+
 def _gate_result(
     measurements: list[ScaleMeasurement],
     baseline: dict[str, dict[str, Any]],
@@ -1546,7 +1788,8 @@ def _gate_result(
         baseline: 基线。
 
     Returns:
-        0 = 全部在容忍倍率内；1 = 存在超限或键集不一致。
+        0 = 全部在容忍倍率内且墓碑比值门无违规；1 = 存在超限（含比值门）或键集
+        不一致。
     """
     registry = set(_case_names())
     baseline_keys = set(baseline)
@@ -1572,6 +1815,20 @@ def _gate_result(
                 f"{item.name}: median {item.median_ms:.3f} ms > 基线 {base_median:.3f} ms × "
                 f"{MAX_RATIO:g}（比值 {item.median_ms / base_median:.2f}）"
             )
+    for mode in ("keyword", "hybrid"):
+        after, control = _tombstone_pair_medians(measurements, mode)
+        if after is None or control is None:
+            print(
+                f"[bench_scale] 墓碑比值门 {mode}: 比值未判定"
+                "（同轮缺 100k-after-half-delete 或 50k 的 median——不判红也不算过）"
+            )
+        else:
+            print(
+                f"[bench_scale] 墓碑比值门 {mode}: 删半后 {after:.3f} ms / "
+                f"新鲜 50k {control:.3f} ms = {after / control:.2f}"
+                f"（阈值 {_TOMBSTONE_RATIO_MAX:g}）"
+            )
+    regressions.extend(tombstone_ratio_violations(measurements))
     if regressions:
         print(f"[bench_scale] 性能回归（容忍倍率 {MAX_RATIO:g}）:", file=sys.stderr)
         for line in regressions:

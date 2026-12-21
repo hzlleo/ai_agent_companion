@@ -4,134 +4,148 @@
   "note": "规模基准基线——median/p95 上限毫秒与采样期峰值内存；门禁只按 median × max_ratio 判定；再生成: cd backend && pixi run bench-scale --update",
   "cases": {
     "resume_session.sqlite.1k": {
-      "median_ms": 13.139,
-      "p95_ms": 14.964,
+      "median_ms": 11.597,
+      "p95_ms": 12.279,
       "peak_rss_mb": 0.239,
       "samples": 5,
       "note": null
     },
     "resume_session.seekdb.1k": {
-      "median_ms": 19.809,
-      "p95_ms": 28.43,
+      "median_ms": 16.425,
+      "p95_ms": 16.977,
       "peak_rss_mb": 0.417,
       "samples": 5,
       "note": null
     },
     "memory_search.keyword.seekdb.1k": {
-      "median_ms": 2.947,
-      "p95_ms": 3.084,
+      "median_ms": 2.491,
+      "p95_ms": 2.589,
       "peak_rss_mb": 0.255,
       "samples": 5,
       "note": null
     },
     "memory_search.dense.seekdb.1k": {
-      "median_ms": 4.458,
-      "p95_ms": 5.068,
+      "median_ms": 4.293,
+      "p95_ms": 4.432,
       "peak_rss_mb": 0.317,
       "samples": 5,
       "note": null
     },
     "memory_search.hybrid.seekdb.1k": {
-      "median_ms": 9.336,
-      "p95_ms": 9.644,
-      "peak_rss_mb": 0.603,
+      "median_ms": 8.443,
+      "p95_ms": 10.302,
+      "peak_rss_mb": 0.639,
       "samples": 5,
       "note": null
     },
     "memory_search.keyword.sqlite.1k": {
-      "median_ms": 13.274,
-      "p95_ms": 15.208,
+      "median_ms": 13.578,
+      "p95_ms": 14.599,
       "peak_rss_mb": 0.493,
       "samples": 5,
       "note": null
     },
     "resume_session.sqlite.10k": {
-      "median_ms": 18.02,
-      "p95_ms": 19.248,
+      "median_ms": 12.663,
+      "p95_ms": 13.049,
       "peak_rss_mb": 0.234,
       "samples": 5,
       "note": null
     },
     "resume_session.seekdb.10k": {
-      "median_ms": 16.466,
-      "p95_ms": 20.574,
-      "peak_rss_mb": 0.414,
+      "median_ms": 15.172,
+      "p95_ms": 17.062,
+      "peak_rss_mb": 0.415,
       "samples": 5,
       "note": null
     },
     "memory_search.keyword.seekdb.10k": {
-      "median_ms": 31.184,
-      "p95_ms": 44.33,
+      "median_ms": 44.394,
+      "p95_ms": 49.917,
       "peak_rss_mb": 0.255,
       "samples": 5,
       "note": null
     },
     "memory_search.dense.seekdb.10k": {
-      "median_ms": 62.657,
-      "p95_ms": 76.651,
+      "median_ms": 17.351,
+      "p95_ms": 18.952,
       "peak_rss_mb": 0.317,
       "samples": 5,
       "note": null
     },
     "memory_search.hybrid.seekdb.10k": {
-      "median_ms": 52.474,
-      "p95_ms": 63.728,
+      "median_ms": 27.219,
+      "p95_ms": 27.434,
       "peak_rss_mb": 0.639,
       "samples": 5,
       "note": null
     },
     "memory_search.keyword.sqlite.10k": {
-      "median_ms": 217.139,
-      "p95_ms": 339.104,
+      "median_ms": 126.37,
+      "p95_ms": 128.799,
       "peak_rss_mb": 6.272,
       "samples": 5,
       "note": null
     },
     "memory_search.keyword.seekdb.50k": {
-      "median_ms": 106.202,
-      "p95_ms": 220.488,
+      "median_ms": 76.4,
+      "p95_ms": 204.77,
       "peak_rss_mb": 0.255,
       "samples": 5,
       "note": null
     },
     "memory_search.dense.seekdb.50k": {
-      "median_ms": 5.084,
-      "p95_ms": 5.461,
+      "median_ms": 3.932,
+      "p95_ms": 4.235,
       "peak_rss_mb": 0.317,
       "samples": 5,
       "note": null
     },
     "memory_search.hybrid.seekdb.50k": {
-      "median_ms": 99.304,
-      "p95_ms": 104.956,
+      "median_ms": 99.444,
+      "p95_ms": 100.744,
       "peak_rss_mb": 0.639,
       "samples": 5,
       "note": null
     },
     "memory_search.keyword.seekdb.100k": {
-      "median_ms": 270.721,
-      "p95_ms": 334.873,
+      "median_ms": 166.286,
+      "p95_ms": 166.931,
       "peak_rss_mb": 0.255,
       "samples": 5,
       "note": null
     },
     "memory_search.dense.seekdb.100k": {
-      "median_ms": 8.501,
-      "p95_ms": 10.015,
+      "median_ms": 4.935,
+      "p95_ms": 5.042,
       "peak_rss_mb": 0.317,
       "samples": 5,
       "note": null
     },
     "memory_search.hybrid.seekdb.100k": {
-      "median_ms": 306.356,
-      "p95_ms": 321.024,
+      "median_ms": 207.389,
+      "p95_ms": 211.454,
+      "peak_rss_mb": 0.639,
+      "samples": 5,
+      "note": null
+    },
+    "memory_search.keyword.seekdb.100k-after-half-delete": {
+      "median_ms": 102.345,
+      "p95_ms": 140.972,
+      "peak_rss_mb": 0.255,
+      "samples": 5,
+      "note": null
+    },
+    "memory_search.hybrid.seekdb.100k-after-half-delete": {
+      "median_ms": 115.932,
+      "p95_ms": 117.354,
       "peak_rss_mb": 0.639,
       "samples": 5,
       "note": null
     },
     "memory_search.keyword.sqlite.100k": {
-      "median_ms": 1360.441,
-      "p95_ms": 1546.772,
+      "median_ms": 1374.905,
+      "p95_ms": 1389.641,
       "peak_rss_mb": 65.657,
       "samples": 5,
       "note": null
