@@ -1,6 +1,6 @@
 # 债项 T2：100k DELETE 全文索引留墓碑——任务书
 
-**状态。** 已写出，未实现。修前实测于 `63f4598`（四跑，`.omo/handoff/t2/measurement.md`；探针与日志在 `/tmp/opencode/t2-probe/`），钉点由一次调研取齐（`.omo/handoff/t2/inquiry.md` 146 行、报告从第 29 行起），设计由两次咨询定下（`.omo/handoff/t2/design.md`，报告在第 241 行起、全文 299 行；`.omo/handoff/t2/design2.md`，报告在第 57 行起、全文 88 行），本书引用的每一行在入册前由核对脚本对树核过。
+**状态。** Delivered on `5df70e6`（钉子 `fb5621a`、`6646f1c`）：量过即关、bench 守卫两例 + 三层断言 + 比值门、入仓探针、两份文档、基线重冻结；矩阵五行第二跑与第三跑全部一致、容器三行手跑如预期；一轮评审未开始。
 
 **一片一句话。** 债项 T2（`docs/LEDGER.md:5063`；R4-8 遗留）：10 万行的 SeekDB 检索索引表被 `DELETE` 之后，全文索引留下墓碑，keyword / hybrid 变慢。债表行的修法是先实测生产形态的累积效应、若真实抖动则周期性 `OPTIMIZE TABLE` 或重建调度。实测四跑之后：代价随被删比例走、与删除形态无关、绝对代价不超过删前的整表、空闲表上引擎在 34–39 分钟之间自行回收、`OPTIMIZE TABLE` 是空操作——**量过即关，不建调度**；给 bench 加一个永久的回归守卫。
 
@@ -71,7 +71,18 @@
 
 **4.1 实现。** `scripts/bench_scale.py`：`_MEMORY_COUNTS` 加一项；`_build_cases` 加两例（说明里写明只钉刚删完的状态、分块与逐行同数）；`_TOMBSTONE_RATIO_MAX = 2.0`；`prepare_memory` 的半删分支与两条断言；按区间删的助手；每个 `memory.seekdb` 用例的预量活行数；`_gate_result` 里的比值门（纯函数）；模块文档串补一句。`scripts/.scale_baseline.json`：两条新基线、其余 18 条只在 ±4% 内动。`backend/src/tests/unit/test_bench_scale_tombstones.py`（不连库）：比值门的纯函数三态；`_self_check()` 对注册表返回 0。`backend/src/tests/integration_seekdb/`（tests-seekdb 组）一条：小表上跑半删助手，断言 `COUNT` / `MIN(id)`。`scripts/probe_seekdb_tombstones.py`：四个协议。文档照 §3.6。生产代码（`seekdb_store.py`、`service.py`、`store.py`）一行不动。
 
-**4.2 矩阵。** 不连库的行进执行器（跑 `test_bench_scale_tombstones.py`）：基线键拼错 → `_self_check` 用例红；键集漂移 → 同；比值门接错对照（100k 三例：108 / 141 = 0.77）或阈值写成 20 → 纯函数用例红。要容器的行由主 Agent 手跑并记录：删除步骤去掉（100k 照灌）→ 预量活行数红（100 000 ≠ 50 000），时序门全绿；只灌 50k 不删 → `MIN(id) = mid + 1` 红（跨度 49 999）；半删落在缓存的 `100k` 条目上 → 100k 三例的预量活行数红；分块循环删 25% / 75% → 两条断言红。量过之后填实测值。
+**4.2 矩阵（实测值；树 `6646f1c`）。** 不连库的五行进执行器（只跑守卫的单元测试文件；第二跑与第三跑全部一致、逐行红数相同，基线 6——`/tmp/opencode/t2-probe/run2/`、`run3/`）；要容器的三行由主 Agent 用小表驱动手跑（40 行的表、每个变异落在模块副本上、仓库文件不动——`/tmp/opencode/t2-probe/driver_rows.py`，日志 `gatesF/driver-rows.log`）。两处不设行：`_gate_result` 里同名的键集检查（没有不连库的用例拿漂移的基线去驱动它；`--self-check` 在根门禁链里、每次提交都双向核键集）与半删落在缓存的 `100k` 条目上这一变异（按注册序那个条目之后不再被量——变异在一轮里不可观测；预量活行数是顺序一旦改变时的钉子）。
+
+| # | 变异 | 必红（实测——红数） |
+|---|---|---|
+| 1 | 用例名拼错（注册表键 ≠ 基线键） | 自检返回 0 的用例（1） |
+| 2 | `--self-check` 的键集检查关掉 | 漂移双向的用例（1） |
+| 3 | 比值门接错对照（拿 100k 当对照——两对都「未判定」） | 超阈值报一条、各判不连坐（2） |
+| 4 | 阈值写成 20 | 超阈值报一条、各判不连坐（2） |
+| 5 | 缺成员当作 0 | 「未判定」不算过的用例（1） |
+| 6 | 删除步骤去掉（照灌）——容器 | 半删后活行数不符（期望=20 实际=40；驱动手跑） |
+| 7 | 只灌一半不删——容器 | 「期望=20 实际=10」（驱动手跑） |
+| 8 | 分块循环删四分之一——容器 | 「期望=20 实际=30」（驱动手跑） |
 
 ## 5. 不在本片
 
@@ -79,4 +90,16 @@
 
 ## 6. 状态
 
-已写出，未实现。实现、矩阵与评审的记录在交付时写在这里。
+**状态。** Delivered on `5df70e6`（钉子 `fb5621a`、`6646f1c`）：bench 守卫两例 + 三层断言 + 比值门、入仓探针、两份文档、基线重冻结；矩阵五行第二跑与第三跑全部一致、容器三行手跑如预期；一轮评审未开始。
+
+**钉点与设计。** 钉点由一次调研取齐（`.omo/handoff/t2/inquiry.md` `wc -l` 146，`REPORT:` 在第 29 行）。设计两次：`.omo/handoff/t2/design.md`（`wc -l` 299，`DESIGN:` 在第 241 行，自报 7 次；重数 15 个工具部件、4 条带工具的消息、共 5 条——`/tmp/opencode/t2-probe/recount-design.log`；导出里 `message-3` 与 `message-4` 都以 `DESIGN:` 起，取末条 `message-4`，与留存件逐字节相同）与 `.omo/handoff/t2/design2.md`（`wc -l` 88，`DESIGN:` 在第 57 行，自报 3 次；重数 9 个工具部件、3 条带工具的消息、共 4 条——`recount-design2.log`；`message-2` 的推理段内有一份草稿，取末条 `message-3`，与留存件逐字节相同）。修前实测于 `63f4598`（四跑，§2）。
+
+**实现——首稿与续接。** 首稿（导出 `impl1/` 100 条，报告在 `message-76`）：`.omo/handoff/t2/impl1-report.md`（`wc -l` 59，`REPORT:` 在第 19 行——前面 18 行是推理块）——七个文件落地：两例、`_MEMORY_COUNTS` 加项、`prepare_memory` 半删分支、区间助手（整表清空与半删共用、整表清空逻辑不变）、半删与两条断言、预量活行数、比值门纯函数（缺成员「比值未判定」不算过）、单元测试（红线：未改树上 `AttributeError`——`_TOMBSTONE_RATIO_MAX` 不存在）、真引擎集成用例、入仓探针（四协议）、两份文档；门禁除 `coverage-gates`（哈希根闭包门要求新文件已提交）全 0。**它如实报了两处要裁决的**：① `--gate` 返回 1——比值门按设计触发：keyword 2.83×、hybrid 2.35×，`--update` 轮 3.07× / 2.61×，两轮同形；机制：bench 每个规模点之间的清空是 `DELETE`，`DROP` 只在进程开头做一次，半删用例量前表上压着同轮前面各规模点清库累积的约 21 万墓碑、同轮 50k 对照只带 1k / 10k 的——探针的对照是 `DROP` 重建的干净表；② `--update` 把 20 条旧基线里的 17 条挪出了 ±4%（−73% 到 +36%）、只有 2 条在内，embedder 那条因本机 Ollama 未就绪被写成空值。**裁决**：① 是设计（与本书 §3.4 的原稿）的前提错了——按设计本意修：半删分支灌库前先做守卫下的重建（任务书修订 `7c6a1af`），阈值 2.0 不动；续接同一会话（导出同上，报告在末条 `message-99`）：`.omo/handoff/t2/impl2-report.md`（`wc -l` 33，`REPORT:` 在首行）——`_rebuild_seekdb_index` 助手（旧池先关、归属守卫、`DROP`、新 store 实例、`ensure_schema`，重绑上下文；`_ensure_seekdb_memory` 的首调行为不变），半删分支在灌库之前调用它；`--self-check` 0；再跑一次 `--update`（安静容器，一分钟负载 1.93）；`--gate` **0**——比值 keyword 1.58×（117.989 / 74.701 毫秒）、hybrid 1.43×（139.920 / 97.624）；两条新基线 keyword 102.345 / hybrid 115.932（首稿的 `--update` 是 228.608 / 257.838）；20 条旧条目对首稿的 `--update`：13 条在 ±4% 内、7 条超出（都是毫秒级的小值点：`dense.100k` +4.09%、`dense.50k` −5.75%、`hybrid.1k` +4.22%、`keyword.10k` +4.88%、`keyword.sqlite.1k` −14.93%、`resume_session.seekdb.1k` +11.76%、`resume_session.sqlite.10k` +12.45%）；单元测试 5 条（与 `test_perf_scripts.py` 合跑 22 条）、tests-seekdb 17 条全过。② 接受——旧值是灌库瞬态里冻结的（§2.5 第 6 条），越过的照实记在这里；embedder 那条由主 Agent 从 git 定向恢复（54.229 / 61.692 / 0.266、5 次采样——只动这一条）。
+
+**主 Agent 的核实与两处补钉。** 整读了首稿与续接的 diff（区间助手与整表清空、两条断言与预量活行数的报错形、比值函数、重建助手与两个调用点、半删分支的顺序）；`--self-check` 0；单元测试与 tests-seekdb 全过；typecheck / lint / 注释门 / docs-truth / doc-counts / 文案钉全 0；断言基线 263 文件 13250 / 1038；覆盖门 4795 条；根门禁 0。提交 `5df70e6`。两处补钉：① 键集漂移那一行靠 `--self-check` 抓，但把那道检查本身改坏时原用例（只断言返回 0）看不见——加一条不连库的用例（基线缺一个注册键或多一个键都返回 1；`fb5621a`）；② 首稿在阈值内无违规的用例里钉了阈值的字面值（`assert TOMBSTONE_RATIO_MAX == 2.0`）——把上界写成数字的钉法，阈值变异红是因为它而不是因为行为；行为由超阈值报一条的用例钉着——去掉那一行与随之无用的别名（`6646f1c`）。
+
+**矩阵。** §4.2：第一跑（`/tmp/opencode/t2-probe/run1/`）三行与预填不符——第 2 行零红（主 Agent 把 `_gate_result` 里同名的检查当成了变异点，`--self-check` 的那行是 `if missing or extra:`），第 3、4 行多红了一条各判不连坐的用例（按实测填），第 4 行还多红了钉字面值的那条（随补钉 ② 去掉）；第二跑与第三跑五行全部一致、逐行红数相同。容器三行手跑一遍如预期（未变异：20 行活行、`MIN(id) = 21`）。
+
+**已核。**（`/tmp/opencode/t2-probe/`：四跑的日志与 JSON、`recount-design.log`、`recount-design2.log`、`gatesB/`–`gatesF/`、`run1/`–`run3/`、`impl/`（实现者的 `--self-check` / `--update` / `--gate` 两轮日志与基线 diff）、`design/`、`design2/`、`inquiry/`；行定义、装配器与驱动在 `.omo/handoff/t2/` 与 `/tmp/opencode/t2-probe/`。）
+
+**交付的行（树 `6646f1c`）。** `scripts/bench_scale.py`：阈值 `:114`；规模表 `:152` 起；两例的注册 `:428` 起（说明里写明「守卫下重建后」）；重建助手 `:596` 起、`_ensure_seekdb_memory` 末行调用它 `:661`；半删分支 `:786` 起——重建 `:792`、灌 100k `:794`；区间助手 `:1105` 起；整表清空 `:1145` 起；半删 `:1198` 起；两条断言 `:1228` 起；预量活行数 `:1267` 起；`--self-check` `:1703` 起（键集检查 `:1715`）；取数 `:1730` 起；比值门纯函数 `:1751` 起（对照 `:1745`）；`_gate_result` `:1780` 起。`backend/src/tests/unit/test_bench_scale_tombstones.py`：六条用例在 `:86`、`:97`、`:111`、`:131`、`:145`、`:150`。`backend/src/tests/integration_seekdb/test_tombstone_half_delete.py`（221 行）。`scripts/probe_seekdb_tombstones.py`（738 行）。`docs/backend/performance.md:196`（守卫条）；`docs/backend/memory.md:596`（不建重建调度）。`scripts/.scale_baseline.json`（22 条）。
