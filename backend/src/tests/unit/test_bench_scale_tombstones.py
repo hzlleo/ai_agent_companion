@@ -22,6 +22,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 #: 仓库根（本文件位于 <repo>/backend/src/tests/unit/）。
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -147,3 +149,19 @@ async def test_ratio_gate_judges_keyword_and_hybrid_separately() -> None:
 async def test_self_check_returns_zero_on_delivered_registry() -> None:
     """交付注册表与基线键集双向一致——``_self_check`` 返回 0（不连库）。"""
     assert BENCH_SCALE._self_check() == 0
+
+
+async def test_self_check_refuses_a_drifted_keyset_both_ways(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """基线缺一个注册键或多一个注册表没有的键——``_self_check`` 都返回 1。"""
+    real = BENCH_SCALE._load_baseline(required=True)
+    assert real is not None
+    drifted = dict(real)
+    drifted.pop("memory_search.keyword.seekdb.50k")
+    monkeypatch.setattr(BENCH_SCALE, "_load_baseline", lambda **_: drifted)
+    assert BENCH_SCALE._self_check() == 1
+    monkeypatch.setattr(
+        BENCH_SCALE, "_load_baseline", lambda **_: {**real, "ghost.case": {}}
+    )
+    assert BENCH_SCALE._self_check() == 1
