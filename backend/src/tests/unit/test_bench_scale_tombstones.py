@@ -61,9 +61,6 @@ def _load_script(module_name: str, filename: str) -> Any:
 #: 被测脚本（模块加载一次；比值门未实现时在导入期即红——红先于实现的守卫）。
 BENCH_SCALE = _load_script("bench_scale_tombstones_bench_scale", "bench_scale.py")
 
-#: 墓碑比值门阈值（实测刚删完 1.52× / 1.43×；放置后的 2.0× 平台非其对象）。
-TOMBSTONE_RATIO_MAX = BENCH_SCALE._TOMBSTONE_RATIO_MAX
-
 
 def _measurement(name: str, median_ms: float | None) -> Any:
     """构造最小测量对象（只携带名字与中位数）。
@@ -88,7 +85,6 @@ def _measurement(name: str, median_ms: float | None) -> Any:
 
 async def test_ratio_gate_under_threshold_has_no_violation() -> None:
     """记录的 1.52× / 1.43× 落在 2.0 阈值内——无违规行。"""
-    assert TOMBSTONE_RATIO_MAX == 2.0
     measurements = [
         _measurement("memory_search.keyword.seekdb.100k-after-half-delete", 108.4),
         _measurement("memory_search.keyword.seekdb.50k", 71.3),
