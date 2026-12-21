@@ -26,7 +26,7 @@
     - ``--gate``：任何用例 median 超过基线 median × ``max_ratio`` 即红，打印
       实测 / 基线比值；注册表与基线键集不一致同样红（防静默漏测）；另设墓碑
       比值门——``100k-after-half-delete`` 两例与同轮新鲜 50k 比，中位数超过
-      ``_TOMBSTONE_RATIO_MAX``（2.0）倍即红（对照缺成员打印「比值未判定」）。
+      ``_TOMBSTONE_RATIO_MAX``（2.0）倍即红（对照缺成员记「比值未判定」、同样红）。
     - ``--update``：按本轮测量重建基线（人工评审后提交）；
     - ``--self-check``：只校验注册表与基线键集合双向一致，不连库、不跑计时
       （供门禁链快速校验基线完整性）。
@@ -780,21 +780,22 @@ class _BenchContext:
         backend = dataset.split(".", 1)[1]
         count = _MEMORY_COUNTS[scale]
         if backend == "seekdb":
-            store, pool = await self._ensure_seekdb_memory()
-            pid = await self._ensure_persona("seekdb")
-            await _delete_seekdb_memory(pool, pid)
             if scale == "100k-after-half-delete":
                 # 半删状态：守卫下重建（清掉轮内累积墓碑——DROP 每进程一次，
                 # 其余规模点清库走 DELETE 会留墓碑），使删半用例压住的墓碑
                 # 只有本次删半；重建换新 store 实例并重绑（once 守卫按实例），
-                # 旧缓存条目不再被测量。灌满 100k → 删低半段（活行 50000），
-                # 独立缓存条目，不碰 100k 的。
+                # 旧缓存条目不再被测量。旧表随重建整表丢弃，不先清一遍。灌满
+                # 100k → 删低半段（活行 50000），独立缓存条目，不碰 100k 的。
                 store, pool = await self._rebuild_seekdb_index()
+                pid = await self._ensure_persona("seekdb")
                 await _seed_memory_seekdb(
                     store, pid, _MEMORY_COUNTS["100k"], self.vector_dim()
                 )
                 await _halve_seekdb_memory(pool, pid, count)
             else:
+                store, pool = await self._ensure_seekdb_memory()
+                pid = await self._ensure_persona("seekdb")
+                await _delete_seekdb_memory(pool, pid)
                 await _seed_memory_seekdb(store, pid, count, self.vector_dim())
             await store.drain_statistics()
             threshold = _seekdb_config().analyze_row_threshold
@@ -1738,7 +1739,7 @@ def _tombstone_pair_medians(
 
     Returns:
         ``(删半后 median, 新鲜 50k median)``；对照非正或任一成员为 None 时
-        返回 ``(None, None)``——门禁层据此打印「比值未判定」（不判红也不算过）。
+        返回 ``(None, None)``——门禁层据此记「比值未判定」并判红。
     """
     by_name = {item.name: item.median_ms for item in measurements}
     after = by_name.get(f"memory_search.{mode}.seekdb.100k-after-half-delete")
@@ -1753,8 +1754,8 @@ def tombstone_ratio_violations(measurements: list[ScaleMeasurement]) -> list[str
 
     keyword 与 hybrid 各判一对——``median(删半后) ≤ median(新鲜 50k) ×
     ``_TOMBSTONE_RATIO_MAX``；只用同轮中位数（基线是在灌库瞬态里冻结的，
-    不能进对照）。对照缺成员的对不产生违规，由调用方经
-    :func:`_tombstone_pair_medians` 报告「比值未判定」。
+    不能进对照）。对照缺成员的对不产生违规，由 :func:`tombstone_undetermined`
+    报告「比值未判定」并在门禁层判红。
 
     Args:
         measurements: 本轮测量结果。
@@ -1777,6 +1778,29 @@ def tombstone_ratio_violations(measurements: list[ScaleMeasurement]) -> list[str
     return violations
 
 
+def tombstone_undetermined(measurements: list[ScaleMeasurement]) -> list[str]:
+    """墓碑比值门的未判定对（纯函数）：返回同轮 median 缺失、无法判比值的模式行。
+
+    删半后或新鲜 50k 的任一成员为 ``None`` 即未判定——门禁不接受「没量到」
+    当作「没超」：未判定的对并入回归，``--gate`` 返回 1。
+
+    Args:
+        measurements: 本轮测量结果。
+
+    Returns:
+        未判定描述行列表（每行点名模式）。
+    """
+    pending: list[str] = []
+    for mode in ("keyword", "hybrid"):
+        after, control = _tombstone_pair_medians(measurements, mode)
+        if after is None or control is None:
+            pending.append(
+                f"memory_search.{mode}.seekdb.100k-after-half-delete: "
+                "比值未判定（同轮缺 100k-after-half-delete 或 50k 的 median）"
+            )
+    return pending
+
+
 def _gate_result(
     measurements: list[ScaleMeasurement],
     baseline: dict[str, dict[str, Any]],
@@ -1788,8 +1812,8 @@ def _gate_result(
         baseline: 基线。
 
     Returns:
-        0 = 全部在容忍倍率内且墓碑比值门无违规；1 = 存在超限（含比值门）或键集
-        不一致。
+        0 = 全部在容忍倍率内且墓碑比值门无违规、无未判定；1 = 存在超限（含比值
+        门的违规与未判定的对）或键集不一致。
     """
     registry = set(_case_names())
     baseline_keys = set(baseline)
@@ -1820,7 +1844,7 @@ def _gate_result(
         if after is None or control is None:
             print(
                 f"[bench_scale] 墓碑比值门 {mode}: 比值未判定"
-                "（同轮缺 100k-after-half-delete 或 50k 的 median——不判红也不算过）"
+                "（同轮缺 100k-after-half-delete 或 50k 的 median——判红）"
             )
         else:
             print(
@@ -1829,6 +1853,7 @@ def _gate_result(
                 f"（阈值 {_TOMBSTONE_RATIO_MAX:g}）"
             )
     regressions.extend(tombstone_ratio_violations(measurements))
+    regressions.extend(tombstone_undetermined(measurements))
     if regressions:
         print(f"[bench_scale] 性能回归（容忍倍率 {MAX_RATIO:g}）:", file=sys.stderr)
         for line in regressions:
