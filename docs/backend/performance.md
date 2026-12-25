@@ -179,43 +179,57 @@ ASR / TTS / voiceprint 的日预算闸在每次出站前执行一次 usage 查�
   不计时）：生产写路径在累计变更行达到阈值时自动执行统计刷新（ANALYZE 与向量
   索引刷新），基准不再手工刷新。50k 记忆点是统计退化的回归守卫——移除写路径刷新后，该点 dense 会
   超出基线倍率而门禁变红。
-- 每轮开始整体重建检索索引表（`DROP TABLE IF EXISTS ff_memory_index`，目标
+ - 每轮开始整体重建检索索引表（`DROP TABLE IF EXISTS ff_memory_index`，目标
   是本地容器 `test` 库）：跨轮大批量删除会在全文索引（keyword / hybrid 路径）
-  留下墓碑，使这两类检索抖动 3–5 倍；dense 不受墓碑影响。重建前有数据归属
+  留下墓碑：代价随被删比例走——10 万行删去一半后 keyword / hybrid 是新鲜
+  5 万行的 1.5 倍 / 1.4 倍（108.4 / 133.7 毫秒对 71.3 / 93.5），放置 9–34
+  分钟后 2.0 倍（139–149 / 193–198 毫秒，与新鲜 10 万行的 141.0 / 185.2
+  持平），空闲表上在第 34–39 分钟之间引擎自行回收；删去 90 % 时是对照的
+  4.2 倍 / 3.3 倍（60.8 / 78.3 对 14.3 / 23.5 毫秒），该档回收时间未量；
+  `OPTIMIZE TABLE` 在本镜像是空操作；dense 不受墓碑影响。重建前有数据归属
   守卫——先按合成行签名 fail-closed：bench 行的 `content` 统一以 `记忆片段：`
   为前缀，任何不带该前缀的索引行都视为真实数据并拒绝；再做人格归属复核（索引
   表含非 bench 现存人格的行同样拒绝），两道任一命中即 exit 2。签名判据不依赖
   `ff_personas` 与索引表是否同库，孤儿 bench 行仍可识别，真实行在任何拓扑下都
   拒绝，避免基准指向真实库时丢掉真实索引。
+- 100k 删半后的 keyword / hybrid 是墓碑代价的回归守卫：灌满前先做一次守卫下的
+  重建（bench 规模点之间的清空是 `DELETE`、会累积墓碑），再按 1000 行分块删掉
+  低半段——只钉刚删完的状态（同一轮里与新鲜 50k 比，中位数超过 2.0 倍即红；
+  缺成员记「比值未判定」、同样红），不钉放置后的 2.0× 平台与引擎回收；对照
+  灌完即量、同轮读数在 75–120 毫秒之间摆（债表 T66），这道门只是绊线——对
+  删半后用例的有效阈值约在 150–240 毫秒，不是对 1.5 倍的钉子；分块与逐行
+  单删同数，见 T2 任务书（`docs/plans/t2-seekdb-delete-tombstones.md`）。
 - 证据文件写入 `docs/evidence/scale/<UTC 时间戳>.json` 与同名 `.md`，是本地
   产物、不入仓；只有基线 `scripts/.scale_baseline.json` 随仓库提交。
 
-### 基线表（本次建库实测，同一台机器）
+### 基线表（2026-12-21 在安静的容器上整体重冻结，同一台机器；embedder 一行沿用旧值）
 
 门禁判定：median > 基线 median × `max_ratio`（3.0）即红；p95 与峰值内存仅
 报告。峰值内存为采样期 `tracemalloc` 追踪值，不是进程 RSS。
 
 | 用例 | 基线 median ms | 基线 p95 ms | 峰值 MiB |
 |---|---:|---:|---:|
-| `resume_session.sqlite.1k` | 13.139 | 14.964 | 0.239 |
-| `resume_session.seekdb.1k` | 19.809 | 28.430 | 0.417 |
-| `memory_search.keyword.seekdb.1k` | 2.947 | 3.084 | 0.255 |
-| `memory_search.dense.seekdb.1k` | 4.458 | 5.068 | 0.317 |
-| `memory_search.hybrid.seekdb.1k` | 9.336 | 9.644 | 0.603 |
-| `memory_search.keyword.sqlite.1k` | 13.274 | 15.208 | 0.493 |
-| `resume_session.sqlite.10k` | 18.020 | 19.248 | 0.234 |
-| `resume_session.seekdb.10k` | 16.466 | 20.574 | 0.414 |
-| `memory_search.keyword.seekdb.10k` | 31.184 | 44.330 | 0.255 |
-| `memory_search.dense.seekdb.10k` | 62.657 | 76.651 | 0.317 |
-| `memory_search.hybrid.seekdb.10k` | 52.474 | 63.728 | 0.639 |
-| `memory_search.keyword.sqlite.10k` | 217.139 | 339.104 | 6.272 |
-| `memory_search.keyword.seekdb.50k` | 106.202 | 220.488 | 0.255 |
-| `memory_search.dense.seekdb.50k` | 5.084 | 5.461 | 0.317 |
-| `memory_search.hybrid.seekdb.50k` | 99.304 | 104.956 | 0.639 |
-| `memory_search.keyword.seekdb.100k` | 270.721 | 334.873 | 0.255 |
-| `memory_search.dense.seekdb.100k` | 8.501 | 10.015 | 0.317 |
-| `memory_search.hybrid.seekdb.100k` | 306.356 | 321.024 | 0.639 |
-| `memory_search.keyword.sqlite.100k` | 1360.441 | 1546.772 | 65.657 |
+| `resume_session.sqlite.1k` | 11.597 | 12.279 | 0.239 |
+| `resume_session.seekdb.1k` | 16.425 | 16.977 | 0.417 |
+| `memory_search.keyword.seekdb.1k` | 2.491 | 2.589 | 0.255 |
+| `memory_search.dense.seekdb.1k` | 4.293 | 4.432 | 0.317 |
+| `memory_search.hybrid.seekdb.1k` | 8.443 | 10.302 | 0.639 |
+| `memory_search.keyword.sqlite.1k` | 13.578 | 14.599 | 0.493 |
+| `resume_session.sqlite.10k` | 12.663 | 13.049 | 0.234 |
+| `resume_session.seekdb.10k` | 15.172 | 17.062 | 0.415 |
+| `memory_search.keyword.seekdb.10k` | 44.394 | 49.917 | 0.255 |
+| `memory_search.dense.seekdb.10k` | 17.351 | 18.952 | 0.317 |
+| `memory_search.hybrid.seekdb.10k` | 27.219 | 27.434 | 0.639 |
+| `memory_search.keyword.sqlite.10k` | 126.370 | 128.799 | 6.272 |
+| `memory_search.keyword.seekdb.50k` | 76.400 | 204.770 | 0.255 |
+| `memory_search.dense.seekdb.50k` | 3.932 | 4.235 | 0.317 |
+| `memory_search.hybrid.seekdb.50k` | 99.444 | 100.744 | 0.639 |
+| `memory_search.keyword.seekdb.100k` | 166.286 | 166.931 | 0.255 |
+| `memory_search.dense.seekdb.100k` | 4.935 | 5.042 | 0.317 |
+| `memory_search.hybrid.seekdb.100k` | 207.389 | 211.454 | 0.639 |
+| `memory_search.keyword.seekdb.100k-after-half-delete` | 102.345 | 140.972 | 0.255 |
+| `memory_search.hybrid.seekdb.100k-after-half-delete` | 115.932 | 117.354 | 0.639 |
+| `memory_search.keyword.sqlite.100k` | 1374.905 | 1389.641 | 65.657 |
 | `embedder.bge-m3.single` | 54.229 | 61.692 | 0.266 |
 
 规模点：会话 1k / 10k 回合（每回合 user + assistant 两行）；记忆 1k / 10k /
@@ -231,7 +245,7 @@ docker start seekdb-smoke        # 前置：本地 root 空密码容器（同 te
 
 cd backend && pixi run bench-scale                 # 报告 + 写证据（恒 exit 0）
 cd backend && pixi run bench-scale --self-check    # 注册表 / 基线键集双向一致（不连库）
-cd backend && pixi run bench-scale --gate          # 门禁（median 超基线 × 3 即红）
+cd backend && pixi run bench-scale --gate          # 门禁（median 超基线 × 3 即红；另设墓碑比值门）
 cd backend && pixi run bench-scale --update        # 重建基线（评审后提交）
 ```
 
