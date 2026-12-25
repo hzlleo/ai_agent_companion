@@ -1,6 +1,6 @@
 # 债项 T2：100k DELETE 全文索引留墓碑——任务书
 
-**状态。** Delivered on `ccf89b6`（实现 `5df70e6`，钉子 `fb5621a`、`6646f1c`，一轮评审的修正在 `ccf89b6`）：量过即关、bench 守卫两例 + 三层断言 + 比值门、入仓探针、两份文档、基线重冻结；矩阵八行第二遍与第三遍全部一致、容器三行手跑如预期；三轮评审——一轮 FAIL（三条 P2、七条 P3）、二轮 PASS（六条 P3）、三轮 FAIL（三条 P2、五条 P3）、四轮 PASS（七条 P3），全部改完。
+**状态。** Delivered on `ccf89b6`（实现 `5df70e6`，钉子 `fb5621a`、`6646f1c`，一轮评审的修正在 `ccf89b6`）：量过即关、bench 守卫两例 + 三层断言 + 比值门、入仓探针、两份文档、基线重冻结；矩阵八行第二遍与第三遍全部一致、容器三行手跑如预期；三轮评审——一轮 FAIL（三条 P2、七条 P3）、二轮 PASS（六条 P3）、三轮 FAIL（三条 P2、五条 P3）、四轮 PASS（七条 P3），全部改完；PR #99，通过轮全链复验 8/8（sha8 `34fbd503`）。
 
 **一片一句话。** 债项 T2（`docs/LEDGER.md:5063`；R4-8 遗留）：10 万行的 SeekDB 检索索引表被 `DELETE` 之后，全文索引留下墓碑，keyword / hybrid 变慢。债表行的修法是先实测生产形态的累积效应、若真实抖动则周期性 `OPTIMIZE TABLE` 或重建调度。实测四跑之后：代价随被删比例走、与删除形态无关、绝对代价最坏约为删前整表的 1.07 倍、空闲表上引擎在 34–39 分钟之间自行回收、`OPTIMIZE TABLE` 是空操作——**量过即关，不建调度**；给 bench 加一个永久的回归守卫。
 
@@ -104,7 +104,7 @@
 
 ## 6. 状态
 
-**状态。** Delivered on `ccf89b6`（实现 `5df70e6`，钉子 `fb5621a`、`6646f1c`，一轮评审的修正在 `ccf89b6`）：bench 守卫两例 + 三层断言 + 比值门、入仓探针、两份文档、基线重冻结；矩阵八行第二遍与第三遍全部一致、容器三行手跑如预期；三轮评审——一轮 FAIL（三条 P2、七条 P3）、二轮 PASS（六条 P3）、三轮 FAIL（三条 P2、五条 P3）、四轮 PASS（七条 P3），全部改完。
+**状态。** Delivered on `ccf89b6`（实现 `5df70e6`，钉子 `fb5621a`、`6646f1c`，一轮评审的修正在 `ccf89b6`）：bench 守卫两例 + 三层断言 + 比值门、入仓探针、两份文档、基线重冻结；矩阵八行第二遍与第三遍全部一致、容器三行手跑如预期；三轮评审——一轮 FAIL（三条 P2、七条 P3）、二轮 PASS（六条 P3）、三轮 FAIL（三条 P2、五条 P3）、四轮 PASS（七条 P3），全部改完；PR #99，通过轮全链复验 8/8（sha8 `34fbd503`）。
 
 **钉点与设计。** 钉点由一次调研取齐（`.omo/handoff/t2/inquiry.md` `wc -l` 146，`REPORT:` 在第 29 行）。设计两次：`.omo/handoff/t2/design.md`（`wc -l` 299，`DESIGN:` 在第 241 行，自报 7 次；重数 15 个工具部件、4 条带工具的消息、共 5 条——`/tmp/opencode/t2-probe/recount-design.log`；导出里 `message-3` 与 `message-4` 都以 `DESIGN:` 起，取末条 `message-4`，与留存件逐字节相同）与 `.omo/handoff/t2/design2.md`（`wc -l` 88，`DESIGN:` 在第 57 行，自报 3 次；重数 9 个工具部件、3 条带工具的消息、共 4 条——`recount-design2.log`；`message-2` 的推理段内有一份草稿，取末条 `message-3`，与留存件逐字节相同）。修前实测于 `63f4598`（四跑，§2）。
 
@@ -126,8 +126,8 @@
 
 **门的分量（三轮评审要的量化）。** 比值门是单边的绊线：对删半后用例的有效阈值是当轮对照的 2.0 倍——三次门禁里是 149–241 毫秒，不是对 1.52× 的钉子。被守卫下的重建修掉的那个状态（首稿不重建，半删状态上压着同轮约 21 万清库墓碑）读 211.674 毫秒（首稿的 `impl/gate.log`，对当时的对照 74.814 是 2.83）：放进 `gate4` 那样的轮里是 1.76、放过，放进 `gate3` 那样的轮里是 2.15、绊住；它对自身基线（102.345）的绊线在 307 毫秒，`COUNT` / `MIN(id)` / 预量活行数都成立——这一变异今天唯一的探测器是比值门（§4.2）。放置后的平台（keyword 139–149 毫秒）对三次同轮对照是 1.15–1.99，不绊线。门保留：三次都绿、确定性断言不受时序影响、改比新鲜 100k 无益（`gate4` 里它的 p95 也到了 358.825）。这条局限写在这里、`performance.md` 的守卫条与 §5 的 T66 行三处；沉降步是 T66 的事。
 
-**收尾（评审 PASS 之后；PR 号与证据哈希在拿到之后补进这一段）。** 先补 PR 正文 `.omo/handoff/t2/pr-body.md` 的 Oracle 审查一节与全链复验一行，在干净的树上跑 `verify-slice`（预期 8/8，实测结果与证据包文件名记进这一段），推送、开 PR。然后一个收尾提交，只动 `docs/LEDGER.md` 与本书：债表行 T2（`docs/LEDGER.md:5063`）换成 §3.6 的文本；T66 行（§5）落在 T65 行（`:5126`）之后；分支行（`:150`）、总览行（`:102`）、分片顺序行（`:5130`）改成已评审通过、PR 号与证据哈希；台账第 5 节的切片记录——每一片都有，先例是 T45 的 `f418ba6`——插在 T45 的记录之后，写范围与拍板、实测与结论、处置、提交、验收、评审轮数与通过轮的证据哈希、过程（如实：设计前提被实现者实测推翻、安静门禁证伪评审预期、早先的归因撤回、三轮两次撞配额）；本书头部与 §6 的状态句、这一段里的 PR 号。**台账行落地之后重跑文档门禁与根门禁，结果记回这一段**（二轮评审的条件），再提交、推送；CI 绿了合并（`--merge`，不删远端分支）；main 上补合并点、分支数与提交数。
+**收尾（2026-12-25）。** 四轮 PASS 之后：PR 正文补了 Oracle 审查一节与全链复验一行；在干净的树 `d530dd8` 上跑带 SeekDB 段的全链复验——`verify-slice --with-seekdb --with-frontend` **8/8**（coverage-gates 24 组 / 4801 条、lint、typecheck 241 文件、根门禁、tests-seekdb 17 条、前端覆盖率 96.2% / 739 条、前端 lint、前端构建 3.05），证据包 `docs/evidence/t2-seekdb-delete-tombstones-34fbd503.json`（不入仓；`seekdb-smoke` 容器是当天按台账里写死的命令重建的——机器 12-24 重启之后 Docker 里的容器与镜像都不在了，镜像仓库在代理恢复后才可达）；推送、开 **PR #99**。然后一个收尾提交，只动 `docs/LEDGER.md` 与本书：债表行 T2（原 `docs/LEDGER.md:5063`，切片记录插入后在 `:5085`）换成 §3.6 的文本；T66 行（§5）落在 T65 行（`:5148`）之后（`:5149`）；分支行（`:150`）、总览行（`:102`）、main 行与分片顺序行（`:5153`）照先例写成已合并、合并点由下一片的台账首提交补记；台账第 5 节的切片记录（先例 T45 的 `f418ba6`）插在 T45 的记录之后——范围与拍板、修前实测、机制、提交、验收、Oracle 审查、过程记录、请用户过目、观察、债表状态。**台账行落地之后重跑文档门禁与根门禁：全 0（`gatesN/`）**（二轮评审的条件）。之后：推送、CI、合并（`--merge`，不删远端分支）；main 上补合并点、分支数与提交数。
 
-**已核。**（`/tmp/opencode/t2-probe/`：四跑的日志与 JSON、`recount-design.log`、`recount-design2.log`、`gatesB/`–`gatesM/`、`run1/`–`run6/`、`impl/`（首稿与续接的 `--self-check` / `--update` / `--gate` 日志与基线 diff，与主 Agent 的 `gate3.log`、`gate4.log`）、`design/`、`design2/`、`inquiry/`、`review1/`、`review2/`、`review3/`、`review4/`；行定义、装配器与驱动在 `.omo/handoff/t2/` 与 `/tmp/opencode/t2-probe/`。）
+**已核。**（`/tmp/opencode/t2-probe/`：四跑的日志与 JSON、`recount-design.log`、`recount-design2.log`、`gatesB/`–`gatesN/`、`run1/`–`run6/`、`impl/`（首稿与续接的 `--self-check` / `--update` / `--gate` 日志与基线 diff，与主 Agent 的 `gate3.log`、`gate4.log`）、`design/`、`design2/`、`inquiry/`、`review1/`、`review2/`、`review3/`、`review4/`；全链复验 `verify-slice-full.log`（8/8，sha8 `34fbd503`）；行定义、装配器与驱动在 `.omo/handoff/t2/` 与 `/tmp/opencode/t2-probe/`。）
 
 **交付的行（树 `ccf89b6`）。** `scripts/bench_scale.py`：阈值 `:114`；规模表 `:152` 起；两例的注册 `:428` 起（说明里写明「守卫下重建后」）；重建助手 `:596` 起、`_ensure_seekdb_memory` 末行调用它 `:661`；半删分支 `:783` 起——重建 `:789`、灌 100k `:792`、半删 `:794`；区间助手 `:1106` 起；整表清空 `:1146` 起；半删 `:1199` 起；两条断言 `:1229` 起；预量活行数 `:1268` 起（比较 `:1291`）；`--self-check` `:1704` 起（键集检查 `:1716`）；取数 `:1731` 起（对照 `:1746`）；比值门纯函数 `:1752` 起；未判定对 `:1781` 起；`_gate_result` `:1804` 起（键集检查 `:1820`、并入回归 `:1856`）。`backend/src/tests/unit/test_bench_scale_tombstones.py`（323 行）：十一条用例在 `:90`、`:101`、`:115`、`:135`、`:149`、`:154`、`:189`、`:206`、`:222`、`:308`、`:315`。`backend/src/tests/integration_seekdb/test_tombstone_half_delete.py`（221 行）。`scripts/probe_seekdb_tombstones.py`（738 行）。`docs/backend/performance.md:195`（守卫条）、`:205` 起基线表（24 行）；`docs/backend/memory.md:596`（不建重建调度）。`scripts/.scale_baseline.json`（22 条）。
